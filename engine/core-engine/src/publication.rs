@@ -711,7 +711,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::flag as f;
                 let mut flags =
                     (columns.flags)(&row.properties, flags, [f::FOCUSABLE, f::DISABLED]);
-                if carried_flag(PropId::Inert) {
+                let state = (columns.state)(&row.properties);
+                if carried_flag(PropId::Inert)
+                    || columns.visibility()
+                        && state.authored.0 & exact_scene::state::DISPLAYNONE != 0
+                {
                     flags |= f::AUTHOREDINERT;
                 }
                 if carried_flag(PropId::Autofocus) {
@@ -721,7 +725,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
-                (flags, (columns.state)(&row.properties))
+                (flags, state)
             }
             _ => (flags, Default::default()),
         };
@@ -828,17 +832,25 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_selection))]
         if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
             use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
-            // On AppKit `SELECTED` says that the list has a selected row, which a menu can take,
-            // and `SELECTIONMODE` that its `delete=` can.
-            let held = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
-            let deletes = held
+            // Menus need a selection. A list can receive Paste even when it has no rows.
+            if site.paste {
+                side(
+                    sides,
+                    exact_scene::FieldHints {
+                        node,
+                        editor_events: 4,
+                        ..Default::default()
+                    },
+                );
+            }
+            let deletes = cfg!(exact_host_appkit)
+                && state.0 & SELECTED != 0
                 && self
                     .plan
                     .node(exact_plan::NodesId(site.declaration))
                     .handlers
                     .iter()
                     .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Delete);
-            state.0 &= !(if held { 0 } else { SELECTED });
             state.0 |= if bound_list { BOUNDLIST } else { 0 };
             state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
@@ -1366,7 +1378,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(all(exact_native, exact_field_decorations))]
         if matches!(kind, Kind::Field | Kind::Text) {
-            crate::native::decorations::publish(
+            crate::decorations::publish(
                 &self.plan,
                 sides,
                 node,

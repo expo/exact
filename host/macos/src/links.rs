@@ -223,6 +223,7 @@ class MacMenuView: SceneSelectView {
     if selected.worlds {
         header.push_str("#include \"exact_world.h\"\n");
         swift_sources!(header; selected.archive_plan.development => ["#include \"exact_world_snapshot.h\"\n"]);
+        swift_sources!(header; selected.surfaces && selected.surface_editor => [exact_apple_tool::build::EDITOR_HEADER]);
         swift_sources!(header; selected.surfaces => ["#include \"exact_world_surface.h\"\n"]);
         if selected.archive_plan.canvas_capture {
             header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
@@ -403,7 +404,7 @@ class MacMenuView: SceneSelectView {
         } else {
             area
         };
-        if selected.archive_plan.paste {
+        if selected.field_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
             swift.push_str(include_str!("../../../apple/scene/PasteOrder.swift"));
@@ -531,6 +532,25 @@ extension SessionView {
         swift.push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
     }
     (header, swift)
+}
+
+pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
+    swift.push_str(
+        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
+    );
+    if selected.surfaces {
+        let view = if selected.surface_editor {
+            "WritingSurface"
+        } else {
+            "SurfaceView"
+        };
+        writeln!(
+            swift,
+            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
+        )
+        .unwrap();
+    }
+    swift.push_str("  return MacWorldView(frame: .zero)\n}\n");
 }
 
 pub(crate) fn href_schemes() -> String {
@@ -1075,7 +1095,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     let accessibility = crate::links_desktop::field_cell_accessibility(selected);
     swift_sources! { swift;
         selected.field => [
-            optional(!selected.archive_plan.paste, "final "),
+            optional(!selected.field_paste, "final "),
             r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
 "#, optional(selected.spaced_field, SPACING), r#"
   // The first keystroke can precede controlTextDidBeginEditing.

@@ -7,6 +7,9 @@ use std::sync::Mutex;
 #[cfg(all(feature = "clipboard", feature = "clipboard-rich", feature = "script"))]
 #[path = "account_tests/clipboard.rs"]
 mod clipboard;
+#[cfg(feature = "videos")]
+#[path = "account_tests/video.rs"]
+mod video;
 
 #[test]
 fn seeded_https_account_rejects_another_profile_without_swallowing_a_refresh() {
@@ -1287,6 +1290,7 @@ fn the_script_before_sign_in_knows_the_window_on_its_first_call() {
             reduced: true,
             full: true,
             pointers: 0,
+            screen: 0,
             page: [0.; 2],
         },
         hours: None,

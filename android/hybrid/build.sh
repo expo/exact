@@ -590,6 +590,7 @@ for option in \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_list_strip:--cfg exact_list_strip" \
+    "$has_list_transitions:--cfg exact_list_transitions" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
     "$has_scroll_metrics:--cfg exact_scroll_metrics" \
@@ -625,6 +626,7 @@ for option in \
     "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_selection_events:--cfg exact_selection_events" \
+    "$has_visibility:--cfg exact_canvas_visibility" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
@@ -804,6 +806,7 @@ for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
     "$has_quiet_push:quiet-push:Java_exact_android_QuietPush_matches;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
+    "$has_list_transitions:list-transitions:Java_exact_android_ListNative_*;" \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
@@ -1241,7 +1244,7 @@ if [ "$has_routes" = "1" ]; then
 fi
 [ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt "$host_dir/delivery/refusals/$refusals_source"
 if [ "$has_local_calls" = 1 ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"
+    set -- "$@" "$host_dir"/localcalls/*.kt
     if [ "$has_native_views" = 0 ]; then
         set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt"
     fi

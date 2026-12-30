@@ -133,6 +133,13 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native_tables, needs_date_picker, open_url_required, presentation, share_required,
         show_file_required, vocab::StyleId,
     };
+    if exact_core_plan::visibility::declared(plan) {
+        if let Some(issue) = link::android_presenter_refusals(plan)
+            .find(|r| r.key.starts_with("host.android.visibility"))
+        {
+            return Err(format!("{} {}", issue.message, issue.repair));
+        }
+    }
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
@@ -266,8 +273,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native && cfg!(exact_canvas_capture),
     ) {
         error
-    } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
+    } else if !(native && cfg!(exact_key_routes)) && link::android_key_routes(plan) {
+        "keydown, keyup or keycapture for a field, canvas, box or keyboard group requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -282,6 +289,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && link::plan_uses_exits(plan)
     {
         "Android -exact-exit-animation requires --cfg exact_native --cfg exact_exit_motion"
+    } else if !cfg!(exact_list_transitions)
+        && link::plan_uses_box_lists(plan)
+        && exact_core_plan::presentation::uses_list_transition(plan)
+    {
+        "Android transform transitions require --cfg exact_list_transitions"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !cfg!(exact_box_transforms) && link::plan_uses_box_lists(plan) {

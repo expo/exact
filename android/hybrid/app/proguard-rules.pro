@@ -162,6 +162,9 @@
 -keep class exact.android.KeyframesNative {
     public static native <methods>;
 }
+-keep class exact.android.ListNative {
+    public static native <methods>;
+}
 -keep class exact.android.LayoutNative {
     public static native <methods>;
 }
@@ -176,6 +179,9 @@
     public static <methods>;
 }
 -keep class exact.android.DynamicPaletteNative {
+    public static native <methods>;
+}
+-keep class exact.android.AtomNative {
     public static native <methods>;
 }
 -keep class exact.android.MarkdownNative {

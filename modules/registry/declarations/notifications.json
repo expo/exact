@@ -140,6 +140,18 @@
       ],
       "name": "scheduleLocal",
       "options": {
+        "actions": {
+          "optional": true,
+          "type": "option<ReminderAction[4]>",
+          "wire": {
+            "item": {
+              "kind": "named",
+              "name": "ReminderAction"
+            },
+            "kind": "list",
+            "max_len": 4
+          }
+        },
         "at": {
           "optional": true,
           "type": "option<number>",
@@ -465,6 +477,46 @@
         "wire": {
           "kind": "string",
           "max_bytes": 4096
+        }
+      }
+    },
+    "ReminderAction": {
+      "action": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 128
+        }
+      },
+      "placeholder": {
+        "optional": false,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": 256
+          },
+          "kind": "option"
+        }
+      },
+      "textInputButtonTitle": {
+        "optional": false,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": 256
+          },
+          "kind": "option"
+        }
+      },
+      "title": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 128
         }
       }
     }

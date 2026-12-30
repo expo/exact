@@ -529,6 +529,18 @@ pub fn schema() -> ModuleSchema {
             ],
             doc: "Permission to show notifications.".into(),
         }, ShapeDecl {
+            name: "ReminderAction".into(),
+            fields: ["action", "title", "placeholder", "textInputButtonTitle"].map(|name| FieldDecl {
+                name: name.into(),
+                ty: match name {
+                    "action" | "title" => TypeRef::String { max_bytes: Some(128) },
+                    _ => TypeRef::Option { inner: Box::new(TypeRef::String { max_bytes: Some(256) }) },
+                },
+                optional: false,
+                doc: String::new(),
+            }).into(),
+            doc: "A button on an immediate Apple reminder. A placeholder selects text input.".into(),
+        }, ShapeDecl {
             name: "NotificationEvent".into(),
             fields: ["id", "title", "body", "action", "reply", "data"].map(|name| FieldDecl {
                 name: name.into(),
@@ -772,6 +784,12 @@ pub fn schema() -> ModuleSchema {
                         ty: TypeRef::String { max_bytes: Some(16) },
                         optional: true,
                         doc: "Local time, as in 08:30, at which iOS, macOS and Android show this reminder every day.".into(),
+                    },
+                    FieldDecl {
+                        name: "actions".into(),
+                        ty: TypeRef::List { item: Box::new(TypeRef::Named { name: "ReminderAction".into() }), max_len: Some(4) },
+                        optional: true,
+                        doc: "Buttons for notificationclick on iOS and macOS.".into(),
                     },
                 ],
                 result: TypeRef::Unit,

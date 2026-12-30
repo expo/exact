@@ -279,8 +279,9 @@ selection_flags! {
         mac_file_drops: true [shown] derived(base.file_drops),
         link_drags: true from selection::link_moves(plan),
         drag_results: true from selection::drag_results(plan),
-        paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
+        paste: true [shown] derived(handles(plan, &[Paste])),
+        paste_items: true [shown] derived(handles(plan, &[Paste]) && exact_core_plan::paste_items_required(plan)),
+        paste_html: true [shown] derived(handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         writing_suggestions: true [hint] from selection::writing_suggestions(plan),
         vertical_input: true [hint] from exact_core_link::plan_uses_vertical_input(plan),
@@ -316,6 +317,7 @@ selection_flags! {
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
         pane_choice: true from plan.pane_slots().next().is_some(),
+        confirm_leave: true from exact_core_plan::confirms_leave(plan),
         mac_replacements: false,
         mac_focus: true derived(base.focus_events),
         focus_pairs: true derived(base.focus_pairs),
@@ -787,6 +789,9 @@ selection_flags! {
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         list_delete: true from handles(plan, &[Delete]),
+        field_paste: true from selection::paste(plan),
+        list_paste: false from exact_core_plan::lists::uses_paste(plan),
+        private_paste: false from local::pastes_private_items(plan),
         list_menus: false from exact_core_plan::lists::uses_menu(plan),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         audio: false [hint] from exact_core_plan::native_tables::uses_audio(plan),
@@ -810,6 +815,7 @@ selection_flags! {
         worlds: false,
         surfaces: false,
         surface_colours: false from plan.has_surface_colors(),
+        surface_editor: false from exact_apple_tool::build::surface_editor(plan),
         shaders: false from exact_apple_tool::build::has_shader(plan),
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
         origin: false => "macosUsesOrigin",
@@ -895,9 +901,7 @@ impl SelectedPlan {
     /// Whether drops or file inputs give the app copies of files, or a module can read what a
     /// paste gives it.
     pub(crate) fn imports_files(&self) -> bool {
-        self.file_drops
-            || self.archive_plan.file_picker
-            || (self.picked_files && self.archive_plan.paste)
+        self.file_drops || self.archive_plan.file_picker || (self.picked_files && self.field_paste)
     }
 
     /// Whether a button of the page can open a pull-down menu.

@@ -404,6 +404,11 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         std::mem::take(&mut self.view.unselect)
     }
 
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        std::mem::take(&mut self.view.seeks)
+    }
+
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }
@@ -577,6 +582,7 @@ fn present(
     name: String,
     options: Options,
     answers: Answers,
+    turns: bool,
 ) -> Result<(), String> {
     let Browser {
         route,
@@ -601,6 +607,9 @@ fn present(
             else {
                 return Ok(());
             };
+            if let Some(door) = channels.turns.take().filter(|_| turns) {
+                channels.seen.turn = door.follow();
+            }
             let input = channels.input.clone();
             let _changes = store
                 .backend()

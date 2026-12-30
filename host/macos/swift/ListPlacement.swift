@@ -66,7 +66,8 @@ extension SceneScrollView {
     guard !placed.end, !placed.answer.cancelled, !state.atStart || placed.shift != 0 else {
       return (0, placed.end)
     }
-    let moved = state.visible.movement(snapshot, origin: Float(listTop(snapshot)))
+    let moved = state.visible.movement(
+      snapshot, origin: Float(listTop(snapshot)), moved: placed.shift != 0)
     return (CGFloat(moved ?? placed.shift), false)
   }
 

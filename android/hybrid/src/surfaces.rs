@@ -1,7 +1,7 @@
 //! The canvases that an app's own `Surface` draws (LLP 1009): what the host mounts and passes on,
 //! and what a surface sends back.
 use crate::Session;
-use exact_core_plan::{scheme_colour, surface_colour_value, SurfaceColour};
+use exact_core_plan::{scheme_colour, SurfaceColour};
 use exact_scene::NativeEvent;
 
 /// The role that a design or a canvas names.
@@ -19,7 +19,7 @@ impl Session {
     /// and of its arguments, then the axes the page can scroll. Every number is a little-endian `u32`.
     pub fn take_shown_surfaces(&mut self) -> Option<Vec<u8>> {
         let mut rows = Vec::new();
-        let colour = |node, text: &str| self.surface_colour(node, text);
+        let colour = |node, colour: SurfaceColour<'_>| self.surface_colour(node, colour);
         for (node, generation, name, args) in self.engine.shown_surfaces_with(colour) {
             rows.extend(node.to_le_bytes());
             rows.extend(generation.to_le_bytes());
@@ -42,22 +42,17 @@ impl Session {
     }
 
     /// A colour that a canvas passes. A canvas that the host's scene does not have yet has no place.
-    fn surface_colour(&self, node: u32, text: &str) -> Option<[u8; 4]> {
+    fn surface_colour(&self, node: u32, colour: SurfaceColour<'_>) -> Option<[u8; 4]> {
         self.snapshot.item(node)?;
-        let rgba = self.colour_at(self.engine.plan(), node, text);
+        let rgba = self.colour_at(node, &colour);
         Some(rgba.unwrap_or_default())
     }
 
     /// `AccentColor` is the nearest `accent-color`. That and every other role is else the design's
     /// colour for it, and else the system's.
-    pub(crate) fn colour_at(
-        &self,
-        plan: &exact_plan::Plan,
-        node: u32,
-        text: &str,
-    ) -> Option<[u8; 4]> {
+    pub(crate) fn colour_at(&self, node: u32, colour: &SurfaceColour<'_>) -> Option<[u8; 4]> {
         let dark = crate::material::effective_dark(&self.snapshot, node, self.dark, false);
-        let SurfaceColour { value, own } = surface_colour_value(plan, text)?;
+        let (value, own) = (&*colour.value, colour.own.as_deref());
         #[cfg(exact_dynamic_colours)]
         use crate::dynamic_colours::{argb_to_rgba, effective_accent_argb, resolve_ink};
         #[cfg(exact_dynamic_colours)]

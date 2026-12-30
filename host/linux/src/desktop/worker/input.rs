@@ -26,7 +26,7 @@ pub(in crate::desktop) struct Interactions {
 #[derive(Default)]
 pub(super) struct Visits {
     pub(super) rows: Visit,
-    serial: u64,
+    pub(super) serial: u64,
     pub(super) page: u64,
     pub(super) active: u64,
 }
@@ -196,6 +196,9 @@ pub(in crate::desktop) enum Action {
     Appearance(appearance::System),
     /// Whether the window fills its display.
     Screen(bool),
+    /// The display was turned, or the window moved to another one.
+    #[cfg_attr(not(feature = "orientation"), allow(dead_code))]
+    Turned(u32),
     Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]
@@ -217,6 +220,8 @@ pub(in crate::desktop) enum Action {
         futures_channel::oneshot::Sender<bool>,
     ),
     Scroll(Target, exact_engine_api::ScrollPosition),
+    /// A scroller moved for the first time, to where the engine needs no report.
+    Scrolled(Target),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
     Click(Target, exact_engine_api::MouseRelease),

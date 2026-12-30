@@ -25,6 +25,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
+    product::marked("exact_theme_modes", product::code_links::THEME_MODES);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
     println!("cargo:rustc-check-cfg=cfg(exact_split_detail_bar)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
@@ -81,6 +82,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_paste_items)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
@@ -253,6 +255,7 @@ fn main() {
         }
         println!("cargo:rustc-cfg=exact_paste");
         println!("cargo:rustc-cfg=exact_paste_html");
+        println!("cargo:rustc-cfg=exact_paste_items");
     }
     if general {
         if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {
