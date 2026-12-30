@@ -342,7 +342,10 @@ fn seeded_an_action_ends_the_way_of_a_key() {
     if k == "i":
       still = true
     if k == "m":
+      off = true
       showModal("ask")
+  action capture(k: string, e: KeyboardEvent):
+    log = `${log}capture:${e.target} `
   action ask(k: string):
     log = `${log}dialog:${k} `
   action back:
@@ -352,9 +355,9 @@ fn seeded_an_action_ends_the_way_of_a_key() {
     column keydown=outer:
       text log testId="log"
       box inert=still:
-        button "Go" keydown=inner disabled=off testId="go"
+        button "Go" id="background" keydown=inner disabled=off testId="go"
       button "Back" press=back testId="back"
-      dialog id="ask" aria-label="Ask" keydown=ask testId="ask":
+      dialog id="ask" aria-label="Ask" keycapture=capture keydown=ask testId="ask":
         text "Ask"
 "#;
     let mut engine = open_terminal(source);
@@ -373,6 +376,9 @@ fn seeded_an_action_ends_the_way_of_a_key() {
         ("n", Some(ask)),
     ] {
         assert_eq!(engine.dispatch_terminal_key(Some(go), modal, key), Ok(true));
+        if !matches!(key, "d" | "i") {
+            continue;
+        }
         assert_eq!(
             engine.post(exact_engine_api::Event::Press { node: back }),
             exact_engine_api::Verdict::Queued
@@ -380,7 +386,7 @@ fn seeded_an_action_ends_the_way_of_a_key() {
         // Reading runs the press before the next key.
         engine.sync(Question::Text { node: log }).unwrap();
     }
-    let heard = "inner:s inner:a outer:a inner:d inner:i inner:m dialog:n ";
+    let heard = "inner:s inner:a outer:a inner:d inner:i inner:m capture: dialog:n ";
     assert_eq!(
         engine.sync(Question::Text { node: log }),
         Ok(Answered::Texts(vec![heard.into()]))

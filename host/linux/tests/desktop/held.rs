@@ -265,16 +265,17 @@ fn a_key_can_focus_the_first_control_with_a_focus_style() {
 #[test]
 fn a_key_belongs_to_the_mounted_visit_and_generation() {
     let source = include_str!("keys.contract");
-    let host = motion::boot(source);
+    let host = motion::boot(&source.replace("keydown=key", "keydown=key keyup=key"));
     let field = target(&host, "draft");
-    let press = |target: Target, name: &str| {
+    let stroke = |name: &str| keydown::Stroke {
+        code: if name == "j" { 44 } else { 117 },
+        name: name.into(),
+        held: Default::default(),
+        locks: 0,
+        repeat: false,
+    };
+    let press = |target: Target, stroke| {
         let (reply, answer) = futures_channel::oneshot::channel();
-        let stroke = keydown::Stroke {
-            name: name.into(),
-            held: Default::default(),
-            locks: 0,
-            repeat: false,
-        };
         (
             Action::Key(
                 target.visit,
@@ -285,25 +286,31 @@ fn a_key_belongs_to_the_mounted_visit_and_generation() {
             answer,
         )
     };
-    let (old, mut visit) = press(Target { visit: 0, ..field }, "j");
+    let (old, mut visit) = press(Target { visit: 0, ..field }, stroke("j"));
     let (gone, mut generation) = press(
         Target {
             generation: field.generation + 1,
             ..field
         },
-        "j",
+        keydown::Stroke {
+            repeat: true,
+            ..stroke("j")
+        },
     );
-    let (letter, mut cancel) = press(field, "j");
-    let (page, mut allow) = press(field, "PageDown");
+    let (letter, mut cancel) = press(field, stroke("j"));
+    let (page, mut allow) = press(field, stroke("PageDown"));
     let frames = replies(
         host,
         [
             old,
-            gone,
             letter,
             Action::Presented(1),
+            // A repeat for a retired target must not release j before PageDown.
+            gone,
             page,
             Action::Presented(2),
+            Action::KeyUp(stroke("j")),
+            Action::Presented(3),
             Action::End,
         ],
     );
@@ -316,14 +323,14 @@ fn a_key_belongs_to_the_mounted_visit_and_generation() {
         .unwrap()
         .controls
         .iter()
-        .any(|c| c.title == "Keys jP"));
+        .any(|c| c.title == "Keys jPj"));
 
     let hidden =
         motion::boot(&source.replace("column tabindex", r#"column display="none" tabindex"#));
     let field = target(&hidden, "draft");
     assert!(!hidden.displayed(field.node));
     assert!(!hidden.snapshot().display_none(field.node));
-    let (letter, mut answer) = press(field, "j");
+    let (letter, mut answer) = press(field, stroke("j"));
     replies(hidden, [Action::Presented(1), letter, Action::End]);
     assert!(answer.try_recv().is_err(), "an ancestor hides this field");
 }

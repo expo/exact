@@ -2,10 +2,11 @@
 use super::*;
 use futures_channel::oneshot;
 use glib::Propagation::{Proceed, Stop};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 #[derive(Clone)]
 pub(super) struct Stroke {
+    pub code: u32,
     pub name: String,
     pub held: crate::Held,
     pub repeat: bool,
@@ -13,10 +14,10 @@ pub(super) struct Stroke {
 }
 
 enum Heard {
-    Press(u32, gdk::Event, Owner, Stroke),
-    Release(u32, gdk::Event, Stroke),
+    Press(gdk::Event, Owner, Stroke),
+    Release(gdk::Event, Stroke),
     /// Another window has the keyboard now.
-    Left,
+    Left(u8),
 }
 
 /// The visit, the node with the focus and a count of the moves of the focus.
@@ -24,47 +25,57 @@ type Owner = (u64, Option<(u32, u32)>, u64);
 
 /// A key that is down, with the element that heard its press.
 struct Down {
-    code: u32,
     node: Option<(u32, u32)>,
     stroke: Stroke,
 }
 
 /// The keys that the app heard and that are still down, in the order of their presses.
-struct Downs {
-    keys: Vec<Down>,
-    input: Sender<Action>,
+#[derive(Default)]
+pub(super) struct Downs {
+    keys: VecDeque<Down>,
 }
 
 impl Downs {
-    fn hold(&mut self, down: Down) {
-        if !self.keys.iter().any(|key| key.code == down.code) {
-            self.keys.push(down);
-        }
+    /// A new page must not inherit releases from the previous visit.
+    pub fn clear(&mut self) {
+        self.keys.clear();
     }
 
-    /// The key came up, or its repeat goes to another element than `next`.
-    fn release(&mut self, code: u32, next: Option<&Down>, mut stroke: Stroke) {
-        let ends = |key: &Down| key.code == code && next.is_none_or(|next| next.node != key.node);
-        let Some(at) = self.keys.iter().position(ends) else {
-            return;
-        };
-        let key = self.keys.remove(at);
+    /// Only an admitted repeat can take the key from another element.
+    pub fn press(&mut self, node: Option<(u32, u32)>, stroke: &Stroke) -> Option<Action> {
+        if let Some(key) = self.keys.iter().find(|key| key.stroke.code == stroke.code) {
+            if key.node != node {
+                return self.release(stroke.clone());
+            }
+        } else {
+            self.keys.push_back(Down {
+                node,
+                stroke: stroke.clone(),
+            });
+        }
+        None
+    }
+
+    pub fn release(&mut self, mut stroke: Stroke) -> Option<Action> {
+        let at = self
+            .keys
+            .iter()
+            .position(|key| key.stroke.code == stroke.code)?;
+        let key = self.keys.remove(at)?;
         if stroke.name.is_empty() {
             stroke.name = key.stroke.name;
         }
         // The other key of a pair can still be down.
         let still = self.keys.iter().any(|key| key.stroke.name == stroke.name);
         stroke.turn(still);
-        let _ = self.input.send(Action::Release(key.node, stroke));
+        Some(Action::Release(key.node, stroke))
     }
 
-    fn leave(&mut self) {
-        for Down { node, stroke, .. } in self.keys.drain(..) {
-            let held = crate::Held::default();
-            let _ = self
-                .input
-                .send(Action::Release(node, Stroke { held, ..stroke }));
-        }
+    pub fn leave(&mut self, locks: u8) -> Option<Action> {
+        let Down { node, mut stroke } = self.keys.pop_front()?;
+        stroke.held = crate::Held::default();
+        stroke.locks = locks;
+        Some(Action::Release(node, stroke))
     }
 }
 
@@ -81,6 +92,7 @@ impl Stroke {
             value = read.map_or(value, |(value, ..)| value);
         }
         Self {
+            code: key.keycode(),
             name: name(value).unwrap_or_default(),
             held: native::aim::held(key.modifier_state()),
             repeat: false,
@@ -196,9 +208,10 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
     let left = send.clone();
     let active = window.connect_is_active_notify(move |window| {
         changed(window);
-        held.borrow_mut().clear();
-        if !window.is_active() {
-            let _ = left.unbounded_send(Heard::Left);
+        if !window.is_active() && !held.borrow().is_empty() {
+            held.borrow_mut().clear();
+            let locks = native::aim::locks(WidgetExt::display(window).default_seat());
+            let _ = left.unbounded_send(Heard::Left(locks));
         }
     });
     let weak = window.downgrade();
@@ -237,9 +250,9 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
             }
             stroke.turn(true);
             stroke.repeat = !down.borrow_mut().insert(code);
-            Heard::Press(code, event.clone(), owner, stroke)
+            Heard::Press(event.clone(), owner, stroke)
         } else if down.borrow_mut().remove(&code) {
-            Heard::Release(code, event.clone(), Stroke::read(key))
+            Heard::Release(event.clone(), Stroke::read(key))
         } else {
             return Proceed;
         };
@@ -249,11 +262,6 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
     // Intercept before the window's other controllers so they see a permitted key once.
     window.add_controller(keys.clone());
     let inside = groups.clone();
-    let card = state.card.clone();
-    let mut downs = Downs {
-        keys: Vec::new(),
-        input: input.clone(),
-    };
     let weak = window.downgrade();
     // A release must not overtake its press. Run GTK's default before offering the
     // next press to the worker so a field's edit reaches the app first.
@@ -262,18 +270,20 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
         let mut replayed = HashSet::new();
         while let Some(heard) = events.next().await {
             let (code, event) = match heard {
-                Heard::Left => {
-                    downs.leave();
+                Heard::Left(locks) => {
+                    let _ = input.send(Action::KeysLeft(locks));
                     continue;
                 }
-                Heard::Release(code, event, stroke) => {
-                    downs.release(code, None, stroke);
+                Heard::Release(event, stroke) => {
+                    let code = stroke.code;
+                    let _ = input.send(Action::KeyUp(stroke));
                     if !replayed.remove(&code) {
                         continue;
                     }
                     (code, event)
                 }
-                Heard::Press(code, event, owner, stroke) => {
+                Heard::Press(event, owner, stroke) => {
+                    let code = stroke.code;
                     if !stroke.repeat {
                         replayed.remove(&code);
                     }
@@ -288,14 +298,6 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     let Some((visit, node, _)) = target().filter(|at| moved || *at == owner) else {
                         continue;
                     };
-                    // An open dialog hears a key when nothing in it has the focus.
-                    let dialog = || card.shown.get().map(|t| (t.node, t.generation));
-                    let press = Down {
-                        code,
-                        node: node.or_else(dialog),
-                        stroke: stroke.clone(),
-                    };
-                    downs.release(code, Some(&press), stroke.clone());
                     let (answer, prevented) = oneshot::channel();
                     if input
                         .send(Action::Key(visit, node, stroke, answer))
@@ -307,7 +309,6 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     let Ok(prevented) = prevented.await else {
                         continue;
                     };
-                    downs.hold(press);
                     if moved || prevented || target() != Some(owner) {
                         continue;
                     }
@@ -483,19 +484,56 @@ mod tests {
         });
     }
 
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_release_stays_on_the_page_that_heard_the_press() {
+        let name = "keydown::tests::a_release_stays_on_the_page_that_heard_the_press";
+        let source = r#"routes nav:
+  home "/":
+    next "/next"
+component App:
+  state log = "Keys"
+  action press(k: string):
+    if k == "a":
+      nav = push(nav, "/next")
+  action release(k: string):
+    log = log + k
+  view:
+    main navigationBack="back" keydown=press keyup=release width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0:
+          text entry.name
+          text log
+"#;
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("home").await;
+            gtk4::prelude::GtkWindowExt::set_focus(&hand.0, None::<&Widget>);
+            hand.run(&["keydown", "a"]).await;
+            hand.shows("next").await;
+            hand.run(&["keyup", "a"]).await;
+            hand.key("b").await;
+            hand.shows("Keysb").await;
+            hand.0.close();
+        });
+    }
+
     const HOLDS: &str = r#"component App:
   state log = "Log"
   state repeats = ""
+  state caps = false
   state draft = ""
   action write(value: string):
     draft = value
   action hear(at: string, k: string, e: KeyboardEvent):
-    if e.repeat:
-      repeats = at
+    if k == "CapsLock":
+      caps = e.getModifierState("CapsLock")
     else:
-      log = `${log} ${at}:${k}${e.shiftKey ? "+shift" : ""}${e.altKey ? "+alt" : ""}`
+      if e.repeat:
+        repeats = at
+      else:
+        log = `${log} ${at}:${k}${e.shiftKey ? "+shift" : ""}${e.altKey ? "+alt" : ""}${e.getModifierState("CapsLock") ? "+caps" : ""}`
   action first(k: string, e: KeyboardEvent):
-    if !e.repeat:
+    if !e.repeat && k != "CapsLock":
       log = `${log} in:${k}`
     if k == "x":
       preventDefault()
@@ -509,6 +547,7 @@ mod tests {
       text log
       text `Draft ${draft}`
       text `Repeats ${repeats}`
+      text (caps ? "Locked" : "Unlocked")
 "#;
 
     #[test]
@@ -575,7 +614,19 @@ mod tests {
             ))
             .await;
 
-            // Another window takes the keyboard while Alt is down.
+            start().await;
+            xdotool(&[
+                "keydown", "Shift_L", "keydown", "Shift_R", "keyup", "Shift_L", "keyup", "Shift_R",
+            ])
+            .await;
+            hand.shows(concat!(
+                "Log in:Shift field:Shift+shift page:Shift+shift",
+                " in:Shift field:Shift+shift page:Shift+shift",
+                " FIELD:Shift+shift PAGE:Shift+shift FIELD:Shift PAGE:Shift"
+            ))
+            .await;
+
+            // The window loses focus after Caps Lock changes while Alt is down.
             start().await;
             let elsewhere = Window::builder().title("Elsewhere").build();
             elsewhere.present();
@@ -586,6 +637,8 @@ mod tests {
             xdotool(&["keydown", "alt"]).await;
             let held = "Log in:Alt field:Alt+alt page:Alt+alt";
             hand.shows(held).await;
+            xdotool(&["key", "Caps_Lock"]).await;
+            hand.shows("Locked").await;
             let away = [
                 "search",
                 "--name",
@@ -595,13 +648,15 @@ mod tests {
                 "%1",
             ];
             xdotool(&away).await;
-            hand.shows(&format!("{held} FIELD:Alt PAGE:Alt")).await;
+            hand.shows(&format!("{held} FIELD:Alt+caps PAGE:Alt+caps"))
+                .await;
+            xdotool(&["key", "Caps_Lock"]).await;
             hand.run(&["windowfocus", "--sync", "%1"]).await;
             hand.eventually(|window| window.is_active()).await;
             xdotool(&["keyup", "alt"]).await;
             hand.key("d").await;
             hand.shows(&format!(
-                "{held} FIELD:Alt PAGE:Alt in:d field:d page:d FIELD:d PAGE:d"
+                "{held} FIELD:Alt+caps PAGE:Alt+caps in:d field:d page:d FIELD:d PAGE:d"
             ))
             .await;
             elsewhere.destroy();

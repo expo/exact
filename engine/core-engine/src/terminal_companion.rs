@@ -615,7 +615,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let resolve = |n| self.view.numbers.resolve(&reader, n);
         let modal = modal_node.and_then(resolve);
         let handler = |slot, event| Some((slot, event, session.handler(slot, event)?));
-        let target = node.and_then(resolve);
+        let mut target = node.and_then(resolve);
         let mut path = Vec::new();
         if let Some(id) = target {
             let dialog = reader.ancestor(id, |slot| {
@@ -625,6 +625,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // The focus can still be in the page when a dialog opens over it.
             if modal.is_some() && dialog.is_none() {
                 path.clear();
+                target = None;
             }
         }
         // A modal bounds the search and takes keys when it has no focused child.

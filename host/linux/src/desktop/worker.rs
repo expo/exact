@@ -427,6 +427,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut drawn_lines = None;
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
+        let mut downs = keydown::Downs::default();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
         #[cfg(feature = "videos")]
@@ -700,6 +701,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.transfer(&mut transfers, drag::Event::Revoke)?;
                     changed = true;
                     continue;
+                }
+                if new_page {
+                    downs.clear();
                 }
                 visits.change(new_page, scope.2.is_some());
                 previous = Some(scope);
@@ -1246,6 +1250,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 changed = true;
                 continue;
             }
+            if let Action::KeyUp(stroke) = action {
+                if let Some(release) = downs.release(stroke) {
+                    host.input(release)?;
+                }
+                continue;
+            }
+            if let Action::KeysLeft(locks) = action {
+                if let Some(release) = downs.leave(locks) {
+                    queued.push_front(action);
+                    host.input(release)?;
+                }
+                continue;
+            }
             let surface = host.surface();
             let action = visits.validate(surface.engine, action);
             #[cfg(feature = "commands")]
@@ -1369,9 +1386,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
-                // The element can have left this visit since the press.
-                Action::Release(..) => {}
-                Action::Key(visit, focus, ..)
+                Action::Key(visit, focus, key, _)
                     if *visit == active
                         && focus.is_none_or(|(node, generation)| {
                             live(Target {
@@ -1384,7 +1399,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                                     .snapshot
                                     .item(node)
                                     .is_some_and(|i| i.node.flags & flag::DISABLED == 0)
-                        }) => {}
+                        }) =>
+                {
+                    let node = focus.or_else(|| {
+                        let id = paint::open_dialogs(surface.view.companion).last()?;
+                        Some((id, surface.view.snapshot.item(id)?.node.generation))
+                    });
+                    if let Some(release) = downs.press(node, key) {
+                        // The release can change the page. Check the repeat again after it.
+                        queued.push_front(action);
+                        host.input(release)?;
+                        continue;
+                    }
+                }
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 Action::Link(t, _)
                     if surface.collection_modal.is_some()
