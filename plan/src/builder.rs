@@ -1322,3 +1322,19 @@ impl PlanBuilder {
         &self.plan
     }
 }
+
+#[test]
+fn colliding_bodies_keep_distinct_ranges_and_reuse_each_one() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let first = builder.constant(&Value::Number(1.));
+    let mut other = Asm::new();
+    other.number(2.);
+    let bytes = other.finish();
+    let key = builder.bodies.hasher().hash_one(&bytes);
+    builder.bodies.insert(key, first);
+
+    let second = builder.constant(&Value::Number(2.));
+    assert_eq!(builder.plan().code(second), bytes);
+    assert_eq!(builder.constant(&Value::Number(1.)), first);
+    assert_eq!(builder.constant(&Value::Number(2.)), second);
+}
