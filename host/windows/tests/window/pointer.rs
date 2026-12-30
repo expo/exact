@@ -208,3 +208,62 @@ fn seeded_drag_offer_needs_a_native_transfer_presenter() {
         assert!(open(invalid).err().unwrap().contains("drag and drop"));
     }
 }
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+
+    struct Overlay;
+    impl exact_windows::Calls for Overlay {
+        fn call(&mut self, _: &str, _: &[exact_plan::Value], _: exact_windows::Answer) {
+            panic!("no calls")
+        }
+    }
+    impl exact_windows::Sources for Overlay {
+        const NAMES: &'static [&'static str] = &[];
+        const DATA: bool = true;
+    }
+
+    let source = r#"component App:
+  state shape = "crosshair"
+  action start(e: PointerEvent):
+    shape = shape == "crosshair" ? "move" : "text"
+  view:
+    column:
+      box width=100 height=50 cursor=shape pointerdown=start:
+        box width=20 height=20 cursor="nwse-resize"
+      box width=100 height=50 cursor="default"
+      row:
+        box width=30 height=30 cursor="ns-resize"
+        box width=30 height=30 cursor="ew-resize"
+        box width=30 height=30 cursor="nesw-resize"
+"#;
+    let mut display = Display::with_calls(
+        contract::compile(source).unwrap(),
+        Overlay,
+        (160, 160),
+        96,
+        || {},
+    )
+    .unwrap();
+    let mut send = |event| {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+        display.host.cursor()
+    };
+    let moved = |x, y| MouseMove(x, y, Held::default(), Button::Up);
+    send(Expose);
+    assert_eq!(send(moved(40, 10)), Cursor::Crosshair);
+    assert_eq!(send(moved(10, 10)), Cursor::NwseResize);
+    send(MouseDown(10, 10, Held::default()));
+    send(Up(10, 10));
+    assert_eq!(send(moved(40, 10)), Cursor::Move);
+    assert_eq!(send(MouseDown(40, 10, Held::default())), Cursor::Text);
+    send(Up(40, 10));
+    assert_eq!(send(moved(40, 60)), Cursor::Arrow);
+    assert_eq!(send(moved(10, 110)), Cursor::NsResize);
+    assert_eq!(send(moved(40, 110)), Cursor::EwResize);
+    assert_eq!(send(moved(70, 110)), Cursor::NeswResize);
+    assert_eq!(send(moved(140, 110)), Cursor::Arrow);
+}

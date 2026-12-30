@@ -350,6 +350,8 @@ pub struct TerminalNodeMeta {
 #[cfg(feature = "pointer-events")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PointerHandlers {
+    #[cfg(feature = "windows-cursor")]
+    pub cursor: exact_schema::Cursor,
     pub down: bool,
     pub moves: bool,
     pub up: bool,
@@ -362,6 +364,11 @@ pub struct PointerHandlers {
 
 #[cfg(feature = "pointer-events")]
 impl PointerHandlers {
+    /// A cursor alone leaves the press to the element underneath.
+    pub fn takes_pointer(self) -> bool {
+        self.any() || self.crosses
+    }
+
     pub fn any(self) -> bool {
         self.down || self.moves || self.up || self.cancel
     }

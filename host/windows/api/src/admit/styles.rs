@@ -111,6 +111,7 @@ pub(super) const ANY: &[StyleId] = {
         ColorScheme,
         AccentColor,
         PointerEvents,
+        Cursor,
         // A window has no insets to keep clear of.
         SafeArea,
     ]
@@ -227,6 +228,14 @@ impl Report<'_> {
         b: &BindingsRow,
         site: AdmissionSite,
     ) {
+        if style == StyleId::Cursor {
+            let blocked = matches!(on, NodeType::TextInput | NodeType::WebView)
+                || matches!(site, AdmissionSite::NodeBinding(id, _) if self.unheard(on, &self.plan.node(id)).is_some());
+            if self.uniform || blocked {
+                return self.refuse("Windows needs a pointer target for `cursor`. Use a box in the standard window.".into(), Some(site));
+            }
+            self.controls = true;
+        }
         let name = css(style);
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
             styles.contains(&style).then(|| nodes.contains(&on))

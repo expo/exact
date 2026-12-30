@@ -1322,3 +1322,18 @@ fn windows_accepts_room_between_lines() {
         assert_eq!(refused(&p), "");
     }
 }
+
+#[test]
+fn cursor_selects_the_standard_window() {
+    let page = view(r#"box cursor="crosshair" width=100 height=100"#);
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    let page = plan(
+        r#"component App:
+  state shape = "move"
+  view:
+    box cursor=shape
+"#,
+    );
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+    assert!(refused(&view(r#"input value="" aria-label="Name" cursor="move""#)).contains("cursor"));
+}
