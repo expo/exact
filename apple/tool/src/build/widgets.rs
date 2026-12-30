@@ -105,6 +105,9 @@ pub(super) fn link(
                 "NoCallSession.swift"
             },
         ));
+        if ctx.origin.is_some() {
+            sources.push(folder.join("CollectionSession.swift"));
+        }
     }
     let files = app_sources(ctx);
     if !files.is_empty() || ctx.manifest.json.get("controls").is_some() {

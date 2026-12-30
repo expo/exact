@@ -787,7 +787,7 @@ fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
     let contract::PortCompiled::Ordinary(plan, _) = plan.unwrap() else {
         panic!("expected an ordinary plan");
     };
-    let queries = queries::select(&app, "caltrain-logic", &plan, false).unwrap();
+    let queries = queries::select(&app, "caltrain-logic", false).unwrap();
     let host = Host::Standalone {
         declares_activities: false,
         ibex_carrier: false,

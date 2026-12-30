@@ -44,8 +44,10 @@ fn verify_choices(
         dex.insert(CONFIGURE.into());
     }
     let entries = names.iter().map(|name| (&**name, &[][..])).collect();
-    let tools = MockTools::plain("a.b", false)
-        .with_android_exports("Java_exact_android_WidgetNative_frame T 00001000 00000010\n");
+    let tools = MockTools::plain("a.b", false).with_android_exports(
+        "Java_exact_android_WidgetNative_frame T 00001000 00000010\n\
+         Java_exact_android_WidgetNative_save T 00001010 00000010\n",
+    );
     let mut json = serde_json::json!({"widgets": [{"kind": "a", "component": "Next", "props": "Card",
         "refresh": "next", "families": ["systemSmall"], "preview": {}}]});
     if configured {

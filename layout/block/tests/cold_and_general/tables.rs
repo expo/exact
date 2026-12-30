@@ -1,6 +1,6 @@
 //! Tables that a block aligns, with Chromium's boxes. Firefox does not align the children of a
 //! block.
-use super::*;
+use super::{implicit_column::box_of, *};
 
 /// A flex column with a block, a table in it, and a cell of 30% with 12 pixels of content.
 fn page(items: AlignSelf, make: impl Fn(&mut BoxStyle)) -> Node {
@@ -100,5 +100,117 @@ fn a_table_follows_the_alignment_of_its_block() {
             let edited = page(to, |_| ()).2[0].0.clone();
             assert_edit(page(from, make), &[0], edited);
         }
+    }
+}
+
+const fn keyword(size: SizeKeyword) -> LengthValue {
+    LengthValue::Keyword(size)
+}
+
+/// Checks a table with a ratio, whose cell is 48px to 96px wide. Its parent is 60px wide, or with a
+/// width of its own as wide as the ratio makes the table.
+fn assert_ratio_table(parent: &BoxStyle, table: &BoxStyle, ratio: f32, [width, height]: [f32; 2]) {
+    let mut table = table.clone();
+    table.grid.columns = vec![GridTrackSize::Auto];
+    table.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+    let mut parent = parent.clone();
+    let mut within = ratio * height;
+    if parent.size[0] == LengthValue::Auto {
+        (parent.size[0], within) = (px(60.), 60.);
+    }
+    parent.align_items = AlignItems::FlexStart;
+    let mut row = style(Display::Flex);
+    row.flex_wrap = FlexWrap::Wrap;
+    let halves = node(row, vec![box_of(48., 10.), box_of(48., 10.)]);
+    let table = node(table, vec![node(style(Display::TableCell), vec![halves])]);
+    let one_line = width >= 96.;
+    let second = if one_line { [48., 0.] } else { [0., 10.] };
+    assert_boxes(
+        node(style(Display::Block), vec![node(parent, vec![table])]),
+        &[
+            [0., 0., 320., height],
+            [0., 0., within, height],
+            [0., 0., width, height],
+            [0., 0., width, height],
+            [0., 0., width, if one_line { 10. } else { 20. }],
+            [0., 0., 48., 10.],
+            [second[0], second[1], 48., 10.],
+        ],
+    );
+}
+
+/// The least height of a table widens it through its ratio, up to its greatest width. A keyword
+/// as its least width is the width of its cells. A table with a height has the width that its ratio
+/// gives instead. The sizes are those of Chromium and Firefox.
+#[test]
+fn a_tables_greatest_width_holds_against_the_width_from_its_least_height() {
+    use SizeKeyword::{FitContent, MaxContent, MinContent};
+    for display in [Display::Block, Display::Grid] {
+        for (least, most, width) in [
+            (MinContent, px(50.), 50.),
+            (MinContent, keyword(MinContent), 48.),
+            (MaxContent, px(50.), 96.),
+            (MaxContent, LengthValue::Auto, 240.),
+            (FitContent, px(200.), 200.),
+        ] {
+            let mut table = style(Display::Table);
+            (table.min_size[0], table.max_size[0]) = (keyword(least), most);
+            table.min_size[1] = px(120.);
+            assert_ratio_table(&style(display), &table, 2., [width, 120.]);
+            table.min_size[1] = LengthValue::Auto;
+            table.size[1] = px(30.);
+            assert_ratio_table(&style(display), &table, 2., [60., 30.]);
+        }
+    }
+}
+
+/// A table as wide as its cells, with a least height, widens its grid by its ratio and is not wider
+/// itself. The sizes are those of Chromium. Firefox does it the other way round.
+#[test]
+fn a_least_height_widens_the_grid_and_not_the_table() {
+    let mut grid = style(Display::Grid);
+    grid.size[0] = keyword(SizeKeyword::MinContent);
+    let mut table = style(Display::Table);
+    table.size[0] = keyword(SizeKeyword::MaxContent);
+    table.min_size[1] = px(120.);
+    assert_ratio_table(&grid, &table, 2., [96., 120.]);
+}
+
+/// A keyword as the least width of a table beats a greatest width in pixels, also where a column
+/// measures the table's least height. The sizes are those of Chromium and Firefox.
+#[test]
+fn a_column_measures_a_table_at_its_least_width() {
+    use SizeKeyword::{FitContent, MaxContent};
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for (least, ratio, size) in [
+        (MaxContent, 2., [96., 48.]),
+        (MaxContent, 0.5, [96., 192.]),
+        (FitContent, 0.5, [60., 120.]),
+    ] {
+        let mut table = style(Display::Table);
+        (table.min_size[0], table.max_size[0]) = (keyword(least), px(50.));
+        table.size[1] = px(30.);
+        assert_ratio_table(&column, &table, ratio, size);
+    }
+}
+
+/// The greatest height of a table gives it its width in a column, also where its rows are higher.
+/// The sizes are those of Chromium and Firefox.
+#[test]
+fn the_greatest_height_of_a_table_goes_through_its_ratio_in_a_column() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    for wrap in [FlexWrap::Nowrap, FlexWrap::Wrap] {
+        column.flex_wrap = wrap;
+        for (most, width) in [(5., 48.), (15., 60.)] {
+            let mut table = style(Display::Table);
+            table.max_size[1] = px(most);
+            assert_ratio_table(&column, &table, 4., [width, 20.]);
+        }
+        let mut table = style(Display::Table);
+        table.min_size[0] = px(50.);
+        (table.size[1], table.max_size[1]) = (px(15.), px(5.));
+        assert_ratio_table(&column, &table, 4., [50., 20.]);
     }
 }
