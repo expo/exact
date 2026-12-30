@@ -132,7 +132,7 @@ fn swift_refuses_unsupported_ios_products_without_leaving_output() {
                 "app.json",
                 r#"{"app":{"id":"com.example.test","name":"Test"},"grants":["clipboard.write"]}"#,
             )),
-            "ExactClipboardAdapter",
+            "Embedded Swift cannot link copyText or copyImage",
         ),
         (
             "component App:\n  view:\n    text \"Label\" overflow-wrap=\"normal\"\n",

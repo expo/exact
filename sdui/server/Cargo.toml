@@ -19,6 +19,7 @@ contract = { path = "../../contract/cli" }
 exact-android-session = { path = "../../android/session" }
 exact-core = { path = "../../engine/core" }
 exact-markdown = { path = "../../markdown" }
+exact-pkg-webview = { path = "../../modules/packages/webview" }
 exact-sdui-host = { path = "../host" }
 exact-static-web = { path = "../../web" }
 tempfile = "3"

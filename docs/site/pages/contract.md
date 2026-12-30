@@ -832,7 +832,7 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
-- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
+- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`).
 - `when signedIn else redirect login` under a route shows it, and the routes indented under it, [only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people).
 - Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. An `if` around the `outlet` resets the screens, and an element with `inert` cannot hold it, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
@@ -1232,26 +1232,51 @@ source thumb(id: string, token: string) -> Image:
   header "Authorization" "Bearer {token}"
 
 component App:
+  state userId = "one"
   state token = "demo"
   state shown = ["a1", "a2", "a3"]
   resource pictures = thumb(id, token) for id in shown
+  action leave:
+    userId = ""
+    token = ""
+    shown = []
   view:
     column:
       for id, i in shown key=id:
         image (pictures.at(i)?.src ?? "") alt=id width=120 height=120
+      button "Sign out" press=leave
 ```
 
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
-- For a list, give the resource only the items on screen. Each one is one request, and a picture that comes back into the list is asked for again.
+- For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
-- On Android, Windows and Linux, the app passes the token as a parameter, as in the example. When you replace the token, the resource asks again with the new one. Do not use `{secret:…}` in this source there. Windows and Linux refuse it. Android keeps no token to fill it with, so the request never leaves.
+- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the activity is signed in. Sign in again when the token expires.
+- On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
+
+**Reuse pictures after a restart or a token change.** In a Linux or Windows app with a single window and declared GET sources, add this to `app.json`. Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+
+```json
+{
+  "app": { "id": "org.example.photos", "name": "Photos" },
+  "host": {
+    "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
+    "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
+  }
+}
+```
+
+- Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
+- List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
+- Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
+- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
+- Build the Linux runner with `cargo install --locked --path host/linux --features reads,picture-cache --bin exact-linux-picture-cache`. Add `wall-clock` to its features if the app has [translations](#translated-text), `exactTime()` or a countdown, and `event-streams` or `socket-streams` if it [follows a declared stream](../../@main/web/DATA.md#follow-a-declared-stream). On Windows install [the picture cache runner](platforms/windows.md). Run `exact check linux` or `exact check windows` to check the window and sources.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 

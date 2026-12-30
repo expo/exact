@@ -10,7 +10,7 @@ pub(crate) const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     font_math: Some(style::math::resolve_font),
     typography: Some(exact_core_layout::with_text_fit),
     insets: Some(exact_core::layout_seam::enable_insets),
-    named: Some(exact_core::style_ir::named::WITH_LENGTHS),
+    named: Some(exact_core::style_ir::named::SCALED_WITH_LENGTHS),
     metric: Some(style::metric),
     baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
     paint: Some(&const { loader_paint::<BOUND_ROWS, true>() }),
@@ -247,7 +247,11 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
 /// Android can answer account calls in an Auth Tab without opening a partition.
 pub fn android_accounts(mut links: Links, plan: &Plan) -> Links {
     if plan.account_call().is_some() {
-        links.data = Some(&const { development::DATA.with_public_account() });
+        links.data = Some(if exact_core_plan::secret_header_names(plan).is_empty() {
+            &const { development::DATA.with_public_account() }
+        } else {
+            &const { development::DATA.with_public_account().with_accounts() }
+        });
     }
     links
 }
@@ -299,5 +303,4 @@ fn appkit_literal(plan: &Plan, b: &exact_plan::BindingsRow, value: &Value) -> Op
     let ink = || style::appkit_metric(plan, b, value, Column::Web);
     style::product_literal(plan, b, value, Column::Mac, true)
         .or_else(|| style::grouped_ink(b).then(ink).flatten())
-        .filter(|d| !crate::open_colours::follows_view(d))
 }

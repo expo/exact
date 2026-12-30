@@ -224,10 +224,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     captureLoginItemLaunch(self)
-    startIfNeeded()
+    if !waitsForFinder(self) { startIfNeeded() }
   }
 
-  @MainActor func startIfNeeded(at incoming: String? = nil) {
+  @MainActor func startIfNeeded(
+    at incoming: String? = nil, prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
+  ) {
     guard !started else { return }
     started = true
     refuseMacFlags()
@@ -265,6 +267,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
     let view = earlyView ?? makeView()
+    prepare(win, view)
     mountMacSession(view, in: win)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
@@ -303,7 +306,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    !keptWindow.active
+    !keptWindow.active && !waitsForFinder(self)
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -422,6 +425,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
 
+@inline(__always) private func waitsForFinder(_: some NSObject) -> Bool { false }
 @inline(__always) private func waitsForLoginItem(_: some NSObject) -> Bool { false }
 @inline(__always) private func captureLoginItemLaunch(_: some NSObject) {}
 

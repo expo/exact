@@ -2,6 +2,22 @@
 
 use super::{paths::SwiftFiles, swift_hooks::SwiftHooks};
 
+pub const NO_VIEW_TIMELINE: &str = r#"enum ViewTimeline {
+  init?(_: UInt32, _: UInt32, _: MotionViewSource?, _: SessionView, _: Snapshot) { return nil }
+  var source: UInt32 { switch self {} }
+  func progress(_: CGRect, _: CGSize, _: MotionTimeline) -> Double? { switch self {} }
+}
+"#;
+
+pub fn motion_wire(transforms: bool, view: bool) -> &'static str {
+    match (transforms, view) {
+        (true, true) => exact_scene::VIEW_LIST_MOTION_SWIFT,
+        (true, false) => exact_scene::LIST_MOTION_SWIFT,
+        (false, true) => exact_scene::VIEW_MOTION_SWIFT,
+        (false, false) => exact_scene::MOTION_SWIFT,
+    }
+}
+
 pub(super) const MOTION_HOOKS: &str = "@MainActor @inline(__always) func syncMotionApplyHook(_ view: SessionView, _ touched: Set<UInt32>) { view.syncMotionApply(touched) }\n\
      @MainActor @inline(__always) func restoreExitOrderHook(_ view: SessionView) { MotionHost.attached(to: view)?.restoreExitOrder() }\n\
      @MainActor @inline(__always) func reapplyMotionTransformsHook(_ view: SessionView, _ revision: SceneRevision) { view.reapplyMotionTransforms(revision) }\n\
@@ -52,12 +68,7 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
   func sync(_: MotionHost, _: SessionView) {}
 }
 "#];
-        hooks.scroll_timelines && !hooks.view_timelines => [r#"enum ViewTimeline {
-  init?(_: UInt32, _: UInt32, _: MotionViewSource?, _: SessionView, _: Snapshot) { return nil }
-  var source: UInt32 { switch self {} }
-  func progress(_: CGRect, _: CGSize, _: MotionTimeline) -> Double? { switch self {} }
-}
-"#];
+        hooks.scroll_timelines && !hooks.view_timelines => [NO_VIEW_TIMELINE];
         hooks.scroll_timelines && !hooks.row_recycle => [r#"extension SessionView {
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
@@ -137,7 +148,7 @@ pub(super) fn link(
 }
 
 /// A closed choice can switch between a named timeline, a view and the clock.
-pub(super) fn timelines(plan: &exact_plan::Plan) -> (bool, bool) {
+pub fn timelines(plan: &exact_plan::Plan) -> (bool, bool) {
     use exact_core_plan::{binding_closed_values, paint::Timeline, BindingKey, Declaration};
     use exact_scene::motion::{VIEW_X, VIEW_Y};
     use exact_schema::StyleId;

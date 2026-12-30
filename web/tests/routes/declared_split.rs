@@ -205,6 +205,7 @@ fn declared_split_regression_publication() {
             .replace("empty=Books", "empty=Nothing")
             .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
         "split-composition" => composition(),
+        "split-composition-switch" => composition().replace("push(nav,", "push(go(nav, \"/\"),"),
         "split-composition-range" => with_viewport(composition()).replace("text \"List extent\"", "text `${viewport.width}`"),
         "filter-removed" => composition().replace("input autofocus", "if top(nav).name == \"home\":\n              input autofocus"),
         "filter-unfocused" => composition().replace("autofocus=true", "autofocus=(top(nav).name == \"home\")"),
@@ -269,6 +270,22 @@ fn declared_split_regression_publication() {
             .replace("          button \"Back\"", "          button \"Other\" press=other\n          button \"Back\"")
             .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
         "split-widths" => include_str!("split-widths.contract").to_owned(),
+        sheets @ ("split-sheets" | "split-sheets-empty") => {
+            let source = include_str!("split-widths.contract")
+                // Keep each split's columns at the publisher's compact width.
+                .replace("${splitCollapsed(nav, \"home\")} ${splitCollapsed(nav, \"shelf\")} ", "")
+                .replace("      book", "      deep \"/deep\" modal Book render=build\n      book")
+                .replace("  notfound", "    sheet \"/sheet\" modal Book render=build\n  notfound")
+                .replace("notfound Missing", "notfound Missing render=build");
+            if sheets == "split-sheets" {
+                source
+            } else {
+                source
+                    .replace("width=200 minWidth=350", "width=200 minWidth=350 empty=Nothing")
+                    .replace("width=200 minWidth=700", "width=200 minWidth=700 empty=Nothing")
+                    .replace("component Missing:", "component Nothing:\n  view:\n    text \"Nothing\"\ncomponent Missing:")
+            }
+        }
         "split-live" => include_str!("split-live.contract").to_owned(),
         "split-editor" => include_str!("split-live.contract")
             .replace("  action open:", "  state saved = 0\n  action save:\n    saved = saved + 1\n  action open:")

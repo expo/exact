@@ -82,6 +82,34 @@ pub(super) fn collect(
                 let schema = local::app_icon::desktop_provider(plan, id)?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 stage.app_icon(&schema, "exact_windows_app::modules")?;
+            } else if local::provider_interface(id) == local::login_item::PACKAGE_ID {
+                let mut schema = local::login_item::provider(plan, id)?;
+                // A press in a tray menu belongs to the person even with the main window hidden.
+                for op in &mut schema.operations {
+                    op.affinity = exact_module_schema::ExecutionAffinity::Pool;
+                    op.requires_foreground = false;
+                }
+                schema.validate().map_err(|errors| errors[0].to_string())?;
+                let mut bindings = schema.clone();
+                bindings.streams = local::login_item::schema().streams;
+                let api = codegen::generate_windows(&bindings)?;
+                let source =
+                    include_bytes!("../../../../modules/packages/login-item/src/windows.rs");
+                for (file, bytes) in [
+                    (
+                        "mod.rs",
+                        format!("{PACKAGE}const APP_ID: &str = {:?};\n", app.id).into_bytes(),
+                    ),
+                    ("api.rs", api.into_bytes()),
+                    ("implementation.rs", source.to_vec()),
+                    (
+                        "schema.json",
+                        serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
+                    ),
+                ] {
+                    stage.files.insert(format!("src/login_item/{file}"), bytes);
+                }
+                stage.packages.push("login_item".into());
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -103,7 +131,28 @@ pub(super) fn collect(
             if stage.load(&schema, Target::Windows, digest, host)? {
                 continue;
             }
-            let api = codegen::generate_windows(&schema)?;
+            let mut api = codegen::generate_windows(&schema)?;
+            if schema.package_id == "local/screenshots"
+                && schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == "saveScreenshot")
+            {
+                if !app.grants.iter().any(|g| g == "fs.write screenshots:/") {
+                    return Err(
+                        "Add `fs.write screenshots:/` to app.json grants to use saveScreenshot."
+                            .into(),
+                    );
+                }
+                let reads = app.preview_reads().collect::<Vec<_>>().join("\n");
+                if reads.is_empty() {
+                    return Err("Grant saveScreenshot its source in app.json, such as `fs.read app:/data/shot.png`.".into());
+                }
+                // The program identity covers these grants as well as the module's source.
+                api.push_str(&format!(
+                    "pub use {host}::copy_screenshot;\npub const READS: &str = {reads:?};\n"
+                ));
+            }
             stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
     }
@@ -283,7 +332,9 @@ pub(super) fn link(
         runner,
         app.providers.as_deref().unwrap_or_default(),
         &libraries,
-        built_surface.digest,
+        built_surface
+            .digest
+            .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
     let sdk = Sdk {
         host: "Windows",
@@ -311,7 +362,7 @@ fn program(
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32])],
-    surface: Option<[u8; 32]>,
+    surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
@@ -322,12 +373,18 @@ fn program(
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
-    if let Some(digest) = surface {
+    if let Some((digest, capture)) = surface {
         extra_args = format!(", {digest:?}");
         feature.push_str(r#", "surfaces""#);
+        if capture {
+            feature.push_str(r#", "canvas-capture""#);
+        }
     }
     if uniform {
         feature.push_str(r#", "uniform""#);
+    }
+    if stage.files.contains_key("src/login_item/mod.rs") {
+        feature.push_str(r#", "login-item""#);
     }
     if stage.files.contains_key(IMAGE) {
         feature.push_str(r#", "clipboard-image""#);

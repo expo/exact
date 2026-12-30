@@ -652,6 +652,11 @@ extension WKWebView {
       let view = ExactWebContentView(frame: .zero, configuration: config)
       // A document that fits its frame leaves the drag to the page around it.
       view.scrollView.alwaysBounceVertical = false
+    #elseif READER_SELECTION
+      let view =
+        scripts
+        ? WKWebView(frame: .zero, configuration: config)
+        : MacReaderContent(frame: .zero, configuration: config)
     #else
       let view = WKWebView(frame: .zero, configuration: config)
     #endif
@@ -702,6 +707,7 @@ extension WKWebView {
       var illustrations: (() -> ReaderImages)?
     #endif
     private var current: Document?
+    var documentNode: UInt32? { current?.node }
     private var width: Float = 0
     private var height: Float?
     private var gate: ExactWebViewNavigationGate?

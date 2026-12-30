@@ -239,7 +239,7 @@ fn parse_commit(
                     return None
                 }
                 (PointerDown | Contextmenu, 1.0) | (PointerUp | PointerCancel, 0.0) => 0.0,
-                (PointerMove, 0.0 | 1.0) => -1.0,
+                (PointerMove, mask) if mask == mask as u16 as f64 => -1.0,
                 (Contextmenu, 2.0) => 2.0,
                 _ => return None,
             };

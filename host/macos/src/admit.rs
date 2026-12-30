@@ -585,6 +585,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_start(plan) {
+            out.push(keyed(
+                "video.-exact-video-start",
+                "Remove `-exact-video-start` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_poster(plan) {
             out.push(keyed(
                 "video.poster",
@@ -946,7 +952,7 @@ pub fn refusal_guidance<'a>(
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
     if key == "value.style.animation_timeline" {
-        return Some("On macOS, name a horizontal swipe with `-exact-drag-timeline` and use that name in `animation-timeline`, or remove the timeline to play by time.".into());
+        return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());
     }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }

@@ -274,3 +274,76 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
         }
     }
 }
+
+#[test]
+fn resident_hosts_link_date_metrics() {
+    let sample = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input type="date" aria-label="Day"
+      input type="checkbox" aria-label="Agree"
+"#,
+    )
+    .unwrap();
+    assert!(button_metrics::select(&sample, false, false).is_none());
+    for action in [
+        BuildAction::LinkOwn(Own::DynamicCore),
+        BuildAction::ModuleHost(Path::new("kit"), false),
+    ] {
+        let host = Selected::of(&action);
+        let args = ios_dynamic_recipe(
+            "out",
+            "aarch64-apple-ios",
+            ("rust-vectors-admission-images", "session"),
+            &host,
+        );
+        for flag in [
+            "exact_date_metrics",
+            "exact_button_metrics",
+            "exact_checkbox_control",
+        ] {
+            assert!(args.iter().any(|arg| arg.contains(flag)), "{flag}");
+        }
+        let (mut sources, mut header, mut links) = (Vec::new(), String::new(), String::new());
+        button_metrics::select(&sample, host.links_every_reader(false), false)
+            .unwrap()
+            .emit(false, &mut sources, &mut header, &mut links);
+        assert!(!sources
+            .iter()
+            .any(|source| source.ends_with("FormMetrics.swift")));
+        assert!(!links.contains("ButtonFace(style:"));
+        for file in [
+            "DateMetrics.swift",
+            "SessionDates.swift",
+            "ButtonTextSizes.swift",
+            "ButtonEnvironment.swift",
+        ] {
+            assert!(
+                sources.iter().any(|source| source.ends_with(file)),
+                "{file}"
+            );
+        }
+        assert!(header.contains("exact_session_date_languages"));
+        assert!(links.contains("exact_session_button_metrics"));
+        assert!(!links.contains("let dateLanguages"));
+    }
+    for recipe in [
+        prebuilt::Recipe::LIVE,
+        prebuilt::Recipe::new(prebuilt::ResidentKind::Core),
+        prebuilt::Recipe::new(prebuilt::ResidentKind::Calls),
+    ] {
+        let flags = recipe.rust_flags(true, None);
+        for flag in ["exact_date_metrics", "exact_button_metrics"] {
+            assert!(flags.contains(flag), "{flag}");
+        }
+    }
+    for kind in [
+        prebuilt::ResidentKind::Canvas,
+        prebuilt::ResidentKind::CanvasCalls,
+    ] {
+        assert!(!prebuilt::Recipe::new(kind)
+            .rust_flags(true, None)
+            .contains("exact_date_metrics"));
+    }
+}

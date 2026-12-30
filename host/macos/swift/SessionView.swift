@@ -139,7 +139,6 @@ final class SessionView: SessionViewBase {
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
   private var viewportLayout = ViewportLayout.ready
-  var applyingScene: Bool { viewportLayout != .ready }
   let planData: Data
   let startURL: String
 
@@ -213,6 +212,7 @@ final class SessionView: SessionViewBase {
     pointerInput.cancel()
     retireMacStatusItems(self)
     scrollReports.cancel()
+    closeMacScrollTimelines(self)
     fieldStorage = nil
     boxShadowHostStorage = nil
     idleTrim?.invalidate()
@@ -267,6 +267,7 @@ final class SessionView: SessionViewBase {
       return event
     }
     pendingContextMenu = nil
+    macPointerLook(self, event)
     if event.type == .leftMouseDown || event.type == .rightMouseDown {
       mountMacTexts(self, under: event)
     }
@@ -327,11 +328,14 @@ final class SessionView: SessionViewBase {
     return super.performKeyEquivalent(with: event)
   }
 
-  func trackPointer(in root: NSView, activity: NSTrackingArea.Options) -> NSTrackingArea {
+  @discardableResult
+  func trackPointer(
+    in root: NSView, activity: NSTrackingArea.Options,
+    events: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
+    for owner: NSResponder? = nil
+  ) -> NSTrackingArea {
     let area = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, activity, .inVisibleRect],
-      owner: self, userInfo: nil)
+      rect: .zero, options: [events, activity, .inVisibleRect], owner: owner ?? self)
     root.addTrackingArea(area)
     return area
   }
@@ -396,10 +400,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    publishWindowPage(self)
-    if isPrimaryWindow { startMacControlServerIfRequested(self) }
-    take()
-    readyForClicks(self)
+    sessionOpened(startControl: isPrimaryWindow)
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
@@ -412,8 +413,13 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
+    sessionOpened(startControl: true)
+  }
+
+  private func sessionOpened(startControl: Bool) {
+    paneChoice.restore(self)
     publishWindowPage(self)
-    startMacControlServerIfRequested(self)
+    if startControl { startMacControlServerIfRequested(self) }
     take()
     readyForClicks(self)
   }
@@ -586,7 +592,7 @@ final class SessionView: SessionViewBase {
           reconcileMacServices(self, session)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
-          if fit { take() }
+          if routeDividers.restore() || fit { take() }
         }
       }
       drainClipboardWrites(self)
@@ -673,7 +679,7 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53, 83, 105, 110, 111: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83, 105, 110, 111, 132, 133: sharing.apply(self, kind, arg)
     case 112, 113: motionCommand(self, kind, arg)
     case 122...129: canvasCommand(self, kind, arg)
     case 106: flashIndicators(self, arg)
@@ -1488,3 +1494,5 @@ final class SessionView: SessionViewBase {
 @inline(__always) private func retryNativeSlotOffers<T>(_: T) {}
 
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
+
+@MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}

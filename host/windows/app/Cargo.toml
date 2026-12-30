@@ -26,6 +26,13 @@ bench = false
 test = false
 
 [[bin]]
+name = "exact-windows-picture-cache"
+path = "src/picture_cache.rs"
+required-features = ["picture-cache"]
+bench = false
+test = false
+
+[[bin]]
 name = "exact-windows-script"
 path = "src/script.rs"
 required-features = ["script"]
@@ -54,9 +61,12 @@ bench = false
 test = false
 
 [features]
+picture-cache = ["standard", "exact-windows/picture-cache", "exact-windows-api/picture-cache"]
 clipboard-image = ["modules", "exact-windows/clipboard-image"]
+canvas-capture = ["surfaces", "exact-windows/canvas-capture"]
 surfaces = ["modules", "exact-windows/surfaces", "exact-windows-api/surfaces"]
 # Link an app's native modules into a program of its own (LLP 1271.008).
+login-item = ["modules", "exact-windows/login-item"]
 modules = ["standard", "exact-windows/modules", "exact-windows/own-pictures", "exact-windows-api/modules", "dep:windows-sys"]
 # Draw the page with the uniform renderer (LLP 1172.023.007 D19).
 uniform = ["standard", "exact-windows/uniform"]

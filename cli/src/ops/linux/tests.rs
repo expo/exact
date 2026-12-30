@@ -161,6 +161,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Motion,
         Local,
         Reads,
+        CachedReads,
         Sends,
         LocalCommands,
         ReadsCommands,
@@ -869,9 +870,8 @@ pub(super) fn open(
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
-        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
-            api::decode_desktop::<false, true>(&bytes).map(drop)
-        }
+        Local | Reads | CachedReads | Sends | LocalCommands | ReadsCommands | SendsCommands
+        | DataTransfer(_) => api::decode_desktop::<false, true>(&bytes).map(drop),
         MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
             api::decode_desktop::<true, true>(&bytes).map(drop)
         }
@@ -968,6 +968,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let (origin, account) = ("apps/notes/fixtures/local", "apps/notes/release");
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
+        (
+            "exact-linux-picture-cache",
+            format!(
+                "source thumb(token: string) -> Image:\n  url \"https://a.test/thumb\"\n  header \"Authorization\" \"Bearer {{token}}\"\n{}",
+                app("  state userId = \"one\"\n  resource cover = thumb(\"demo\")\n")
+            ),
+            "",
+            "",
+        ),
         ("exact-linux-sends", loads("  method POST\n"), "", ""),
         (
             "exact-linux-local",
@@ -1085,10 +1094,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             write("app.contract", &with(&source, extra));
             write(
                 "app.json",
-                if runner == "exact-linux-provider" {
-                    MODULE
-                } else {
-                    NAMED
+                match runner {
+                    "exact-linux-provider" => MODULE,
+                    "exact-linux-picture-cache" => {
+                        r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
+                    }
+                    _ => NAMED,
                 },
             );
             write(api::live::FILE, "worker");
@@ -1149,18 +1160,22 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
                     if extra == "frame counts" {
-                        // The policy of a linked region admits one pinned document.
-                        let named = reason.contains("A Linux game cannot read `exactFrames()`");
-                        assert!(
-                            named || runner == "exact-linux-regions",
-                            "{runner}: {reason}"
-                        );
+                        // The policy of a linked region admits one pinned document, and a cache of
+                        // pictures one kind of window.
+                        let cause = match runner {
+                            "exact-linux-regions" => "",
+                            "exact-linux-picture-cache" => "host.linux.pictureCache",
+                            _ => "A Linux game cannot read `exactFrames()`",
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     if extra == "fade" {
-                        assert!(
-                            reason.contains("The Linux window of an app with"),
-                            "{runner}: {reason}"
-                        );
+                        let cause = if runner == "exact-linux-picture-cache" {
+                            "host.linux.pictureCache"
+                        } else {
+                            "The Linux window of an app with"
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     continue;
                 }

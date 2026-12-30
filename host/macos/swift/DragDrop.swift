@@ -10,7 +10,7 @@ extension SceneTextField: MacDropLine {}
 /// The platform can ask about a drag many times without dropping. Resolve just the hit
 /// chain against the latest publication, and read the pasteboard payload only on drop.
 @MainActor
-final class MacDragDropHost: MacDropDestination {
+final class MacDragDropHost {
   weak var host: SessionView?
   private let acceptedTypes: [NSPasteboard.PasteboardType] = [.string, .fileURL]
   private(set) var dropCount = 0
@@ -133,9 +133,4 @@ final class MacDragDropHost: MacDropDestination {
       return true
     }
   }
-}
-
-@MainActor protocol MacDropDestination: AnyObject {
-  func validateDrag(_ sender: NSDraggingInfo, in view: SessionView) -> NSDragOperation
-  func performDrop(_ sender: NSDraggingInfo, in view: SessionView) -> Bool
 }

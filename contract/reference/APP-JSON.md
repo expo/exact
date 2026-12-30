@@ -48,9 +48,9 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
 
-A direct Android APK defaults to `["arm64-v8a"]`. For a 32-bit Arm device, install the Rust target with `rustup target add armv7-linux-androideabi` and set `host.android.abis` to `["armeabi-v7a"]`. List both ABIs to share one APK. A development build uses the connected device’s preferred ABI when available. To override the list for one build, run `exact build android --abis armeabi-v7a,arm64-v8a`.
+A direct Android APK defaults to `["arm64-v8a"]`. For a 32-bit Arm device, install the Rust target with `rustup target add armv7-linux-androideabi` and set `host.android.abis` to `["armeabi-v7a"]`. Check the device with `adb shell getprop ro.product.cpu.abilist`. List both ABIs to share one APK. An embedded game then has an app library and a game library for each ABI and one copy of the shaders and assets. A development build uses the connected device’s preferred ABI when available. To override the list for one build, run `exact build android --abis armeabi-v7a,arm64-v8a`.
 
-ARMv7 requires a source checkout on macOS or Linux. Use it for Contract and Rust data apps. The pinned TypeScript engine, Rust module providers and prebuilt native modules require `arm64-v8a`.
+ARMv7 requires a source checkout on macOS or Linux. Use it for Contract apps, Rust data apps and [embedded game worlds](../../game/GUIDE.md#android-below-api-33). The pinned TypeScript engine, Rust module providers and prebuilt native modules require `arm64-v8a`.
 
 To offer a direct APK on Android TV, set `host.android.television` to `{ "banner": "assets/tv-banner.png" }`. The [banner](https://developer.android.com/training/tv/get-started/create#banner) is a PNG of 320 by 180 pixels. The TV's home screen shows it without a title, so draw the app's name in it. The APK then lists the app on a TV and needs no touchscreen. Make every action reachable with a remote. A Play build refuses this setting.
 
@@ -655,7 +655,10 @@ and phone-only grants in a separate module. In shared components, test
 The [pulse sample](../../apple/tool/tests/fixtures/watch-pulse/) uses simulated readings.
 It reads the initial value once, subscribes to a `latest-value` stream and starts a
 call from a button. The stream keeps its last sample in memory while the app sleeps.
-It sends nothing to the phone. For a HealthKit provider, declare `requires device.health-read`
+It sends nothing to the phone. To [show live heart rate on both screens](../../modules/AUTHORING.md#show-apple-watch-heart-rate-on-iphone),
+install `watch-workout` and `watch-pulse` and leave out `watch.sync`.
+
+For a HealthKit provider, declare `requires device.health-read`
 and include that grant in `grants` with `apple.permissions.NSHealthShareUsageDescription`.
 Writing workouts also needs `device.health-write` and `NSHealthUpdateUsageDescription`.
 For a workout that continues in the background, add `requires device.workout-processing`
@@ -1249,7 +1252,6 @@ opens those types.
 
 For a Mac reader, declare `read "/read" Reader` in `routes` and add these keys to
 `app.json`. Listing `macos` under `host` includes it in `exact check` without a target.
-Registration alone does not deliver the book to the window.
 
 ```json
 {
@@ -1263,6 +1265,15 @@ Registration alone does not deliver the book to the window.
 Each action must be a local route path without a query or fragment. A Mac viewer can also
 register `application/pdf` with `.pdf`, `text/plain` with `.txt` and `text/markdown` with `.md`.
 A workspace already edits plain text and Markdown. Give each type one handler.
+
+In a standalone Mac app, opening two matching files from Finder opens two windows
+at the action route, even when the app starts with that selection. Finder can list
+the app under Open With. To use a double-click, choose it as the default viewer.
+The route gets no file path. Without a Swift call that reads the file, the app
+opens the route after checking that the file is readable. A Swift provider can
+read a private snapshot for its window. Closing the window releases that
+snapshot and leaves the originals alone. The window title is the file name until
+the page sets one with `head title`.
 
 In a Swift module with `requires fs.read`, a call can use
 `try await self.context.readLaunchFile(context, offset: 0, count: 4096)`.
@@ -1308,6 +1319,8 @@ Unnamed windows do not save their frames. The main window saves its frame only i
 For an edge-to-edge picture, set `trafficLights` to `false` in `host.macos.window`. The window keeps its menu bar, resize edges and keyboard shortcuts. Set `app-region="drag"` on a strip so the person can move it. Put the strip in every window view, outside any conditional that could leave the window without one. Hiding the buttons also hides the title, so `hiddenTitle: true` adds nothing. The window buttons are visible by default.
 
 If the app draws its own title bar, set `hiddenTitle` to `true` in `host.macos.window`. The main window and named windows open with the title hidden. An empty toolbar reserves space for the window buttons. Set `compactToolbar` to `true` for the compact style. Neither option changes the requested content size. [`app-region="drag"`](../../docs/site/pages/windows.md#move-a-small-window-by-its-empty-space) lets a person move a window by the empty space below its title bar too.
+
+For a `fullscreen` route that draws its own controls, set `navigationBar="none"` on the page’s outer element. In that window the empty toolbar goes away. The window buttons stay visible. With `viewport-fit="cover"`, use `env(safe-area-inset-top)` to keep controls below them. Back restores the previous toolbar and inset.
 
 To match the page before the first scene appears, set `background` in the same object. Supply both colors in `#rrggbb` form, for example `"background": {"light": "#f8fafc", "dark": "#0f172a"}`. The color follows the window's appearance. Omit `background` for the system window color.
 

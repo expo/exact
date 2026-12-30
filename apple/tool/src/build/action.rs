@@ -68,6 +68,24 @@ pub struct EmbeddedSwift {
 }
 
 impl EmbeddedSwift {
+    /// Both targets hand off Swift sources without provider archives or bundle data.
+    pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
+        let unsupported = [
+            app_code::file(app).map(|_| "app.rs"),
+            app.join("delivery.json")
+                .is_file()
+                .then_some("delivery.json"),
+            exact_core_plan::clipboard_writer_required(plan).then_some("copyText or copyImage"),
+            exact_module_schema::local::provider_ids(plan).next(),
+        ];
+        if let Some(feature) = unsupported.into_iter().flatten().next() {
+            return Err(format!(
+                "Embedded Swift cannot link {feature}. Remove it or build a standalone app."
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn finish(
         &mut self,
         out: &Path,
@@ -175,6 +193,7 @@ pub fn embedded_swift_for_sdk(
     out: &Path,
     sdk: &str,
 ) -> Result<EmbeddedSwift> {
+    EmbeddedSwift::check_inputs(app_dir, &compiled.0)?;
     if !sdk.is_empty() {
         super::paths::sdk_version(sdk)?;
     }

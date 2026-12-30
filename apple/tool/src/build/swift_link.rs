@@ -239,6 +239,12 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     })
 }
 
+pub(super) fn vertical_sources(sources: &mut Vec<PathBuf>, enabled: bool) {
+    if enabled {
+        sources.group("vertical", &["VerticalText", "UIKitColumns"]);
+    }
+}
+
 /// `reload` is the host of a plan that can change. It has images and hover only if it links them.
 pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
@@ -259,6 +265,7 @@ pub(super) fn text_sources(
     let rooms = reloadable || exact_core_plan::pads_runs(plan);
     let symbols = reload.is_some_and(|h| h.images) || exact_core_plan::symbol_runs(plan);
     if typography {
+        vertical_sources(sources, reloadable || selection::vertical_text(plan));
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
         sources.push(root().join("apple/swift/Typography.swift"));
@@ -459,6 +466,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(own.config.playback.video_start, "video/VideoStart");
     sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
@@ -567,6 +575,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.checkbox || hooks.switch_control, "controls/Toggle");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
+    sources.swift(hooks.switch_control, "controls/SwitchWidth");
     sources.swift(
         hooks.file_picker || hooks.date_picker.button() || hooks.color_well,
         "swift/PickerButton",
@@ -633,6 +642,7 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.scroll_timelines, "motion/TimelineNames");
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
+        sources.swift(hooks.view_timelines, "motion/UIKitTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(
             (reloadable || link::plan_uses_exits(plan))
@@ -800,6 +810,13 @@ pub(super) fn host_defines(
         (hooks.heading, "HEADING"),
         (hooks.button, "BUTTON"),
         (hooks.reader.is_some(), "DOCUMENT_READER"),
+        (
+            hooks
+                .reader
+                .as_ref()
+                .is_some_and(|r| !r.illustrations.is_empty()),
+            "READER_ILLUSTRATIONS",
+        ),
         (hooks.reader_edges, "READER_EDGES"),
         (hooks.select_control, "SELECT_CONTROL"),
         (hooks.field, "FIELD"),

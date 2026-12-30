@@ -3,11 +3,6 @@ typealias MacHoverPath = [ExactSceneTarget]
 extension SessionView {
   var hoveredNode: UInt32? { hoverPath.first?.node }
 
-  func hoverTarget(_ hit: NSView?) -> UInt32? {
-    guard let snapshot else { return nil }
-    return hoverTargets(hit, nil, snapshot).first?.node
-  }
-
   private func hoverTargets(
     _ hit: NSView?, _ run: UInt32?, _ snapshot: Snapshot
   ) -> [ExactSceneTarget] {
@@ -37,7 +32,9 @@ extension SessionView {
     }
   }
 
-  @discardableResult func leaveHover(where leaves: (UInt32) -> Bool) -> Bool {
+  @discardableResult func leaveHover(
+    _ point: NSPoint = .zero, _ event: NSEvent? = nil, where leaves: (UInt32) -> Bool
+  ) -> Bool {
     guard !hoverPath.isEmpty, let session, let snapshot else { return false }
     var sent = false
     hoverPath.removeAll { old in
@@ -48,7 +45,9 @@ extension SessionView {
       {
         let target = ExactSceneTarget(
           revision: snapshot.header.revision, node: old.node, generation: old.generation)
-        if postAppNativeEvent(session, target, SceneNativeEvent.hoverleave.rawValue, "", snapshot)
+        let value = hoverBox(self, target.node, nil, snapshot, point, event, false)
+        if postAppNativeEvent(
+          session, target, SceneNativeEvent.hoverleave.rawValue, value, snapshot)
           || !macCoreOffMain
         {
           sent = true
@@ -59,11 +58,11 @@ extension SessionView {
     return sent
   }
 
-  func updateHover(_ hit: NSView?, _ point: NSPoint = .zero) {
+  func updateHover(_ hit: NSView?, _ point: NSPoint = .zero, _ event: NSEvent? = nil) {
     guard let session, let snapshot else { return }
     let run = hit.flatMap { macHoverRun($0, point) }
     let next = hoverTargets(hit, run?.element, snapshot)
-    var sent = leaveHover { id in !next.contains { $0.node == id } }
+    var sent = leaveHover(point, event) { id in !next.contains { $0.node == id } }
     // Leave from the inside out and enter from the outside in on one displayed revision.
     for target in next.reversed()
     where !hoverPath.contains(where: {
@@ -73,7 +72,7 @@ extension SessionView {
       guard let node = snapshot.node(target.node), node.flags & SceneFlag.nativeHover != 0 else {
         continue
       }
-      let box = hoverBox(self, target.node, run, snapshot)
+      let box = hoverBox(self, target.node, run, snapshot, point, event, true)
       if postAppNativeEvent(session, target, SceneNativeEvent.hoverenter.rawValue, box, snapshot)
         || !macCoreOffMain
       {
@@ -86,7 +85,9 @@ extension SessionView {
 }
 
 // An app that reads the event's box links the concrete overload.
-@MainActor @inline(__always) private func hoverBox<T>(_: T, _: UInt32, _: MacHoverRun?, _: Snapshot)
+@MainActor @inline(__always) private func hoverBox<T>(
+  _: T, _: UInt32, _: MacHoverRun?, _: Snapshot, _: NSPoint, _: NSEvent?, _: Bool
+)
   -> String
 { "" }
 

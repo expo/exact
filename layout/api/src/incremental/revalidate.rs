@@ -177,6 +177,25 @@ impl LayoutJob {
         }
     }
 
+    /// Gives `node` a run of its own if no box above it, one of them hidden, asked for its layout
+    /// of `run`. The records below are of that layout and not of the accepted one, whose run it
+    /// may share.
+    fn leave_unasked(&mut self, node: NodeKey, run: u64) {
+        let Some(obs) = self.state.caches.observation(&node) else {
+            return;
+        };
+        let made = |id| self.state.arena.with(id, |f| f.key.1);
+        if obs.run_serial != run || obs.accepted().map(made) == Some(self.tree.epoch(node)) {
+            return;
+        }
+        self.state.save_observed_for_txn(node);
+        self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
+        let unshared = self.state.pass_serial;
+        if let Some(obs) = self.state.caches.observation_mut(&node) {
+            obs.set_run(unshared, false);
+        }
+    }
+
     async fn validate(
         &mut self,
         roots: &[(NodeKey, ConstraintSpace, Solver)],
@@ -223,6 +242,8 @@ impl LayoutJob {
             return Ok(out);
         }
         self.ensure_txn_turn();
+        // The boxes that answered otherwise than before, and in which run.
+        let mut answered = Vec::new();
         let mut answers = core::mem::take(&mut self.state.txn.scratch_answers);
         let mut heap = core::mem::take(&mut self.state.txn.scratch_heap);
         heap.clear();
@@ -404,7 +425,11 @@ impl LayoutJob {
                     let parent = obs.parent()?;
                     let refused = walked == Some(true)
                         || obs.missed != Missed::Nothing
-                        || obs.questions.is_empty()
+                        || obs.questions.as_slice().first().is_none_or(|old| {
+                            // The texts no longer answer a question of an earlier environment.
+                            let env = old.env(&self.state.arena);
+                            roots.iter().any(|(_, now, _)| now.env != env)
+                        })
                         || !self.tree.contains(parent)
                         || self.tree.style(node).display == Display::None
                         || self.state.txn.scratch_queued.contains(&parent)
@@ -636,11 +661,19 @@ impl LayoutJob {
                     drop(updated);
                     if layout_run_serial != 0 && !self.tree.children(node).is_empty() {
                         self.state.txn.isolated.insert(node, layout_run_serial);
+                        // After new texts alone the box above asks for that layout.
+                        if self.state.txn.other_dirty {
+                            answered.push((node, layout_run_serial));
+                        }
                     }
                     self.queue_above((depth, node), parent, &mut heap, slices)
                         .await;
                     self.state.txn.walked.get_or_insert((parent, false));
                 }
+            }
+            while let Some((node, run)) = answered.pop() {
+                slices.charge().await;
+                self.leave_unasked(node, run);
             }
             Ok(())
         }

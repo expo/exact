@@ -21,7 +21,10 @@ extension TabBarHost {
       return
     }
     if accessoryNode == accessoryId && accessoryView === view, let wrap = accessoryWrapper {
-      if view.superview !== wrap { wrap.addSubview(view) }
+      if view.superview !== wrap {
+        guard !wrap.isDescendant(of: view) else { return }
+        wrap.addSubview(view)
+      }
       if hatchesSelected(session) {
         placeAccessory(accessoryId, view, size: view.bounds.size, notify: false, on: session)
       } else {
@@ -34,6 +37,7 @@ extension TabBarHost {
     if old != 0 && old != accessoryId && session.views[old] != nil {
       session.mount(old, ordering: true, framing: true)
     }
+    guard !tbc.view.isDescendant(of: view) else { return }
     let size = hatchesSelected(session) ? view.bounds.size : view.frame.size
     let wrap = accessoryContainer(session, CGRect(origin: .zero, size: size))
     wrap.backgroundColor = .clear

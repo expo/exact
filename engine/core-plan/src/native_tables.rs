@@ -475,6 +475,10 @@ pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
     {
         let presentation = crate::presentation::hears_pan(plan)
+            || plan
+                .nodes
+                .iter()
+                .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
         (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
     }
@@ -600,6 +604,8 @@ macro_rules! native_readers {
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            pub(crate) sequence_observer: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
@@ -631,6 +637,8 @@ macro_rules! native_readers {
                     preview: false,
                     restart_session: false,
                     record_commands: false,
+                    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+                    sequence_observer: false,
                     unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
@@ -704,8 +712,8 @@ impl NativeTables {
     }
 
     /// Standalone Apple windows can replace their session in place.
-    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart();
-    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW.with_vertical_text();
+    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart().with_vertical_text();
+    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW;
 
     /// Select only when the window owner can install a fresh engine and provider graph.
     pub const fn with_session_restart(mut self) -> Self {
@@ -757,7 +765,22 @@ impl NativeTables {
         ..Self::DYNAMIC
     };
 
+    /// A command observer that also schedules one sequence's sounds, on a portable, GTK or
+    /// UIKit host.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    pub const SEQUENCE_OBSERVER: Self = Self {
+        sequence_observer: true,
+        ..Self::COMMAND_OBSERVER
+    };
+
+    /// A resident UIKit session observes commands but cannot replace its listener.
+    pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
+
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if self.sequence_observer && (key == "table.sequences" || key.starts_with("sequences.")) {
+            return true;
+        }
         if self.record_commands
             && (matches!(key, "table.sounds" | "command.sendMIDI")
                 || key
@@ -1050,7 +1073,7 @@ fn supports_sheets(host: crate::AdmissionHost) -> bool {
 fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
     use crate::sites::{dialog_block, literal_text};
     let prop = |key| literal_text(plan, node, key);
-    node.node_type == NodeType::View as u8
+    uikit_panel_box(node)
         && !dialog_block(plan, node)
         && prop(PropId::Id).is_some_and(|s| !s.is_empty())
         && prop(PropId::Popover).is_some_and(uikit_panel_mode)
@@ -1313,6 +1336,15 @@ mod rows;
 mod workspace;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use workspace::*;
+
+/// The scroller's direction determines the start edge (CSS Scroll Snap 1 §6.1).
+#[cfg(exact_native)]
+pub(crate) fn physical_snap_align(align: u32, rtl: bool) -> u32 {
+    match align {
+        1 | 2 if rtl => 3 - align,
+        _ => align,
+    }
+}
 
 /// Resolve scroll spacing for both reveal and snap, in 1/64 points.
 /// Percentages use the settled scrollport, before native insets.

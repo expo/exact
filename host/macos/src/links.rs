@@ -273,6 +273,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
+        swift_sources!(swift; selected.markdown_format => [
+            include_str!("../../../apple/selection/WaitingFormats.swift"),
+            include_str!("../swift/FormatMarkdown.swift")
+        ]);
         swift_sources!(swift; selected.block_moves => [
             include_str!("../../../apple/selection/BlockMove.swift"),
             include_str!("../swift/BlockMoves.swift")
@@ -282,8 +286,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
              @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n\
-             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n\
-             @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
+             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
     swift_sources!(swift; selected.archive_plan.field_decorations => [
@@ -412,7 +415,8 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
-    swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
+    let selection_actions = selected.selection_actions || selected.archive_plan.reader_selection;
+    swift_sources!(swift; selection_actions || selected.archive_plan.text_ranges => [
         include_str!("../../../apple/scene/ActionButtons.swift")
     ]);
     swift_sources!(swift; selected.selection_actions => [include_str!("../swift/SelectionActions.swift")]);
@@ -432,7 +436,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 "#,
         );
     } else {
-        hooks! { swift, selected.selection_actions;
+        hooks! { swift, selection_actions;
             "macMenuOnly(_ snapshot: Snapshot, _ id: UInt32) -> Bool" => "snapshot.isMenuOnly(id)", "false";
         }
     }
@@ -1355,6 +1359,8 @@ fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
             "UniformPages.of(host)?.scrolled(node, view: view)";
         @MainActor "turnMacUniform(_ host: SessionView, over node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.over, node, on, scales: scales)";
+        @MainActor "turnMacUniform(_ host: SessionView, keyed node: UInt32, _ on: Bool, _ scales: Bool)" =>
+            "UniformPages.of(host)?.state(.keyed, node, on, scales: scales)";
         @MainActor "turnMacUniform(_ host: SessionView, held node: UInt32, _ on: Bool, _ scales: Bool)" =>
             "UniformPages.of(host)?.state(.held, node, on, scales: scales)";
         @MainActor "closeMacUniform(_ host: SessionView)" => "UniformPages.close(host)";

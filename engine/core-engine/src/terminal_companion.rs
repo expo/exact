@@ -420,8 +420,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
-                    #[cfg(exact_canvas_capture)]
-                    CaptureCanvas(..) => continue,
+                    #[cfg(any(not(exact_core_product), exact_canvas_capture))]
+                    CaptureCanvas(..) => {
+                        self.window.pending_host_commands.push(cmd);
+                        continue;
+                    }
                     #[cfg(exact_show_file)]
                     ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
@@ -468,16 +471,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         }
                         ("setWindowOpacity", args)
                     }
-                    Focus(field) => ("focus", text(&field.id)),
+                    Focus(id) => ("focus", text(&id.id)),
                     ReplaceText(..) | Format(..) => {
                         unreachable!("text edits are only drained on Apple hosts")
                     }
-                    SelectText(id) => ("selectText", text(&id)),
+                    SelectText(id) => ("selectText", text(&id.id)),
                     Blur => ("blur", Vec::new()),
                     #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                     BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
-                    BlurField(id) => ("blur", text(&id)),
+                    BlurField(id) => ("blur", text(&id.id)),
                     #[cfg(any(not(exact_core_product), exact_url_results))]
                     UrlResult { .. } => continue,
                     #[cfg(any(not(exact_core_product), exact_restart_session))]
@@ -501,6 +504,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let pending = &mut self.window.pending_host_commands;
                 pending.extend(crate::HostCommand::await_motion(&args));
             }
+            #[cfg(feature = "desktop-capture")]
+            out.extend(s.drain_matching_commands(|name| name != "captureScreenshot"));
+            #[cfg(not(feature = "desktop-capture"))]
             out.extend(s.drain_commands());
         }
         out

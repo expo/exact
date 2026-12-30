@@ -882,7 +882,6 @@ extension SessionView {
     refreshLinkedStyles(self)
     refreshChromeBadges(self, nil, nil)
     settleRoundedClips(self, styled)
-    refreshHostAppearanceHook(self)
   }
   func paint(
     _ p: ExactScenePaint, _ size: CGSize, on layer: CALayer, fill: UIColor? = nil,
@@ -1148,7 +1147,6 @@ private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
 private func refreshChromeBadges(_: some UIView, _: Set<UInt32>?, _: Set<UInt32>?) {}
 private func refreshLinkedStyles(_: some UIView) {}
-private func refreshHostAppearanceHook(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func boxEdgeFace(_ view: some UIView) -> UIView { view }
 private func boxEdgeContent(_ view: some UIView) -> UIView { view }

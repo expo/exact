@@ -22,6 +22,8 @@ mod ios;
 mod ios_development;
 #[path = "table/ios_filters.rs"]
 mod ios_filters;
+#[path = "table/late_refusals.rs"]
+mod late_refusals;
 #[path = "table/lengths.rs"]
 mod lengths;
 #[cfg(target_os = "macos")]

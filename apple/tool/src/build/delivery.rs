@@ -342,6 +342,10 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(screen)
         .chain(controls)
+        .chain(
+            exact_apple_stamp::classify::unlinked_template(plan).map(|_| SHARE_TEMPLATE.to_owned()),
+        )
+        .chain(selection::share_files_required(plan, "ios").then(|| SHARE_FILES.to_owned()))
         .chain(exact_core_plan::host_facts::reads_frames(plan).then(|| FRAME_COUNTS.into()))
         .chain(exact_core_plan::show_file_required(plan).then(|| SHOW_FILE.to_owned()))
         .chain(
@@ -395,6 +399,8 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
+const SHARE_FILES: &str = "host.ios.v1.share_files";
 const SHOW_FILE: &str = "host.ios.v1.show_file";
 const SHARE_READS: &str = "file:ExactShareReads.json#";
 const DRAG_READS: &str = "file:ExactDragReads.json#";
@@ -484,6 +490,19 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
+    if needs.contains(SHARE_TEMPLATE) && !listed.contains(SHARE_TEMPLATE) {
+        return Err(format!(
+            "The update uses a share `template`. Ship a binary with the template renderer. {COPY}"
+        ));
+    }
+    if needs.contains(SHARE_FILES) {
+        if !listed.contains(SHARE_FILES) {
+            return Err(format!("The update uses `share(files=...)` without listing file sharing. Ship a binary with file sharing. {COPY}"));
+        }
+        if !has_table(SHARE_READS) && sharing::shares_files(plan, "ios", false) {
+            return Err(format!("The update uses `share(files=...)` but lists no digest for ExactShareReads.json. Grant read access in the binary or guard the share with `canShareFiles`. {COPY}"));
+        }
+    }
     if needs.contains(SHOW_FILE) {
         if !listed.contains(SHOW_FILE) {
             return Err(format!("The update uses `showFile` without listing Quick Look. Ship a binary with `showFile`. {COPY}"));

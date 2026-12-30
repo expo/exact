@@ -1,6 +1,6 @@
-use super::{NodeMeta, OwnedTextRun, Rc, SlotId};
+use super::{slot_key, CoreLayoutDriver, NodeMeta, OwnedTextRun, Rc, SlotId};
 use alloc::{boxed::Box, vec::Vec};
-use exact_layout::{FragmentArena, LinesId, NodeKey, Solver};
+use exact_layout::{FragmentArena, LinesId, NodeKey};
 
 pub(super) enum DriverUndo {
     Insert {
@@ -24,7 +24,6 @@ pub(super) enum DriverUndo {
         /// Its place among the roots, which the undo puts it back at.
         root_at: Option<usize>,
         was_abs: bool,
-        old_button: Option<(bool, Solver)>,
     },
     RootAdded(SlotId),
     RootRemoved {
@@ -47,10 +46,6 @@ pub(super) enum DriverUndo {
     DirtyButton(SlotId, bool),
     #[cfg(any(target_os = "ios", test))]
     TitleInsets(i32),
-    ButtonChanged {
-        key: NodeKey,
-        old: Option<(bool, Solver)>,
-    },
     /// A caption made a box of its own was given this key.
     Keyed(NodeKey),
 }
@@ -99,5 +94,18 @@ impl UndoLog {
 
     pub(super) fn retire(self, arena: &FragmentArena) {
         arena.retire_values(self.full.into_iter().chain([self.last]).flatten());
+    }
+}
+
+impl CoreLayoutDriver {
+    /// Keep a box's record as it stood before the turn first changed it. A box the turn
+    /// inserted keeps none: undoing the insertion drops it.
+    pub(super) fn save_meta(&mut self, slot: SlotId) {
+        if !self.txn_active || !self.meta_saved.insert(slot_key(slot)) {
+            return;
+        }
+        if let Some(old) = self.nodes.find(&slot_key(slot)).cloned() {
+            self.undo.push(DriverUndo::Meta { slot, old });
+        }
     }
 }
