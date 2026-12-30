@@ -55,32 +55,6 @@ fn failure(error: glib::Error) -> String {
     }
 }
 
-pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
-    if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
-        if !exact_linux_api::origin::reminder_path(path)
-            || !destinations.is_some_and(|plan| {
-                crate::desktop::LaunchUrl::reminder(path)
-                    .check(plan)
-                    .is_ok()
-            })
-        {
-            return Err("Use a declared application path such as /notes/1 for tapUrl.".into());
-        }
-    }
-    if args
-        .get("id")
-        .and_then(Json::as_str)
-        .is_some_and(|id| id.trim().is_empty())
-        || args
-            .values()
-            .filter_map(Json::as_str)
-            .any(|s| s.contains('\0'))
-    {
-        return Err("Use a nonempty reminder id and text without null characters".into());
-    }
-    Ok(())
-}
-
 /// The number that this call puts on the app's icon. Zero clears it.
 pub(super) fn badge(operation: &str, args: &Fields) -> Option<u32> {
     match operation {
