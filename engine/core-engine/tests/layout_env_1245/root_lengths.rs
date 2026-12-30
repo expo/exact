@@ -885,3 +885,46 @@ fn modal_content_fits_after_padding_and_reservations() {
         }
     }
 }
+
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+#[test]
+fn equal_actions_wrap_when_either_native_button_outgrows_its_half() {
+    let source = r#"component App:
+  state mode = ""
+  action choose(value: string):
+    mode = value
+  view:
+    column:
+      row flex-wrap="wrap" gap="-exact-system":
+        button "Learn new cards" press=choose("new") testId="new" flex-grow=1 flex-basis="calc(50% - 4px)" min-width="max-content"
+        button "Review" press=choose("due") testId="due" flex-grow=1 flex-basis="calc(50% - 4px)" min-width="max-content"
+      text mode
+"#;
+    for label in ["Learn new cards", "New"] {
+        let (mut engine, mut scene) = open_words(&source.replace("Learn new cards", label));
+        let ids = ["new", "due"].map(|id| node_id(&mut engine, id));
+        // Eight points per character and 24 points of button chrome.
+        let half = label.len().max("Review".len()) as f32 * 8. + 24.;
+        let fit = 2. * half + 8.;
+        for width in [fit, fit - 1., fit + 20.] {
+            assert_eq!(
+                engine.resize(sample_at(width, 844.).viewport()),
+                Verdict::Accepted
+            );
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(ids, ["new", "due"].map(|id| node_id(&mut engine, id)));
+            let [a, b] = ["new", "due"].map(|id| node_frame(&mut engine, &scene, id));
+            let slot = if width < fit {
+                width
+            } else {
+                (width - 8.) / 2.
+            };
+            assert_eq!((a.2, b.2), (slot, slot), "{label} {width} {a:?} {b:?}");
+            if width < fit {
+                assert_eq!((b.0, b.1), (a.0, a.1 + a.3 + 8.));
+            } else {
+                assert_eq!((b.0, b.1), (a.0 + slot + 8., a.1));
+            }
+        }
+    }
+}

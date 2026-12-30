@@ -37,10 +37,12 @@ fn the_systems_padding_is_sixteen_points() {
 }
 
 #[test]
-fn the_systems_gap_belongs_to_one_line_of_boxes() {
+fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
     for boxes in [
         r#"column gap="-exact-system""#,
         r#"row gap="-exact-system""#,
+        r#"row flex-wrap="wrap" gap="-exact-system""#,
+        r#"view display="flex" flex-direction="row-reverse" flex-wrap="wrap-reverse" gap="-exact-system""#,
         r#"column gap="-exact-system 4px""#,
         r#"column gap=(wide ? "-exact-system" : 4)"#,
         r#"view display="flex" flex-direction="column" gap="-exact-system""#,
@@ -63,7 +65,8 @@ fn the_systems_gap_belongs_to_one_line_of_boxes() {
     for boxes in [
         r#"view gap="-exact-system""#,
         r#"view display="grid" gap="-exact-system""#,
-        r#"row flex-wrap="wrap" gap="-exact-system""#,
+        r#"column flex-wrap="wrap" gap="-exact-system""#,
+        r#"row flex-direction="column" flex-wrap="wrap" gap="-exact-system""#,
         r#"row flex-wrap="wrap" gap=`-exact-system ${size}px`"#,
         r#"column padding=`-exact-system ${size}px`"#,
         r#"view margin="-exact-system""#,
@@ -84,6 +87,7 @@ fn only_apple_hosts_have_the_systems_distances() {
     let files = crate::diagnostics::App::new("system-spacing");
     for (name, boxes) in [
         ("gap", r#"column gap="-exact-system""#),
+        ("wrap", r#"row flex-wrap="wrap" gap="-exact-system""#),
         ("padding", r#"column padding="-exact-system""#),
         ("class", "column class=Card"),
     ] {

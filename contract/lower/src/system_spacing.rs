@@ -43,12 +43,15 @@ pub(crate) fn lower(
         let flex = last("display").map_or(matches!(tag, "column" | "row"), |value| {
             only(value, &["flex", "inline-flex", "none"])
         });
-        let one_line = last("flex-wrap").is_none_or(|value| only(value, &["nowrap"]))
-            && last("flex-flow").is_none();
-        if !(flex && one_line) {
+        // A row uses the box gap on both axes. A column needs the edges of
+        // adjacent children, which are only known here for a single line.
+        let row = last("flex-direction")
+            .map_or(tag == "row", |value| only(value, &["row", "row-reverse"]));
+        let one_line = last("flex-wrap").is_none_or(|value| only(value, &["nowrap"]));
+        if !flex || last("flex-flow").is_some() || !(row || one_line) {
             return err(
                 "lower-attr-value",
-                format!("`{}=\"{NAME}\"` is the distance between the boxes of one `column` or one `row` that does not wrap. Put the boxes in a `column` or a `row` of their own, or write a number", gap.name),
+                format!("Use `{}=\"{NAME}\"` on a row or a single-line column. Set `flex-direction` and `flex-wrap` separately, or write a numeric gap.", gap.name),
                 gap.span,
             );
         }
