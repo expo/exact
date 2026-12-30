@@ -1,11 +1,10 @@
-// The iPad menu sends find: down the responder chain. An editor with Find gets it first.
+// UIKit sends find: up the responder chain. A text view with Find gets it first.
 extension ScreenController {
   override func find(_ sender: Any?) {
-    guard usesShortcutMenu,
-      let key = Self.shortcuts([self]).first(where: {
-        $0.input == "f" && $0.modifierFlags == .command && resolve($0) != nil
-      })
-    else { return super.find(sender) }
-    activateShortcut(key)
+    if let key = Self.shortcuts([self]).first(where: {
+      $0.input == "f" && $0.modifierFlags == .command && resolve($0) != nil
+    }) {
+      activateShortcut(key)
+    }
   }
 }
