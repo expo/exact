@@ -11,8 +11,14 @@ use exact_core_layout::{driver_all_without_inline, driver_grid_without_inline};
 
 #[path = "table_sparse_grid/anonymous.rs"]
 mod anonymous;
+#[path = "table_sparse_grid/captions.rs"]
+mod captions;
+#[path = "table_sparse_grid/heights.rs"]
+mod heights;
 #[path = "table_sparse_grid/positions.rs"]
 mod positions;
+#[path = "table_sparse_grid/spans.rs"]
+mod spans;
 #[path = "table_sparse_grid/widths.rs"]
 mod widths;
 
@@ -72,6 +78,63 @@ fn a_table_keeps_its_height_when_a_wide_cell_breaks_the_ratio() {
         let rect = session.reader().get(table).unwrap().layout.unwrap().rect;
         assert_eq!([rect.width, rect.height], [116 * 64, height * 64]);
     }
+}
+
+/// A ratio sizes only an automatic axis (CSS Sizing 4 §4.2), but the table's narrowest width still
+/// asks for its height. Firefox makes the table 75 px high unless its own height is more.
+#[test]
+fn a_ratio_does_not_raise_the_own_height_of_a_table_stretched_in_a_column() {
+    use LayoutKind::{Container, Table};
+    let column = [
+        rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+        rule(
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(FlexDirection::Column),
+        ),
+        px(StylePropId::WIDTH, 300),
+    ];
+    let ratio = StyleValue::Ratio([4.0_f32.to_bits(), 1.0_f32.to_bits()]);
+    let ratio = rule(StylePropId::ASPECT_RATIO, ratio);
+    let least = px(StylePropId::MIN_WIDTH, 200);
+    // `min-content` as the minimum height is the height by the ratio in both browsers.
+    let content = rule(StylePropId::MIN_HEIGHT, StyleValue::Keyword(0));
+    for (own, least, height) in [
+        (None, None, 75),
+        (Some(20), None, 20),
+        (Some(100), None, 100),
+        (Some(20), Some(least), 50),
+        (Some(20), Some(content), 75),
+    ] {
+        let own = own.map(|own| px(StylePropId::HEIGHT, own));
+        let style: Vec<_> = own
+            .into_iter()
+            .chain(least)
+            .chain([ratio.clone()])
+            .collect();
+        let parts = [
+            (None, Container, &column[..], 1),
+            (Some(0), Table, &style, 1),
+        ];
+        let found = boxes(&parts)[1];
+        assert_eq!([found.width, found.height], [300 * 64, height * 64]);
+    }
+    // Without a ratio nothing asks for the narrowest width, at which this caption has two lines.
+    let wrap = rule(StylePropId::WRAP, StyleValue::Keyword(1));
+    let line = [
+        rule(StylePropId::DISPLAY, StyleValue::Display(Display::Flex)),
+        wrap,
+    ];
+    let word = [px(StylePropId::WIDTH, 30), px(StylePropId::HEIGHT, 9)];
+    let own = [px(StylePropId::HEIGHT, 20)];
+    let parts = [
+        (None, Container, &column[..], 1),
+        (Some(0), Table, &own, 1),
+        (Some(1), LayoutKind::TableCaption, &[], 1),
+        (Some(2), Container, &line, 1),
+        (Some(3), Container, &word, 1),
+        (Some(3), Container, &word, 1),
+    ];
+    assert_eq!(boxes(&parts)[1].height, 29 * 64);
 }
 
 /// Overlapping downward spans with distinct expiries preserve exact HTML §4.9.12.1
@@ -659,6 +722,73 @@ fn rows_share_the_height_of_a_table_and_of_wide_cells() {
     }
 }
 
+/// A row group without a visible row takes its spacing from a height that the table shares
+/// out, in Chromium and in Firefox. A hidden group does not. Each state is reached from
+/// each other one by an edit.
+#[test]
+fn a_row_group_without_a_visible_row_takes_its_spacing() {
+    use LayoutKind::{Container, Table, TableBody, TableCell, TableHead, TableRow};
+    let hidden = [rule(
+        StylePropId::DISPLAY,
+        StyleValue::Display(Display::None),
+    )];
+    let content = [px(StylePropId::WIDTH, 20), px(StylePropId::HEIGHT, 10)];
+    // The group beside the row, the row in it, and the height of the visible row.
+    let states: [(&[StyleRule], &[StyleRule], i32); 3] =
+        [(&[], &[], 37), (&[], &hidden, 74), (&hidden, &[], 76)];
+    let ratio = StyleValue::Ratio([1.0_f32.to_bits(), 2.0_f32.to_bits()]);
+    let ratio = rule(StylePropId::ASPECT_RATIO, ratio);
+    for height in [
+        vec![px(StylePropId::HEIGHT, 80)],
+        vec![px(StylePropId::MIN_HEIGHT, 80)],
+        vec![px(StylePropId::WIDTH, 40), ratio],
+    ] {
+        let build = |(group, row, _): (&[StyleRule], &[StyleRule], i32)| {
+            mounted(&[
+                (None, Table, &height, 1),
+                (Some(0), TableBody, group, 1),
+                (Some(1), TableRow, row, 1),
+                (Some(2), TableCell, &[], 1),
+                (Some(3), Container, &content, 1),
+                (Some(0), TableBody, &[], 1),
+                (Some(5), TableRow, &[], 1),
+                (Some(6), TableCell, &[], 1),
+                (Some(7), Container, &content, 1),
+            ])
+        };
+        for from in states {
+            for to in states {
+                let (mut session, slots) = build(from);
+                assert_eq!(rects(&session, &slots)[6].height, from.2 * 64, "{height:?}");
+                session
+                    .turn(|t| {
+                        t.set_layout_style(slots[1], site(to.0))?;
+                        t.set_layout_style(slots[2], site(to.1))
+                    })
+                    .unwrap();
+                let (fresh, new) = build(to);
+                assert_eq!(
+                    rects(&session, &slots),
+                    rects(&fresh, &new),
+                    "{from:?} {to:?}"
+                );
+            }
+        }
+        // The last item of a `for` goes, and the head has none.
+        let (mut session, slots) = build(states[0]);
+        session
+            .turn(|t| {
+                for part in [4, 3, 2] {
+                    t.remove(slots[part])?;
+                }
+                let none = Constraints::default();
+                t.layout_node("", Some(slots[0]), TableHead, none, StyleSite::default())
+            })
+            .unwrap();
+        assert_eq!(rects(&session, &slots)[6].height, 72 * 64, "{height:?}");
+    }
+}
+
 /// In a flex container, a grid or a cell, a table's content size leaves out its column
 /// percentages, but the table fits itself with them. An absolute or fixed box is in its
 /// containing block. One table goes through the parents below, and has Chromium's width under each. Its
@@ -985,23 +1115,27 @@ fn a_percentage_in_a_cell_reads_the_height_of_the_cell_or_the_table() {
     let height = |of| Some(px(StylePropId::HEIGHT, of));
     let half = |property| rule(property, StyleValue::Percent(5000));
     let low = Some(px(StylePropId::MIN_HEIGHT, 80));
+    let share = Some(half(StylePropId::HEIGHT));
     let cases = [
         ([None, None, None, None], 0),
         ([height(36), None, None, None], 0),
         ([height(37), None, None, None], 31),
         ([height(80), None, None, None], 74),
-        ([low, None, None, None], 0),
+        ([low.clone(), None, None, None], 0),
         ([None, height(80), None, None], 0),
         ([None, None, height(80), None], 0),
         ([None, None, None, height(80)], 78),
-        ([None, None, None, Some(half(StylePropId::HEIGHT))], 0),
-        (
-            [height(80), None, None, Some(half(StylePropId::HEIGHT))],
-            74,
-        ),
+        ([None, None, None, share.clone()], 0),
+        ([height(80), None, None, share.clone()], 74),
+        ([low.clone(), None, None, share.clone()], 0),
     ];
-    for (at, (rules, basis)) in cases.into_iter().enumerate() {
-        let [table, body, row, cell] = &rules;
+    // A percentage counts as the table's height also if it has no basis.
+    let own = [share.clone(), low].into_iter().flatten().collect();
+    let cases = cases
+        .map(|([table, body, row, cell], basis)| ((Vec::from_iter(table), body, row, cell), basis));
+    let shared = ((own, None, None, share), 74);
+    for (at, (rules, basis)) in cases.into_iter().chain([shared]).enumerate() {
+        let (table, body, row, cell) = &rules;
         let boxes = boxes(&[
             (None, Table, table.as_slice(), 1),
             (Some(0), TableBody, body.as_slice(), 1),

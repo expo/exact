@@ -33,14 +33,14 @@ The remaining lines name files in your app, as in this output for an Exact 2 app
 ```text
 app.json#/rust: Use a value allowed by the manifest schema.
 app.contract: ready for `exact migrate --write`.
-drums.contract: no host runs `sequence`. On standalone iOS, macOS, Android and web, run `exact module install audio` for timed samples. On standalone iOS, Android and web, run `exact module install midi` for notes from a keyboard.
+drums.contract: no host runs `sequence`. On standalone iOS, macOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes and control changes from a keyboard.
 pads.contract: unchanged
 pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there, move them to a component file that you import `by platform`, and add a file without sounds for each of these hosts.
 ```
 
 - **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
 - **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
-- **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, macOS, Android and web, the [sounds module](../../@main/modules/AUTHORING.md#schedule-short-sounds) plays short takes. On standalone iOS, Android and web, the [MIDI module](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) reads notes from a keyboard. There is no `@exact/media-capture` package. On standalone iOS, macOS, Android and the web, the [microphone](../../@main/modules/AUTHORING.md#hear-the-microphone) module gives live samples.
+- **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, macOS, Android and web, the [sounds module](../../@main/modules/AUTHORING.md#schedule-short-sounds) plays short takes. On standalone iOS, macOS, Android and web, the [MIDI module](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) reads notes and control changes from a keyboard. There is no `@exact/media-capture` package. On standalone iOS, macOS, Android and the web, the [microphone](../../@main/modules/AUTHORING.md#hear-the-microphone) module gives live samples.
 - **Declares no `sound`.** The file calls `playSound` or `playSounds` and declares no WAV file, so nothing is heard. Declare each one at the top level: `sound "assets/kick.wav"`.
 - **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web and in iOS, macOS and Android apps. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
   - To ship there too, import the component with `use Pads from "./pads.contract" by platform`. A build for Linux then reads `pads.linux.contract` when that file exists, and a build for Windows reads `pads.windows.contract`. Give those files the same component without sounds.
@@ -100,7 +100,7 @@ Then check the app for each platform you ship. A check without a host covers onl
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 31 `@exact/*` packages: `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`.
+Exact 3 has 31 `@exact/*` packages: `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `login-item`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation`, `vision` and `webview`. For a Convex backend, import [`@exact/convex`](typescript.md#use-convex) in `app.ts`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. Adding a grant cannot enable a missing operation. On a web page with account sign-in, `writeText` and `writeHtml` are the only package operations you can call.
 
@@ -233,7 +233,7 @@ action follow(url: string):
 
 ## Move app logic and data
 
-On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. A standalone iOS account app can run TypeScript and display images. Keep private records in its account collection. The macOS collection host still refuses `app.ts`.
+On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, a single-window account app can run `app.ts` in a development build if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Every other macOS build with a collection refuses `app.ts`. Keep private records in the account collection.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |

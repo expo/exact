@@ -129,7 +129,7 @@ component App:
 [Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
 
 - Write `src` as a literal or a choice of literals. Each is a file below `assets/` or an `https` address. For tests, `http://127.0.0.1` and `http://[::1]` work too. `exact build linux` copies the files beside `app`, so keep them together.
-- `exact check linux` refuses an address from data, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
+- `exact check linux` refuses an address from data, `poster`, `playbackRate`, and every `controls` value except the literal `false`. Put Play and Pause on buttons that change `paused`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
 - An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.
 
@@ -449,7 +449,7 @@ impl Operations for Provider {
         Ok("app:/data/modules/snapshots/blue.dot".into())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, (width, height)| {
         use super::api::picture::Srgb;
         if file != b"DOT" {
@@ -463,7 +463,7 @@ impl Operations for Provider {
 }
 ```
 
-Only Linux has `IMAGE_DECODER` and `api::picture`. The `#[cfg(target_os = "linux")]` lets the same `rust/lib.rs` compile for the app's other platforms.
+Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms.
 
 The worker calls the decoder only for files under this module’s folder after a call has opened the module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic or a wrong buffer length also runs the `error` action.
 

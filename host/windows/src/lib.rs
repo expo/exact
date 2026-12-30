@@ -39,6 +39,10 @@ pub use exact_fs::copy_screenshot;
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script<S = ()> = display::worker::Worker<false, S>;
+#[cfg(feature = "app-code-direct")]
+pub use display::app_code::ScriptWithAppCode;
+#[cfg(feature = "app-code")]
+pub use display::app_code::{self, AppCode};
 #[cfg(feature = "script-http")]
 pub use display::{app_files::AppFiles, worker::Requests};
 use exact_core_plan::{app_source_names, vocab::NodeType, Admitted, IntoPlan, Links, StyleColumn};
@@ -142,6 +146,9 @@ pub use win32::*;
 mod labels;
 #[cfg(all(windows, feature = "uniform"))]
 mod uniform;
+#[cfg(all(test, not(windows), feature = "uniform", feature = "provider-images"))]
+#[path = "uniform/files.rs"]
+mod uniform_files;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
 #[cfg(all(windows, feature = "directwrite"))]

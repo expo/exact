@@ -22,7 +22,15 @@ pub enum Runner {
     Standard,
     #[cfg(feature = "picture-cache")]
     PictureCache,
+    #[cfg(feature = "app-code")]
+    AppCode,
+    #[cfg(feature = "app-code")]
+    AppCodeHttp,
     Script,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCode,
+    #[cfg(all(feature = "script", feature = "app-code"))]
+    ScriptAppCodeHttp,
     /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
     Web,
     /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
@@ -48,7 +56,15 @@ impl Runner {
             Self::Standard => "standard",
             #[cfg(feature = "picture-cache")]
             Self::PictureCache => "picture-cache",
+            #[cfg(feature = "app-code")]
+            Self::AppCode => "app-code",
+            #[cfg(feature = "app-code")]
+            Self::AppCodeHttp => "app-code-http",
             Self::Script => "script",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCode => "script-app-code",
+            #[cfg(all(feature = "script", feature = "app-code"))]
+            Self::ScriptAppCodeHttp => "script-app-code-http",
             Self::Web => "web",
             Self::Streams => "streams",
             Self::Sockets => "sockets",
@@ -1101,7 +1117,17 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .is_some_and(|id| id.starts_with("queries:"));
     #[cfg(not(feature = "modules"))]
     let queries = false;
-    for name in exact_core_plan::app_source_names(plan).filter(|_| !app.script && !queries) {
+    #[cfg(feature = "app-code")]
+    let has_app_code = |name: &str| {
+        app.app_code
+            .as_ref()
+            .is_some_and(|code| code.sources.iter().any(|s| s == name))
+    };
+    #[cfg(not(feature = "app-code"))]
+    let has_app_code = |_: &str| false;
+    for name in exact_core_plan::app_source_names(plan)
+        .filter(|name| !app.script && !queries && !has_app_code(name))
+    {
         report.refuse(
             format!(
                 "Export `{name}` from app.ts. To answer it in Rust, build a Windows program with rust.module.package."
@@ -1250,6 +1276,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
+        #[cfg(all(feature = "script", feature = "app-code"))]
+        Ok(()) if calls && app.script && app.app_code.as_ref().is_some_and(|c| c.http) => {
+            Ok(Runner::ScriptAppCodeHttp)
+        }
+        #[cfg(all(feature = "script", feature = "app-code"))]
+        Ok(()) if calls && app.script && app.app_code.is_some() => Ok(Runner::ScriptAppCode),
+        #[cfg(feature = "app-code")]
+        Ok(()) if calls && app.app_code.as_ref().is_some_and(|c| c.http) => Ok(Runner::AppCodeHttp),
+        #[cfg(feature = "app-code")]
+        Ok(()) if calls && app.app_code.is_some() => Ok(Runner::AppCode),
         Ok(()) if calls && app.script => Ok(Runner::Script),
         #[cfg(feature = "picture-cache")]
         Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),

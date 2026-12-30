@@ -238,28 +238,32 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
     c.memo = vec![None; n_tokens * tuples];
     let mut out = Vec::with_capacity(n_tokens);
     for (i, t) in design.tokens.iter().enumerate() {
-        c.whens(t);
+        let span = c.whens(t);
         if c.refused[i] {
             continue;
         }
         let mut values = Vec::with_capacity(tuples);
-        for tuple in 0..tuples {
+        let mut tuple = 0;
+        while tuple < tuples {
             let Some(value) = c.value(i, tuple) else {
+                tuple += 1;
                 continue;
             };
-            // Only a when or another token can change the value across tuples.
-            // A trace also needs the base names read at each tuple.
-            if tuple == 0
-                && tuples > 1
-                && t.whens.is_empty()
+            // Later axes vary first. Only a token read here could vary within
+            // this group. A trace needs each tuple's selection and base names.
+            if span > 1
+                && tuple.is_multiple_of(span)
                 && c.refs[i].is_empty()
-                && (!c.traced || c.based[i].is_empty())
+                && (!c.traced || (t.whens.is_empty() && c.based[i].is_empty()))
             {
-                c.memo[i * tuples + 1..(i + 1) * tuples].fill(Some(Some(value.clone())));
-                values.resize(tuples, value);
-                break;
+                let start = i * tuples + tuple;
+                c.memo[start + 1..start + span].fill(Some(Some(value.clone())));
+                values.resize(values.len() + span, value);
+                tuple += span;
+            } else {
+                values.push(value);
+                tuple += 1;
             }
-            values.push(value);
         }
         c.unselected(i);
         let fixed = c.scheme(t, &values);
@@ -992,7 +996,10 @@ impl<'a> Checker<'a> {
     }
 
     /// A `when` names declared axes and values, each axis once.
-    fn whens(&mut self, t: &'a Token) {
+    /// Return how many consecutive tuples have the same conditions, in
+    /// groups starting at tuple zero.
+    fn whens(&mut self, t: &'a Token) -> usize {
+        let mut prefix = 0;
         for w in &t.whens {
             let mut seen = BTreeSet::new();
             for (axis, value) in &w.conds {
@@ -1015,9 +1022,14 @@ impl<'a> Checker<'a> {
                     Some(_) if !seen.insert(axis) => {
                         self.at(&at, "forma-syntax", format!("`{axis}` twice in one `when`"))
                     }
-                    Some(_) => {}
+                    Some((i, _)) => prefix = prefix.max(i + 1),
                 }
             }
+        }
+        if prefix == 0 || self.tuples == 0 {
+            self.tuples
+        } else {
+            self.radix[prefix..].iter().product()
         }
     }
 

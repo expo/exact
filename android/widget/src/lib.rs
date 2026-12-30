@@ -7,6 +7,7 @@
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::{Links, StyleColumn, READS};
 use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Verdict, Viewport};
+use exact_js_value::Shape;
 use exact_plan::input::PlanInput;
 use exact_scene::text::{AxisOffer, ResolvedStyle, WhiteSpace};
 use exact_scene::{ColourRole, Kind, Role, Snapshot};
@@ -190,6 +191,20 @@ pub fn frame(
         )?;
     }
     Ok(out)
+}
+
+/// The text that a widget's file holds for `entries`, the JSON of the list that `refresh` names. A
+/// record takes its fields by name, as an answer of `app.ts` does. The error names no value.
+pub fn save(plan: &[u8], entries: &str) -> Result<String, String> {
+    let plan = &exact_plan::Plan::decode(plan).map_err(|e| e.to_string())?;
+    let ty = plan.slot(exact_plan_observe::snapshot_slot(plan)?).ty;
+    let props = Shape::from_plan(plan, ty)?;
+    let fields = vec![("date".into(), Shape::Number), ("props".into(), props)];
+    let shape = Shape::List(Shape::Record(fields.into()).into());
+    let json = serde_json::from_str(entries).map_err(|e| e.to_string())?;
+    let value = exact_js_value::project_json(&json, &shape)?;
+    let text = exact_plan_observe::save_entries(plan, ty, &value);
+    Ok(text.ok_or("a text is none that its type allows, or it is over 100 entries or 256 KiB")?)
 }
 
 /// What the boxes around a box give it.

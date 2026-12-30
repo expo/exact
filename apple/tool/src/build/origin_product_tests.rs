@@ -238,6 +238,7 @@ fn origin_archive_matches_the_swift_readers() {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             pointer_samples: context_events,
+            touch_facts: context_events,
             context_events,
             access_focus,
             focus_pairs: access_focus,
@@ -339,6 +340,7 @@ fn origin_archive_matches_the_swift_readers() {
             ("-press-detail", press_detail),
             ("exact_context_events", context_events),
             ("exact_pointer_samples", context_events),
+            ("exact_touch_facts", context_events),
             ("-samples", context_events),
             ("-context", context_events),
             ("exact_access_focus", access_focus),
