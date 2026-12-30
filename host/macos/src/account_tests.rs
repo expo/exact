@@ -846,7 +846,11 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
             "protocol_handlers": [{"protocol": "shop", "url": "/open?u=%s"}],
             "host": {"macos": {
                 "activationPolicy": "accessory", "infoPlist": keys,
-                "appTransportSecurity": {"allowsLocalNetworking": true}, "workspace": {
+                "appTransportSecurity": {
+                    "allowsLocalNetworking": true,
+                    "allowsArbitraryLoadsInWebContent": true
+                },
+                "workspace": {
                     "panes": ["a", "b"], "dividers": ["c"], "rows": "d",
                     "documentField": "e", "documentTitle": "f"
                 },
@@ -889,8 +893,13 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
         let error = MacosAppConfig::parse_json(&doc, "shop").unwrap_err();
         assert!(error.contains("host.macos.appTransportSecurity"), "{error}");
     }
-    let local = serde_json::json!({"NSAllowsLocalNetworking": true});
-    assert_eq!(written["NSAppTransportSecurity"], local);
+    assert_eq!(
+        written["NSAppTransportSecurity"],
+        serde_json::json!({
+            "NSAllowsLocalNetworking": true,
+            "NSAllowsArbitraryLoadsInWebContent": true
+        })
+    );
     assert!(written.len() > 18, "{written:?}");
     assert_eq!(written["CFBundleDevelopmentRegion"], "en");
     // An app's own list of languages replaces the derived one before rendering.

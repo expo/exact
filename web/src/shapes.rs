@@ -146,45 +146,26 @@ impl ViewFunctions {
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
-    pub fn callback(
-        &mut self,
-        plan: &Plan,
-        scope: &crate::expr::Scope,
-        sheet: &crate::css_sheet::Sheet,
-        expr: &str,
-    ) -> String {
-        self.compute(plan, scope, sheet, &format!("return {expr}"))
+    pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
+        self.compute(plan, scope, &format!("return {expr}"))
     }
 
-    pub fn compute(
-        &mut self,
-        plan: &Plan,
-        scope: &crate::expr::Scope,
-        sheet: &crate::css_sheet::Sheet,
-        body: &str,
-    ) -> String {
+    pub fn compute(&mut self, plan: &Plan, scope: &crate::expr::Scope, body: &str) -> String {
         if scope.root_text {
             return self.declare("_,k", body);
         }
-        let env = environment(plan, scope);
-        // A route's text and styles can mention a row name. Treating them as
-        // reads gives otherwise shared startup functions different signatures.
-        let mut used: Vec<_> = env.iter().filter(|n| body.contains(*n)).cloned().collect();
-        if !used.is_empty() && scope.uses_route_frames(plan) {
-            let names: Vec<_> = used.iter().map(String::as_str).collect();
-            // Parse plain JavaScript. Keep the marks in the body we intern for literal sharing.
-            let mut js = sheet.parseable(&format!("()=>{{{body}}}"));
-            if self.literals {
-                js.retain(|c| c != '\0');
-            }
-            let read = crate::chunk_api::missing_session_helpers(&js, &names);
-            debug_assert!(read.is_ok(), "{read:?} in {js}");
-            used = read.unwrap_or(used);
+        // Every joined route uses the same signature, even when a style
+        // containing "items" has a temporary mark on just one route.
+        // Region and leaf pass the frame as the site. On a cache miss,
+        // kept can also take it from the last input.
+        if scope.uses_route_frames(plan) {
+            return self.declare("items,k", body);
         }
+        let env = environment(plan, scope);
         let locals = env
             .iter()
             .enumerate()
-            .filter(|(_, name)| used.contains(name))
+            .filter(|(_, name)| body.contains(*name))
             .map(|(at, name)| format!("const {name}=env.at(-{});", env.len() - at))
             .collect::<String>();
         let params = if locals.is_empty() && crate::routes::joined(plan) {

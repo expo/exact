@@ -470,6 +470,9 @@ impl Region {
         scope: &mut dyn Scope,
         scratch: &mut exact_core_eval::Scratch,
     ) -> Result<Value, Trap> {
+        if let template::ExecBody::Steps(steps) = &self.subject {
+            return scratch.run_retained(steps, p, scope);
+        }
         let subject = self.subject.run_with(scratch, p, scope)?;
         Ok(if self.computed {
             exact_core_eval::one_nan(subject)

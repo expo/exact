@@ -231,27 +231,27 @@ impl Midi {
         Ok(())
     }
 
-    /// Sends the note of the hit at `place`. At an edit at `edit`, one that is handed already
+    /// Sends the note of the hit at `place`. After an `edit`, one that is handed already
     /// is not sent again.
     pub(super) fn note(
         &mut self,
         note: &Note,
         place: Place,
         (on, off): (f64, f64),
-        edit: Option<f64>,
+        edit: bool,
     ) -> Result<(), Failure> {
         let key = |status| vec![status | note.channel, note.key];
         let (mut start, mut end) = (key(0x90), key(0x80));
         // An edit can move a step to another place in its track, so its key tells it too.
-        let handed = |m: &Message, now| {
+        let handed = |m: &Message| {
             let Part::On((beat, step)) = m.part else {
                 return false;
             };
             let same = step == place.1 || m.port == note.output && m.bytes.starts_with(&start);
-            m.at >= now && beat == place.0 && same
+            beat == place.0 && same
         };
-        let mut kept = self.sent.iter().take(self.kept);
-        if edit.is_some_and(|now| kept.any(|m| handed(m, now))) {
+        // It can have sounded since: a slower tempo puts its beat ahead again.
+        if edit && self.sent.iter().take(self.kept).any(handed) {
             return Ok(());
         }
         start.push(note.velocity);

@@ -446,7 +446,7 @@ pub(super) fn style_entries<const EMIT: bool>(
             || matches!(id, StyleId::Cursor | StyleId::FontSmoothing)
                 && host == AdmissionHost::AppKit;
         if !drawn && exact_core_plan::unread_style(id)
-            || exact_core_plan::implicit_control_size(&b)
+            || host != AdmissionHost::AppKit && exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {
             continue;

@@ -159,7 +159,14 @@ fn seeded_shared_inputs_repaint_when_the_site_and_key_stay_fixed() {
         let scoped_form = if scoped { "scoped" } else { "" };
         let bindings = form(
             crate::bindings::RUNTIME,
-            &["shaped", scoped_form, "region", "region-cache", "derives"],
+            &[
+                "shaped",
+                "frame",
+                scoped_form,
+                "region",
+                "region-cache",
+                "derives",
+            ],
         );
         let scopes = form(include_str!("binding-scopes.js"), &["shaped", "locals"]);
         let leaf = form(include_str!("leaf-updates.js"), &["shaped"]);
@@ -180,6 +187,7 @@ for(const retained of [8,64]){
   bindingCache.clear();
   leafClear();
   for(let i=0;i<retained;i++)kept('retained'+i,key,[i],compute,site);
+  check(frame=>kept('row',key,[slot,frame],(items,k)=>({value:[items?.[0],k]})),['Before',key],['After',key]);
   slot=1;
   calls=comparisons=0;
   const start=performance.now();

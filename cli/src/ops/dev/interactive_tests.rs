@@ -1426,7 +1426,7 @@ let package = Package(name: "MeterKit",
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "installs Hello on the Simulator named by EXACT_SIM"]
-fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
+fn ios_literal_save_keeps_the_process_and_a_new_tree_needs_a_key_or_a_new_launch() {
     let sim = std::env::var("EXACT_SIM").unwrap();
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
@@ -1448,11 +1448,9 @@ fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
     assert_eq!(ios.launched_pid, Some(pid));
     let saved = ios.running.clone().unwrap();
     assert_ne!(original, saved);
-    fs::write(
-        &entry,
-        changed.replace("    text", "    column:\n      text"),
-    )
-    .unwrap();
+    let tree = changed.replace("    text", "    column:\n      text");
+    fs::write(&entry, &tree).unwrap();
+    ios.keys = true;
     assert!(ios
         .reload(None)
         .unwrap_err()
@@ -1464,4 +1462,13 @@ fn ios_literal_save_keeps_the_process_and_refuses_a_new_tree() {
     assert_eq!(ios.running.as_ref(), Some(&original));
     assert_eq!(ios.launched_pid, Some(pid));
     assert!(pid_alive(pid));
+
+    // Without a terminal nobody can press a key, so the save opens the app again.
+    ios.keys = false;
+    fs::write(&entry, tree).unwrap();
+    ios.reload(None).unwrap();
+    assert!(ios
+        .launched_pid
+        .is_some_and(|new| new != pid && pid_alive(new)));
+    assert_ne!(ios.running.as_ref(), Some(&original));
 }

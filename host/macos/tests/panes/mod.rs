@@ -1,6 +1,6 @@
 use super::*;
 
-fn exercise(app: &str, name: &str, checks: &str) -> tempfile::TempDir {
+fn exercise(app: impl AsRef<Path>, name: &str, checks: &str) -> tempfile::TempDir {
     exercise_window(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join(app),
         &workspace_root().join(format!("target/macos-{}", name.to_lowercase())),
@@ -14,7 +14,67 @@ fn exercise(app: &str, name: &str, checks: &str) -> tempfile::TempDir {
 #[ignore = "hides the library of one Mac window with the menu, its shortcut and the app"]
 fn each_window_hides_its_own_pane() {
     let home = exercise("tests/panes", "Panes", include_str!("PaneWindows.swift"));
+    for (directory, relaunch) in [("first", false), ("second", false), ("first", true)] {
+        let args = [
+            "--exact-background",
+            "--exact-probe",
+            "layout.json",
+            "--exact-settings-dir",
+            directory,
+        ];
+        run_window(
+            &home,
+            "Panes",
+            args.into_iter().chain(relaunch.then_some("--relaunch")),
+        );
+    }
     run_window(&home, "Panes", ["--relaunch"]);
+    check_split_failures(home.path());
+}
+
+fn check_split_failures(root: &Path) {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let probe = |directory: &str, save: bool, reason: &str| {
+        let args = [
+            "--exact-background",
+            "--exact-probe",
+            "probe.json",
+            "--exact-settings-dir",
+            directory,
+            "--exact-exit-after-probe",
+        ];
+        let result = launch_window(
+            root,
+            "Panes",
+            args.into_iter().chain(save.then_some("--save-width")),
+        );
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{directory}: {stderr}");
+        assert!(stderr.contains(reason), "{directory}: {stderr}");
+        assert!(
+            !root.join("probe.json").try_exists().unwrap(),
+            "{directory}"
+        );
+    };
+
+    fs::write(root.join("file"), "").unwrap();
+    probe("file", false, "choose a directory for --exact-settings-dir");
+
+    for directory in ["linked", "malformed", "locked"] {
+        fs::create_dir(root.join(directory)).unwrap();
+    }
+    for entry in fs::read_dir(root.join("second")).unwrap() {
+        let entry = entry.unwrap();
+        symlink(entry.path(), root.join("linked").join(entry.file_name())).unwrap();
+        fs::write(root.join("malformed").join(entry.file_name()), "invalid").unwrap();
+    }
+    for directory in ["linked", "malformed"] {
+        probe(directory, false, "could not read --exact-settings-dir");
+    }
+
+    fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o500)).unwrap();
+    probe("locked", true, "could not save --exact-settings-dir");
 }
 
 #[test]
@@ -34,5 +94,41 @@ fn a_covered_view_takes_no_frames() {
         "../../apple/tool/tests/native_views/frames",
         "Frames",
         include_str!("FramesWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "moves a split route's detail toolbar in an AppKit window"]
+fn book_toolbar() {
+    exercise(
+        "tests/panes/book",
+        "LibraryBook",
+        include_str!("Book.swift"),
+    );
+}
+
+#[test]
+#[ignore = "centers the default detail's wordmark in a Mac split"]
+fn default_toolbar() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::create_dir(dir.join("assets")).unwrap();
+    fs::write(
+        dir.join("assets/mark.png"),
+        include_bytes!("../../../../game/fixtures/easel/assets/art/tiles.png"),
+    )
+    .unwrap();
+    fs::write(dir.join("app.json"), r#"{"app":{"name":"Decks","id":"org.exact.decks"},"host":{"macos":{"workerEngine":false}}}"#).unwrap();
+    fs::write(dir.join("app.contract"), include_str!("decks.contract")).unwrap();
+    exercise(dir, "Decks", include_str!("Decks.swift"));
+}
+
+#[test]
+#[ignore = "compares a split route with a system sidebar in two Mac windows"]
+fn sidebar_window() {
+    exercise(
+        "tests/panes/sidebar",
+        "Study",
+        include_str!("Sidebar.swift"),
     );
 }

@@ -13,7 +13,7 @@ use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_js_ts_build::{Factory, RustBuild};
 use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
-    PACKAGE_ID as CLIPBOARD, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
+    PACKAGE_ID as CLIPBOARD, READ_IMAGE, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
 use exact_module_schema::local::{
     device, media, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
@@ -380,7 +380,10 @@ impl Modules {
                         let source = select_template(source, "markup", html || link);
                         let source = select_template(&source, "html", html);
                         let source = select_template(&source, "link", link);
-                        select_template(&source, "image", calls(WRITE_IMAGE)).into_bytes()
+                        let (copies, pastes) = (calls(WRITE_IMAGE), calls(READ_IMAGE));
+                        let source = select_template(&source, "picture", copies || pastes);
+                        let source = select_template(&source, "image", copies);
+                        select_template(&source, "paste", pastes).into_bytes()
                     } else {
                         bytes.to_vec()
                     };
@@ -602,7 +605,8 @@ impl Modules {
         runtime = select_template(&runtime, "write-queue", account && clipboard);
         let reads = clipboard
             && plan.modules.iter().any(|row| {
-                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+                row_name(plan, row) == "clipboard"
+                    && matches!(plan.str(row.declared), READ_TEXT | READ_IMAGE)
             });
         let waits: Vec<_> = WAITS
             .into_iter()
@@ -612,6 +616,7 @@ impl Modules {
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
         runtime = select_template(&runtime, "reads", reads);
+        runtime = select_template(&runtime, "pastes", pastes_pictures(plan));
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account);
         let inert = crate::control::Inert::for_plan(plan);
@@ -1144,10 +1149,19 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     }
 }
 
+fn calls_clipboard(plan: &Plan, call: &str) -> bool {
+    let mut rows = plan.modules.iter();
+    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == call)
+}
+
 /// Whether the app copies pictures by their address.
 pub(crate) fn copies_pictures(plan: &Plan) -> bool {
-    let mut rows = plan.modules.iter();
-    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == WRITE_IMAGE)
+    calls_clipboard(plan, WRITE_IMAGE)
+}
+
+/// Whether the app shows pictures that a person pastes, which have `blob:` addresses.
+pub(crate) fn pastes_pictures(plan: &Plan) -> bool {
+    calls_clipboard(plan, READ_IMAGE)
 }
 
 /// The page's name for the module of an operation.
