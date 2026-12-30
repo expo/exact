@@ -7,7 +7,7 @@ struct AppRouteOwners {
     let size: CGSize
     let safe: NSEdgeInsets
     let cover: Bool
-    let hierarchy: SheetSource.Sample
+    let hierarchy: SheetSource.Sample?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
       lhs.size == rhs.size && NSEdgeInsetsEqual(lhs.safe, rhs.safe)
@@ -108,7 +108,10 @@ struct AppRouteOwners {
       let cover =
         content.dialog
         ? content.window?.styleMask.contains(.fullSizeContentView) == true : host.viewport.cover
-      guard let hierarchy = content.source.sample(content, host, safe: safe) else { return nil }
+      // A tab sidebar pane needs its own width but has no sheet or inspector geometry.
+      let sidebar = content.splitOwner != nil && content.split == nil
+      let hierarchy = sidebar ? nil : content.source.sample(content, host, safe: safe)
+      guard sidebar || hierarchy != nil else { return nil }
       allocation = Allocation(
         size: bounds.size, safe: safe, cover: cover, hierarchy: hierarchy)
     }
@@ -119,7 +122,9 @@ struct AppRouteOwners {
     let result: Int32
     if let allocation {
       var sample = allocation.sample
-      result = allocation.hierarchy.submit(session, id, &sample)
+      result =
+        allocation.hierarchy?.submit(session, id, &sample)
+        ?? exact_session_update_owner(session, id, &sample)
     } else {
       result = exact_session_update_owner(session, id, nil)
     }

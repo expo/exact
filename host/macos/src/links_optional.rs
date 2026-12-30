@@ -292,7 +292,9 @@ let macKeyFlags = SceneFlag.fieldKey
                 writeln!(swift, "private let readsDisplay: UInt32 = {display}").unwrap();
             }
             if selected.native_chain
-                && (selected.route_sheets || selected.dialog_sheets)
+                && (selected.route_sheets
+                    || selected.dialog_sheets
+                    || selected.archive_plan.mac_sidebar_content)
                 && selected.captured.is_some()
             {
                 header.push_str("typedef struct { ExactWindowRect pane, presenter, session, display; ExactSafeAreaInsets pane_safe, presenter_safe, session_safe, content, screen; uint32_t has_screen; ExactWindowRect auxiliary[2]; bool reads_auxiliary; } ExactSheetGeometry;\n");
@@ -528,6 +530,7 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     ]);
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
+        optional(selected.archive_plan.mac_sidebar_content, include_str!("../swift/SidebarContent.swift")),
         if selected.archive_plan.mac_sidebar_sections {
             include_str!("../swift/SidebarSections.swift")
         } else {

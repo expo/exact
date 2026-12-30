@@ -614,10 +614,7 @@ component App:
         assert_eq!(ios(), expected);
     }
     std::fs::write(&path, favorites).unwrap();
-    let errors = check("macos").err().expect("iPad sidebar content");
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("supports sections only")));
+    check("macos").unwrap();
     let sections = r#"component App:
   view:
     column toolbarPlacement="sidebar":
@@ -625,16 +622,14 @@ component App:
         link "Birds" href="/deck/42"
 "#;
     for child in [
-        "if true:\n        header:\n          text \"Title\"",
+        "if true:\n        text \"Title\"",
         r#"row role="toolbar" toolbarPlacement=(true ? "bottom" : ""):
         button "Add""#,
     ] {
         std::fs::write(&path, format!("{sections}      {child}\n")).unwrap();
         let errors = check("macos").err().expect("unsupported sidebar child");
         assert!(
-            errors
-                .iter()
-                .any(|e| e.message.contains("supports sections only")),
+            errors.iter().any(|e| e.message.contains("takes sections")),
             "{errors:?}"
         );
     }

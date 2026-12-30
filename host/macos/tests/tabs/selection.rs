@@ -197,6 +197,19 @@ component App:
         .contains(&"exact_mac_sidebar_sections"));
     let links = emit_links(&selected).1;
     assert!(links.contains("class SidebarHeading"));
+    assert!(!links.contains("class SidebarContent"));
+    assert!(!selected
+        .archive_plan
+        .product_rustflags()
+        .contains(&"exact_sidebar_content"));
+    let plan =
+        contract::compile(include_str!("../../../../apps/duo-lab/favorites.contract")).unwrap();
+    let selected = select_for_plan(&plan, &cfg, true);
+    assert!(selected
+        .archive_plan
+        .product_rustflags()
+        .contains(&"exact_sidebar_content"));
+    assert!(emit_links(&selected).1.contains("class SidebarContent"));
 }
 
 #[test]

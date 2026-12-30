@@ -107,6 +107,7 @@ import AppKit
   private func disclosure(_ note: Notification, expanded: Bool) {
     guard !restoring, let section = group(note.userInfo?["NSObject"]) else { return }
     if let key = preference(section) { UserDefaults.standard.set(expanded, forKey: key) }
+    list.enclosingScrollView?.superview?.needsLayout = true
     updateAccessibility()
     selectPublished()
   }

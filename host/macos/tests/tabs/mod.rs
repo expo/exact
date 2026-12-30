@@ -125,3 +125,38 @@ fn sidebar_sections_follow_the_deck() {
     );
     run_window(&home, "Sections", Some("again"));
 }
+
+#[test]
+#[ignore = "builds the deck sidebar in an offscreen AppKit window"]
+fn sidebar_content_scrolls_above_account() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Decks","id":"org.exact.decks"}}"#,
+    )
+    .unwrap();
+    let source = include_str!("../../../../apps/duo-lab/favorites.contract")
+        .replace(
+            "text `Opened ${accounts}`",
+            "text `Opened ${accounts}` testId=\"opened\"",
+        )
+        .replace(
+            "button \"Account\"",
+            "button \"Account\" testId=\"account\" font-size=42",
+        )
+        .replace(
+            "text (renamed ? \"Synced\" : \"Last sync today\")",
+            "text (renamed ? \"Synced\" : \"Last sync today\") font-size=42",
+        );
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sidebar-content"),
+        "Decks",
+        concat!(
+            include_str!("SidebarChecks.swift"),
+            include_str!("SidebarContent.swift")
+        ),
+        false,
+    );
+}
