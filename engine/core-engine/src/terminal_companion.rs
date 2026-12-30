@@ -726,14 +726,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let item = scene.item(node)?.node;
                 let flags = scene.row::<Authored>(node).map_or(0, |(a, _)| a.state);
                 let enabled = item.flags & flag::DISABLED == 0;
-                let keys = shortcuts
+                let (keys, shared) = shortcuts
                     .as_deref()
                     .filter(|_| enabled)
                     .unwrap_or_default()
                     .split_ascii_whitespace()
                     .filter_map(&normalize)
-                    .filter(|key| claimed.insert(key.clone()))
-                    .collect();
+                    .partition(|key| claimed.insert(key.clone()));
                 Some(DesktopCommand {
                     node,
                     generation: item.generation,
@@ -743,6 +742,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     enabled,
                     checked: flags & (state::CHECKED | state::PRESSED | state::SELECTED) != 0,
                     keys,
+                    shared,
                 })
             })
             .collect()
@@ -1137,7 +1137,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Selectionchange => meta.hears_selection = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
-                            EventKind::Key => meta.has_key = true,
+                            EventKind::Key => {
+                                meta.has_key = true;
+                                meta.supplies_keys = true;
+                            }
+                            EventKind::Keycapture | EventKind::Keyup => meta.supplies_keys = true,
                             EventKind::Submit => meta.has_submit = true,
                             #[cfg(feature = "contact-input")]
                             EventKind::Select => meta.has_select = true,

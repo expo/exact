@@ -130,3 +130,52 @@ fn cancel_without_a_handler_stays_on_the_search_tab() {
     assert_eq!(router(&h).tab, "find");
     h.node("search");
 }
+
+#[test]
+fn search_cancel_delivers_each_command_once() {
+    let mut results = Vec::new();
+    for container in ["column", "header"] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state query = ""
+  action clear:
+    focus("other")
+    preventDefault()
+    copyText("saved")
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          {container}:
+            h2 "Mail"
+            input type="search" bind=query cancel=clear aria-label="Find" testId="search"
+          input id="other" testId="other" aria-label="Other"
+"#
+        ))
+        .unwrap();
+        let host = crate::failure_tests::test_host(Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        });
+        let links = exact_core_link::dynamic(host.column).with_clipboard_writer(true);
+        let mut h = Host {
+            engine: CoreEngine::selected(plan, 1, host, links).unwrap(),
+            scene: exact_scene::Snapshot::default(),
+            last: None,
+        };
+        h.apply(&Op::Open("/"));
+        h.apply(&Op::Present);
+        let other = h.node("other");
+        cancel(&mut h);
+        assert_eq!(h.engine.take_host_commands(), [HostCommand::Focus(other)]);
+        let mut copies = Vec::new();
+        h.engine
+            .take_clipboard_writes(|text| copies.push(text.to_owned()));
+        assert!(h.engine.session.as_ref().unwrap().commands().is_empty());
+        results.push(copies);
+    }
+    assert_eq!(results, [vec!["saved"], vec!["saved"]]);
+}
