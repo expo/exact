@@ -238,7 +238,7 @@ pub struct Painted {
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
-    /// Each element that handles a pointer event, and how many of `controls` were painted before it.
+    /// Each pointer handler or cursor region and the number of controls painted before it.
     #[cfg(feature = "pointer-events")]
     pub pointers: Vec<(Control, usize)>,
     /// Each element painted, when the view asks for them.
@@ -275,8 +275,24 @@ struct RowRun {
 impl Painted {
     /// Opposite turns can have the same bounds and different hit areas.
     #[cfg(feature = "poses")]
-    pub fn same_target_poses(&self, other: &Self) -> bool {
-        self.posed == other.posed
+    pub fn same_target_poses(&self, other: &Self, hears: impl Fn(u32) -> bool) -> bool {
+        self.target_poses(&hears).eq(other.target_poses(&hears))
+    }
+
+    #[cfg(feature = "poses")]
+    fn target_poses<'a>(
+        &'a self,
+        _hears: &'a impl Fn(u32) -> bool,
+    ) -> impl Iterator<Item = (Target, &'a posed::Upright)> + 'a {
+        self.posed.iter().filter_map(|&(target, ref pose)| {
+            // A cursor-only box can shift every later pointer index without moving a receiver.
+            #[cfg(feature = "pointer-events")]
+            if let Target::Pointer(i) = target {
+                let node = self.pointers[i].0.node;
+                return _hears(node).then_some((Target::Pointer(node as usize), pose));
+            }
+            Some((target, pose))
+        })
     }
 
     pub(crate) fn control_covers(&self, at: usize, x: i32, y: i32) -> bool {

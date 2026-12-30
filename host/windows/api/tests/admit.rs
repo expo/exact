@@ -1326,6 +1326,9 @@ fn windows_accepts_room_between_lines() {
 #[test]
 fn cursor_selects_the_standard_window() {
     let page = view(r#"box cursor="crosshair" width=100 height=100"#);
+    let bytes = encode(&App::default(), &page, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Standard).is_ok());
+    assert!(decode(&bytes, Runner::Plain).is_err());
     assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
     let page = plan(
         r#"component App:

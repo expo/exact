@@ -537,6 +537,28 @@ mod tests {
 
     #[cfg(feature = "pointers")]
     #[test]
+    fn cursor_change_posts_without_mouse_input() {
+        let targets = Targets::default();
+        // A null window posts to this thread. No desktop window needs to take focus.
+        unsafe {
+            let mut message = MSG::default();
+            let receive = |message: &mut MSG| {
+                PeekMessageW(message, std::ptr::null_mut(), CURSOR, CURSOR, PM_REMOVE) != 0
+            };
+            assert!(!receive(&mut message));
+            point(0, &targets, Cursor::Crosshair);
+            assert!(receive(&mut message));
+            let previous = GetCursor();
+            set_cursor(&targets);
+            let shown = SetCursor(previous);
+            assert_eq!(shown, LoadCursorW(std::ptr::null_mut(), IDC_CROSS));
+            point(0, &targets, Cursor::Crosshair);
+            assert!(!receive(&mut message));
+        }
+    }
+
+    #[cfg(feature = "pointers")]
+    #[test]
     fn overlay_cursors_use_the_system_shapes() {
         assert!(cursor_handle(Cursor::Hidden as u8).is_null());
         for (cursor, shape) in [

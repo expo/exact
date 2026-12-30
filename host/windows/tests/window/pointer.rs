@@ -253,6 +253,8 @@ fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
         box width=30 height=30 cursor="ns-resize"
         box width=30 height=30 cursor="ew-resize"
         box width=30 height=30 cursor="nesw-resize"
+        box width=40 height=30 cursor="crosshair":
+          button "Go" width=40 height=30 cursor="default"
 "#;
     let mut display = overlay(source);
     let mut send = |event| {
@@ -276,6 +278,7 @@ fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
     assert_eq!(send(moved(10, 110)), Cursor::NsResize);
     assert_eq!(send(moved(40, 110)), Cursor::EwResize);
     assert_eq!(send(moved(70, 110)), Cursor::NeswResize);
+    assert_eq!(send(moved(105, 110)), Cursor::Arrow);
     assert_eq!(send(moved(140, 110)), Cursor::Arrow);
 }
 
@@ -296,7 +299,7 @@ fn cursor_only_changes_keep_the_drag_and_queued_release() {
     column:
       box width=100 height=50 pointerdown=start pointermove=drag pointerup=finish pointercancel=start:
         box width=20 height=20 cursor="nwse-resize"
-      box width=100 height=50 cursor=shape
+      box width=100 height=50 cursor=shape scale=0.8
       text shape testId="shape"
 "#;
     let mut display = overlay(source);
@@ -327,10 +330,10 @@ fn cursor_clears_an_unknown_state_value() {
     let mut display = overlay(
         r#"component App:
   state shape = "move"
-  action clear(e: PointerEvent):
-    shape = `unknown${e.clientX}`
+  action clear(key: string, e: KeyboardEvent):
+    shape = `unknown${key}`
   view:
-    box width=100 height=50 cursor=shape pointerdown=clear
+    box width=100 height=50 cursor=shape keydown=clear
 "#,
     );
     let show = |frame, _| Ok(frame);
@@ -340,7 +343,7 @@ fn cursor_clears_an_unknown_state_value() {
         .unwrap();
     assert_eq!(display.host.cursor(), Cursor::Move);
     display
-        .dispatch(MouseDown(10, 10, Held::default()), show)
+        .dispatch(Stroke("Enter", Held::default(), false), show)
         .unwrap();
     assert_eq!(display.host.cursor(), Cursor::Arrow);
 }
@@ -351,8 +354,37 @@ fn cursor_stays_metadata_on_a_display_without_windows_links() {
     let plan =
         contract::compile("component App:\n  view:\n    box width=50 height=50 cursor=\"move\"\n")
             .unwrap();
+    let mut window = Display::boot(plan.clone(), (100, 100), 96).unwrap();
+    window.dispatch(Expose, |frame, _| Ok(frame)).unwrap();
+    window.host.pointer_move(10., 10.).unwrap();
+    assert_eq!(window.host.cursor(), display::host::pointing::Cursor::Move);
     let mut host: display::Host = display::Host::boot(plan, "/", (), (), (100, 100)).unwrap();
     host.frame().unwrap();
     host.pointer_move(10., 10.).unwrap();
     assert_eq!(host.cursor(), display::host::pointing::Cursor::Arrow);
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_regions_follow_rows_after_scrolling() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+    let mut display = overlay(
+        r#"component App:
+  view:
+    list listStyle="none" width=100 height=80:
+      for n in range(90) key=n:
+        box width=100 height=40 flex-shrink=0 cursor=(n == 0 ? "move" : "text")
+"#,
+    );
+    let mut send = |event| {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+        display.host.cursor()
+    };
+    send(Expose);
+    let at_top = MouseMove(10, 10, Held::default(), Button::Up);
+    assert_eq!(send(at_top), Cursor::Move);
+    send(Wheel(10, 10, 80.));
+    assert_eq!(send(at_top), Cursor::Text);
+    assert!(!display.host.presented().unwrap().has_only_readonly_rows());
 }
