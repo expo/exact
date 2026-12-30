@@ -4913,7 +4913,6 @@ dependencies = [
  "skrifa 0.44.0",
  "windows",
  "windows-core",
- "windows-numerics",
 ]
 
 [[package]]

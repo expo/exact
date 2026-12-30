@@ -12,6 +12,17 @@ component App:
     ]),
     ReadingRun(id="rest", base="に行きます。", reading=none, spans=[]),
   ]
+  derive route = [
+    ReadingRun(id="tokyo", base="東京", reading=some("とうきょう"), spans=[]),
+    ReadingRun(id="from", base="駅から", reading=none, spans=[]),
+    ReadingRun(id="shinjuku", base="新宿", reading=some("しんじゅく"), spans=[]),
+    ReadingRun(id="to", base="駅まで", reading=none, spans=[]),
+  ]
+  state visits = 0
+  action visit:
+    let next = visits + 1
+    visits = next
+    picked = `Visits: ${next}`
   action toggle:
     shown = shown.length > 0 ? [] : ["tomorrow", "tokyo"]
   action openPart(id: string):
@@ -21,3 +32,7 @@ component App:
       reading-text runs=sentence revealed=shown highlighted=[picked] scale=0.45 activated=openPart width="100%" min-height=1
       button (shown.length > 0 ? "Hide readings" : "Show readings") press=toggle
       text picked
+      button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="9rem" height="3.5rem":
+        row width="100%" gap=8 pointer-events="none":
+          reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+          text "12"

@@ -91,7 +91,9 @@ impl Snapshot {
 }
 
 /// # Safety
-/// raw is an exclusive direct Core session. The context transfers as in Snapshot::take.
+/// The caller holds the Core session exclusively. In a resident image session,
+/// raw points to a repr(C) ImageSession whose first field is the Core session.
+/// The context transfers as in Snapshot::take.
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_button_metrics(
     raw: *mut c_void,

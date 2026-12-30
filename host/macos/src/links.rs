@@ -273,6 +273,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
+        swift_sources!(swift; selected.markdown_format => [
+            include_str!("../../../apple/selection/WaitingFormats.swift"),
+            include_str!("../swift/FormatMarkdown.swift")
+        ]);
         swift_sources!(swift; selected.block_moves => [
             include_str!("../../../apple/selection/BlockMove.swift"),
             include_str!("../swift/BlockMoves.swift")
@@ -282,8 +286,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
              @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n\
-             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n\
-             @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
+             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
     swift_sources!(swift; selected.archive_plan.field_decorations => [
@@ -540,6 +543,14 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     let worker_picker = selected.worker_engine && selected.archive_plan.date_picker;
     appkit::emit_picker_check(header, swift, worker_picker);
     swift_sources!(swift; selected.origin || selected.captured.is_none() => [appkit::DIRECT_INPUTS]);
+    swift_sources!(swift; selected.embedded_session => ["@inline(__always) func retireMacCalls(_ view: SessionView) {}\n"]
+        else r#"@inline(__always) func attachMacServices(_ window: ExactWindow, _ view: SessionView) {}
+@inline(__always) func bindMacServicePaste(_ item: NSMenuItem, _ app: ExactMacAppDelegate) {}
+@MainActor func retireMacCalls(_ view: SessionView) { view.callsStorage = nil }
+@inline(__always) func closeMacServices(_ view: SessionView) {}
+@inline(__always) func reconcileMacServices(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
+@inline(__always) func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
+"#);
     if selected.origin {
         return appkit::origin(
             header,
@@ -719,9 +730,10 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
         .map(|enabled| enabled && shown && !selected.worker_engine);
     exact_apple_tool::build::emit_installers(header, swift, prefix, false, installers);
 
-    swift.push_str(
-        "func appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { openAtCreation ? nil : UnsafeMutableRawPointer(bitPattern: 1) }\n",
-    );
+    swift_sources!(swift; !selected.embedded_session => [r#"func appLinks(_ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {
+  openAtCreation ? nil : UnsafeMutableRawPointer(bitPattern: 1)
+}
+"#]);
     let worker_fonts = selected.worker_engine && selected.worker_needs_faces();
     if worker_fonts {
         swift.push_str(include_str!("../swift/WorkerFonts.swift"));

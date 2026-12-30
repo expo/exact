@@ -112,7 +112,12 @@ pub(super) fn write_host_headers(
         }
     }
     bridge.push_str("#include \"Session.h\"\n#include \"Clock.h\"\n#include \"Links.h\"\n");
-    write("Bridge.h", &bridge)
+    let name = if selected.embedded_session {
+        "EmbeddedBridge.h"
+    } else {
+        "Bridge.h"
+    };
+    write(name, &bridge)
 }
 
 pub(super) fn development_flags() -> Vec<String> {

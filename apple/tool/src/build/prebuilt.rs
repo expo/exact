@@ -204,6 +204,8 @@ impl Recipe {
         let flags: Vec<_> = cfgs([
             (true, "exact_typography"),
             (true, "exact_native"),
+            (shared && !canvas, "exact_button_metrics"),
+            (shared && !canvas, "exact_date_metrics"),
             (shared || app.button_subtitles, "exact_button_subtitles"),
             (
                 shared || app.button_hints || app.pointer_titles,

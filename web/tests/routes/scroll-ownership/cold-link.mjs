@@ -557,6 +557,27 @@ export async function coldWindow(page, link) {
   return [before,path,y];
 }
 
+export async function roundedBack(page) {
+  return page.evaluate(async () => {
+    const {node, click, settle} = scrollProbe;
+    const style = document.createElement('style');
+    style.textContent = '[data-testid="shared-scroll"] > * {min-width:2400px}';
+    document.head.append(style);
+    document.documentElement.style.zoom = '1.25';
+    node('shared-scroll').scrollTo(221, 323);
+    click('push');
+    await settle();
+    document.documentElement.style.zoom = '';
+    await navigation.back().finished;
+    await settle();
+    const pane = node('shared-scroll'), placed = [pane.scrollLeft, pane.scrollTop];
+    pane.scrollTo(72, 96);
+    pane.dispatchEvent(new Event('load'));
+    await settle();
+    return [...placed, pane.scrollLeft, pane.scrollTop];
+  });
+}
+
 export async function lateLoad(page) {
   return page.evaluate(async () => {
     const {node, click, settle} = scrollProbe;

@@ -534,3 +534,179 @@ fn seeded_dialog_gives_its_focus_past_a_hidden_control() {
     let (_, shown) = widgets.find(|(target, _)| target.node == close).unwrap();
     assert_eq!(focus.as_ref(), Some(&shown.widget));
 }
+
+/// A page with a button that opens a dialog, and both frames. `around` goes before the dialog.
+fn dialog(around: &str, content: &str) -> (Stage, impl Fn(&Stage, &str) -> Widget) {
+    let depth = if around.is_empty() { 6 } else { 8 };
+    let content = content
+        .lines()
+        .map(|line| format!("{:depth$}  {line}\n", ""))
+        .collect::<String>();
+    let source = format!(
+        "component App:\n  action ask:\n    showModal(\"ask\")\n  view:\n    column width=400 height=300:\n      button \"Ask\" testId=\"go\" press=ask height=40\n{around}{:depth$}dialog id=\"ask\" aria-label=\"Ask\" width=200:\n{content}",
+        ""
+    );
+    let host = boot(&source);
+    let go = target(&host, "go");
+    let nodes: HashMap<_, _> = ["want", "other"]
+        .into_iter()
+        .filter_map(|id| Some((id, host.find(id)?)))
+        .collect();
+    let actions = [Action::Presented(1), Action::Press(go), Action::End];
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), 2);
+    let mut stage = Stage::show(frames, go, true);
+    assert!(stage.widget().grab_focus());
+    stage.next();
+    stage.wait();
+    let find = move |stage: &Stage, id: &str| {
+        let mut widgets = stage.state.widgets.iter();
+        let (_, shown) = widgets.find(|(t, _)| t.node == nodes[id]).unwrap();
+        shown.widget.clone()
+    };
+    (stage, find)
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_dialog_gives_its_first_focus_to_the_control_that_a_browser_picks() {
+    let input = |id: &str, more: &str| {
+        format!("input testId=\"{id}\" value=\"ab\" aria-label=\"{id}\" height=30{more}\n")
+    };
+    let link = |id: &str, more: &str| {
+        format!("text \"[Read](https://example.test)\" markup=\"markdown\" testId=\"{id}\" height=30{more}\n")
+    };
+    let button = |id: &str, more: &str| format!("button \"Go\" testId=\"{id}\" height=30{more}\n");
+    let select = |id: &str, more: &str| {
+        format!("select testId=\"{id}\" value=\"a\" aria-label=\"{id}\" height=30{more}:\n  option \"A\" value=\"a\"\n")
+    };
+    let control = |kind: &str| {
+        let own = format!("input type=\"{kind}\" testId=\"want\" aria-label=\"want\" height=30\n");
+        own + &button("other", "")
+    };
+    let (hidden, auto) = (" visibility=\"hidden\"", " autofocus=true");
+    let area = "textarea testId=\"want\" value=\"\" aria-label=\"Note\" height=40\n";
+    let mut wrong = Vec::new();
+    for content in [
+        input("want", ""),
+        area.into(),
+        input("want", "") + &button("other", ""),
+        button("want", "") + &input("other", ""),
+        input("other", hidden) + &input("want", ""),
+        button("other", "") + &input("want", auto),
+        input("other", &format!("{auto}{hidden}")) + &button("x", "") + &input("want", auto),
+        format!("column{hidden}:\n  {}", input("other", auto))
+            + &button("x", "")
+            + &input("want", auto),
+        input("other", " disabled=true") + &input("want", ""),
+        link("want", ""),
+        link("other", hidden) + &link("want", ""),
+        link("want", "") + &button("other", ""),
+        "column testId=\"other\" height=60 overflow-y=\"auto\":\n  button \"Go\" testId=\"want\" height=90\n".into(),
+        select("want", ""),
+        select("want", "") + &button("other", ""),
+        button("other", "") + &select("want", auto),
+        select("other", " disabled=true") + &button("want", ""),
+        select("other", hidden) + &button("want", ""),
+        control("checkbox"),
+        control("checkbox\" role=\"switch"),
+        control("range"),
+        control("date"),
+        control("time"),
+        control("color"),
+        control("file"),
+        // The dialog itself takes the focus.
+        "text \"Plain\"\n".into(),
+        link("other", hidden),
+        input("other", hidden),
+        format!("column{hidden}:\n  {}", button("other", "")),
+    ] {
+        let (stage, find) = dialog("", &content);
+        let focus = gtk4::prelude::GtkWindowExt::focus(&stage.state.window);
+        let card = stage.state.card.popup().ancestor(gtk4::Frame::static_type());
+        let right = match (&focus, content.contains("\"want\"")) {
+            (Some(w), true) => {
+                let want = find(&stage, "want");
+                *w == want || w.is_ancestor(&want)
+            }
+            (focus, _) => *focus == card,
+        };
+        if !right {
+            wrong.push(format!("{content}{focus:?}"));
+        }
+        stage.state.window.destroy();
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// A browser shows a modal dialog in the top layer, also from inside a hidden box.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_dialog_in_a_hidden_box_shows_and_takes_the_focus() {
+    let around = "      column visibility=\"hidden\":\n";
+    let (stage, find) = dialog(around, "button \"Go\" testId=\"want\" height=30");
+    let want = find(&stage, "want");
+    assert!(want.is_mapped() && want.has_focus());
+}
+
+/// The menu lies over the page, and still belongs to the box that hides it.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_menu_hides_with_the_box_around_it() {
+    let source = |hides: &str| {
+        format!(
+            r##"keyframes away:
+  from visibility="visible"
+  to visibility="hidden"
+
+component App:
+  view:
+    column width=400 height=300:
+      button "Menu" testId="go" popovertarget="menu" height=40
+      column testId="panel" {hides}:
+        column position="relative":
+          column id="menu" popover="auto" role="menu" position="absolute":
+            button "One" role="menuitem" testId="one"
+"##
+        )
+    };
+    let open = |hides: &str| {
+        let mut host = boot(&source(hides));
+        host.frame().unwrap();
+        host.press(host.find("go").unwrap()).unwrap();
+        let [panel, one] = ["panel", "one"].map(|id| target(&host, id));
+        let frames = replies_with::<true>(host, [Action::End], Options::default());
+        let stage = Stage::show(frames, panel, true);
+        let one = stage.state.widgets[&one].widget.clone();
+        (stage, one)
+    };
+    let (stage, one) = open("visibility=\"hidden\"");
+    assert!(!one.is_mapped() && !one.has_focus() && !one.grab_focus());
+    stage.state.window.destroy();
+
+    let (stage, one) = open("animation=\"away 1s linear forwards\"");
+    stage.at(10.);
+    assert!(one.is_mapped() && one.has_focus());
+    stage.at(11.);
+    assert!(!one.is_mapped() && !one.has_focus() && !one.grab_focus());
+}
+
+#[test]
+fn a_dialog_in_a_hidden_box_answers_its_shortcuts() {
+    let source = r##"component App:
+  action ask:
+    showModal("ask")
+  view:
+    column width=400 height=300:
+      button "Ask" testId="go" press=ask height=40
+      column visibility="hidden":
+        dialog id="ask" aria-label="Ask" width=200:
+          button "Save" press=ask aria-keyshortcuts="Control+S" height=40
+"##;
+    let mut host = boot(source);
+    let keys = |host: &Host<(), _>| host.commands(|key| Some(key.to_owned())).len();
+    assert_eq!(keys(&host), 0);
+    host.press(host.find("go").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(keys(&host), 1);
+}
