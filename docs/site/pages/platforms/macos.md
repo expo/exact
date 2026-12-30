@@ -36,9 +36,13 @@ The app opens in its own window and relaunches after each saved change to the ap
 
 To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
 
-To compare a row at different widths, add this example beside your app component and run `exact dev macos --preview "Long title"`.
+To compare a row at different widths, add a preview of it as in this app and run `exact dev macos --preview "Long title"`.
 
 ```contract
+component App:
+  view:
+    Row(title="Lunch")
+
 component Row(title: string):
   view:
     column padding=16:
