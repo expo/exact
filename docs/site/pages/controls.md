@@ -56,6 +56,28 @@ For a file input, call `showPicker` within five seconds of a press, key down or 
 
 On the web, Linux, iOS and macOS, [set `accept` from state or use `webkitdirectory=true` to choose a folder](contract-grammar.md#records-and-lists).
 
+On iOS and macOS, a literal `accept="image/*"` opens the files, not the photos. The photo picker needs a condition in `accept` that returns the literal, as [the rules for `accept`](contract-grammar.md#records-and-lists) say. Android refuses a condition there and shows photos for the literal, so an app for both phones has two inputs:
+
+```contract
+type Page = { platform: string }
+component App:
+  state photos = true
+  state name = ""
+  resource page = exactPage() as shape Page
+  action choose:
+    showPicker("photo")
+  action receive(files: Picked[]):
+    name = files.at(0)?.name ?? ""
+  view:
+    column:
+      button "Add a photo" press=choose
+      if page.platform == "ios":
+        input id="photo" type="file" accept=(photos ? "image/*" : "") change=receive display="none" aria-label="Photo"
+      else:
+        input id="photo" type="file" accept="image/*" change=receive display="none" aria-label="Photo"
+      text name
+```
+
 On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
 On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again. Windows refuses `showPicker`.
