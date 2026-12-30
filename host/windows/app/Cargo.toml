@@ -96,6 +96,7 @@ bench = false
 test = false
 
 [features]
+custom-sidebar = ["exact-windows/custom-sidebar"]
 queries = ["modules", "dep:exact-linux", "exact-linux/linked-queries"]
 query-files = ["queries", "exact-engine-carrier/files"]
 query-secrets = ["queries", "dep:exact-engine-carrier", "dep:exact-secrets"]

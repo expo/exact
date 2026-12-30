@@ -366,12 +366,12 @@ pub(super) fn performance_now(
     // can only reduce the room available for a clock warning.
     if out.len() >= MAX_WARNINGS {
         let rank = crate::warning_rank::rank(ID, "");
-        if out
+        let causes: BTreeSet<_> = out
             .iter()
             .filter(|w| crate::warning_rank::rank(w.id, &w.message) <= rank)
-            .nth(MAX_WARNINGS - 1)
-            .is_some()
-        {
+            .map(|w| (w.id, &w.message))
+            .collect();
+        if causes.len() >= MAX_WARNINGS {
             return;
         }
     }

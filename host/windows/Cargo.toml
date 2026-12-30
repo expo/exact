@@ -77,6 +77,7 @@ authored-tests = ["semantics", "display/surface-rest", "dep:serde_json"]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
+custom-sidebar = ["appearance", "shell", "display/custom-sidebar"]
 shell = [
     "display/clear-ground",
     "display/dialogs",
@@ -95,7 +96,7 @@ forms = ["fields", "shell", "directwrite", "display/native-fields"]
 # A web view for each `iframe` of the page (LLP 1271.009).
 web = ["forms", "semantics", "display/pages", "dep:serde_json", "dep:webview2-com"]
 # `pointerdown`, `pointermove` and `pointerup` (LLP 1271.005 D12).
-pointers = ["appearance", "shell", "slider", "display/pointer-events"]
+pointers = ["appearance", "shell", "slider", "display/windows-cursor"]
 # The hint that `interestfor` names, in a tooltip of the system (LLP 1271.005 D10).
 hints = ["appearance", "display/hints", "semantics", "windows-sys/Win32_UI_Controls"]
 # The page as assistive technology reads it (LLP 1271.006).

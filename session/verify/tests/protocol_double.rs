@@ -159,7 +159,7 @@ fn walk(modeled: Vec<QualifiedDouble>) -> (Receipt, BTreeSet<Result<(), String>>
     );
     write("app.contract", APP);
     write("app.test.contract", TESTS);
-    let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_, _, _| false };
+    let builder = AppBuilder { typescript: build, web: |_, _, _| false };
     let options = Options {
         depth: 2,
         build: Some(builder),

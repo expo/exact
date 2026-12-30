@@ -77,9 +77,13 @@ component App:
         assert!(check(&source).is_empty(), "{source}");
     }
 
-    let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
-        .repeat(contract_lower::MAX_WARNINGS);
-    let crowded = check(&format!("{reader}{blocks}"));
+    let blocks: String = (0..contract_lower::MAX_WARNINGS)
+        .map(|i| format!("        view class=Look{i}:\n          text \"Block\"\n"))
+        .collect();
+    let looks: String = (0..contract_lower::MAX_WARNINGS)
+        .map(|i| format!("style Look{i}:\n  align-items=\"center\"\n"))
+        .collect();
+    let crowded = check(&format!("{looks}{reader}{blocks}"));
     // The one that did not fit is counted, by its id.
     let (left, crowded) = crowded.split_last().unwrap();
     assert_eq!(left.id, "lower-more-warnings");

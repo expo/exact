@@ -70,13 +70,13 @@ import AppKit
     let tables = [SceneTable.entry, .href, .chrome].reduce(UInt64(0)) { $0 | 1 << $1.rawValue }
     let changed =
       trackingChanged || revision.header.whole != 0 || revision.header.tables & tables != 0
-      || !revision.removals.isEmpty
+      || !revision.route_sources.isEmpty || !revision.removals.isEmpty
     trackingChanged = false
     for list in lists.union(columns.keys) {
       guard changed || touches(scene, list, touched) else { continue }
       if scene.node(list) == nil { lists.remove(list) }
       let shown = lists.contains(list) ? pane(host, scene, list) : nil
-      guard let (entry, path) = shown, let page = host.views[entry.node],
+      guard let (entry, detail) = shown, let page = host.views[entry.node],
         let scroll = host.views[list] as? SceneScrollView
       else {
         if let column = columns.removeValue(forKey: list) {
@@ -87,7 +87,7 @@ import AppKit
       }
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
-      column.display(host, scene, page, scroll, path, full: fillsWindow(host, scene, entry))
+      column.display(host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry))
     }
     guard let edges else { return }
     let full = columns.values.contains { $0.inWindow }
@@ -105,9 +105,9 @@ import AppKit
       || touched.contains { above($0).contains(list) }
   }
 
-  /// The page that holds the list and the URL of the page beside it. A placeholder has none.
+  /// The page that holds the list and the first page beside it.
   private func pane(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) -> (
-    ExactSceneEntry, String
+    ExactSceneEntry, ExactSceneEntry
   )? {
     let entries = scene.entries
     let above = Set(sequence(first: list) { UInt32(exactly: scene.parent($0)) })
@@ -122,12 +122,9 @@ import AppKit
     let detail = entries.lazy.filter {
       $0.modal_group == 0 && $0.outlet == entry.outlet && $0.column == entry.column + 1
         && entryPresentedStack($0) == entryPresentedStack(entry)
-    }.min { $0.order < $1.order }
+    }.min { $0.stackOrder < $1.stackOrder }
     guard let detail else { return nil }
-    let path = stringBytes {
-      exact_snapshot_side_text(scene.raw, SceneTable.entry.rawValue, detail.visit, $0)
-    }
-    return (entry, path)
+    return (entry, detail)
   }
 }
 
@@ -155,7 +152,7 @@ import AppKit
 
   fileprivate func display(
     _ host: SessionView, _ scene: Snapshot, _ page: NSView, _ scroll: SceneScrollView,
-    _ path: String, full: Bool
+    _ detail: ExactSceneEntry, full: Bool
   ) {
     let colour =
       (page as? SceneBoxView)?.paint.map { $0.background_light | $0.background_dark } ?? 0
@@ -177,16 +174,14 @@ import AppKit
       }
     }
     var destinations: [UInt32] = []
-    var matches: [UInt32] = []
+    var selection = SidebarSelection(scene, detail)
     for section in scene.children(scroll.nodeId) {
       for id in scene.subtree([section]) {
         guard let link: ExactSceneHref = scene.row(id, .href), link.external == 0,
           host.views[id] is SceneControlView
         else { continue }
         destinations.append(id)
-        if !path.isEmpty, scene.sideText(id, .href).utf8.elementsEqual(path.utf8) {
-          matches.append(id)
-        }
+        selection.consider(scene, id)
       }
     }
     if destinations != rows {
@@ -194,7 +189,7 @@ import AppKit
       rows = destinations
       pressed = nil
     }
-    let next = matches.count == 1 ? matches.first : nil
+    let next = selection.selected
     if next != selected { pressed = nil }
     selected = next
     mark(next.flatMap { host.views[$0] as? SceneControlView }, scroll)

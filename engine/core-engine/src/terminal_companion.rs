@@ -309,6 +309,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_ref() else {
             return false;
         };
+        if self.selected_custom_sidebar() != previous.custom_sidebar() {
+            return true;
+        }
         let reader = session.style_reader();
         #[cfg_attr(not(exact_translate_math), allow(unused_mut))]
         let Some(mut updates) = reader
@@ -366,6 +369,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
+            #[cfg(feature = "windows-cursor")]
+            if self.admitted.links().windows_display()
+                && paint.as_ref().map(|p| p.cursor).unwrap_or_default() != prev.pointer.cursor
+            {
+                return true;
+            }
             let declaration = (&*self.plan, site.declaration);
             if self.view.moves {
                 let (motion, own_ink) =
@@ -1248,8 +1257,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
             if let Some(scope) = paint.as_ref().and_then(|p| p.colour_scope()) {
                 companion
+                    .presentation
+                    .get_or_insert_default()
                     .scopes
-                    .get_or_insert_with(Default::default)
                     .insert(node_num, scope);
             }
             meta.navigation = navigation(row);
@@ -1268,6 +1278,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let declaration = (&*self.plan, site.declaration);
                 (meta.motion, meta.own_ink) =
                     crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref());
+            }
+            #[cfg(feature = "windows-cursor")]
+            if self.admitted.links().windows_display() {
+                meta.pointer.cursor = paint.as_ref().map(|p| p.cursor).unwrap_or_default();
             }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
@@ -1359,6 +1373,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(meta) = companion.nodes.get_mut(&owner) {
                 Arc::make_mut(meta).height_owner = true;
             }
+        }
+        if let Some(id) = self.selected_custom_sidebar() {
+            companion
+                .presentation
+                .get_or_insert_default()
+                .custom_sidebar = Some(id);
         }
         companion
     }

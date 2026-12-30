@@ -47,6 +47,18 @@ pub(super) fn engine<C: crate::Sources>(
         targets.clone(),
         wake.clone(),
     )?;
+    #[cfg(feature = "custom-sidebar")]
+    let mut sidebar_shown = None;
+    #[cfg(feature = "custom-sidebar")]
+    {
+        display
+            .host
+            .set_custom_sidebar(Some(display::paint::SidebarHost {
+                width: sidebar::DEFAULT_WIDTH as u32,
+                height: 0,
+                separated: false,
+            }))?;
+    }
     #[cfg(all(windows, feature = "uniform"))]
     let elsewhere = display.present_uniform(handle, wake.clone())?;
     #[cfg(not(all(windows, feature = "uniform")))]
@@ -340,6 +352,15 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "shell")]
             {
                 shell::point(handle, &targets, display.host.cursor());
+                #[cfg(feature = "custom-sidebar")]
+                {
+                    let active = display.host.has_custom_sidebar();
+                    if sidebar_shown.replace(active) != Some(active) {
+                        let _ = unsafe {
+                            PostMessageW(handle as HWND, sidebar::ACTIVE, usize::from(active), 0)
+                        };
+                    }
+                }
                 if let Some(opened) = opened.take() {
                     opened(shell::Window::new(handle));
                 }

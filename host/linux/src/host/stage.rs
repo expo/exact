@@ -1177,7 +1177,12 @@ impl<
             plan: self.engine.plan(),
             #[cfg(feature = "places")]
             places: self.places,
+            #[cfg(feature = "custom-sidebar")]
+            size: self.frame_size(),
+            #[cfg(not(feature = "custom-sidebar"))]
             size: self.size,
+            #[cfg(feature = "custom-sidebar")]
+            sidebar_host: self.sidebar_host(),
         }
     }
 
