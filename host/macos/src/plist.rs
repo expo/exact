@@ -243,6 +243,9 @@ fn render(
         &mut xml,
         config.transport_security.allows_local_networking,
         config.transport_security.allows_arbitrary_loads,
+        config
+            .transport_security
+            .allows_arbitrary_loads_in_web_content,
     );
     if languages.is_empty() {
         let region = config

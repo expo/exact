@@ -38,7 +38,7 @@ fn seeded_clock_hooks_refuse_missing_and_duplicate_anchors() {
     }
 }
 
-fn timing(tasks: &str) -> String {
+fn wire_tasks(tasks: &str) -> String {
     let source = format!(
         r#"component App:
   state armed = false
@@ -54,7 +54,11 @@ fn timing(tasks: &str) -> String {
     let compiled = contract::compile(&source).unwrap();
     let plan = Plan::new(&compiled);
     let runtime = include_str!("mutation.js");
-    let wired = wire(&plan, runtime.into(), true, false, false).unwrap();
+    wire(&plan, runtime.into(), true, false, false).unwrap()
+}
+
+fn timing(tasks: &str) -> String {
+    let wired = wire_tasks(tasks);
     let (_, turn) = wired.split_once("const timing=").unwrap();
     turn.split_once(';').unwrap().0.to_owned()
 }
@@ -112,5 +116,45 @@ fn timer_gates_preserve_grouping_and_evaluate_the_left_operand() {
             if (reads !== 1 + a + b) throw Error(JSON.stringify({{a, b, reads}}));
         }}
     "#
+    ));
+}
+
+#[test]
+fn shared_timer_callbacks_keep_independent_deadlines_and_modes() {
+    let mut tasks = String::new();
+    for i in 0..7 {
+        let task = ["every(100, fire)", "after(200, fire)", "every(frame, fire)"][i % 3];
+        tasks.push_str(&format!("  task t{i} when armed:\n    {task}\n"));
+    }
+    let small = wire_tasks(&tasks);
+    assert!(small.contains("const $tf0=") && !small.contains("$tr"));
+    tasks.push_str(
+        "  task last when armed:\n    after(300, clear)\n  action clear:\n    ticks = 0\n",
+    );
+    let wired = wire_tasks(&tasks);
+    let (prefix, _) = wired.split_once("];").unwrap();
+    assert!(prefix.contains("const $tr="));
+    crate::tests::run_js(&format!(
+        r#"
+        {}
+        let s1=0;
+        function write(slot,value) {{
+            if (slot!==1) throw Error("unexpected slot");
+            s1=value;
+        }}
+        {prefix}];
+        if (T.length!==8 || new Set(T).size!==8) throw Error("expected eight rows");
+        for (const [i,row] of T.entries()) {{
+            const frame=i%3===2, repeat=i%3===0;
+            if (row.d!==(i===7?300:[100,200,Infinity][i%3])) throw Error("delay "+i);
+            if (!!row.repeat!==repeat || !!row.frame!==frame || (frame && row.epoch!==0))
+                throw Error("mode "+i);
+            if (row.k!==null || row.at!==Infinity) throw Error("armed "+i);
+            if ((row.f===T[0].f)!==(i!==7)) throw Error("callback "+i);
+            row.f();
+            if (s1!==(i===7?0:i+1)) throw Error("action "+i);
+        }}
+        "#,
+        include_str!("finite.js")
     ));
 }

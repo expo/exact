@@ -631,3 +631,16 @@ fn select_across_paragraphs_on_appkit() {
         include_str!("SelectionGroupWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "edits a kept row in an active AppKit window unless EXACT_MAIL_VISIBLE=0"]
+fn kept_field_holds_its_marked_text() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "KeepMounted",
+            include_str!("keep-mounted.contract"),
+            include_str!("KeepMountedWindow.swift"),
+        );
+    }
+}

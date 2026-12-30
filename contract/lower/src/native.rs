@@ -85,11 +85,7 @@ pub(crate) fn leftover(tag: &str, a: &Attr) -> bool {
 /// 1133.008 D2). Only where written on the tag: a class's rows are its
 /// box's style. A renamed spelling is refused whatever is declared.
 pub(crate) fn declared(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> bool {
-    is_module_tag(tag)
-        && a.name != "class"
-        && a.name != "gesture"
-        && crate::dataset::word(&a.name).is_none()
-        && crate::native_typed::declares_prop(cx, tag, &a.name)
+    crate::native_typed::declares_prop(&cx.declared_views, tag, &a.name)
 }
 
 /// `attrs`, written on module tag `tag`, split into the declared props
@@ -332,11 +328,12 @@ impl Lowerer<'_> {
         let local = view.extension.starts_with("local/");
         let mut keyed: std::collections::BTreeMap<&str, &Attr> = Default::default();
         for a in leftovers {
+            let field = crate::native_typed::local_font_prop(&view, &a.name);
             match view.events.get(&a.name) {
                 Some(args) => handlers.push(self.view_event(tag, args, local, a, scope, locals)?),
                 None if is_package_view
                     && a.name != VIEW_ADDRESS
-                    && !view.props.contains_key(&a.name) =>
+                    && !view.props.contains_key(field) =>
                 {
                     let mut message = format!(
                         "`{}` on `{tag}` is not declared by its package as a prop or event",
@@ -344,18 +341,20 @@ impl Lowerer<'_> {
                     );
                     let mut matches = view.props.keys().filter(|name| name.starts_with(&a.name));
                     if let (Some(prop), None) = (matches.next(), matches.next()) {
+                        let prop = crate::native_typed::authored_prop(&view, prop);
                         message.push_str(&format!(". Did you mean `{prop}`?"));
                     }
                     return err("lower-native-attr", message, a.span);
                 }
                 None => {
-                    keyed.insert(a.name.as_str(), a);
+                    keyed.insert(field, a);
                 }
             }
         }
         let at = leftovers.first().map_or_else(Span::default, |a| a.span);
         for name in &view.required {
             if !keyed.contains_key(name.as_str()) {
+                let name = crate::native_typed::authored_prop(&view, name);
                 return err(
                     "contract-view-prop",
                     format!("`{tag}` requires the prop `{name}`"),
@@ -418,7 +417,8 @@ impl Lowerer<'_> {
                 return err(
                     "contract-view-prop",
                     format!(
-                        "`{key}` on `{tag}` is `{decl}`, as its package declares it, not `{ty}`"
+                        "`{}` on `{tag}` is `{decl}`, as its package declares it, not `{ty}`",
+                        a.name
                     ),
                     a.span,
                 );
