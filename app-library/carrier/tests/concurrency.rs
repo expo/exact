@@ -172,7 +172,7 @@ impl App for StressApp {
                             assert_eq!(last.id(), (len - 1) as f64);
                             assert_eq!(last.body(), format!("{tag}-msg-{}", len - 1));
                             reads += 1;
-                            if closing.load(Ordering::Acquire) || reads >= 2_000 {
+                            if closing.load(Ordering::Acquire) {
                                 break;
                             }
                         }
