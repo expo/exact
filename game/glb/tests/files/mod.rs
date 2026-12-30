@@ -12,8 +12,22 @@ pub const RED: &[u8] = include_bytes!("../../../asset-bake/tests/files/red.jpg")
 
 /// `painting(64)` in ETC1S under BasisLZ, and in UASTC under Zstandard, each
 /// with alpha and all its mips. The Basis Universal encoder, version 3.0, wrote them.
-pub const ETC1S: &[u8] = include_bytes!("etc1s.ktx2");
-pub const UASTC: &[u8] = include_bytes!("uastc-zstd.ktx2");
+pub const ETC1S: &[u8] = &unhex::<2439>(include_bytes!("etc1s.ktx2.hex"));
+pub const UASTC: &[u8] = &unhex::<3719>(include_bytes!("uastc-zstd.ktx2.hex"));
+
+/// The `N` bytes that lines of hexadecimal text hold.
+const fn unhex<const N: usize>(text: &[u8]) -> [u8; N] {
+    let (mut bytes, mut at, mut digits) = ([0; N], 0, 0);
+    while at < text.len() {
+        if let Some(digit) = (text[at] as char).to_digit(16) {
+            bytes[digits / 2] = bytes[digits / 2] << 4 | digit as u8;
+            digits += 1;
+        }
+        at += 1;
+    }
+    assert!(digits == 2 * N);
+    bytes
+}
 
 /// A disc on two ramps, opaque inside the disc and on a third ramp outside it.
 pub fn painting(side: u32) -> Vec<u8> {

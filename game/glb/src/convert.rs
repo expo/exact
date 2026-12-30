@@ -72,7 +72,9 @@ pub fn convert(bytes: &[u8], name: &str, hz: u32, budget: &Budget) -> Result<Con
 /// ```
 /// use exact_game_glb::{convert, convert_with_ktx2, Budget};
 ///
-/// # let picture = std::fs::read("tests/files/etc1s.ktx2").unwrap();
+/// # let digits = std::fs::read_to_string("tests/files/etc1s.ktx2.hex").unwrap().replace('\n', "");
+/// # let picture: Vec<u8> = (0..digits.len()).step_by(2)
+/// #     .map(|i| u8::from_str_radix(&digits[i..i + 2], 16).unwrap()).collect();
 /// # let mut bin: Vec<u8> = [0f32, 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1.]
 /// #     .into_iter().flat_map(f32::to_le_bytes).collect();
 /// # bin.extend(&picture);
