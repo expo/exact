@@ -1263,8 +1263,8 @@ use { fit-actions, FitAction } from "local/fit-actions"
 component App:
   state picked = ""
   derive choices = [
-    FitAction(id="hard", titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus")),
-    FitAction(id="easy", titles=["Trop facile", "Trop\nfacile"], symbol=none),
+    FitAction(id="hard", disabled=false, titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus")),
+    FitAction(id="easy", disabled=false, titles=["Trop facile", "Trop\nfacile"], symbol=none),
   ]
   action choose(value: string):
     picked = value
@@ -1276,7 +1276,9 @@ component App:
 
 The row divides its width equally after spacing the buttons 8 points apart. Set `spacing` to change that distance. The row tries the first titles together, including symbols and button insets. If any button needs more room, the whole row tries the next titles. If the last set still needs more room, its titles wrap and the row grows to the tallest button. The gap disappears when it would take up the entire row. Use `\n` for an explicit line break.
 
-Widening the row restores the first set that fits. Each button keeps its focus and its first title as its accessible name. On macOS, Tab visits the buttons when Keyboard Navigation is enabled in the app or system settings. A press sends the action's `id` to `activated`.
+Set `disabled` on each action. For example, use `disabled=saving` on both grades while saving, or `disabled=(saving || !canUndo)` on Undo alone. A disabled button keeps its share of the row and still counts when the row chooses titles. The native button reports that it’s disabled and sends no `activated` event.
+
+Widening the row restores the first set that fits. Each button keeps its first title as its accessible name. A focused button keeps focus while it stays enabled. On macOS, Tab visits enabled buttons when Keyboard Navigation is enabled in the app or system settings. A press sends the action's `id` to `activated`.
 
 ## Pin a header or button to the window
 

@@ -74,7 +74,7 @@ For a private [in-memory SQLite database](ios.md#seed-a-swift-preview), use `set
 To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
 
 ```text
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -99,7 +99,9 @@ func empty(_ folder: URL) throws {
 }
 ```
 
-Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
+Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. If the component has a filter field, type `two` and put the caret after the `t`. Change only `width=320` to `width=1200` and save. The same window keeps the two remaining words, the filter text and the caret. You can also change the height, scheme, text scale or reduced motion this way.
+
+A change to the component layout can reopen the window with the same two words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
 
 The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. The [iOS Simulator](ios.md#seed-a-swift-preview) can run the same setup functions. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
