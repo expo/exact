@@ -222,6 +222,23 @@ pub fn renderer_built<L>(
         .iter()
         .map(|(handle, bytes)| entry(*handle, bytes))
         .collect();
+    renderer_listed(args, (records, entries), animate, lamps, cull)
+}
+
+/// [`renderer_built`] with the records' catalogue rows given.
+pub fn renderer_listed<L>(
+    args: Args,
+    (records, entries): (Vec<(u64, Vec<u8>)>, Vec<Entry>),
+    animate: Option<
+        impl FnOnce(Solids, ModelAssets) -> (Solids<Animated>, AnimationState<L>, ModelAssets<Animated>),
+    >,
+    lamps: bool,
+    cull: bool,
+) -> (
+    Renderer,
+    Option<AnimationState<L>>,
+    Option<exact_game_asset::Missed>,
+) {
     let catalogue = exact_game_asset::catalogue::write(256, [0; 2], &entries, &[]);
     let assets = ModelAssets::new(Shelf::default(), &catalogue).unwrap();
     let mut solids = Solids::new();

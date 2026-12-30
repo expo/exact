@@ -74,6 +74,8 @@ mod order;
 mod own_alignment;
 #[path = "edited_and_fresh/percent_of_vertical_text.rs"]
 mod percent_of_vertical_text;
+#[path = "edited_and_fresh/positioned_rows.rs"]
+mod positioned_rows;
 #[path = "edited_and_fresh/random.rs"]
 mod random;
 #[path = "edited_and_fresh/records.rs"]

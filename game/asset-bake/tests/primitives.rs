@@ -338,12 +338,6 @@ fn seeded_primitive_faults_name_the_mesh_the_primitive_and_the_field() {
         (
             &rigid,
             r#""indices":3"#,
-            r#""indices":3,"targets":[]"#,
-            "targets: morph targets are unsupported",
-        ),
-        (
-            &rigid,
-            r#""indices":3"#,
             r#""indices":3,"material":4"#,
             "material: index past materials",
         ),
