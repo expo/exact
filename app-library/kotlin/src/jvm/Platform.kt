@@ -13,6 +13,13 @@ fun RawBytes.getByte(at: Int): Byte = get(at)
 fun RawBytes.getIntLE(at: Int): Int = getInt(at)
 fun RawBytes.getDoubleLE(at: Int): Double = getDouble(at)
 
+internal object PlatformLimits {
+    const val enforceWasmByteLimit: Boolean = false
+    const val maxBatchBytes: Int = Int.MAX_VALUE
+    const val maxRecordsPerBatch: Int = 4_096
+    const val maxKeepsPerTurn: Int = Int.MAX_VALUE
+}
+
 internal class PlatformLock {
     private val monitor = Any()
     inline fun <T> withLock(block: () -> T): T = synchronized(monitor, block)
@@ -345,7 +352,7 @@ internal class JniSession internal constructor(private val session: OpenSession)
 
     /**
      * Runs one turn. Returns a direct [ByteBuffer] formatted as:
-     * `[status: i32][recordsLen: i32][viewCount: i32][viewLen0: i32 ...][records bytes][view0 bytes ...]`
+     * `[status: i32][recordsLen: i32][viewCount: i32][(viewLen: i32, viewFlags: i32) * viewCount][records bytes][view0 bytes ...]`
      */
     private fun turn(
         recordsBuf: ByteBuffer?,
@@ -381,10 +388,20 @@ internal class JniSession internal constructor(private val session: OpenSession)
         }
 
         val rec = session.recordsScratch
-        val bodies = session.bodiesScratch
-        val headerSize = 12 + bodies.size * 4
-        var totalSize = headerSize + rec.size
-        for (body in bodies) totalSize += body.size
+        val outViews = session.viewsScratch
+        val headerSize = 12L + outViews.size.toLong() * 8L
+        var totalSizeLong = headerSize + rec.size.toLong()
+        for (v in outViews) totalSizeLong += v.bytes.size.toLong()
+        if (totalSizeLong > Int.MAX_VALUE.toLong()) {
+            val buf = outBuf
+            buf.clear()
+            buf.putInt(1)
+            buf.putInt(0)
+            buf.putInt(0)
+            buf.flip()
+            return buf
+        }
+        val totalSize = totalSizeLong.toInt()
 
         if (outBuf.capacity() < totalSize) {
             var newCap = outBuf.capacity().coerceAtLeast(INITIAL_OUT_CAP)
@@ -398,11 +415,14 @@ internal class JniSession internal constructor(private val session: OpenSession)
         buf.clear()
         buf.putInt(0)
         buf.putInt(rec.size)
-        buf.putInt(bodies.size)
-        for (body in bodies) buf.putInt(body.size)
+        buf.putInt(outViews.size)
+        for (v in outViews) {
+            buf.putInt(v.bytes.size)
+            buf.putInt(if (v.ownedTable) 1 else 0)
+        }
         if (rec.size > 0) buf.put(rec.data, 0, rec.size)
-        for (body in bodies) {
-            if (body.isNotEmpty()) buf.put(body)
+        for (v in outViews) {
+            if (v.bytes.isNotEmpty()) buf.put(v.bytes)
         }
         buf.flip()
         return buf

@@ -789,7 +789,10 @@ fn imported(
                     own.files.push(target.clone());
                 }
                 next.push(target);
-            } else if !spec.starts_with("exact:") && !spec.starts_with("node:") {
+            } else if !spec.starts_with("exact:")
+                && !spec.starts_with("node:")
+                && spec != exact_js_admit::CONVEX
+            {
                 let key = (dir.to_path_buf(), spec);
                 if bindings.star {
                     own.packages.push((key.clone(), site.clone()));
