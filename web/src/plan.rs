@@ -399,6 +399,7 @@ pub(crate) struct Facts {
     /// The constant lists that a page prints once and names, each at its place.
     pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
+    pub(crate) action_functions: RefCell<BTreeMap<u32, String>>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
@@ -557,6 +558,12 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
+    pub(crate) fn append_actions(&self, js: &mut String) {
+        for body in self.action_functions.borrow().values() {
+            js.push_str(body);
+        }
+    }
+
     /// Whether the documents themselves compile WebAssembly, so that their policy must admit it.
     pub(crate) fn links_wasm(&self) -> bool {
         self.motion.links_wasm() || self.app_module.links_wasm() || self.worlds.links_wasm()
@@ -1140,13 +1147,15 @@ impl<'p> Plan<'p> {
             } else {
                 let body = self.action(action).body;
                 emit(Some(action), body);
-                if self.component_use_actions.is_empty() {
-                    continue;
+                let bytes = self.code(body);
+                if bytes.contains(&(Opcode::CallActionProp as u8)) {
+                    let calls = exact_plan::bytecode::instructions(bytes).map(Result::unwrap);
+                    pending.extend(
+                        calls
+                            .filter(|i| i.op == Opcode::CallActionProp)
+                            .map(|i| ActionsId(i.args[0] as u32)),
+                    );
                 }
-                crate::active::visit(self, vec![body], |ops, _| {
-                    let calls = ops.iter().filter(|i| i.op == Opcode::CallActionProp);
-                    pending.extend(calls.map(|i| ActionsId(i.args[0] as u32)));
-                });
             }
         }
     }
