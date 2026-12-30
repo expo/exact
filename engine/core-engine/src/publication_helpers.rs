@@ -279,7 +279,10 @@ pub(super) fn editor_flags(kind: Kind, row: &TextNode) -> u32 {
         };
     }
     if kind != Kind::Field {
-        return 0;
+        // The Android canvas draws a select with `appearance="none"` without its fill and arrow.
+        let plain = cfg!(all(exact_android_canvas, exact_select_control)) && kind == Kind::Select;
+        return u32::from(plain && row.layout.is_some_and(|l| l.appearance & 11 == 10))
+            * exact_scene::flag::FIELDBARE;
     }
     let multiline = row
         .properties

@@ -145,15 +145,15 @@ pub(crate) fn collection_product(
     reject_if!(selected.native_events
         || selected.non_scroll_commands(plan)
         || selected.custom_fonts
-        // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
-        || selection::navigation_chrome(plan)
+        // Header buttons and split sidebars also select nav_chrome. Both work in collections.
+        || selection::navigation_controls(plan)
         || selected.webview
         || selected.video
         || selected.audio
         || selected.menus
-        || selected.needs_window_geometry(plan)
+        || selected.reads_window_geometry(plan)
         || selected.reads_window_preferences() =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads other than size, orientation and Liquid Glass availability.");
+        "The macOS account collection `{name}` supports text, input, buttons, lists, split sidebars, container margins, concentric window corners and viewport-fit=\"cover\". Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video and menus. Read only size, orientation and Liquid Glass availability from exactViewport().");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
