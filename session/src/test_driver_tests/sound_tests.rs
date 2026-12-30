@@ -30,6 +30,8 @@ component App:
     setSounds(gain=0.25, playbackRate=0.5, ramp=0)
   action faster:
     setSounds(playbackRate=2)
+  action drift:
+    setSounds(pan=0.5, playbackRate=2, ramp=40)
   action both:
     playSounds([Hit(src="assets/kick.wav", at=0, gain=1, group="drums"), Hit(src="assets/hum.wav", at=0, gain=1, group="")])
   action hum:
@@ -48,6 +50,7 @@ component App:
       button "Later" press=later testId="later"
       button "Slower" press=slower testId="slower"
       button "Faster" press=faster testId="faster"
+      button "Drift" press=drift testId="drift"
       button "Both" press=both testId="both"
       button "Hum" press=hum testId="hum"
       button "Quiet" press=quiet testId="quiet"
@@ -101,6 +104,11 @@ test "a glide":
   clock +40
   tap "faster"
   expect sound has "assets/kick.wav" at 0 playbackRate 2 ends 75 by end
+test "a clip that runs out during its glide":
+  tap "later"
+  clock +125
+  tap "drift"
+  expect sound has "assets/kick.wav" at 50 gain 1 pan 0.5 playbackRate 2 ends 145 by end
 test "two sounds":
   tap "hit"
   clock +10
@@ -123,7 +131,7 @@ test "a timer":
   reload
   expect sound missing "assets/hum.wav"
 "#);
-    assert_eq!(out.text, "8 tests, 0 failed", "{:#?}", out.findings);
+    assert_eq!(out.text, "9 tests, 0 failed", "{:#?}", out.findings);
 }
 
 #[test]

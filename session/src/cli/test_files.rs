@@ -8,6 +8,7 @@ use contract_syntax::TestDecl;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ENDING: &str = ".test.contract";
+const COLLECTION: &str = "a collection belongs to an app. Test this file through the app's tests";
 
 /// The files to run, each once. A folder stands for every test file below it, in name
 /// order, and is refused if it has none.
@@ -111,6 +112,10 @@ impl TestFile {
         if tests.is_empty() {
             return Err(refused(&name, "declare at least one test"));
         }
+        let collects = |file: contract_syntax::File| !file.collections().is_empty();
+        if component.is_some() && contract_syntax::parse(&text).is_ok_and(collects) {
+            return Err(refused(&name, COLLECTION));
+        }
         Ok(Self {
             name,
             text,
@@ -175,10 +180,9 @@ impl Builds {
                     findings.push(compile_finding(cwd, &file.app, error));
                     None
                 }
+                // A component that this file uses has the collection.
                 Ok(PortCompiled::Collection(_)) if file.component.is_some() => {
-                    let why =
-                        "a collection belongs to an app. Test this file through the app's tests";
-                    return Err(refused(&file.name, why));
+                    return Err(refused(&file.name, COLLECTION));
                 }
                 Ok(compiled) => {
                     admitted = file.admit(mode, Some(test_driver::test_plan(&compiled)));
