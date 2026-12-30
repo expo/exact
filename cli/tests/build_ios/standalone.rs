@@ -1100,13 +1100,27 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         "component App:\n  view:\n    text \"Editor\"\n",
     )
     .unwrap();
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "app":{"name":"Editor","id":"org.example.editor"},
         "host":{"ios":{"extensions":[{"simulator":"sim/Keyboard.appex","device":"ios/Keyboard.appex"}]}}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     for (args, why) in [
         ("check ios", "sim/Keyboard.appex"),
+        ("build ios --sdk device", "For a standalone build use"),
+        (
+            "build ios --sdk simulator --unsigned --plan",
+            "For a standalone build use",
+        ),
+        ("build ios --unsigned --plan", "For a standalone build use"),
+        (
+            "check ios --release --profile app-store",
+            "host.ios.extensions needs a standalone iOS build with the direct profile",
+        ),
+        (
+            "build ios --release --profile app-store --plan",
+            "host.ios.extensions needs a standalone iOS build with the direct profile",
+        ),
         (
             "build ios --sdk device --unsigned --plan",
             "ios/Keyboard.appex",
@@ -1126,4 +1140,59 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
             "{result}"
         );
     }
+    let product = dir.join("ios/Keyboard.appex");
+    fs::create_dir_all(&product).unwrap();
+    fs::write(
+        product.join("Info.plist"),
+        r#"<plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>org.example.editor.keyboard</string>
+        <key>CFBundleExecutable</key><string>Keyboard</string>
+        <key>NSExtension</key><dict>
+            <key>NSExtensionPointIdentifier</key><string>com.apple.keyboard-service</string>
+        </dict>
+    </dict></plist>"#,
+    )
+    .unwrap();
+    let binary = product.join("Keyboard");
+    fs::write(&binary, host_executable(SdkTarget::Device, false)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o644)).unwrap();
+        let result = mobile(dir, "check ios --sdk device", false);
+        assert!(
+            result["findings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("execute permission"),
+            "{result}"
+        );
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for args in [
+        "check ios --sdk device --release",
+        "build ios --sdk device --unsigned --release --plan",
+    ] {
+        let result = mobile(dir, args, false);
+        assert_eq!(result["exit_code"], 0, "{args}: {result}");
+    }
+    let first = "ios/Café.appex";
+    let second = "other/Cafe\u{301}.appex";
+    fs::rename(product, dir.join(first)).unwrap();
+    fs::create_dir_all(dir.join(second)).unwrap();
+    let entries = &mut manifest["host"]["ios"]["extensions"];
+    entries[0]["device"] = serde_json::json!(first);
+    entries
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"device":second,"simulator":"other/Keyboard.appex"}));
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let result = mobile(dir, "check ios --sdk device", false);
+    assert!(
+        result["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Another extension uses PlugIns/"),
+        "{result}"
+    );
 }

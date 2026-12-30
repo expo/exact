@@ -1,6 +1,8 @@
 //! Compiled iOS extensions bring their own executable, plist and resources.
 use super::*;
-use exact_apple_stamp::fs_confined::join_confined;
+use ::plist::Value;
+use exact_apple_stamp::fs_confined::{join_confined, read_no_follow, write_file_mode};
+use exact_apple_stamp::plist::apfs_fold;
 use exact_toolchain_api::macho;
 use std::collections::BTreeSet;
 
@@ -13,13 +15,23 @@ pub(super) fn paths(manifest: &contract::Manifest, simulator: bool) -> impl Iter
         .filter_map(move |row| row[sdk].as_str())
 }
 
-fn plain_files(path: &Path) -> Result<()> {
+fn plain_files(path: &Path, output: Option<&Path>) -> Result<()> {
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let kind = entry.file_type()?;
+        let to = output.map(|dir| dir.join(entry.file_name()));
         if kind.is_dir() {
-            plain_files(&entry.path())?;
-        } else if !kind.is_file() {
+            if let Some(dir) = &to {
+                fs::create_dir(dir)?;
+            }
+            plain_files(&entry.path(), to.as_deref())?;
+        } else if kind.is_file() {
+            if let Some(file) = to {
+                let bytes = read_no_follow(&entry.path()).map_err(|e| e.to_string())?;
+                write_file_mode(&file, &bytes, macho::executable_bit(&entry.metadata()?))
+                    .map_err(|e| e.to_string())?;
+            }
+        } else {
             return Err(format!(
                 "Supply regular files and directories only. Replace {}.",
                 entry.path().display()
@@ -31,36 +43,32 @@ fn plain_files(path: &Path) -> Result<()> {
 }
 
 fn inspect(path: &Path, simulator: bool) -> Result<String> {
-    plain_files(path)?;
-    let info = path.join("Info.plist");
-    let field = |key: &str| -> Result<String> {
-        let value = run(
-            "/usr/bin/plutil",
-            &strings(&[
-                "-extract",
-                key,
-                "raw",
-                "-expect",
-                "string",
-                info.to_str().ok_or("Use a UTF-8 path")?,
-            ]),
-        )
-        .map_err(|error| format!("Set {key} in Info.plist. {error}"))?;
-        if value.is_empty() {
-            return Err(format!("Set {key} in Info.plist.").into());
-        }
-        Ok(value)
+    plain_files(path, None)?;
+    let bytes = read_no_follow(&path.join("Info.plist")).map_err(|e| e.to_string())?;
+    let info = Value::from_reader(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("Supply a valid Info.plist. {e}"))?;
+    let field = |key: &str| {
+        key.split('.')
+            .try_fold(&info, |dict, part| dict.as_dictionary()?.get(part))
+            .and_then(Value::as_string)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| format!("Set {key} in Info.plist."))
     };
     field("NSExtension.NSExtensionPointIdentifier")?;
     let id = field("CFBundleIdentifier")?;
     let executable = field("CFBundleExecutable")?;
-    if Path::new(&executable).file_name() != Some(executable.as_ref()) {
+    if Path::new(executable).file_name() != Some(executable.as_ref()) {
         return Err("Set CFBundleExecutable to a file name in the extension.".into());
     }
-    let binary = fs::read(path.join(&executable))?;
-    macho::verify_ios_extension(&binary, &executable, simulator)
+    let file = path.join(executable);
+    let binary = read_no_follow(&file).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    if !macho::executable_bit(&fs::metadata(&file)?) {
+        return Err(format!("Give {executable} execute permission.").into());
+    }
+    macho::verify_ios_extension(&binary, executable, simulator)
         .map_err(|error| error.to_string())?;
-    Ok(id)
+    Ok(id.to_owned())
 }
 
 pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: bool) -> Result<()> {
@@ -80,7 +88,7 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
         ),
     ] {
         if present {
-            names.insert(file.to_lowercase());
+            names.insert(apfs_fold(file));
             ids.insert(format!("{app}.{suffix}").to_ascii_lowercase());
         }
     }
@@ -93,7 +101,7 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
             ));
         }
         let file = format!("PlugIns/{}", path.file_name().unwrap().to_string_lossy());
-        if !names.insert(file.to_lowercase()) {
+        if !names.insert(apfs_fold(&file)) {
             return Err(problem(format!(
                 "Another extension uses {file}. Rename the product."
             )));
@@ -115,16 +123,51 @@ pub fn check(root: &Path, manifest: &contract::Manifest, app: &str, simulator: b
     Ok(())
 }
 
+fn copy_product(root: &Path, name: &str, to: &Path) -> Result<()> {
+    let from = join_confined(root, name).map_err(|e| e.to_string())?;
+    fs::create_dir(to)?;
+    if to.canonicalize()?.starts_with(from.canonicalize()?) {
+        return Err("Choose an output directory outside the extension.".into());
+    }
+    plain_files(&from, Some(to))
+}
+
 pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>) -> Result<()> {
     for name in paths(ctx.manifest, ctx.options.simulator) {
         let from = ctx.app_dir.join(name);
         let to = ctx.bundle.join("PlugIns").join(from.file_name().unwrap());
         fs::create_dir_all(to.parent().unwrap())?;
-        fs::create_dir(&to)?;
-        resident::copy_dir(&from, &to, false)?;
+        copy_product(ctx.app_dir, name, &to)?;
         if ctx.options.simulator {
             publication::sign_simulator(&to)?;
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn copying_rechecks_the_product_and_its_contents() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let name = "Keyboard.appex";
+        let product = root.join(name);
+        fs::create_dir(&product)?;
+        symlink(&product, root.join("Link.appex"))?;
+        let link = copy_product(root, "Link.appex", &root.join("one"));
+        symlink("absent", product.join("dictionary"))?;
+        let resource = copy_product(root, name, &root.join("two"));
+        fs::remove_file(product.join("dictionary"))?;
+        let _socket = std::os::unix::net::UnixListener::bind(product.join("s"))?;
+        let socket = copy_product(root, name, &root.join("three"));
+        assert!(
+            link.is_err() && resource.is_err() && socket.is_err(),
+            "{link:?} {resource:?} {socket:?}"
+        );
+        Ok(())
+    }
 }

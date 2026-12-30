@@ -76,6 +76,21 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         "codesign",
         &strings(&["--verify", "--deep", product.bundle.to_str().unwrap()]),
     )?;
+    // Only a fresh link rewrites the map. Set a known time so no sleep is needed.
+    let map = product.bundle.parent().unwrap().join("link.map");
+    let marker = std::time::UNIX_EPOCH;
+    fs::File::options()
+        .write(true)
+        .open(&map)?
+        .set_modified(marker)?;
+    build()?;
+    assert_eq!(fs::metadata(&map)?.modified()?, marker);
+    fs::write(root.join("sim/Keyboard.appex/dictionary.txt"), "edited")?;
+    build()?;
+    assert_eq!(
+        fs::read_to_string(embedded.join("dictionary.txt"))?,
+        "edited"
+    );
     let plist = root.join("sim/Keyboard.appex/Info.plist");
     let edit = |args: &[&str]| {
         let mut args = strings(args);
