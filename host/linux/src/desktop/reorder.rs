@@ -462,7 +462,7 @@ fn grip(state: &State, m: &Mount, node: u64) -> Button {
     button
 }
 
-pub(super) fn install(root: &Overlay, tx: Sender<Action>) -> Update {
+pub(super) fn install(root: &Overlay, groups: Rc<groups::Groups>, tx: Sender<Action>) -> Update {
     let layer = Fixed::new();
     layer.set_can_target(false);
     layer.set_accessible_role(gtk4::AccessibleRole::Presentation);
@@ -490,7 +490,7 @@ pub(super) fn install(root: &Overlay, tx: Sender<Action>) -> Update {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let weak = Rc::downgrade(&state);
-    keys.connect_key_pressed(move |_, key, _, mods| {
+    keys.connect_key_pressed(move |keys, key, _, mods| {
         use glib::Propagation::{Proceed, Stop};
         if !matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab)
             || mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
@@ -515,8 +515,10 @@ pub(super) fn install(root: &Overlay, tx: Sender<Action>) -> Update {
         }
         drop(board);
         schedule(&state);
+        let window = keys.widget().and_then(|w| w.root()?.downcast().ok());
+        let passed = window.map_or_else(Vec::new, |w: Window| groups.passed(&w));
         for widget in &order[start..] {
-            if widget.is_sensitive() && widget.grab_focus() {
+            if !passed.contains(widget) && widget.is_sensitive() && widget.grab_focus() {
                 scroll::reveal(widget, false);
                 return Stop;
             }
