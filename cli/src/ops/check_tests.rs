@@ -805,13 +805,13 @@ fn an_icon_that_ios_does_not_take_is_named() {
 }
 
 #[test]
-fn icons_without_a_png_for_android_or_macos_are_named() {
+fn icons_without_a_png_for_a_local_build_are_named() {
     let app = json!({"id": "org.example.units", "name": "Units"});
     let warns_for =
         |host: &str, icons: Value| warns(host, "icons", Some(json!({"app": app, "icons": icons})));
     let svg = json!({"src": "icon.svg", "sizes": "any", "purpose": "any maskable"});
     let png = |purpose: &str| json!({"src": "icon.png", "purpose": purpose});
-    for host in ["android", "macos"] {
+    for host in ["android", "macos", "windows"] {
         assert!(!warns(host, "icons", Some(json!({"app": app}))), "{host}");
         assert!(warns_for(host, json!([svg, png("monochrome")])), "{host}");
         assert!(!warns_for(host, json!([svg, png("any")])), "{host}");
@@ -828,7 +828,7 @@ fn svg_app(command: &str) -> exact_op::Envelope {
 
 #[test]
 fn local_checks_and_builds_warn_once_for_an_svg_icon_and_fail_under_strict() {
-    for host in ["android", "macos"] {
+    for host in ["android", "macos", "windows"] {
         for command in [format!("check {host}"), format!("build {host} --plan")] {
             for (flags, exit) in [("", 0), (" --strict", 1)] {
                 let command = format!("{command}{flags}");
@@ -1357,26 +1357,52 @@ component App:
 }
 
 #[test]
-fn windows_checks_the_executable_resources() {
-    let check = |version: &str, src: &str| {
+fn windows_checks_and_builds_refuse_the_same_resources() {
+    let run = |command: &str, version: &str, icon: &str| {
         run_with_manifest(
-            "check windows",
+            command,
             Some(json!({
                 "app": {"id": "org.example.meter", "name": "Meter", "version": version},
-                "icons": [{"src": src}]
+                "icons": [{"src": icon}]
             })),
         )
     };
-    assert_eq!(check("65535.2.3", "icon.png").exit_code, 0);
-    for (out, field) in [
-        (check("65536.2.3", "icon.png"), "app.version"),
-        (check("2.3.4", "missing.png"), "missing.png"),
+    for command in [
+        "check windows",
+        "build windows --plan",
+        "build windows --release --plan",
     ] {
-        assert_eq!(out.exit_code, 1, "{field}");
-        assert!(
-            out.findings.iter().any(|f| f.message.contains(field)),
-            "{:?}",
-            out.findings
-        );
+        let out = run(command, "65535.2.3", "icon.png");
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        let out = run(command, "65536.2.3", "missing.png");
+        assert_eq!(out.exit_code, 1, "{command}");
+        for field in ["app.version", "missing.png"] {
+            let named = out.findings.iter().any(|f| f.message.contains(field));
+            assert!(named, "{command}: {field}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn windows_warns_when_no_icon_is_square() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.meter","name":"Meter"},"icons":[{"src":"wide.png"}]}"#,
+    );
+    let picture = std::fs::File::create(app.path().join("wide.png")).unwrap();
+    let mut picture = png::Encoder::new(picture, 2, 1).write_header().unwrap();
+    picture.write_image_data(&[0, 0]).unwrap();
+    picture.finish().unwrap();
+    for command in ["check windows", "build windows --release --plan"] {
+        let argv: Vec<_> = command.split_whitespace().map(String::from).collect();
+        let out = crate::run(&argv, app.path());
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        let [warning] = &out.findings[..] else {
+            panic!("{command}: {:?}", out.findings);
+        };
+        assert!(warning.message.contains("square PNG"), "{warning:?}");
     }
 }

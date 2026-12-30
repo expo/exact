@@ -1,12 +1,7 @@
-use super::{numbers, Path, Raster};
-use std::{
-    fs::File,
-    io,
-    os::windows::{ffi::OsStrExt, io::AsRawHandle},
-};
-use windows_sys::Win32::System::{
-    Diagnostics::Debug::{ImageEnumerateCertificates, CERT_SECTION_TYPE_ANY},
-    LibraryLoader::{BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW},
+use super::{numbers, unsigned, Path, Raster};
+use std::{io, os::windows::ffi::OsStrExt};
+use windows_sys::Win32::System::LibraryLoader::{
+    BeginUpdateResourceW, EndUpdateResourceW, UpdateResourceW,
 };
 
 // VERSIONINFO nodes count their size in bytes and text values in UTF-16 units.
@@ -78,31 +73,6 @@ fn icons(image: Raster, resources: &mut Vec<Resource>) -> Result<(), String> {
         resources.push((3, id, data));
     }
     resources.push((14, 1, group));
-    Ok(())
-}
-
-fn unsigned(program: &Path) -> Result<(), String> {
-    let file = File::open(program).map_err(|e| e.to_string())?;
-    let mut count = 0;
-    // SAFETY: the file stays open and the call only writes the count.
-    if unsafe {
-        ImageEnumerateCertificates(
-            file.as_raw_handle(),
-            CERT_SECTION_TYPE_ANY as u16,
-            &mut count,
-            std::ptr::null_mut(),
-            0,
-        )
-    } == 0
-    {
-        return Err(format!(
-            "Cannot check the Windows runner for signatures: {}",
-            io::Error::last_os_error()
-        ));
-    }
-    if count != 0 {
-        return Err("Use an unsigned Windows runner. Sign the app after building it with its icon and version.".into());
-    }
     Ok(())
 }
 
@@ -210,4 +180,22 @@ fn explorer_reads_the_version_and_icon_from_the_staged_program() {
             ]
         );
     }
+}
+
+#[test]
+fn a_signed_program_keeps_its_bytes() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("Meter.exe");
+    let mut bytes = fs::read(std::env::current_exe().unwrap()).unwrap();
+    let header = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+    // The address and size of the certificate table in a 64-bit program.
+    let end = bytes.len() as u32;
+    bytes[header + 168..][..4].copy_from_slice(&end.to_le_bytes());
+    bytes[header + 172..][..4].copy_from_slice(&8u32.to_le_bytes());
+    bytes.extend([8, 0, 0, 0, 0, 2, 2, 0]);
+    fs::write(&program, &bytes).unwrap();
+    let error = write(&program, Some("1.0.0"), None).unwrap_err();
+    assert!(error.contains("unsigned"), "{error}");
+    assert!(fs::read(&program).unwrap() == bytes);
 }
