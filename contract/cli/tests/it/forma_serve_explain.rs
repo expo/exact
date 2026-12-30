@@ -13,10 +13,7 @@ const SVG: &str = r#"<svg viewBox="0 -960 960 960"><path d="M760-200v-160H200Z"/
 /// always the app's.
 #[test]
 fn a_params_set_line_is_the_asked_designs() {
-    let dir = app(
-        "explain-file",
-        "forma t\n\ntheme\n  accent.fill = #0a7aff\n",
-    );
+    let dir = app("forma t\n\ntheme\n  accent.fill = #0a7aff\n");
     std::fs::write(dir.join("app.contract"), "component App\n  view\n    column\n      Card()\n\ncomponent Card\n  params\n    fill: color = \"accent.fill\"\n  view\n    column background-color=\"param.fill\"\n      text \"c\"\n").unwrap();
     std::fs::write(
         dir.join("other.forma"),
@@ -31,13 +28,12 @@ fn a_params_set_line_is_the_asked_designs() {
     let set = &other["ok"]["param"]["set"];
     assert_eq!(set["file"], "other.forma", "{other}");
     assert_eq!(set["value"], "#123456", "{other}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn explain_answers_an_icon_and_describe_says_what_each_target_draws() {
     let design = "forma t\n\ntheme\n  ink = #000000\n\nicons\n  icon.both = icon(sf \"bubble.left\", material \"reply\", svg \"icons/reply.svg\")\n  icon.apple = icon(sf \"star\")\n  icon.shape = icon(svg \"icons/reply.svg\")\n";
-    let dir = app("explain-icon", design);
+    let dir = app(design);
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     std::fs::write(dir.join("assets/icons/reply.svg"), SVG).unwrap();
     std::fs::write(dir.join("app.json"), "{\"app\": {\"id\": \"dev.test.icons\", \"name\": \"Icons\"}, \"host\": {\"ios\": {}, \"web\": {}, \"linux\": {}}}").unwrap();
@@ -73,15 +69,11 @@ fn explain_answers_an_icon_and_describe_says_what_each_target_draws() {
         json!({"ios": "svg", "linux": "svg", "web": "svg"}),
         "{described}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn explain_answers_a_param_its_declaration_and_the_apps_value() {
-    let dir = app(
-        "explain-param",
-        "forma t\n\ntheme\n  accent.fill = #0a7aff\n",
-    );
+    let dir = app("forma t\n\ntheme\n  accent.fill = #0a7aff\n");
     std::fs::write(dir.join("app.contract"), "component App\n  view\n    column\n      Card()\n\ncomponent Card\n  params\n    fill: color = \"accent.fill\"  control=\"color\"\n  view\n    column background-color=\"param.fill\"\n      text \"c\"\n").unwrap();
     let mut s = Serve::start(&dir, &[]);
     let (bare, _) = s.ask(json!({"method": "explain", "token": "Card.fill"}));
@@ -99,7 +91,6 @@ fn explain_answers_a_param_its_declaration_and_the_apps_value() {
     let set = &now["ok"]["param"]["set"];
     assert_eq!(set["file"], "app.forma", "{now}");
     assert_eq!(set["value"], "#fafafa", "{now}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An icon alias is explained as written, with its chain. Multicolour
@@ -109,7 +100,7 @@ fn explain_answers_a_param_its_declaration_and_the_apps_value() {
 #[test]
 fn explain_reads_icons_as_written_and_svgs_as_the_build_does() {
     let design = "forma t\n\ntheme\n  ink = #000000\n\nicons\n  icon.home = icon(sf \"house\")\n  icon.alias = icon.home\n  icon.two = icon(svg \"icons/two.svg\")\n  icon.gone = icon(sf \"star\", svg \"icons/gone.svg\")\n";
-    let dir = app("explain-r2", design);
+    let dir = app(design);
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     std::fs::write(dir.join("assets/icons/two.svg"), r#"<svg viewBox="0 0 24 24"><path fill="red" d="M0 0h1"/><path fill="blue" d="M2 2h1"/></svg>"#).unwrap();
     std::fs::write(dir.join("app.json"), "{\"app\": {\"id\": \"dev.test.icons\", \"name\": \"Icons\"}, \"host\": {\"ios\": {}, \"web\": {}, \"linux\": {}}}").unwrap();
@@ -135,7 +126,6 @@ fn explain_reads_icons_as_written_and_svgs_as_the_build_does() {
         chain.len() == 1 && chain[0].as_str().unwrap().ends_with("App.base"),
         "{shown}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// in an app with no params, an icon naming another is read as the build
@@ -143,13 +133,12 @@ fn explain_reads_icons_as_written_and_svgs_as_the_build_does() {
 #[test]
 fn an_icon_alias_reads_in_an_app_without_params() {
     let design = "forma t\n\ntheme\n  ink = #000000\n\nicons\n  icon.home = icon(sf \"house\")\n  icon.alias = icon.home\n";
-    let dir = app("explain-alias-bare", design);
+    let dir = app(design);
     let mut s = Serve::start(&dir, &[]);
     let (alias, _) = s.ask(json!({"method": "explain", "token": "icon.alias"}));
     assert_eq!(alias["ok"]["value"], "icon.home", "{alias}");
     assert_eq!(alias["ok"]["names"], json!(["icon.home"]), "{alias}");
     assert_eq!(alias["ok"]["icon"]["sf"], "house", "{alias}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Stage 9 C2: `uses` of an icon lists the images that draw it, directly
@@ -159,7 +148,7 @@ fn an_icon_alias_reads_in_an_app_without_params() {
 #[test]
 fn uses_lists_an_icons_images_and_a_motion_tokens_instances() {
     let design = "forma t\n\ntheme\n  motion.fast = 150ms\n\nicons\n  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
-    let dir = app("uses-c2", design);
+    let dir = app(design);
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     std::fs::write(dir.join("assets/icons/reply.svg"), SVG).unwrap();
     std::fs::write(dir.join("app.contract"), "component App\n  view\n    column\n      image \"symbol:icon.reply\" testId=\"direct\"\n      Card()\n      Card()\n\ncomponent Card\n  params\n    glyph: icon = \"icon.reply\"\n  view\n    column transition=\"opacity motion.fast\"\n      image \"symbol:param.glyph\"\n\ncomponent Unused\n  view\n    column transition=\"opacity motion.fast\"\n      text \"u\"\n").unwrap();
@@ -203,7 +192,6 @@ fn uses_lists_an_icons_images_and_a_motion_tokens_instances() {
         unused[0]["site"].is_null() && unused[0].get("literal").is_none(),
         "{motion}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// an icon is read from an image's source only (not a text, an attribute
@@ -213,7 +201,7 @@ fn uses_lists_an_icons_images_and_a_motion_tokens_instances() {
 #[test]
 fn uses_reads_sources_not_text() {
     let design = "forma t\n\ntheme\n  motion.fast = 150ms\n\nicons\n  icon.reply = icon(sf \"bubble.left\", svg \"icons/reply.svg\")\n";
-    let dir = app("uses-c2-r1", design);
+    let dir = app(design);
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     std::fs::write(dir.join("assets/icons/reply.svg"), SVG).unwrap();
     let view = "component App\n  view\n    column\n      text \"symbol:icon.reply\"\n      image \"assets/photo.png\" aria-label=\"symbol:icon.reply\" // \"symbol:icon.reply\"\n      image (\n        \"symbol:icon.reply\")\n      Card()\n\ncomponent Card\n  params\n    glyph: icon = \"icon.reply\"\n  view\n    column animation-name=\"pulse\" animation-duration=\"motion.fast\"\n      image \"symbol:param.glyph\"\n\nkeyframes pulse\n  from opacity=0\n  to opacity=1\n";
@@ -260,7 +248,6 @@ fn uses_reads_sources_not_text() {
     std::fs::write(dir.join("other.forma"), design).unwrap();
     let (other, _) = s.ask(json!({"method": "uses", "token": "icon.reply", "file": "other.forma"}));
     assert_eq!(other["ok"]["sites"], json!([]), "{other}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a motion literal in a condition's arm or a `+`'s side, or on a style
@@ -269,7 +256,7 @@ fn uses_reads_sources_not_text() {
 #[test]
 fn uses_follows_expressions_styles_and_icon_aliases() {
     let design = "forma t\n\ntheme\n  motion.fast = 150ms\n\nicons\n  icon.base = icon(sf \"house\", svg \"icons/reply.svg\")\n";
-    let dir = app("uses-c2-r2", design);
+    let dir = app(design);
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     std::fs::write(dir.join("assets/icons/reply.svg"), SVG).unwrap();
     let view = "style Fade\n  transition=\"opacity motion.fast\"\n\ncomponent App\n  state on = true\n  state pick = some(\"x\")\n  view\n    column\n      Card()\n      Card()\n      box class=Fade\n      box class=Fade\n      image (match pick { case some(p) => \"symbol:icon.base\", case none => \"symbol:star\" })\n\ncomponent Card\n  state on = true\n  params\n    glyph: icon = \"icon.base\"\n  view\n    column transition=(on ? \"opacity motion.fast\" : \"none\") animation-duration=(\"\" + \"motion.fast\")\n      image \"symbol:param.glyph\"\n";
@@ -297,7 +284,6 @@ fn uses_follows_expressions_styles_and_icon_aliases() {
         .as_array()
         .unwrap_or_else(|| panic!("{icon}"));
     assert_eq!(sites.len(), 3, "the match image and Card's twice: {icon}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a button's text child, which shares its span, is no motion site; an icon
@@ -305,7 +291,7 @@ fn uses_follows_expressions_styles_and_icon_aliases() {
 #[test]
 fn uses_keeps_to_the_nodes_that_read() {
     let design = "forma t\n\ntheme\n  motion.fast = 150ms\n\nicons\n  icon.base = icon(sf \"house\", svg \"icons/reply.svg\")\n";
-    let dir = app("uses-c2-r3", design);
+    let dir = app(design);
     std::fs::create_dir_all(dir.join("assets/icons")).unwrap();
     std::fs::write(dir.join("assets/icons/reply.svg"), SVG).unwrap();
     std::fs::write(dir.join("app.contract"), "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column\n      button \"Go\" press=go appearance=\"none\" transition=\"opacity motion.fast\"\n      Card()\n\ncomponent Card\n  params\n    glyph: icon = \"icon.base\"\n  view\n    image \"symbol:param.glyph\"\n").unwrap();
@@ -321,5 +307,4 @@ fn uses_keeps_to_the_nodes_that_read() {
         .unwrap_or_else(|| panic!("{param}"));
     assert_eq!(sites.len(), 1, "{param}");
     assert!(sites[0].get("via").is_none(), "{param}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

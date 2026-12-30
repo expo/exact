@@ -8,6 +8,7 @@ use providers::{
 };
 pub(crate) mod activities;
 pub(crate) mod car;
+pub(crate) mod wear;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::local::bluetooth;
@@ -355,11 +356,13 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
     let car = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
     if push::used(plan) {
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -405,6 +408,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
+    }
+    if let Some(wear) = wear {
+        wear.check(&mut libraries, has_module);
     }
     if let Some(car) = car {
         car::check(&car, &mut libraries);
@@ -508,6 +514,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
     let activities = activities::used(plan, &config);
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
@@ -521,6 +528,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || picture
         || rtl
         || car.is_some()
+        || wear.is_some()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
@@ -564,8 +572,9 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut camera = false;
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -1060,6 +1069,9 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
+    }
+    if let Some(wear) = wear {
+        wear.stage(dir, &mut libraries, has_module)?;
     }
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;

@@ -2,6 +2,7 @@
 //! its `toggle` action from the summary and keeps its content while it is closed.
 
 use crate::exact_runner::{DataError, DataSource, Event, Kernel, Offer, Runner, Value};
+use crate::folder::Folder;
 use exact_kernel_style::PropId;
 
 struct NoData;
@@ -126,12 +127,10 @@ fn a_host_without_the_element_names_what_to_write() {
 
 /// The symbols that `source` draws for `host`, before and after a press on its summary.
 fn symbols(source: &str, host: &str) -> Result<[Option<String>; 2], String> {
-    let dir = std::env::temp_dir().join(format!("exact3-disclosure-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let compiled = contract::compile_path_ported_for_target(&path, host);
-    std::fs::remove_dir_all(dir).unwrap();
     let plan = match compiled {
         Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
         Ok(_) => panic!("expected an ordinary plan"),

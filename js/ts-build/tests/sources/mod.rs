@@ -375,6 +375,7 @@ export function countLetters(text: string) { return text.length + word.length + 
                 req.contract_dts,
                 req.expected_sources,
                 &[],
+                false,
                 None,
                 None,
                 None,
@@ -483,6 +484,7 @@ fn web_uploads_follow_runtime_http_imports() {
             &types,
             &sources,
             &[],
+            false,
             None,
             None,
             None,
@@ -541,6 +543,7 @@ fn a_rust_module_answers_the_sources_that_app_ts_leaves_out() {
             &types,
             &sources,
             &[],
+            false,
             account.then_some(exact_js_ts_build::Factory::Login),
             Some(&mut |names: &[String]| {
                 asked.push(names.to_vec());

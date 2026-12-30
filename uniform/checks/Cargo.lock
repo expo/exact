@@ -848,6 +848,7 @@ dependencies = [
  "oxc_allocator",
  "oxc_parser",
  "oxc_span",
+ "serde",
  "serde_json",
  "syn 2.0.119",
  "toml",
