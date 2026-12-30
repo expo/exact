@@ -4956,6 +4956,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "fearless_simd",
  "memmap2",
 ]
 
@@ -5103,6 +5104,7 @@ dependencies = [
  "exact-js-ts-build",
  "exact-linux",
  "exact-linux-api",
+ "exact-pkg-clipboard",
  "exact-pkg-screen-capture",
  "exact-plan",
  "exact-scene",
@@ -6945,6 +6947,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]

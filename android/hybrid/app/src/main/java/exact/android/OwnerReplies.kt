@@ -136,7 +136,7 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
         priority = priority,
         limitMs = r.limitMs,
         scheduleOwner = scheduleOnOwner,
-        preload = preloaded,
+        preload = preloaded ?: if (ROOT_SETTINGS && priority == HTTP_PRIORITY_HIGH) settingsSaved() else null,
         onAfterReply = { drainOwner() },
         read = if (SOURCE_PICTURES && picture) readPicture(r.id) else null,
     )
