@@ -24,9 +24,7 @@ use finite_eval::StyleType;
 pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_lower.rs"]
 mod lowered;
-pub(crate) use lowered::{
-    collect, collect_with_sites, expr, finite, has_text, lower, CollectedError,
-};
+pub(crate) use lowered::{collect, collect_with_sites, expr, finite, lower, CollectedError};
 #[path = "expr_print.rs"]
 mod printer;
 #[path = "expr_scope.rs"]

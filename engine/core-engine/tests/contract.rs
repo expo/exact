@@ -55,6 +55,8 @@ mod direction;
 #[path = "contract/line_inks.rs"]
 mod line_inks;
 mod modes;
+#[path = "contract/reload.rs"]
+mod reload;
 mod sizing_titles;
 mod text;
 

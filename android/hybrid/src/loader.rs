@@ -41,6 +41,9 @@ impl Session {
             log_warning(turn_warning(&self.engine, index));
             log_warning(self.engine.next_limit());
         }
+        #[cfg(any(test, exact_android_diagnostics))]
+        self.unset_warnings()
+            .for_each(|line| log_warning(Some(line)));
         self.engine.forget_turns(end);
         #[cfg(exact_rust_sources)]
         self.dispatch_sources(now_ms);

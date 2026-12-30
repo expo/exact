@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::reveal::Edge;
 use exact_engine_api::ScrollPosition;
 use unicode_segmentation::GraphemeCursor;
 
@@ -424,11 +425,23 @@ impl Model {
                 self.scroll_to(target, to + f64::from(f32::from_bits(y)));
                 continue;
             }
-            if let Aimed::ScrollWithin(span) = aim {
+            if let Aimed::ScrollWithin(aim) = aim {
                 self.stop_fling(target);
-                let [least, greatest] = span.map(f64::from_bits);
+                let [least, greatest] = aim.within.map(f64::from_bits);
                 let at = self.offsets.get(&target).copied().unwrap_or(0.);
                 self.scroll_to(target, at.clamp(least, greatest));
+                self.settle();
+                if let Some(list) = self.placement(target) {
+                    let shown = |edge| {
+                        let edge = f64::from_bits(edge).round() as i32 - list.top;
+                        edge.clamp(0, list.rect.h)
+                    };
+                    self.show(target, Some(aim.row.map(shown)), Some(aim.around.block));
+                }
+                continue;
+            }
+            if let Aimed::Reveal(align) = aim {
+                self.show(target, None, Some(align.block));
                 continue;
             }
             if takes_focus && matches!(aim, Aimed::Focus) {
@@ -830,7 +843,7 @@ impl Model {
                 }
             }
         }
-        inline::crossing(&self.input, &mut self.hovered, next);
+        inline::crossing(&self.input, &mut self.hovered, next, |_, _, _| None);
     }
     /// Whether the pointer at a point would edit or select text, or open a link.
     pub(super) fn aims(&self, x: f32, y: f32) -> Aim {
@@ -1122,6 +1135,11 @@ impl Model {
     // A Tab into an overscan row must expose it and ask the worker
     // for the next window before traversal reaches the last mount.
     fn reveal(&mut self, target: Target) {
+        self.show(target, None, None);
+    }
+    /// Scroll the ports around a target, or around the part of it between two heights, to where
+    /// `edge` puts it. Without one, each moves the least that shows it.
+    fn show(&mut self, target: Target, part: Option<[i32; 2]>, edge: Option<Edge>) {
         self.settle();
         let Some(p) = self.placement(target) else {
             return;
@@ -1132,9 +1150,14 @@ impl Model {
             .map(|p| &self.frame.controls[p.index]);
         let ports = around.filter(|c| c.port.is_some()).map(|c| c.target);
         for port in ports.collect::<Vec<_>>() {
+            if edge.is_some() {
+                self.stop_fling(port);
+            }
             let ends = self.placement(target).zip(self.placement(port));
             let Some((field, p)) = ends else { return };
-            let (y, view, shown) = (field.rect.y, p.rect, p.top);
+            let [from, to] = part.unwrap_or([0, field.rect.h]);
+            let (y, height) = (field.rect.y + from, to - from);
+            let (view, shown) = (p.rect, p.top);
             // Keep clear of a heading pinned over this part of the content.
             let top = y - view.y + shown;
             let pinned = self.placed.iter().filter_map(|h| {
@@ -1146,8 +1169,11 @@ impl Model {
                 (across && past >= 0. && past < sticky.travel).then_some(h.rect.h)
             });
             let start = view.y + pinned.max().unwrap_or(0);
-            let below = y + field.rect.h - view.y - view.h;
-            let dy = (y - start).min(below.max(0));
+            let below = y + height - view.y - view.h;
+            let dy = match edge {
+                Some(edge) => edge.rest([y - start, below].map(f64::from), 0.).round() as i32,
+                None => (y - start).min(below.max(0)),
+            };
             if dy != 0 {
                 self.scroll_to(port, f64::from(shown + dy));
                 self.settle();

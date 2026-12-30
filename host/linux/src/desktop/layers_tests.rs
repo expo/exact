@@ -197,7 +197,7 @@ impl Hand {
     }
 
     /// Wait until the clipboard holds what `key` should have copied.
-    async fn copied(&self, key: &str, text: &str) {
+    pub async fn copied(&self, key: &str, text: &str) {
         let clipboard = self.0.clipboard();
         for _ in 0..250 {
             if clipboard.read_text_future().await.ok().flatten().as_deref() == Some(text) {

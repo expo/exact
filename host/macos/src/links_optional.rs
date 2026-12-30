@@ -305,6 +305,7 @@ let macKeyFlags = SceneFlag.fieldKey
                 swift_sources!(swift; !selected.route_inspectors => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
             }
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
+            swift_sources!(swift; selected.archive_plan.glass_availability => [include_str!("../../../apple/glass/Availability.swift")]);
             swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
@@ -421,14 +422,15 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) static func recover(_: Held, _: SessionView) {}
 }
 "#);
-    swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
+    let list_keys = selected.list_keys();
+    swift_sources!(swift; list_keys => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macListTabOrigin(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }
 @inline(__always) func macListStopsChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
-    if selected.archive_plan.list_selection {
+    if list_keys {
         use exact_scene::state::{BOUNDLIST, SELECTIONMODE};
         writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();
         writeln!(swift, "let macBoundRowMask: UInt32 = {SELECTIONMODE}").unwrap();
@@ -1118,6 +1120,11 @@ typealias MacTitleCell = MacCaptionCell
 "#);
     }
     hooks! { swift, selected.scene_admission;
+        "macAuthoredAppearance(_ snapshot: Snapshot, _ id: UInt32) -> NSAppearance?" => [r#"{
+  let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
+  // The bits above the scheme hold the font smoothing.
+  return macSchemeAppearance((scope?.scheme ?? 0) & 3)
+}"#], "nil";
         @MainActor r#"applyAppColourScopes(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
   changed: Set<UInt32>, removed: [UInt32]
@@ -1133,9 +1140,7 @@ typealias MacTitleCell = MacCaptionCell
       host.installedColourScopes.remove(id)
       continue
     }
-    let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
-    // The bits above the scheme hold the font smoothing.
-    let desired = macSchemeAppearance((scope?.scheme ?? 0) & 3)
+    let desired = macAuthoredAppearance(snapshot, id)
     if desired != nil { host.installedColourScopes.insert(id) }
     else { host.installedColourScopes.remove(id) }
     if view.appearance?.name != desired?.name {

@@ -1182,8 +1182,8 @@ pub struct WindowInsets {
 
 impl WindowInsets {
     /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
-    /// Without Color, Show Borders and the screen orientation.
-    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21);
+    /// Without Color, Show Borders, screen orientation and Liquid Glass availability.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21) | (1 << 28);
 }
 
 /// A native host reports all four insets with the viewport before opening the
