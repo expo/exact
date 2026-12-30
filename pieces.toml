@@ -9017,3 +9017,17 @@ check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
 ceiling = 421
+
+[[piece]]
+path = "services/authority"
+check = "cargo test -p exact-service-authority"
+seeded = "cargo test -p exact-service-authority seeded_"
+interface = "services/authority/src/lib.rs"
+ceiling = 650
+
+[[piece]]
+path = "services/http"
+check = "cargo test -p exact-service-http"
+seeded = "cargo test -p exact-service-http seeded_"
+interface = "services/http/src/lib.rs"
+ceiling = 1100

@@ -935,46 +935,73 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             if let Some(style) = headers.and_then(|lookup| lookup(id.0)) {
                 turn.set_layout_style(site, style)?;
             }
-            for (field, value, patched_body, reads, forms, binding) in bindings.drain(..) {
-                let target = if let Some(forms) = forms {
-                    let style = StyleTarget(site, field, forms, index as u32 + 1, binding);
-                    style.publish(p, paint, turn, value.as_ref(), &mut journal, &refused_style)?;
-                    Destination::Style(Box::new(style))
-                } else {
-                    let value = match &theme {
-                        Some(t) => value.map(|v| t.themed(p, field, v)),
-                        None => value,
-                    };
-                    if let Err(err) = crate::field::publish::<SELECT>(
-                        p,
-                        links.selected_columns::<SELECT>(),
-                        field,
-                        turn,
-                        &mut mounted.names,
-                        site,
-                        value.as_ref(),
-                        Some(&mut journal),
-                    ) {
-                        // Nothing was written, so the style has its initial value.
-                        let keeps = links.property_mask & crate::CONTROLS != 0
-                            || links.columns.is_some_and(crate::ColumnLink::lenient);
-                        if !(keeps && matches!(err, CoreFault::MalformedStyle)) {
-                            return Err(err);
+            // Match keyed mounts. A field that can observe the cascade ends the run.
+            let mut pending = bindings.drain(..);
+            while !pending.as_slice().is_empty() {
+                let count = pending
+                    .as_slice()
+                    .iter()
+                    .take_while(|binding| binding.0.styles() && binding.4.is_none())
+                    .count()
+                    .max(1);
+                let mut apply = |turn: &mut Turn<'_>| {
+                    for (field, value, patched_body, reads, forms, binding) in
+                        pending.by_ref().take(count)
+                    {
+                        let target = if let Some(forms) = forms {
+                            let style = StyleTarget(site, field, forms, index as u32 + 1, binding);
+                            style.publish(
+                                p,
+                                paint,
+                                turn,
+                                value.as_ref(),
+                                &mut journal,
+                                &refused_style,
+                            )?;
+                            Destination::Style(Box::new(style))
+                        } else {
+                            let value = match &theme {
+                                Some(t) => value.map(|v| t.themed(p, field, v)),
+                                None => value,
+                            };
+                            if let Err(err) = crate::field::publish::<SELECT>(
+                                p,
+                                links.selected_columns::<SELECT>(),
+                                field,
+                                turn,
+                                &mut mounted.names,
+                                site,
+                                value.as_ref(),
+                                Some(&mut journal),
+                            ) {
+                                // Nothing was written, so the style has its initial value.
+                                let keeps = links.property_mask & crate::CONTROLS != 0
+                                    || links.columns.is_some_and(crate::ColumnLink::lenient);
+                                if !(keeps && matches!(err, CoreFault::MalformedStyle)) {
+                                    return Err(err);
+                                }
+                            }
+                            Destination::Property(site, field, binding)
+                        };
+                        if !reads.is_empty() {
+                            if let Some(body) = patched_body {
+                                state
+                                    .patched_bodies
+                                    .insert(state.graph.bindings.len(), body);
+                            }
+                            state.graph.subscribe(Binding {
+                                target,
+                                body: (),
+                                reads,
+                            });
                         }
                     }
-                    Destination::Property(site, field, binding)
+                    Ok(())
                 };
-                if !reads.is_empty() {
-                    if let Some(body) = patched_body {
-                        state
-                            .patched_bodies
-                            .insert(state.graph.bindings.len(), body);
-                    }
-                    state.graph.subscribe(Binding {
-                        target,
-                        body: (),
-                        reads,
-                    });
+                if count > 1 {
+                    turn.with_style_run(site, None, count, apply)?;
+                } else {
+                    apply(turn)?;
                 }
             }
             #[cfg(exact_localized)]

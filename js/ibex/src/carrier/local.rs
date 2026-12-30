@@ -547,8 +547,8 @@ pub use immediate::HostlessCarrier;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod immediate {
     use super::*;
-    use crate::capsec_carriers::HttpTransport;
     use crate::carrier::{one_shot, refused_reply};
+    use crate::JsHttpTransport;
     use exact_engine_api::Kind;
 
     type Answer = dyn Fn(LocalRequest) -> Result<Vec<u8>, CallFailure>;
@@ -634,7 +634,7 @@ mod immediate {
         pub fn open(
             plan_bytes: &[u8],
             ibc_bytes: Vec<u8>,
-            http: std::sync::Arc<dyn HttpTransport>,
+            http: std::sync::Arc<dyn JsHttpTransport>,
             local: Option<Box<Answer>>,
             secrets: Option<std::sync::Arc<dyn crate::capsec_secrets::SecretStore>>,
         ) -> Result<Self, String> {
@@ -794,7 +794,8 @@ mod tests {
         let mut b = PlanBuilder::new(0, 0);
         let num = b.primitive(TypeKind::Number);
         b.source("run", &[num], num);
-        use crate::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
+        use crate::JsHttpTransport;
+        use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
         struct NoHttp;
         impl HttpTransport for NoHttp {
             fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
@@ -809,6 +810,7 @@ mod tests {
                 unreachable!("no request is made")
             }
         }
+        impl JsHttpTransport for NoHttp {}
         let mut carrier = super::HostlessCarrier::open(
             &b.finish().unwrap().encode(),
             compile_module("probe.ts", source).unwrap().bytes,

@@ -617,6 +617,19 @@ fn a_focused_list_answers_the_delete_command() {
 }
 
 #[test]
+#[ignore = "runs VoiceOver actions and answers native alerts in an AppKit window"]
+fn list_actions_return_to_the_surviving_row() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ListActions",
+            include_str!("../../../../apple/tool/tests/gestures/list-menu/app.contract"),
+            include_str!("ListActionsWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "presses the menu commands of three lists in an offscreen AppKit window"]
 fn list_menus_take_the_keys_of_their_moment() {
     for worker in [false, true] {
