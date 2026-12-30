@@ -747,6 +747,7 @@ component Compose:
 - A row is selected when its `href` is the whole address of the first page beside the list. If two rows link there, or none does, no row is selected. A sheet, or a page that the detail opens, leaves the selection and the scroll position as they are.
 - `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
 - On a Mac a click on a row gives the list the keyboard. Up and Down open the link above or below, and Option-Up and Option-Down the first or last one. The Tab key stops at the list once. Use a `button` for a row that opens a sheet, because the arrow keys pass over it.
+- On a Mac the rows have the medium size, whatever “Sidebar icon size” says in System Settings. Typing a name does not select a row.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - On iOS it needs iOS 26 or later for the look, and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
