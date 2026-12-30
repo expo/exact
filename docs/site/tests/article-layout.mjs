@@ -108,16 +108,23 @@ export function registerArticleLayoutTests({ visit, withPage }) {
   });
 
   for (const [lang, path, file] of [
-    ['rust', '/docs/learn/games-playtest', 'game/guide/PLAYTEST.md'],
+    ['rust', '/docs/learn/two-finger-input', 'game/guide/TWO-FINGER.md'],
     ['contract', '/docs/start-site', 'web/AUTHORING.md'],
   ]) test(`Copy preserves the ${lang} source including blank lines`, () => withPage({}, async page => {
     const markdown = await Bun.file(new URL(`../../../${file}`, import.meta.url)).text();
-    const source = marked.lexer(markdown).find(token => token.type === 'code' && token.lang === lang).text;
-    expect(source).toContain('\n\n');
+    const blocks = [];
+    marked.walkTokens(marked.lexer(markdown), token => {
+      if (token.type === 'code' && (token.lang ?? '').trim() === lang) blocks.push(token.text);
+    });
+    const index = blocks.findIndex(text => text.includes('\n\n'));
+    expect(index).toBeGreaterThanOrEqual(0);
+    const source = blocks[index];
 
     await page.addInitScript(recordClipboardWrites);
     await visit(page, path);
-    const block = page.getByTestId('code-block').filter({ has: page.getByText(lang, { exact: true }) }).first();
+    const block = page.getByTestId('code-block').filter({
+      has: page.getByTestId('code-title').filter({ hasText: new RegExp(`^${lang}$`) }),
+    }).nth(index);
     await block.getByTestId('copy').click();
     await page.waitForFunction(() => window.clipboardWrites.length === 1);
     const copied = await page.evaluate(() => window.clipboardWrites[0]);
