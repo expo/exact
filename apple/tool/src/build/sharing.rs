@@ -205,7 +205,9 @@ pub(super) fn select(
         documents: exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
         key_surface: exact_core_link::plan_uses_field_commands(plan)
-            && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
+            && (crate::selection::key_box(plan)
+                || crate::selection::key_canvas(plan)
+                || crate::selection::keyboard_controls(plan, true)),
         ..Default::default()
     })
 }
