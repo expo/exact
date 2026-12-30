@@ -375,6 +375,7 @@ selection_flags! {
         file_error: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Error)),
         slider_text: true derived(base.own_spinbutton || base.range_text),
+        window_rotors: true [hint] from exact_core_plan::window_rotors(plan),
         list_rotors: true [hint] from exact_core_plan::list_rotors(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
         suggestions: true derived(base.slider_marks || base.field_suggestions),
@@ -699,6 +700,7 @@ selection_flags! {
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
+        selection_groups: true derived(base.text_selection && exact_core_plan::uses_appkit_selection_group(plan)),
         selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         text_decorations: false from selection::text_decorations(plan),
@@ -741,9 +743,12 @@ selection_flags! {
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
         double_clicks: true [shown] from handles(plan, &[Dblclick]),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
-        text_menus: true derived(plan.nodes.iter()
-            .any(|node| exact_core_plan::text_context_menu(plan, &node)
-                && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
+        text_menus: true derived(plan.nodes.iter().enumerate().any(|(i, node)| {
+            exact_core_plan::text_context_menu(plan, &node)
+                && (base.tier2 || !exact_core_plan::selectable_text::<{ u32::MAX }>(
+                    plan, exact_plan::NodesId(i as u32), AdmissionHost::AppKit,
+                ))
+        })),
         character_ranges: true from plan.names_character(),
         key_caps: true => "macKeyCaps" from plan.optional_fields("KeyboardEvent").any(|f| f == r#"getModifierState("CapsLock")"#),
         pointer_caps: true => "macPointerCaps" from ["MouseEvent", "PointerEvent"].into_iter()

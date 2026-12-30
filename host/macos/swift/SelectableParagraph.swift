@@ -1,6 +1,6 @@
 import AppKit
 
-@MainActor final class MacParagraph: MacParagraphBase {
+@MainActor class MacParagraph: MacParagraphBase {
   // Switching off editing after creation can start text input services on the main thread.
   override var isEditable: Bool {
     get { false }
@@ -49,16 +49,24 @@ import AppKit
   ) {
     let old = reader(view)
     let row: ExactSceneText? = snapshot.row(id, .text)
-    guard (row?.selectable ?? 0) != 0 else {
-      guard let old else { return }
-      old.removeFromSuperview()
-      view.needsDisplay = true
-      return
-    }
     let rect = view.label?.contentRect(view.bounds) ?? view.bounds
-    let text = old ?? MacParagraph(frame: rect)
+    let next: MacParagraph?
+    if (row?.selectable ?? 0) == 0 {
+      next = nil
+    } else if let group = inheritedReader(host, snapshot, id, old, rect) {
+      next = group
+    } else if let old, type(of: old) == MacParagraph.self {
+      next = old
+    } else {
+      next = MacParagraph(frame: rect)
+    }
+    if old !== next {
+      old?.removeFromSuperview()
+      view.needsDisplay = true
+    }
+    guard let text = next else { return }
     if text.frame != rect { text.frame = rect }
-    if old == nil {
+    if old !== text {
       text.enabledTextCheckingTypes = 0
       text.drawsBackground = false
       text.isVerticallyResizable = false
@@ -71,7 +79,6 @@ import AppKit
       text.textContainer?.size.height = .greatestFiniteMagnitude
       // The links among the runs are views too. The reader stays behind them.
       view.addSubview(text, positioned: .below, relativeTo: nil)
-      view.needsDisplay = true
     }
     text.reading = MacReadingOrder(host: host, id: id)
     text.acceptsPointer = !pointerNone
@@ -103,6 +110,10 @@ import AppKit
     text.selectionWatch.bind(host, id, view, text)
   }
 }
+
+@inline(__always) private func inheritedReader<T>(
+  _: T, _: Snapshot, _: UInt32, _: MacParagraph?, _: NSRect
+) -> MacParagraph? { nil }
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func placeAtoms<T>(_ text: T, _: some NSView) -> T { text }
