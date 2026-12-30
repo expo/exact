@@ -83,6 +83,7 @@ final class AccessibilityChecks {
     }
     guard snapshot.header.revision > waitingFor, host.acknowledgement == nil, host.failure == nil
     else { return poll() }
+    if CommandLine.arguments.contains("--radio-size") { return checkRadioSize(host, snapshot) }
     if CommandLine.arguments.contains("--collection-items") { return checkItems(host, snapshot) }
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
@@ -96,6 +97,8 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)
     }
+    if CommandLine.arguments.contains("--a-rotor-quiet") { return checkQuietRotor(host) }
+    if CommandLine.arguments.contains("--a-rotor-window") { return checkRotorWindow(host) }
     if CommandLine.arguments.contains("--a-rotor-pages") { return checkRotorPages(host) }
     if CommandLine.arguments.contains("--a-rotor") { return checkRotor(host, snapshot) }
     if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
@@ -487,6 +490,135 @@ final class AccessibilityChecks {
     return rotor?.itemSearchBlock(query)?.targetElement as? NSObject
   }
 
+  private func checkQuietRotor(_ host: SessionView) {
+    func view(_ id: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == id }
+    }
+    guard let scroll = view("answers") as? UIScrollView,
+      let rotor = host.accessibilityCustomRotors?.first, rotor.name == "Missed %"
+    else {
+      failures.append("Missing quiet list or rotor")
+      return finish()
+    }
+    func seek(_ id: String, from: String? = nil, backwards: Bool = false) -> Bool {
+      let start = from.flatMap(view)
+      guard from == nil || start != nil,
+        let hit = search(rotor, from: start, backwards: backwards) as? UIView,
+        hit === view(id)
+      else { return false }
+      return scroll.bounds.contains(hit.convert(hit.bounds, to: scroll))
+    }
+    let overscan = view("Row 6") != nil && seek("Row 6", from: "Row 0")
+    let distant = seek("Row 1500", from: "Row 6")
+    let tail = seek("Row 1999", from: "Row 1500")
+    let previous = seek("Row 1500", from: "Row 1999", backwards: true)
+    // Simulate a clamped offset before the delegate has reported the tail.
+    let delegate = scroll.delegate
+    scroll.delegate = nil
+    scroll.contentOffset.y = scroll.contentSize.height - scroll.bounds.height
+    scroll.delegate = delegate
+    let clamped = view("Row 1999") == nil && seek("Row 1999", backwards: true)
+    let prior = scroll.contentOffset
+    if search(rotor, from: view("Row 1999")) != nil || scroll.contentOffset != prior
+      || view("Row 1999") == nil
+    {
+      failures.append(
+        "An inaccessible last match moved the list from \(prior) to \(scroll.contentOffset)")
+    }
+    records.append([
+      "overscan": overscan, "distant": distant, "tail": tail, "previous": previous,
+      "clamped": clamped,
+    ])
+    finish()
+  }
+
+  private func checkRotorWindow(_ host: SessionView) {
+    func view(_ id: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == id }
+    }
+    func state() -> String {
+      guard let scene = host.snapshot else { return "" }
+      return scene.order.lazy.map { scene.text($0) }.first { $0.hasPrefix("Presses ") } ?? ""
+    }
+    guard let scroll = view("answers") as? UIScrollView,
+      let rotor = host.accessibilityCustomRotors?.first, rotor.name == "Missed answers"
+    else {
+      failures.append("Missing list or rotor at step \(step)")
+      return finish()
+    }
+    switch step {
+    case 1, 5:
+      guard let c = view("C"), scroll.contentOffset.y > 1000, view("A") == nil,
+        c.accessibilityTraits.contains(.button),
+        scroll.bounds.contains(c.convert(c.bounds, to: scroll))
+      else {
+        failures.append("C was not visible in a distant window at step \(step)")
+        return finish()
+      }
+      let target = c.accessibilityIdentifier
+      let prior = search(retainedRotor, from: c, backwards: true) as? UIView
+      if prior == nil || prior !== view("B") {
+        failures.append("Previous missed B at step \(step)")
+      }
+      if step == 1 {
+        records.append([
+          "next": target ?? "", "previous": prior?.accessibilityIdentifier ?? "", "state": state(),
+        ])
+      }
+    case 3, 6:
+      (view(step == 3 ? "move" : "remove") as? UIControl)?.sendActions(for: .touchUpInside)
+    default:
+      guard let a = view("A"), let b = view("B"), view("C") == nil else {
+        failures.append("Expected A and B and no C at step \(step)")
+        return finish()
+      }
+      switch step {
+      case 0:
+        retainedRotor = rotor
+        if search(rotor, from: a) !== b { failures.append("Skipped B") }
+        let next = search(rotor, from: b)
+        if next == nil || next !== view("C") { failures.append("Next missed C") }
+      case 2:
+        var overtaken = false
+        let watch = scroll.observe(\.contentOffset) { _, _ in
+          if !overtaken {
+            overtaken = true
+            overtaken =
+              self.search(host.accessibilityCustomRotors?.first, from: b, backwards: true) === a
+          }
+        }
+        let stale = search(retainedRotor, from: b)
+        watch.invalidate()
+        records.append(["previousWon": overtaken, "superseded": stale == nil])
+      case 4:
+        let stale = search(rotor, from: b)
+        let moved = host.snapshot?.order.contains(where: { host.snapshot?.text($0) == "moved" })
+        records.append(["moved": moved == true, "cancelled": stale == nil])
+      default:
+        let removed = search(retainedRotor, from: b) == nil
+        records.append(["removed": removed, "state": state()])
+        let last = search(rotor, backwards: true)
+        if last == nil || last !== view("Answer 1999") || !state().hasSuffix("count 2000") {
+          failures.append("Lost the last match while loading another page at \(state())")
+        }
+        var mountedWon = false
+        let watch = scroll.observe(\.contentOffset) { _, _ in
+          guard let x = view("X") else { return }
+          let other = host.accessibilityCustomRotors?.first { $0.name == "Other" }
+          mountedWon = self.search(other) === x
+        }
+        let stale = search(rotor)
+        watch.invalidate()
+        if !mountedWon || stale != nil {
+          failures.append("Mounted search won \(mountedWon), stale answer \(stale != nil)")
+        }
+        return finish()
+      }
+    }
+    step += 1
+    poll()
+  }
+
   private func checkRotor(_ host: SessionView, _ snapshot: Snapshot) {
     func button(_ id: String) -> UIControl? {
       host.views.values.first { $0.accessibilityIdentifier == id } as? UIControl
@@ -744,6 +876,72 @@ final class AccessibilityChecks {
     if !control.accessibilityActivate() { failures.append("no press at step \(step)") }
     poll()
   }
+  private func checkRadioSize(_ host: SessionView, _ snapshot: Snapshot) {
+    func button(_ title: String) -> UIButton? {
+      host.views.values.first { $0 is UIButton && $0.accessibilityLabel == title } as? UIButton
+    }
+    guard let write = button("Write"), let picker = hitControl(write) as? UISegmentedControl,
+      picker.numberOfSegments == 3, picker.selectedSegmentIndex == (step == 2 ? 2 : 1),
+      let resize = button("Resize")
+    else {
+      failures.append("unexpected picker or selection at step \(step)")
+      return finish()
+    }
+    guard let one = button("One"), let two = button("Two"),
+      let defaults = hitControl(one) as? UISegmentedControl, hitControl(two) === defaults,
+      defaults.numberOfSegments == 2
+    else {
+      failures.append("omitted and regular sizes should share a picker")
+      return finish()
+    }
+    guard let short = button("Short"), hitControl(short) === short else {
+      failures.append("mixed sizes need separate buttons")
+      return finish()
+    }
+    guard let up = button("Up"), let clipped = hitControl(up) as? UISegmentedControl,
+      let left = button("Left"), let compact = hitControl(left) as? UISegmentedControl
+    else {
+      failures.append("missing short or compact picker")
+      return finish()
+    }
+    if clipped.bounds.height != 36 || clipped.frame.midY != up.frame.midY {
+      failures.append("short picker \(clipped.frame), button \(up.frame)")
+    }
+    if compact.bounds.height != min(left.bounds.height, compact.intrinsicContentSize.height) {
+      failures.append("compact picker \(compact.frame), button \(left.frame)")
+    }
+    guard let day = button("Day"), let tall = hitControl(day) as? UISegmentedControl,
+      tall.bounds.height == 48, day.bounds.height >= 48
+    else {
+      failures.append("expected a 48-point picker for a size from state")
+      return finish()
+    }
+    let regular = picker.intrinsicContentSize.height
+    if let first = records.first?["identities"] as? UISegmentedControl, first !== picker {
+      failures.append("replaced the picker")
+    }
+    records.append([
+      "height": picker.bounds.height, "row": write.bounds.height, "identities": picker,
+    ])
+    guard picker.bounds.height == ((1...3).contains(step) ? 48 : regular),
+      picker.frame.midY == write.frame.midY, picker.bounds.height <= write.bounds.height
+    else {
+      failures.append(
+        "wrong picker geometry at step \(step): \(picker.frame), button \(write.frame)")
+      return finish()
+    }
+    guard step < 4 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    if step == 2 || step == 3 {
+      picker.selectedSegmentIndex = step == 2 ? 2 : 1
+      picker.sendActions(for: .valueChanged)
+    } else {
+      resize.sendActions(for: .touchUpInside)
+    }
+    poll()
+  }
+
   private func checkItems(_ host: SessionView, _ snapshot: Snapshot) {
     let groups = host.accessibilityElements as? [NSObject] ?? []
     guard groups.map({ $0.accessibilityLabel }) == ["Fruits", "Folders", "Seats"],
