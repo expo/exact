@@ -507,6 +507,13 @@ impl LayoutJob {
                     self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
                     self.state.pass_serial
                 });
+                // The parent reads both widths again where one of them has changed.
+                let whole = obs.questions.iter().any(|q| match q {
+                    ObservedEntry::Box(..) => false,
+                    ObservedEntry::Intrinsic(_, old) | ObservedEntry::Allows(_, old) => {
+                        !old.input().max_content_only
+                    }
+                });
                 let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions, &mut answers);
                 for ans in updated.answers.iter_mut() {
                     let solver = ans.solver();
@@ -521,6 +528,7 @@ impl LayoutJob {
                         | ObservedEntry::Allows(_, ref old) => {
                             let mut input = old.input();
                             input.epoch = node_epoch;
+                            input.max_content_only &= !whole;
                             QuestionKind::Intrinsic(input)
                         }
                     };

@@ -368,7 +368,7 @@ pub(super) fn stop(widget: &Widget) -> Option<Widget> {
 
 /// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
 /// the frame is drawn.
-fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
+pub(super) fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
     let unread = Rc::new(unread);
     widget.connect_map(move |widget| {
         let (widget, unread) = (widget.downgrade(), unread.clone());

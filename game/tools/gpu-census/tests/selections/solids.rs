@@ -188,7 +188,7 @@ fn assets() -> ModelAssets {
 }
 
 /// A catalogue with the arm model and the picture pools `mask` chooses: each size
-/// class bordered (the colour pools) and then unbordered (the data pools).
+/// class for colour and then each for data, four bits apiece.
 fn assets_with(mask: usize) -> ModelAssets {
     let mut entries = vec![arm()];
     let pools = [1, 0]
@@ -220,7 +220,8 @@ fn assets_with(mask: usize) -> ModelAssets {
 
 /// The count of the solids producer's selections rests on this: what a catalogue's
 /// models record and write does not depend on which picture pools it has. A text
-/// that named its pools again would make each of the 64 sets a selection.
+/// that named its pools again would make each of the 64 sets a selection. The pools
+/// of 2,048 px pictures, which a game asks for, make the one other selection.
 #[test]
 fn a_catalogue_of_any_pools_records_one_selection_and_text() {
     let observed = |mask: usize| {
@@ -230,8 +231,13 @@ fn a_catalogue_of_any_pools_records_one_selection_and_text() {
         register(s)
     };
     let none = observed(0);
-    for mask in [0b1, 0b111, 0b111_000, 0b111_111] {
-        assert!(observed(mask) == none, "pools {mask:#08b}");
+    for mask in [0b1, 0b111, 0b111_0000, 0b111_0111] {
+        assert!(observed(mask) == none, "pools {mask:#010b}");
+    }
+    let large = observed(0b1000);
+    assert!(large.0 != none.0 && large.1 != none.1);
+    for mask in [0b1000_0000, 0b1111_1111] {
+        assert!(observed(mask) == large, "pools {mask:#010b}");
     }
 }
 

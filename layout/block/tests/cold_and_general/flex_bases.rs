@@ -484,3 +484,130 @@ fn a_column_is_no_lower_than_content_that_shrinks_beside_a_percentage_basis() {
         }
     }
 }
+
+/// The item is no lower than its content, but its maximum, half of the column that a row has
+/// stretched, is lower. The boxes are those of Chromium and Firefox.
+#[test]
+fn a_percentage_maximum_holds_an_item_below_its_content() {
+    use super::implicit_column::{assert_cold_with_blocks, box_of};
+    for basis in [0., 1.] {
+        let mut item = style(Display::Block);
+        item.flex_basis = LengthValue::Percent(basis);
+        item.max_size[1] = LengthValue::Percent(0.5);
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let mut row = style(Display::Flex);
+        row.size[0] = px(300.);
+        let tree = node(
+            row,
+            vec![node(column, vec![node(item, vec![box_of(50., 20.)])])],
+        );
+        assert_cold_with_blocks(&tree);
+        assert_boxes(
+            tree,
+            &[
+                [0., 0., 300., 20.],
+                [0., 0., 50., 20.],
+                [0., 0., 50., 10.],
+                [0., 0., 50., 20.],
+            ],
+        );
+    }
+}
+
+/// A row stretches a column to `tall` or to its content, and an item with a percentage basis in it
+/// is no lower than its own content. The fast path answers alone. The boxes are those of Chromium
+/// and Firefox.
+#[test]
+fn a_percentage_basis_in_a_stretched_column_keeps_the_height_of_its_content() {
+    use super::implicit_column::{assert_cold_with_blocks, box_of};
+    let still = |width: f32, height: f32| {
+        let mut item = style(Display::Block);
+        item.size = [px(width), px(height)];
+        item.flex_shrink = 0.;
+        node(item, vec![])
+    };
+    for tall in [0., 60., 200.] {
+        for flex_grow in [0., 1.] {
+            for basis in [1., 0.5, 0.] {
+                for max in [LengthValue::Auto, px(30.)] {
+                    let mut item = style(Display::Block);
+                    item.flex_basis = LengthValue::Percent(basis);
+                    item.flex_grow = flex_grow;
+                    item.max_size[1] = max;
+                    item.padding = [3., 0., 3., 0.].map(px);
+                    let mut column = style(Display::Flex);
+                    column.flex_direction = FlexDirection::Column;
+                    column.min_size[0] = px(0.);
+                    column.flex_basis = px(0.);
+                    column.flex_grow = 1.;
+                    let mut row = style(Display::Flex);
+                    row.size[0] = px(300.);
+                    let item = node(item, vec![box_of(50., 30.), box_of(50., 50.)]);
+                    let column = node(column, vec![item, still(20., 20.)]);
+                    let tree = node(row, vec![column, still(40., tall)]);
+                    assert_cold_with_blocks(&tree);
+                    let (natural, share) = (86., if flex_grow > 0. { 1. } else { basis });
+                    let (height, item) = if max == px(30.) {
+                        (tall.max(56.), 36.)
+                    } else {
+                        let height = tall.max(natural + 20.);
+                        // The padding of 6px is not in the basis.
+                        (height, (height * share + 6.).min(height - 20.).max(natural))
+                    };
+                    assert_boxes(
+                        tree,
+                        &[
+                            [0., 0., 300., height],
+                            [0., 0., 260., height],
+                            [0., 0., 260., item],
+                            [0., 3., 50., 30.],
+                            [0., 33., 50., 50.],
+                            [0., item, 20., 20.],
+                            [260., 0., 40., tall],
+                        ],
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// At the height of its content, an item with a percentage basis in a stretched column has a
+/// definite height, which a percentage in it takes. The boxes are those of Chromium and Firefox.
+#[test]
+fn a_percentage_height_reads_the_height_that_content_gave_to_an_item() {
+    use super::implicit_column::{assert_cold_with_blocks, box_of};
+    for flex_grow in [0., 1.] {
+        for (tall, item) in [
+            (0f32, 30f32),
+            (200., if flex_grow > 0. { 200. } else { 100. }),
+        ] {
+            let mut half = style(Display::Block);
+            half.size = [px(20.), LengthValue::Percent(0.5)];
+            let mut read = style(Display::Block);
+            read.flex_basis = LengthValue::Percent(0.5);
+            read.flex_grow = flex_grow;
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.flex_basis = px(0.);
+            column.flex_grow = 1.;
+            let mut row = style(Display::Flex);
+            row.size[0] = px(300.);
+            let read = node(read, vec![box_of(50., 30.), node(half, vec![])]);
+            let tree = node(row, vec![node(column, vec![read]), box_of(40., tall)]);
+            assert_cold_with_blocks(&tree);
+            assert_boxes(
+                tree,
+                &[
+                    [0., 0., 300., item.max(tall)],
+                    [0., 0., 260., item.max(tall)],
+                    [0., 0., 260., item],
+                    [0., 0., 50., 30.],
+                    [0., 30., 20., item / 2.],
+                    [260., 0., 40., tall],
+                ],
+            );
+        }
+    }
+}
