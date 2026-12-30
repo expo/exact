@@ -204,6 +204,8 @@ impl Recipe {
         let flags: Vec<_> = cfgs([
             (true, "exact_typography"),
             (true, "exact_native"),
+            (shared && !canvas, "exact_button_metrics"),
+            (shared && !canvas, "exact_date_metrics"),
             (shared || app.button_subtitles, "exact_button_subtitles"),
             (
                 shared || app.button_hints || app.pointer_titles,
@@ -261,6 +263,7 @@ impl Recipe {
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
             (!canvas, "exact_search_tokens"),
+            (!canvas, "exact_show_file"),
             (!canvas, "exact_show_picker"),
             (!canvas, "exact_url_results"),
             (!canvas, "exact_live_options"),
@@ -857,6 +860,12 @@ pub(super) fn stamp_with<'a>(
     opts.accent_follows_dial = exact_core_link::accent_follows_dial(&plan);
     opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
     module_pack::compile_host_icons(&manifest, app, "iphonesimulator", &bundle, &mut opts)?;
+    if interactive {
+        if let Some(live) = resident::Resident::live_server(preview, kind.draws()) {
+            opts.info_keys
+                .insert("ExactLiveDevServer".into(), serde_json::Value::String(live));
+        }
+    }
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
     fs::write(bundle.join("Info.plist"), &plist)?;
     fs::write(bundle.join("hello.plan"), &bytes)?;

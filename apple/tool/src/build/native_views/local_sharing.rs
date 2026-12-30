@@ -32,7 +32,7 @@ impl Packages {
 
     pub(super) fn can_register(&self) -> bool {
         !self.slots && self.mac_widgets.is_none() && !self.temporary_files
-            && !self.launch_file
+            && !self.mac_viewers && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
             && !self.reminder_paths && !self.notification_shows

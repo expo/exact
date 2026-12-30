@@ -93,7 +93,8 @@ fn button_metrics_match_independent_controls_before_mount() {
     }
     let links = tmp.path().join("Links.swift");
     std::fs::write(&links, registry).unwrap();
-    let compiled = Command::new("xcrun")
+    let mut swift = Command::new("xcrun");
+    swift
         .args([
             "--sdk",
             "iphonesimulator",
@@ -106,15 +107,39 @@ fn button_metrics_match_independent_controls_before_mount() {
             "-target",
             &format!("{arch}-apple-ios26.0-simulator"),
         ])
-        .arg(links)
         .arg(configuration)
+        .arg(apple.join("glass/ButtonConfiguration.swift"))
+        .arg(apple.join("text-size/TextSizeCategory.swift"))
+        .arg(apple.join("tool/tests/buttons/Startup.swift"));
+    let resident = tmp.path().join("Resident");
+    let environment = tmp.path().join("ButtonEnvironment.swift");
+    let source = std::fs::read_to_string(apple.join("glass/ButtonEnvironment.swift")).unwrap();
+    let observe = "environment.observer = NotificationCenter.default.addObserver";
+    std::fs::write(
+        &environment,
+        source.replace(observe, &format!("view.observers += 1\n      {observe}")),
+    )
+    .unwrap();
+    let mut command = Command::new(swift.get_program());
+    let built = command
+        .args(swift.get_args())
+        .arg(&environment)
+        .arg(apple.join("glass/ButtonMetrics.swift"))
+        .arg(apple.join("glass/DateMetrics.swift"))
+        .arg(apple.join("glass/SessionDates.swift"))
+        .arg(apple.join("glass/ButtonTextSizes.swift"))
+        .arg(apple.join("tool/tests/buttons/Resident.swift"))
+        .arg("-o")
+        .arg(&resident)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let compiled = swift
+        .arg(links)
         .arg(picker)
         .arg(apple.join("tool/tests/buttons/Dates.swift"))
         .args(sources)
-        .arg(apple.join("glass/ButtonConfiguration.swift"))
         .arg(apple.join("glass/ButtonEnvironment.swift"))
-        .arg(apple.join("text-size/TextSizeCategory.swift"))
-        .arg(apple.join("tool/tests/buttons/Startup.swift"))
         .arg(instrumented)
         .arg(apple.join("tool/tests/buttons/Probe.swift"))
         .arg("-o")
@@ -134,6 +159,16 @@ fn button_metrics_match_independent_controls_before_mount() {
             owned.id.clone()
         }
     };
+    let result = simctl_output(
+        &["spawn", &id, resident.to_str().unwrap()],
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert!(
+        result.status.success()
+            && String::from_utf8_lossy(&result.stdout).contains("Resident dates passed"),
+        "{result:?}"
+    );
     // A category that a view does not specify is the system's, which differs here from the default.
     let resize = |size| {
         let ui = ["ui", &id, "content_size", size];

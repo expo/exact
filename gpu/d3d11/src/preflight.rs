@@ -163,6 +163,10 @@ impl<'a> Preflight<'a> {
                     && (instances.start == 0 || self.set.is_some_and(|(_, counts)| !counts)),
                 "draw from other than the first vertex or instance, which the shader's index would not count; fix: offset the vertex buffer",
             ),
+            Present { target } => require(
+                matches!(target, PresentTarget::Surface { .. }),
+                "present to other than a surface",
+            ),
             CreateTextureView(..)
             | Destroy(..)
             | WriteBuffer { .. }

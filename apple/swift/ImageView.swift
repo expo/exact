@@ -350,7 +350,9 @@ final class SceneImageView: UIImageView {
     }
   }
   override func layoutSubviews() {
-    if edgeBindings.contains(where: { !$0.isActive }) { remountEdges() }
+    if let (background, photo) = backdrop {
+      rebindEdgeBands(self, imageEdges, background, photo, &edgeBindings)
+    }
     super.layoutSubviews()
     #if VECTORS
       if kind == 2, !source.isEmpty, let icon = template(bounds.size), displayedImage !== icon {
@@ -493,6 +495,10 @@ final class SceneImageView: UIImageView {
 
 @MainActor @inline(__always)
 func mountImageEdges<T: UIView>(_: T, _: UInt32) -> (UIView, UIImageView)? { nil }
+
+@inline(__always) private func rebindEdgeBands<T>(
+  _: UIView, _: T, _: UIView, _: UIView, _: inout [NSLayoutConstraint]
+) {}
 
 @MainActor func resolvedSceneImage(_ view: UIImageView) -> UIImage? {
   if let scene = view as? SceneImageView { return scene.displayedImage }

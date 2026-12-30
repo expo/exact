@@ -178,7 +178,10 @@ const recovery = {
       await p.evaluate(`${menu}.hidePopover()`);
       assert.equal(await active(p),'before');
     }
-    await p.evaluate(`document.activeElement.blur();${menu}.showPopover()`);
+    await p.evaluate(`${node('before')}.blur();${menu}.showPopover();${node('before')}.focus()`);
+    await settle(p);
+    assert.equal(await active(p),'before','a button focused after opening keeps focus even if it was focused earlier');
+    await p.evaluate(`${menu}.hidePopover();document.activeElement.blur();${menu}.showPopover()`);
     await settle(p);
     assert.equal(await active(p),'open');
     await p.evaluate(`${menu}.hidePopover();${node('after')}.focus();${menu}.showPopover()`);
@@ -280,6 +283,44 @@ const recovery = {
     await opens('ArrowDown',items(true));
     await p.evaluate(`${node('after')}.focus();${items(false)}`);
     assert.equal(await active(p),'after','the focus went on before the items came');
+    await opens('ArrowUp',items(true));
+    await p.evaluate(`${node('before')}.blur();${node('before')}.focus();${items(false)}`);
+    assert.equal(await active(p),'save','a return to the window keeps the menu waiting');
+    await opens('ArrowUp',items(true));
+    await p.evaluate(`${node('Bold')}.popoverTargetElement=${menu}`);
+    await key(p,'Tab','Bold');
+    await p.evaluate(items(false));
+    assert.equal(await active(p),'Bold','a late menu leaves focus on a second opener');
+    await stop(p,'menu','open');
+    for(const [event,target] of [['click',node('before')],['toggle',menu]]) {
+      await opens('ArrowUp',`
+        ${node('before')}.addEventListener('click',e=>{e.preventDefault();${menu}.showPopover()},{once:true});
+        ${target}.addEventListener('${event}',()=>${node('Bold')}.focus(),{once:true})`);
+      assert.equal(await active(p),'Bold',`the ${event} action focused a second opener`);
+      await p.evaluate(`${menu}.hidePopover();${menu}.showPopover()`);
+      await settle(p);
+      assert.equal(await active(p),'open',`reopening after ${event} ignores the canceled Up`);
+    }
+    await p.evaluate(`${menu}.hidePopover();${node('after')}.focus();
+      ${node('before')}.addEventListener('focus',()=>${menu}.showPopover(),{once:true});
+      ${node('before')}.focus()`);
+    await settle(p);
+    assert.equal(await active(p),'open','a button whose focus action opens the menu');
+    for(const leave of ['',`${node('before')}.blur();`]) {
+      await opens('ArrowUp',items(true));
+      await p.evaluate(`(()=>{
+        const other=document.body.appendChild(document.createElement('div'));
+        other.role='menu';
+        other.popover='auto';
+        other.addEventListener('beforetoggle',e=>e.preventDefault());
+        ${leave}
+        other.showPopover();
+        other.remove();
+        if(${!!leave})${node('before')}.focus();
+        ${items(false)};
+      })()`);
+      assert.equal(await active(p),'save',`another menu that does not open leaves this one waiting${leave&&' for the window'}`);
+    }
     const adds=(id,where)=>`${menu}.ontoggle=()=>{
       ${menu}.ontoggle=null;
       const item=document.createElement('button');

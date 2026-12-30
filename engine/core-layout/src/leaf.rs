@@ -742,7 +742,7 @@ impl super::CoreLayoutDriver {
         if kind == LayoutKind::Checkbox {
             use exact_core::layout_seam::{measured_button_size, CHECKBOX_FACE};
             if let Some(metrics) = self.measurer.borrow().buttons() {
-                return Rc::new(button::ButtonLeaf::new(
+                if let Ok(leaf) = button::ButtonLeaf::try_new(
                     [
                         0,
                         measured_button_size(CHECKBOX_FACE, style.text_limit() as u8),
@@ -751,7 +751,9 @@ impl super::CoreLayoutDriver {
                     String::new(),
                     None,
                     None,
-                ));
+                ) {
+                    return Rc::new(leaf);
+                }
             }
         }
         let label = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText);
