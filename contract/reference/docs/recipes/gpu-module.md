@@ -154,7 +154,8 @@ presenters for it as well:
 cargo install --locked --profile linux --path host/linux --features query-clock,surfaces --bin exact-linux-queries --bin exact-linux-timed-queries
 ```
 
-Add `context-menus` to the features if the app has `contextmenu` or `contextPopover`.
+Add `context-menus` to the features if the app has `contextmenu` or `contextPopover`. If its window needs commands,
+such as pointer events or a status item, install [`exact-linux-query-commands`](../../../../docs/site/pages/rust-data.md#live-queries) with `surfaces` too.
 
 An app with [its own modules](../../../../modules/AUTHORING.md) needs no other presenter, because its build
 links one.
@@ -400,7 +401,7 @@ theme
   chart.line = light-dark(oklch(0.54 0.11 hue), oklch(0.8 0.1 hue))
 ```
 
-```contract
+```text
 component App:
   action brighten:
     setMode("palette", "vivid")
@@ -516,7 +517,7 @@ An input method shows a draft while a person types, and then commits a word. A p
 writes in the same way. To let them write into a drawer, add `inputmode="text"` to its `canvas`. This
 works on every host except Windows:
 
-```contract
+```text
 component Editor:
   view:
     canvas surface=line() inputmode="text" aria-label="Line" height=48

@@ -3,8 +3,12 @@ use super::*;
 
 pub(super) fn tick(window: &Targets, sender: &Option<std::sync::Weak<Sender<Message>>>) {
     if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
+        let turn = window.capture(Input::Tick);
+        #[cfg(feature = "fields")]
+        tx.wake(turn);
         // A full channel already has a turn waiting to drain the mailbox.
-        let _ = tx.try_send(window.capture(Input::Tick));
+        #[cfg(not(feature = "fields"))]
+        let _ = tx.try_send(turn);
     }
 }
 
@@ -499,6 +503,10 @@ pub(super) fn engine<C: crate::Sources>(
                 .as_ref()
                 .filter(|_| !minimized)
                 .and_then(Animation::deadline);
+            #[cfg(feature = "motion")]
+            let motion = display.motion_due(appearance::frame_time);
+            #[cfg(feature = "motion")]
+            let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
             let sample = sample.into_iter().chain(display.hint_due());
             input = if let Some(event) = pending.take() {

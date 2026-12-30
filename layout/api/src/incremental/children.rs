@@ -652,6 +652,19 @@ impl ObservedNode {
         self.accepted().filter(same).or_else(asked)
     }
 }
+
+/// Whether `above` contains a box of that `position` in its child `inside`, itself or with a table
+/// row or row group next to it.
+pub(super) fn contains_positioned(
+    tree: &impl LayoutTree,
+    above: NodeKey,
+    inside: NodeKey,
+    position: Position,
+) -> bool {
+    tree.style(above).contains_positioned(position)
+        || tree.style(inside).is_in_row_containing(position)
+}
+
 impl LayoutJob {
     /// Whether a box's recorded questions are those of the layout now accepted: each
     /// box from its parent to the root last ran when the accepted run of the box above
@@ -983,13 +996,6 @@ impl LayoutJob {
         }
     }
 
-    /// Whether `above` contains a box of that `position` in its child `inside`, itself or with
-    /// a table row or row group next to it.
-    fn contains_positioned(&self, above: NodeKey, inside: NodeKey, position: Position) -> bool {
-        self.tree.style(above).contains_positioned(position)
-            || self.tree.style(inside).is_in_row_containing(position)
-    }
-
     /// Whether each positioned box of that walk still has the containing block that asked for it.
     /// Where it moved, itself or with a box around it, another one can ask it, and compares it
     /// with none of its layouts.
@@ -1002,7 +1008,7 @@ impl LayoutJob {
             let (mut inside, mut next) = (node, self.tree.parent(node));
             while positioned && next != Some(above) {
                 let Some(between) = next else { return false };
-                if self.contains_positioned(between, inside, position) {
+                if contains_positioned(&self.tree, between, inside, position) {
                     return false;
                 }
                 (inside, next) = (between, self.tree.parent(between));
@@ -1030,7 +1036,7 @@ impl LayoutJob {
         let position = self.tree.style(node).position;
         let positioned = matches!(position, Position::Absolute | Position::Fixed);
         let (mut inside, mut above) = (node, self.tree.parent(node)?);
-        while positioned && !self.contains_positioned(above, inside, position) {
+        while positioned && !contains_positioned(&self.tree, above, inside, position) {
             slices.charge().await;
             let Some(next) = self.tree.parent(above) else {
                 break;

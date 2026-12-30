@@ -91,26 +91,6 @@ impl Receipt {
     }
 }
 
-/// The end of a motion that an action awaits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::desktop) struct Ended {
-    pub ticket: u32,
-    /// False when another change took the motion over or removed the element.
-    pub finished: bool,
-    /// The revision that the window showed then.
-    pub revision: u64,
-}
-
-impl Ended {
-    pub fn event(self) -> exact_engine_api::Event {
-        exact_engine_api::Event::MotionEnd {
-            revision: self.revision,
-            ticket: self.ticket,
-            finished: self.finished,
-        }
-    }
-}
-
 pub(in crate::desktop) struct Jump {
     pub owner: Target,
     pub positions: [Option<exact_engine_api::ScrollPosition>; 2],

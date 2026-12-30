@@ -55,9 +55,13 @@ pub(in crate::build) fn package(
     run_swift(&args, ctx.cache)?;
     sections.remove()?;
     publication::finish_extension(&bundle, &executable, simulator)?;
+    declare(opts);
+    Ok(())
+}
+
+pub(in crate::build) fn declare(opts: &mut exact_apple_stamp::plist::PlistOptions) {
     opts.live_activities = true;
     opts.flags.insert("ExactAlarmCountdown");
-    Ok(())
 }
 
 #[test]

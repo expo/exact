@@ -13,13 +13,13 @@ pub(crate) struct ShareCode {
     pub(super) secrets: Vec<String>,
 }
 
-impl ShareCode {
-    fn login<'a>(&self, manifest: &'a Value) -> Option<&'a str> {
-        manifest["auth"]["secret"]
-            .as_str()
-            .filter(|name| self.secrets.iter().any(|secret| secret == name))
-    }
+fn login<'a>(manifest: &'a Value, secrets: &[String]) -> Option<&'a str> {
+    manifest["auth"]["secret"]
+        .as_str()
+        .filter(|name| secrets.iter().any(|secret| secret == name))
+}
 
+impl ShareCode {
     /// Whether the extension reads what the app keeps in its Keychain group.
     pub(super) fn reads_secrets(&self) -> bool {
         !self.secrets.is_empty()
@@ -149,7 +149,10 @@ pub(super) fn link(
     if account {
         *registry = registry.replace(ACCOUNT_SCENE, "AccountShare.self");
         sources.group("share", &["AccountShare"]);
-        if code.and_then(|code| code.login(manifest)).is_some() {
+        if code
+            .and_then(|code| login(manifest, &code.secrets))
+            .is_some()
+        {
             sources.group("share", &["RefreshTime"]);
         }
     }
@@ -411,24 +414,59 @@ pub(super) fn handled(
     code: &ShareCode,
     account: Option<&str>,
 ) {
+    handler_keys(
+        info,
+        manifest,
+        identifier,
+        &code.origins,
+        &code.secrets,
+        account,
+    );
+}
+
+impl Handler {
+    pub(super) fn requirements(
+        &self,
+        info: &mut Value,
+        manifest: &contract::Manifest,
+        id: &str,
+        account: Option<&str>,
+    ) -> std::collections::BTreeSet<String> {
+        handler_keys(info, manifest, id, &self.origins, &self.secrets, account);
+        self.origins
+            .iter()
+            .map(|origin| format!("net.fetch {origin}"))
+            .chain(
+                self.secrets
+                    .iter()
+                    .map(|name| format!("secret.keep {name}")),
+            )
+            .collect()
+    }
+}
+
+fn handler_keys(
+    info: &mut Value,
+    manifest: &contract::Manifest,
+    identifier: &str,
+    origins: &[String],
+    secrets: &[String],
+    account: Option<&str>,
+) {
     info["ExactShareHandler"] = manifest.json["share_target"]["handle"].clone();
     info["ExactShareField"] = manifest.json["share_target"]["params"]["text"].clone();
-    if !code.origins.is_empty() {
-        info["ExactShareOrigins"] = json!(code.origins);
+    if !origins.is_empty() {
+        info["ExactShareOrigins"] = json!(origins);
     }
-    if !code.secrets.is_empty() {
-        info["ExactShareSecrets"] = json!(code.secrets);
+    if !secrets.is_empty() {
+        info["ExactShareSecrets"] = json!(secrets);
         info["ExactShareSecretService"] = json!(format!("{identifier}/exact.secrets"));
-        if let (Some(record), Some(name)) = (account, code.login(&manifest.json)) {
+        if let (Some(record), Some(name)) = (account, login(&manifest.json, secrets)) {
             info["ExactShareAccount"] = json!(record);
             info["ExactShareSession"] = json!([name, session_slot(name)]);
         }
     }
-    if code
-        .origins
-        .iter()
-        .any(|origin| origin.starts_with("http:"))
-    {
+    if origins.iter().any(|origin| origin.starts_with("http:")) {
         info["NSAppTransportSecurity"] = json!({"NSAllowsLocalNetworking": true});
     }
 }

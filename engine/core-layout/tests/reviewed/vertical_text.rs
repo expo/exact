@@ -422,6 +422,58 @@ fn vertical_text_follows_the_height_of_the_window() {
     }
 }
 
+/// The height of a table cell is the room for the lines of vertical text in it, and the height
+/// that its percentages are of, also after an edit: the boxes of Chromium and Firefox.
+#[test]
+fn vertical_text_wraps_at_the_height_of_its_cell() {
+    let mount = |cell: &str, text: &str| {
+        let mut s = session();
+        let kinds = [
+            LayoutKind::Container,
+            LayoutKind::Table,
+            LayoutKind::TableRow,
+            LayoutKind::TableCell,
+            LayoutKind::Text,
+        ];
+        let turn = s.turn(|t| {
+            let mut ids: Vec<SlotId> = Vec::new();
+            for (at, kind) in kinds.into_iter().enumerate() {
+                let space = if at == 0 { window(600) } else { NONE };
+                let style = css(["", "", "", cell, text][at]);
+                ids.push(t.layout_node("", ids.last().copied(), kind, space, style)?);
+            }
+            t.set_text(ids[4], WORDS)?;
+            Ok(ids)
+        });
+        let ids = turn.unwrap();
+        (s, ids)
+    };
+    let all = |(s, ids): &(CoreSession, Vec<SlotId>)| boxes(s, ids);
+    // The height that the text asks for, and the one it has in a cell with 1 px of padding.
+    for (height, text) in [("auto", 78), ("100%", 78), ("50%", 39)] {
+        let text_style = format!("writing-mode: vertical-rl; height: {height}");
+        let text_style = text_style.replace("; height: auto", "");
+        let laid_out = mount("height: 80px", &text_style);
+        let found = all(&laid_out);
+        assert_eq!(
+            [found[3].height, found[4].height],
+            [80 * 64, text * 64],
+            "{height}"
+        );
+        let mut edited = mount("", &text_style);
+        let ids = edited.1.clone();
+        for cell in ["height: 80px", "height: 60px", "", "height: 80px"] {
+            let turn = edited.0.turn(|t| t.set_layout_style(ids[3], css(cell)));
+            turn.unwrap();
+            assert_eq!(
+                all(&edited),
+                all(&mount(cell, &text_style)),
+                "{height} {cell}"
+            );
+        }
+    }
+}
+
 /// Below a box of a given height, percentages of vertical text are of the page's height in both
 /// browsers. They stay so as the window's width changes.
 #[test]
