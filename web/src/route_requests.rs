@@ -550,6 +550,8 @@ pub(crate) struct Transport<'a> {
     pub ranges: bool,
     /// Whether a mutation takes the answer to a `requestPermission`.
     pub permissions: bool,
+    /// Whether a mutation takes the end of a `loadModel` or an `unloadModel`.
+    pub models: bool,
     pub timeouts: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
@@ -1062,6 +1064,19 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let model_factory;
+    let factory = if transport.models {
+        let [load, unload] = [exact_plan::LOAD_MODEL_SEND, exact_plan::UNLOAD_MODEL_SEND];
+        let request = if transport.account {
+            "accountSend({model:source,args,gen:accountGen})"
+        } else {
+            "{model:source,args}"
+        };
+        model_factory = format!("source==='{load}'||source==='{unload}'?{request}:{factory}");
+        &model_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -1174,6 +1189,12 @@ pub(crate) fn wire_transport(
     let (send, decode) = if transport.permissions {
         (format!("if(entry.request.permission){{permissionStart(entry);continue;}}{send}"),
          format!("if(entry.request.permission)return reply.kind?{{failure:['refused','requestPermission: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
+    let (send, decode) = if transport.models {
+        (format!("if(entry.request.model){{modelStart(entry);continue;}}{send}"),
+         format!("if(entry.request.model)return reply.kind?{{failure:['refused',reply.message,'']}}:{{value:reply.value}};{decode}"))
     } else {
         (send, decode)
     };

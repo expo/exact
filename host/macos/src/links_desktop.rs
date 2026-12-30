@@ -1,6 +1,4 @@
-//! Opt-in macOS link emitters for native form controls (`Select`/`Checkbox`/`Switch`/`Range`),
-//! multi-layer `BoxShadow`, `Shortcut`s, `ContextMenu`s, `ExactApp` multi-window, ordered
-//! `HostCommand`s and text selection (`LLP 1258.001` D1-D3, `LLP 1258.003` D2, `P9`).
+//! Emit only the AppKit links the plan needs (LLP 1258.001 D1 to D3, LLP 1258.003 D2, P9).
 
 use crate::build::SelectedPlan;
 use crate::links::{bindings, hooks, optional};
@@ -20,6 +18,7 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     ]);
     swift_sources!(swift; selected.popover_range => [include_str!("../swift/PopoverRange.swift")]);
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
+    swift_sources!(swift; selected.archive_plan.confirm_leave => ["  var departure: MacDeparture?\n"]);
     swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
     swift_sources!(swift; selected.selection_groups && selected.native_hints => [
@@ -999,11 +998,7 @@ extension SurfaceView {
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
-        swift_sources! { swift;
-            true => ["@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n"];
-            selected.surfaces => ["  if drawsSurface(worldSurface(snapshot.row(id, .site))) { return SurfaceView(frame: .zero) }\n"];
-            true => ["  return MacWorldView(frame: .zero)\n}\n"];
-        }
+        crate::links::emit_world_view(selected, swift);
         hooks! { swift, selected.surfaces;
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }

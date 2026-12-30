@@ -12,9 +12,14 @@ pub fn device() -> Option<WgpuDevice> {
 /// Submits each frame in order on one device, and returns what each read back,
 /// a frame's readbacks in the order of their ids.
 pub fn draw(gpu: &mut WgpuDevice, frames: &[Frame]) -> Vec<Vec<u8>> {
+    draw_after(gpu, 0, frames)
+}
+
+/// [`draw`] on a device that `before` frames were submitted to.
+pub fn draw_after(gpu: &mut WgpuDevice, before: u64, frames: &[Frame]) -> Vec<Vec<u8>> {
     let mut read = Vec::new();
-    for (n, frame) in frames.iter().enumerate() {
-        gpu.submit(SubmissionId(n as u64 + 1), frame);
+    for (n, frame) in (before + 1..).zip(frames) {
+        gpu.submit(SubmissionId(n), frame);
         // A watchdog for a hang, not a bound on time.
         let watchdog = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut got = Vec::new();
