@@ -1368,9 +1368,13 @@ fn changing_header_coverage_ranks_only_the_settled_scene() {
 component App
   state shown = true
   state front = false
+  state other = false
   action change
     shown = !shown
     front = !front
+  action replace
+    other = !other
+    shown = !shown
   action raise
     front = !front
   view
@@ -1380,12 +1384,13 @@ component App
           header
             text "Inbox" role="heading" aria-level=1
           button "Change" testId="change" press=change
+          button "Replace" testId="replace" press=replace
           button "Raise" testId="raise" press=raise
           column height=60 position="relative"
             view position="absolute" width=60 height=60 z-index=(front ? 3 : 0)
             view position="absolute" width=60 height=60 z-index=1
           column
-            for i in range(ROWS) key=i
+            for i in range(ROWS) key=(other ? i : i + ROWS)
               view width=80 height=20 position="relative" z-index=1
 "#;
     let extra = [8, 64].map(|rows| {
@@ -1397,8 +1402,53 @@ component App
         let raise = compare(&mut delta, &mut whole, "raise");
         let restore = compare(&mut delta, &mut whole, "change");
         assert_eq!(delta.scene.tables().sides.covered.len(), 1);
-        [change[2].abs_diff(raise[2]), restore[2].abs_diff(raise[2])]
+        let [projected, ..] = compare(&mut delta, &mut whole, "replace");
+        [
+            change[2].abs_diff(raise[2]),
+            restore[2].abs_diff(raise[2]),
+            projected.saturating_sub(rows),
+        ]
     });
-    // Retrying layout must not add another comparison for every sibling.
+    // The second layout adds a fixed cost even when every sibling is new.
     assert_eq!(extra[0], extra[1]);
+}
+
+#[cfg(exact_translate_math)]
+#[test]
+fn header_coverage_recomputes_a_translation_from_the_resized_box() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/"
+component App
+  state shown = true
+  action toggle
+    shown = !shown
+  view
+    main navigationKey=`${top(nav).id}`
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` navigationBar=(shown ? "auto" : "none") height=400
+          header height=60
+            text "Inbox" role="heading" aria-level=1
+          button "Change" testId="toggle" press=toggle height=40
+          view testId="panel" flex-grow=1 translate="0px calc(50% - 1px)"
+"#,
+    )
+    .unwrap();
+    let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = Seed::FullProjection;
+    let panel = delta.node("panel");
+    let offset = |host: &Host| {
+        let h = host.scene.item(panel).unwrap().node.height;
+        let transform = host.scene.row::<exact_scene::Transform>(panel).unwrap().0;
+        assert_eq!(transform.ty, h / 2. - 1.);
+        transform.ty
+    };
+    let covered = offset(&delta);
+    assert_eq!(delta.scene.tables().sides.covered.len(), 1);
+    compare(&mut delta, &mut whole, "toggle");
+    assert!(delta.scene.tables().sides.covered.is_empty());
+    assert!(offset(&delta) < covered);
+    compare(&mut delta, &mut whole, "toggle");
+    assert_eq!(delta.scene.tables().sides.covered.len(), 1);
+    assert_eq!(offset(&delta), covered);
 }

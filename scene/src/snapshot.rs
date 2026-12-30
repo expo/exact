@@ -21,14 +21,8 @@ pub(super) type IdMap<K, V> = alloc::collections::BTreeMap<K, V>;
 pub(super) type IdMap<K, V> =
     std::collections::HashMap<K, V, std::hash::BuildHasherDefault<exact_schema::IdHasher>>;
 
-/// A walk can stop where a previous walk already reached a root.
-enum Ancestry {
-    Leaf,
-    Branch,
-    SeenFrom(u32),
-}
-
-type Upserts = IdMap<u32, Ancestry>;
+/// Newly published nodes and whether each has children.
+type Upserts = IdMap<u32, bool>;
 
 /// Test-only mutation seeds for W1 (refusal isolation) and W10 (excess work).
 #[cfg(test)]
@@ -384,19 +378,18 @@ impl Snapshot {
             };
         let mut upserts = Upserts::default();
         let parents = if whole_tree.is_some() {
-            IdMap::default()
+            Vec::new()
         } else {
             #[cfg(not(exact_core_no_std))]
             if !items.is_empty() {
                 upserts.reserve(items.len());
             }
             for i in &items {
-                let path = if i.children.is_empty() { Ancestry::Leaf } else { Ancestry::Branch };
-                if upserts.insert(i.node.node, path).is_some() {
+                if upserts.insert(i.node.node, !i.children.is_empty()).is_some() {
                     return Err(format!("node {} has two records in one revision", i.node.node));
                 }
             }
-            let mut check = |walk| tree(self, roots, &items, &mut upserts, gone, walk);
+            let check = |walk| tree(self, roots, &items, &upserts, gone, walk);
             match check(walk_all) {
                 Ok(parents) => parents,
                 // A refusal names what a walk of every listed node names.
@@ -745,31 +738,24 @@ impl Snapshot {
     /// The nodes a change removes, each held at the generation it names.
     fn removed_nodes(&self, removals: &[Removal]) -> Refused<GoneSet> {
         let mut nodes = Vec::with_capacity(removals.len());
-        let mut seen: Option<IdMap<u32, ()>> = None;
-        for r in removals.iter().filter(|r| r.table == Table::Node as u32) {
-            let (node, generation) = (r.key as u32, (r.key >> 32) as u32);
-            // Preserve wire order for the first refusal. Only an out-of-order
-            // removal needs an index to detect nonadjacent duplicates.
-            if seen.is_none() && nodes.last().is_some_and(|&last| node < last) {
-                seen = Some(nodes.iter().map(|&id| (id, ())).collect());
-            }
-            let duplicate = match &mut seen {
-                Some(set) => set.insert(node, ()).is_some(),
-                None => nodes.last() == Some(&node),
-            };
-            let held = self.items.get(&node).is_some_and(|i| i.node.generation == generation);
-            if !held || duplicate {
-                return Err(format!("removes node {node} generation {generation}, which is not held; republish whole"));
-            }
+        let mut ordered = true;
+        let held = removals.iter().filter(|r| r.table == Table::Node as u32).all(|r| {
+            let node = r.key as u32;
+            ordered &= nodes.last().is_none_or(|&last| last < node);
             nodes.push(node);
+            self.items.get(&node).is_some_and(|i| i.node.key() == r.key)
+        });
+        if held && !ordered {
+            nodes.sort_unstable();
         }
-        if seen.is_some() {
-            nodes.small_sort();
+        if held && (ordered || nodes.windows(2).all(|w| w[0] != w[1])) {
+            return Ok(GoneSet::from_sorted(nodes));
         }
-        Ok(GoneSet::from_sorted(nodes))
+        // A duplicate can precede a stale generation. Report the first refusal in wire order.
+        self.removed(removals).map(|ids| GoneSet::from_sorted(ids.into_iter().collect()))
     }
 
-    #[cfg(test)]
+    #[cold]
     fn removed(&self, removals: &[Removal]) -> Refused<Ids> {
         let mut gone = Ids::new();
         for r in removals.iter().filter(|r| r.table == Table::Node as u32) {
@@ -919,10 +905,10 @@ fn tree(
     scene: &Snapshot,
     roots: &[u32],
     items: &[Item],
-    upserts: &mut Upserts,
+    upserts: &Upserts,
     gone: &GoneSet,
     walk_all: bool,
-) -> Refused<IdMap<u32, Option<u32>>> {
+) -> Refused<Vec<(u32, Option<u32>)>> {
     let (held_items, held_parents, held_roots) = (&scene.items, &scene.parents, &scene.roots);
     // A frame or flag edit leaves every edge in the validated tree intact.
     if !walk_all
@@ -932,11 +918,11 @@ fn tree(
             .iter()
             .all(|i| held_items.get(&i.node.node).is_some_and(|h| h.children == i.children))
     {
-        return Ok(IdMap::default());
+        return Ok(Vec::new());
     }
     // A root is a listing without a parent. A child of an unchanged parent
     // keeps its listing even when it also appears in an incoming list.
-    #[derive(Default)]
+    #[derive(Clone, Copy, Default)]
     enum Listing {
         #[default]
         Missing,
@@ -956,6 +942,7 @@ fn tree(
         before: Listing,
         after: Listing,
         removed: bool,
+        seen_from: Option<u32>,
     }
     let mut links = IdMap::<u32, Links>::default();
     #[cfg(not(exact_core_no_std))]
@@ -996,17 +983,14 @@ fn tree(
             links.entry(c).or_default().after.add(Some(p));
         }
     }
-    #[cfg(test)]
-    scene.work.count(|sample| sample.listings += links.len());
-    let mut parents = IdMap::default();
-    #[cfg(not(exact_core_no_std))]
+    let mut parents = Vec::new();
     if walk_all || held_items.is_empty() || items.len() > 16 {
         parents.reserve(items.len());
     }
     let mut starts = Vec::new();
     let mut reparented = walk_all;
     let mut first = None;
-    for (c, mut link) in links {
+    for (&c, link) in &mut links {
         let old_parent = match link.before {
             Listing::One(p) if !walk_all => p,
             _ => {
@@ -1029,11 +1013,13 @@ fn tree(
             }
             (true, Listing::One(p)) => {
                 if walk_all || old_parent != p {
-                    reparented |= old_parent.is_some() && p.is_some();
-                    parents.insert(c, p);
-                    if walk_all || (p.is_some() && matches!(incoming, Some(Ancestry::Branch))) {
+                    parents.push((c, p));
+                    if walk_all || (p.is_some() && incoming == Some(&true)) {
+                        reparented |= matches!(link.before, Listing::One(_));
                         starts.push(c);
                     }
+                } else {
+                    link.after = Listing::Missing;
                 }
                 continue;
             }
@@ -1048,41 +1034,43 @@ fn tree(
     if let Some((c, fix)) = first {
         return Err(format!("node {c} {fix}"));
     }
-    // A cycle can use held links only if a held node gained a different parent.
-    reparented |= held_roots.iter().any(|r| parents.contains_key(r));
-    let parent = |n| {
-        #[cfg(test)]
-        scene.work.count(|sample| sample.parent_reads += 1);
-        match parents.get(&n) {
-            Some(p) => p.as_ref(),
-            None if reparented => held_parents.get(&n),
-            None => None,
-        }
-    };
-    // Every new cycle crosses a changed edge with a non-leaf child. The held
-    // tree was valid, so even a cycle through held links revisits an upsert.
+    // Every new cycle crosses a changed edge with a non-leaf child. Walk
+    // held edges only if an existing branch moved. Mark shared ancestors too.
     if walk_all {
         starts.small_sort();
-        for path in upserts.values_mut() {
-            *path = Ancestry::Branch;
-        }
     }
+    let share = starts.len() > 1;
     for c in starts {
         let mut at = c;
         loop {
-            if let Some(path) = upserts.get_mut(&at) {
-                if let Ancestry::SeenFrom(start) = path {
-                    if *start == c {
-                        return Err(format!("node {c} is its own ancestor; publish one tree"));
-                    }
-                    break;
+            // With one walk only a listed edge can close the cycle.
+            let mut unlisted = Links::default();
+            let link = if share {
+                links.entry(at).or_default()
+            } else {
+                links.get_mut(&at).unwrap_or(&mut unlisted)
+            };
+            if let Some(start) = link.seen_from {
+                if start == c {
+                    return Err(format!("node {c} is its own ancestor; publish one tree"));
                 }
-                *path = Ancestry::SeenFrom(c);
+                break;
             }
-            let Some(&p) = parent(at) else { break };
-            at = p;
+            link.seen_from = Some(c);
+            #[cfg(test)]
+            scene.work.count(|sample| sample.parent_reads += 1);
+            match link.after {
+                Listing::One(Some(p)) => at = p,
+                Listing::Missing if reparented => {
+                    let Some(&p) = held_parents.get(&at) else { break };
+                    at = p;
+                }
+                _ => break,
+            }
         }
     }
+    #[cfg(test)]
+    scene.work.count(|sample| sample.listings += links.len());
     Ok(parents)
 }
 

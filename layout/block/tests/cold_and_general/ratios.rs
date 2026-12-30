@@ -1361,3 +1361,59 @@ fn a_stretched_ratio_gives_its_content_a_height_for_the_columns() {
         }
     }
 }
+
+/// Such a minimum adds nothing to the narrowest width of the content, so a parent as wide as its
+/// content or a column can be narrower than the content unwrapped.
+#[test]
+fn a_fit_content_minimum_wraps_the_content_of_a_box_with_a_ratio() {
+    let mut item = ratio(Display::Block, 1., 3.);
+    item.min_size[0] = LengthValue::Keyword(SizeKeyword::FitContent);
+    let narrow = |display| {
+        let mut parent = style(display);
+        parent.size[0] = px(90.);
+        parent
+    };
+    let mut fitted = style(Display::Block);
+    fitted.size[0] = MIN_CONTENT;
+    let mut absolute = style(Display::Block);
+    absolute.position = Position::Absolute;
+    let mut around = narrow(Display::Block);
+    around.position = Position::Relative;
+    for is_text in [true, false] {
+        let inner = || {
+            if is_text {
+                text(item.clone())
+            } else {
+                node(item.clone(), vec![text(style(Display::Block))])
+            }
+        };
+        let between = |s: &BoxStyle| node(s.clone(), vec![inner()]);
+        let plain = style(Display::Block);
+        for (parent, width, around) in [
+            (between(&fitted), 40., vec![[0., 0., 40., 120.]]),
+            (
+                between(&narrow(Display::Grid)),
+                90.,
+                vec![[0., 0., 90., 270.]],
+            ),
+            (
+                node(narrow(Display::Flex), vec![between(&plain)]),
+                90.,
+                vec![[0., 0., 90., 270.]; 2],
+            ),
+            (
+                node(around.clone(), vec![between(&absolute)]),
+                90.,
+                vec![[0., 0., 90., 0.], [0., 0., 90., 270.]],
+            ),
+        ] {
+            let mut expected = vec![[0., 0., 320., around[0][3]]];
+            expected.extend(around);
+            expected.push([0., 0., width, 3. * width]);
+            if !is_text {
+                expected.push([0., 0., width, if width == 40. { 80. } else { 48. }]);
+            }
+            assert_boxes(block(parent), &expected);
+        }
+    }
+}

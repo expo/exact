@@ -324,26 +324,38 @@ fn session(simulator: bool, activities: bool) -> Result<PathBuf> {
     core_product::run_archive(cargo, &args, "exact_apple_session")
 }
 
+pub(in crate::build) fn options(
+    manifest: &contract::Manifest,
+    opts: &PlistOptions,
+) -> Option<PlistOptions> {
+    if manifest.json["widgets"].get(0).is_none()
+        && manifest.json["live_activities"].get(0).is_none()
+    {
+        return None;
+    }
+    let mut opts = opts.clone();
+    let major = opts
+        .minimum_os
+        .split('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok());
+    if major.is_none_or(|version| version < 17) {
+        opts.minimum_os = MINIMUM_OS.into();
+    }
+    Some(opts)
+}
+
 pub(super) fn package(
     ctx: &SwiftLinkInputs<'_>,
     opts: &PlistOptions,
     app: &Entitlements,
 ) -> Result<()> {
-    let declared = |key: &str| ctx.manifest.json[key].get(0).is_some();
-    return_if!(!declared("widgets") && !declared("live_activities") => Ok(()));
+    let Some(opts) = options(ctx.manifest, opts) else {
+        return Ok(());
+    };
     let entries = entries(ctx.app_dir, ctx.manifest)?;
     let extension = ctx.bundle.join(EXTENSION);
-    let newer = opts
-        .minimum_os
-        .split('.')
-        .next()
-        .and_then(|major| major.parse().ok());
-    let newer = newer.is_some_and(|major: u32| major >= 17);
-    let minimum_os = if newer { &opts.minimum_os } else { MINIMUM_OS };
-    let opts = PlistOptions {
-        minimum_os: minimum_os.to_owned(),
-        ..opts.clone()
-    };
+    let minimum_os = opts.minimum_os.as_str();
     let info = extension_info(&opts, ctx.options.simulator);
     publication::prepare_extension(&extension, &info)?;
     write_plans(&extension, &entries)?;
@@ -353,7 +365,10 @@ pub(super) fn package(
     let kinds = ctx.manifest.entity_kinds(&ctx.manifest.widgets()?)?;
     let (mut args, choices) = module(&work, &entries, &kinds, ctx.sdk_name, ctx.sdk, &triple)?;
     let presses = presses(&entries);
-    let session = session(ctx.options.simulator, declared("live_activities"))?;
+    let session = session(
+        ctx.options.simulator,
+        ctx.manifest.json["live_activities"].get(0).is_some(),
+    )?;
     args.push(session.display().to_string());
     if choices || presses {
         fs::write(ctx.out.join("protocols.json"), INTENTS)?;

@@ -188,22 +188,25 @@ fn record_lists_keep_optional_numbers_and_bounded_enums_strict() {
     let row = b.record("Row", &[("amount", optional), ("states", states)]);
     let rows = b.list(row);
     let plan = b.finish().unwrap();
-    let page = |amount, names: &[&str]| {
-        Value::list(vec![Value::record(vec![
-            amount,
-            Value::list(names.iter().map(|name| Value::str(name)).collect()),
-        ])])
-    };
-    assert!(page(Value::NONE, &["open"]).conforms(&plan, rows));
-    let nonfinite = page(Value::some(Value::Number(f64::INFINITY)), &[]);
-    assert!(nonfinite.typed(&plan, rows));
-    assert!(!nonfinite.conforms(&plan, rows));
-    for bad in [
-        page(Value::some(Value::Bool(false)), &[]),
-        page(Value::NONE, &["other"]),
-        page(Value::NONE, &["open", "closed"]),
-    ] {
-        assert!(!bad.typed(&plan, rows));
-        assert!(!bad.conforms(&plan, rows));
+    for count in [1, 4] {
+        let page = |amount, names: &[&str]| {
+            let item = Value::record(vec![
+                amount,
+                Value::list(names.iter().map(|name| Value::str(name)).collect()),
+            ]);
+            Value::list(vec![item; count])
+        };
+        assert!(page(Value::NONE, &["open"]).conforms(&plan, rows));
+        let nonfinite = page(Value::some(Value::Number(f64::INFINITY)), &[]);
+        assert!(nonfinite.typed(&plan, rows));
+        assert!(!nonfinite.conforms(&plan, rows));
+        for bad in [
+            page(Value::some(Value::Bool(false)), &[]),
+            page(Value::NONE, &["other"]),
+            page(Value::NONE, &["open", "closed"]),
+        ] {
+            assert!(!bad.typed(&plan, rows));
+            assert!(!bad.conforms(&plan, rows));
+        }
     }
 }

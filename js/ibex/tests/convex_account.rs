@@ -1,6 +1,6 @@
-//! The guide's Convex account (docs/site/pages/typescript.md) in an actor. The test is the host
-//! and a deployment. It uses the bytecode from the TypeScript compiler's
-//! `convex_account_bytecode` test.
+//! The guide's Convex apps (docs/site/pages/typescript.md) and `@exact/convex` in an actor. The
+//! test is the host and a deployment. It uses the bytecode from the TypeScript compiler's
+//! `convex_guide_bytecode` test.
 use super::carrier_secrets::Store;
 use exact_engine_api::Reply;
 use exact_js_api::{CompiledModule, EngineConfig, ExecutionMode};
@@ -8,9 +8,11 @@ use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage, SocketRequest};
 use exact_js_ibex::actor::ActorRead;
 use exact_js_ibex::{IbexActorRuntime as Actor, IbexAppCarrier as Carrier};
 use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 
 /// The default of `@convex-dev/auth`.
 const TOKEN_SECONDS: u64 = 60;
@@ -26,6 +28,75 @@ enum Network {
     Down,
     /// It neither opens nor fails.
     Silent,
+}
+
+/// Which app of the guide runs.
+#[derive(Clone, Copy, PartialEq)]
+enum App {
+    Live,
+    Account,
+    /// The account whose server answers over HTTP.
+    Http,
+}
+
+/// The HTTP routes of Better Auth.
+#[derive(Default)]
+struct BetterAuth {
+    offline: Mutex<bool>,
+    ended: Mutex<bool>,
+    /// What the next exchange answers.
+    token: Mutex<String>,
+    heard: Mutex<Vec<String>>,
+}
+
+impl BetterAuth {
+    fn exchanges(&self) -> usize {
+        let heard = self.heard.lock().unwrap();
+        heard.iter().filter(|path| *path == "convex/token").count()
+    }
+}
+
+impl exact_js_ibex::JsHttpTransport for BetterAuth {}
+
+impl HttpTransport for BetterAuth {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<IpAddr>, String> {
+        if *self.offline.lock().unwrap() {
+            return Err("offline".into());
+        }
+        Ok(vec![IpAddr::from([93, 184, 216, 34])])
+    }
+
+    fn send_hop(
+        &self,
+        request: &HttpRequest,
+        _: IpAddr,
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        let (_, path) = request.url.split_once("/api/auth/").unwrap();
+        self.heard.lock().unwrap().push(path.into());
+        let bearer = request.headers.iter().any(|(_, v)| v == "Bearer REFRESH");
+        let (status, body) = match path {
+            "sign-in/email" => {
+                let login: Json = serde_json::from_slice(&request.body).unwrap();
+                match login["password"] == "a long password" {
+                    true => (200, json!({"token": "REFRESH", "user": {"id": "kit"}})),
+                    false => (401, json!({"code": "INVALID_EMAIL_OR_PASSWORD"})),
+                }
+            }
+            "convex/token" if !bearer || *self.ended.lock().unwrap() => (401, Json::Null),
+            "convex/token" => (200, json!({"token": *self.token.lock().unwrap()})),
+            "sign-out" if bearer => {
+                *self.ended.lock().unwrap() = true;
+                (200, json!({"success": true}))
+            }
+            other => panic!("{other}"),
+        };
+        Ok(HttpResponse {
+            status,
+            headers: vec![],
+            body: Box::new(std::io::Cursor::new(body.to_string())),
+        })
+    }
 }
 
 #[derive(Default)]
@@ -50,8 +121,12 @@ impl Connection {
 }
 
 struct World {
+    kind: App,
     actor: Actor,
     app: Carrier,
+    http: Arc<BetterAuth>,
+    /// Leave the app's HTTP requests without an answer.
+    holds_requests: bool,
     store: Arc<Store>,
     now: f64,
     connections: BTreeMap<u64, Connection>,
@@ -68,9 +143,15 @@ struct World {
     seen: Vec<String>,
 }
 
-fn actor() -> Actor {
+const SIGNED_IN: &str = r#"Record([Bool(true), Str("")])"#;
+const OPEN: &str = r#"Record([Bool(true), Number(0.0), Str("")])"#;
+
+fn actor(kind: App) -> Actor {
     let mode = ExecutionMode::StatefulActor;
     let mut actor = Actor::new(EngineConfig::default(), 1, mode, []).unwrap();
+    if kind == App::Http {
+        actor.enable_http();
+    }
     actor.drive_timers(0.);
     actor
 }
@@ -84,27 +165,65 @@ fn stamp(ts: u64) -> String {
     STANDARD.encode(ts.to_le_bytes())
 }
 
+fn token(n: usize) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let part = |value: Json| URL_SAFE_NO_PAD.encode(value.to_string());
+    let claims = json!({"sub":"kit","iat":1000,"exp":1000 + TOKEN_SECONDS,"n":n});
+    format!(
+        "{}.{}.SIGNATURE{n}",
+        part(json!({"alg":"none"})),
+        part(claims)
+    )
+}
+
 impl World {
     fn new() -> Self {
-        let bytes = std::fs::read(std::env::var_os("CONVEX_ACCOUNT").unwrap()).unwrap();
+        Self::of(App::Account)
+    }
+
+    fn of(kind: App) -> Self {
+        let file = match kind {
+            App::Live => "CONVEX_LIVE",
+            App::Account => "CONVEX_ACCOUNT",
+            App::Http => "CONVEX_HTTP",
+        };
+        let bytes = std::fs::read(std::env::var_os(file).unwrap()).unwrap();
         assert!(bytes.starts_with(CompiledModule::ACTOR_PROFILE));
         let mut plan = PlanBuilder::new(0, 0);
         let text = plan.primitive(TypeKind::String);
         let bool = plan.primitive(TypeKind::Bool);
+        let number = plan.primitive(TypeKind::Number);
         let rows = plan.list(text);
-        let fields = [("signedIn", bool), ("refused", text), ("closed", text)];
-        let account = plan.record("Account", &fields);
-        plan.source("account", &[], account);
+        let fields = [("open", bool), ("code", number), ("reason", text)];
+        let connection = plan.record("Connection", &fields);
+        plan.source("connection", &[], connection);
         plan.source("messages", &[text], rows);
-        plan.source("resume", &[], text);
-        plan.source("signIn", &[text, text], text);
-        plan.source("signOut", &[], text);
+        if kind != App::Account {
+            plan.source("send", &[text], text);
+        }
+        if kind != App::Live {
+            let fields = [("signedIn", bool), ("refused", text)];
+            let account = plan.record("Account", &fields);
+            plan.source("account", &[], account);
+            plan.source("resume", &[], bool);
+            plan.source("signIn", &[text, text], bool);
+            plan.source("signOut", &[], bool);
+        }
         let store = Arc::new(Store::default());
-        let app = Carrier::from_plan(plan.finish().unwrap(), bytes, EngineConfig::default())
-            .and_then(|app| app.with_secret_store(store.clone()))
-            .unwrap();
+        let http = Arc::new(BetterAuth::default());
+        let app = Carrier::from_plan(plan.finish().unwrap(), bytes, EngineConfig::default());
+        let app = match kind {
+            App::Live => app,
+            App::Account => app.and_then(|app| app.with_secret_store(store.clone())),
+            App::Http => (app.and_then(|app| app.with_secret_store(store.clone())))
+                .and_then(|app| app.with_http_transport(http.clone())),
+        }
+        .unwrap();
         Self {
-            actor: actor(),
+            kind,
+            http,
+            holds_requests: false,
+            actor: actor(kind),
             app,
             store,
             now: 0.,
@@ -124,7 +243,7 @@ impl World {
     fn restart(&mut self) {
         self.actor.begin_shutdown();
         self.connections.clear();
-        self.actor = actor();
+        self.actor = actor(self.kind);
         self.start("account", &[]);
         self.start("resume", &[]);
     }
@@ -151,6 +270,19 @@ impl World {
             let mut moved = !requests.is_empty();
             for (id, request) in requests {
                 self.serve(id, request);
+            }
+            while !self.holds_requests {
+                let Some(request) = self.actor.take_fetch() else {
+                    break;
+                };
+                moved = true;
+                let before = self.http.exchanges();
+                *self.http.token.lock().unwrap() = token(self.issued.len());
+                let reply = request.send(self.http.clone());
+                if self.http.exchanges() > before {
+                    self.issued.push(token(self.issued.len()));
+                }
+                self.actor.complete_fetch(reply);
             }
             self.actor.drive_timers(self.now);
             while self.actor.run_timer().is_some() {
@@ -254,6 +386,10 @@ impl World {
                         self.session_ended = true;
                         Json::Null
                     }
+                    "messages:send" => {
+                        self.rows.push("sent");
+                        Json::Null
+                    }
                     other => panic!("{other}"),
                 };
                 let ts = self.connections[&id].ts + 1;
@@ -266,17 +402,9 @@ impl World {
     }
 
     fn issue(&mut self) -> Json {
-        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
         let n = self.issued.len();
-        let part = |value: Json| URL_SAFE_NO_PAD.encode(value.to_string());
-        let claims = json!({"sub":"kit","iat":1000,"exp":1000 + TOKEN_SECONDS,"n":n});
-        let token = format!(
-            "{}.{}.SIGNATURE{n}",
-            part(json!({"alg":"none"})),
-            part(claims)
-        );
-        self.issued.push(token.clone());
-        json!({"accessToken": token, "refreshToken": format!("REFRESH{n}"), "refreshTokenExpiresAt": 0, "userId": "kit"})
+        self.issued.push(token(n));
+        json!({"accessToken": token(n), "refreshToken": format!("REFRESH{n}"), "refreshTokenExpiresAt": 0, "userId": "kit"})
     }
 
     fn transition(&mut self, id: u64, query_set: Option<u64>, identity: Option<u64>) {
@@ -290,7 +418,7 @@ impl World {
         let queries = (c.heard.iter())
             .filter_map(|m| m["modifications"].as_array())
             .flatten()
-            .filter(|change| change["type"] == "Add" && c.signed_in)
+            .filter(|change| change["type"] == "Add" && (c.signed_in || self.kind == App::Live))
             .map(|change| json!({"type":"QueryUpdated","queryId":change["queryId"],"value":self.rows,"logLines":[],"journal":null}))
             .collect::<Vec<_>>();
         let update = json!({"type":"Transition","startVersion":start,"endVersion":version(c),"modifications":queries});
@@ -321,13 +449,38 @@ impl World {
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_LIVE"]
+fn a_convex_list_is_live_and_shows_a_write_before_it_ends() {
+    let mut w = World::of(App::Live);
+    w.start("connection", &[]);
+    assert!(w.connections.is_empty());
+    w.start("messages", &["general"]);
+    let [id] = w.live().try_into().unwrap();
+    assert!(w.saw(r#"List([Str("one")])"#));
+    w.start("send", &["general"]);
+    let shown = r#"List([Str("one"), Str("sent")])"#;
+    assert_eq!(w.seen, [shown, r#"Ok(Str("ok"))"#]);
+
+    w.seen.clear();
+    w.close(id, 1012, "Service restart");
+    assert!(w.saw("Service restart"));
+    w.rows.push("two");
+    w.advance(2000.);
+    assert_eq!(w.live().len(), 1);
+    let seen = w.seen.join("\n");
+    assert!(seen.contains(OPEN) && seen.contains("two"), "{seen}");
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_account_replaces_its_token_and_ends() {
     let mut w = World::new();
     w.start("account", &[]);
+    w.start("connection", &[]);
     assert!(w.connections.is_empty());
     let id = w.sign_in();
-    assert!(w.saw("Bool(true)"));
+    assert!(w.saw(SIGNED_IN));
     let c = &w.connections[&id];
     assert_eq!(c.heard[0]["type"], "Connect");
     assert_eq!(c.tokens(), [&w.issued[0]]);
@@ -349,18 +502,19 @@ fn a_convex_account_replaces_its_token_and_ends() {
 
     // The next connection carries the newest token, and the reason goes away.
     w.close(id, 1012, "Service restart");
-    assert!(w.saw("Service restart"));
+    assert!(w.saw(r#"Record([Bool(false), Number(1012.0), Str("Service restart")])"#));
     w.advance(2000.);
     let [next] = w.live().try_into().unwrap();
     assert_eq!(w.connections[&next].tokens(), [&w.issued[1]]);
-    assert!(w.saw("two"));
+    let seen = w.seen.join("\n");
+    assert!(seen.contains(OPEN) && seen.contains("two"), "{seen}");
     w.close(next, 1006, "");
-    assert!(w.saw("The connection ended (1006)"));
+    assert!(w.saw(r#"Record([Bool(false), Number(1006.0), Str("")])"#));
     w.advance(5000.);
 
     w.start("signOut", &[]);
     assert!(w.session_ended);
-    assert!(w.saw("Bool(false)"));
+    assert!(w.saw("Ok(Bool(false))"));
     assert!(w.live().is_empty());
     let connections = w.connections.len();
     w.advance(REFRESH_MS * 2.);
@@ -369,33 +523,33 @@ fn a_convex_account_replaces_its_token_and_ends() {
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_account_says_why_nobody_is_signed_in() {
     let mut w = World::new();
     w.start("account", &[]);
     w.start("signIn", &["kit", "wrong"]);
-    assert!(w.saw("Check the name and the password."));
+    assert!(w.saw("INVALID_CREDENTIALS"));
     assert!(w.live().is_empty());
 
     w.refuses = true;
     w.start("signIn", &["kit", "a long password"]);
-    assert!(w.saw("Convex refused this sign-in."));
+    assert!(w.saw("TOKEN_REFUSED"));
     assert!(w.live().is_empty());
     // The first token and three new ones.
     assert_eq!(w.issued.len(), 4);
 
     w.refuses = false;
     w.sign_in();
-    assert!(w.saw("Bool(true)"));
+    assert!(w.saw(SIGNED_IN));
     w.session_ended = true;
     w.advance(REFRESH_MS);
-    assert!(w.saw("The sign-in ended. Sign in again."));
+    assert!(w.saw("SESSION_ENDED"));
     assert!(w.live().is_empty());
     assert_eq!(w.actor.take_diagnostics(), []);
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_sign_in_fails_without_a_server() {
     for network in [Network::Down, Network::Silent] {
         let mut w = World::new();
@@ -412,12 +566,12 @@ fn a_convex_sign_in_fails_without_a_server() {
         w.network = Network::Up;
         w.start("account", &[]);
         w.start("signIn", &["kit", "a long password"]);
-        assert!(w.saw("Bool(true)"));
+        assert!(w.saw(SIGNED_IN));
     }
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_sign_out_ends_what_waits() {
     // A sign-in that waits for the answer to its password, and then to its token.
     for asks in [true, false] {
@@ -428,12 +582,16 @@ fn a_convex_sign_out_ends_what_waits() {
         }
         w.ignores_tokens = true;
         w.start("signIn", &["kit", "a long password"]);
-        assert!(!w.saw("\"ok\""));
+        assert!(!w.saw("Ok("));
         w.start("signOut", &[]);
         w.advance(3000.);
-        assert_eq!(w.seen.join(" ").matches("\"ok\"").count(), 2, "{asks}");
+        assert_eq!(
+            w.seen.join(" ").matches("Ok(Bool(false))").count(),
+            2,
+            "{asks}"
+        );
         w.advance(REFRESH_MS);
-        assert!(!w.saw("Bool(true)"));
+        assert!(!w.saw(SIGNED_IN));
     }
 
     // A refresh that waits for the network: it signs nobody out, and it ends with the sign-out.
@@ -443,7 +601,7 @@ fn a_convex_sign_out_ends_what_waits() {
     w.network = Network::Down;
     w.close(id, 1006, "");
     w.advance(REFRESH_MS * 2.);
-    assert!(!w.saw("The sign-in ended"));
+    assert!(!w.saw("SESSION_ENDED"));
     w.start("signOut", &[]);
     w.advance(3000.);
     let connections = w.connections.len();
@@ -453,23 +611,24 @@ fn a_convex_sign_out_ends_what_waits() {
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_account_ignores_the_connection_before() {
     let mut w = World::new();
     w.start("account", &[]);
+    w.start("connection", &[]);
     let old = w.sign_in();
     w.holds_closes = true;
     w.start("signOut", &[]);
     assert_eq!(w.actor.next_timer_ms(), None);
     w.holds_closes = false;
     w.start("signIn", &["kit", "a long password"]);
-    assert!(w.saw("Bool(true)"));
+    assert!(w.saw(SIGNED_IN));
     w.close(old, 1006, "");
-    assert!(!w.saw("The connection ended"));
+    assert!(!w.saw("1006"));
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_sign_in_outlives_the_app_until_the_sign_out() {
     let mut w = World::new();
     w.sign_in();
@@ -482,11 +641,11 @@ fn a_convex_sign_in_outlives_the_app_until_the_sign_out() {
     w.network = Network::Down;
     w.restart();
     w.advance(SIGN_IN_MS * 2.);
-    assert!(!w.saw("Bool(true)"));
+    assert!(!w.saw(SIGNED_IN));
     assert_eq!(w.kept().as_deref(), Some("REFRESH1"));
     w.network = Network::Up;
     w.advance(REFRESH_MS / 2.);
-    assert!(w.saw("Bool(true)"));
+    assert!(w.saw(SIGNED_IN));
     assert_eq!(w.kept().as_deref(), Some("REFRESH2"));
     let [id] = w.live().try_into().unwrap();
     assert_eq!(w.connections[&id].tokens(), [&w.issued[2]]);
@@ -496,26 +655,26 @@ fn a_convex_sign_in_outlives_the_app_until_the_sign_out() {
     w.start("signOut", &[]);
     assert_eq!(w.kept(), None);
     w.restart();
-    assert!(!w.saw("Bool(true)"));
+    assert!(!w.saw(SIGNED_IN));
     assert!(w.connections.is_empty());
     assert_eq!(w.actor.take_diagnostics(), []);
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_session_that_ended_is_forgotten_at_launch() {
     let mut w = World::new();
     w.sign_in();
     w.session_ended = true;
     w.restart();
-    assert!(w.saw("The sign-in ended. Sign in again."));
+    assert!(w.saw("SESSION_ENDED"));
     assert_eq!(w.kept(), None);
     assert!(w.live().is_empty());
     assert_eq!(w.actor.take_diagnostics(), []);
 }
 
 #[test]
-#[ignore = "needs the guide's account at CONVEX_ACCOUNT"]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_app_that_cannot_reach_the_token_asks_for_the_password() {
     let mut w = World::new();
     w.sign_in();
@@ -526,6 +685,172 @@ fn a_convex_app_that_cannot_reach_the_token_asks_for_the_password() {
     assert_eq!(w.kept().as_deref(), Some("REFRESH0"));
 
     w.sign_in();
-    assert!(w.saw("Bool(true)"));
+    assert!(w.saw(SIGNED_IN));
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_sign_in_over_http_outlives_a_lost_network() {
+    let mut w = World::of(App::Http);
+    w.start("account", &[]);
+    w.start("signIn", &["kit", "wrong"]);
+    assert!(w.saw("INVALID_CREDENTIALS"));
+    let id = w.sign_in();
+    assert!(w.saw(SIGNED_IN));
+    assert_eq!(
+        w.connections.len(),
+        1,
+        "a server of its own needs no second connection"
+    );
+    assert_eq!(w.kept().as_deref(), Some("REFRESH"));
+
+    *w.http.offline.lock().unwrap() = true;
+    w.advance(REFRESH_MS + 1000.);
+    assert_eq!(w.connections[&id].tokens(), [&w.issued[0]]);
+    *w.http.offline.lock().unwrap() = false;
+    w.advance(2000.);
+    assert_eq!(w.connections[&id].tokens(), [&w.issued[0], &w.issued[1]]);
+    assert_eq!(w.live(), [id]);
+    assert!(!w.saw("SESSION_ENDED"));
+
+    *w.http.ended.lock().unwrap() = true;
+    w.advance(REFRESH_MS);
+    assert!(w.saw("SESSION_ENDED"));
+    assert_eq!(w.kept(), None);
+    assert!(w.live().is_empty());
+    assert_eq!(w.actor.next_timer_ms(), None);
+
+    // A sign-out also ends the pause before the next try.
+    *w.http.ended.lock().unwrap() = false;
+    w.sign_in();
+    *w.http.offline.lock().unwrap() = true;
+    w.advance(REFRESH_MS);
+    assert!(w.actor.next_timer_ms().is_some());
+    w.start("signOut", &[]);
+    assert_eq!(w.actor.next_timer_ms(), None);
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+/// A server can end a session whose token is used twice.
+#[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_token_is_exchanged_once_at_a_time() {
+    let mut w = World::of(App::Http);
+    w.start("account", &[]);
+    let id = w.sign_in();
+    w.holds_requests = true;
+    w.advance(REFRESH_MS);
+    // The connection drops meanwhile, and the next one refuses the token.
+    w.refuses = true;
+    w.close(id, 1006, "");
+    w.advance(2000.);
+    assert!(w.connections.len() > 1);
+    w.refuses = false;
+    w.holds_requests = false;
+    w.settle();
+    assert_eq!(w.http.exchanges(), 2);
+    let [next] = w.live().try_into().unwrap();
+    assert!(w.connections[&next].signed_in);
+    assert!(!w.saw("TOKEN_REFUSED"));
+
+    // Two screens resume the sign-in at launch.
+    w.holds_requests = true;
+    w.restart();
+    w.start("resume", &[]);
+    w.holds_requests = false;
+    w.settle();
+    assert_eq!(w.http.exchanges(), 3);
+    assert_eq!(w.live().len(), 1);
+    assert_eq!(w.seen.join(" ").matches("Ok(Bool(true))").count(), 2);
+    assert_eq!(w.actor.take_diagnostics(), []);
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_resume_waits_for_the_sign_in_that_runs() {
+    for refuses in [true, false] {
+        let mut w = World::new();
+        w.start("account", &[]);
+        w.ignores_tokens = true;
+        w.start("signIn", &["kit", "a long password"]);
+        w.start("resume", &[]);
+        assert!(!w.saw("Ok("), "the server has not answered to the token");
+
+        w.ignores_tokens = false;
+        w.refuses = refuses;
+        let [id] = w.live().try_into().unwrap();
+        w.close(id, 1006, "");
+        w.advance(5000.);
+        let answer = format!("Ok(Bool({}))", !refuses);
+        assert_eq!(w.seen.join(" ").matches(&answer).count(), 2, "{refuses}");
+        assert_eq!(w.actor.take_diagnostics(), []);
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_resume_ends_with_a_sign_out_or_another_sign_in() {
+    // The answer to the exchange arrives after the other call, or just before it.
+    for before in [false, true] {
+        for next in ["signOut", "signIn"] {
+            let mut w = World::of(App::Http);
+            w.sign_in();
+            w.holds_requests = true;
+            w.restart();
+            w.seen.clear();
+            let request = w.actor.take_fetch().unwrap();
+            *w.http.token.lock().unwrap() = token(9);
+            let reply = request.send(w.http.clone());
+            let args: &[&str] = match next {
+                "signIn" => &["kit", "a long password"],
+                _ => &[],
+            };
+            let args = Value::list(args.iter().map(|&arg| Value::str(arg)).collect()).to_bytes();
+            let instance = w.actor.instance();
+            if before {
+                w.actor.complete_fetch(reply);
+                (w.actor.start_local_call(&instance, &w.app, next, &args)).unwrap();
+            } else {
+                (w.actor.start_local_call(&instance, &w.app, next, &args)).unwrap();
+                w.settle();
+                w.actor.complete_fetch(reply);
+            }
+            w.holds_requests = false;
+            w.settle();
+            let signed_in = next == "signIn";
+            assert_eq!(w.live().len(), usize::from(signed_in), "{before} {next}");
+            assert_eq!(w.kept().is_some(), signed_in, "{before} {next}");
+            assert!(w.saw("Ok(Bool(false))"), "{before} {next}");
+            for c in w.connections.values().filter(|c| !c.closed) {
+                assert_eq!(c.tokens(), [w.issued.last().unwrap()], "{before} {next}");
+            }
+            assert_eq!(w.actor.take_diagnostics(), []);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_HTTP"]
+fn a_convex_write_belongs_to_one_sign_in() {
+    let mut w = World::of(App::Http);
+    let id = w.sign_in();
+    w.start("messages", &["general"]);
+    w.network = Network::Down;
+    w.close(id, 1006, "");
+    w.start("send", &["general"]);
+    assert!(!w.saw("Signed out"));
+    w.start("signOut", &[]);
+    assert!(w.saw("Signed out"));
+
+    // The app still reads the list of the sign-in before.
+    w.network = Network::Up;
+    *w.http.ended.lock().unwrap() = false;
+    let next = w.sign_in();
+    w.start("send", &["general"]);
+    assert!(w.saw(r#"Ok(Str("ok"))"#));
+    assert_eq!(w.rows, ["one", "sent"]);
+    let asked = |m: &&Json| m.to_string().contains("messages:list");
+    assert_eq!(w.connections[&next].heard.iter().find(asked), None);
     assert_eq!(w.actor.take_diagnostics(), []);
 }
