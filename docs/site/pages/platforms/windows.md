@@ -499,7 +499,7 @@ The transform moves text, pictures, vectors, children and clips together. Presse
 
 A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
 
-Press a file input to open the system **Open** dialog. Windows reads `accept` each time. Try choosing two pictures, then press **Choose CSV instead** and press the file button again. You can switch to **All files** in the dialog, so check the contents before importing.
+Click a file input or focus it and press Enter or Space to open the system **Open** dialog. Windows reads `accept` each time to build the **Matching files** filter. Try choosing two pictures, then press **Choose CSV instead** and press the file button again. You can switch to **All files** in the dialog, so check the contents before importing.
 
 ```contract
 component Import:

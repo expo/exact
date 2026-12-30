@@ -122,7 +122,7 @@ unsafe fn present(
     }
     let (id, request) = match request {
         Request::Files(FileDialog { dialog, sender }) => {
-            if GetForegroundWindow() == hwnd {
+            if IsIconic(hwnd) == 0 && GetForegroundWindow() == hwnd {
                 let window = targets.clone();
                 dialog.show(
                     |title, filters, multiple| {

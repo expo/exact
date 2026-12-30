@@ -145,6 +145,15 @@ impl Standard {
     }
 }
 
+#[cfg(feature = "script")]
+impl Drop for Standard {
+    fn drop(&mut self) {
+        if let Some(script) = &self.script {
+            script.revoke_files();
+        }
+    }
+}
+
 impl Calls for Standard {
     #[cfg(feature = "script")]
     fn picked(
@@ -504,22 +513,20 @@ fn capture_files_keeps_only_app_writes() {
             .success());
         return;
     }
-    let page = Standard {
-        app: Some(App {
-            id: "org.example.ink".into(),
-            grants: [
-                "fs.write screenshots:/",
-                "fs.write app:/data/meter.png",
-                "fs.read app:/data",
-                "fs.write doc:/chosen",
-                "fs.write app:/tmp\nfs.write app:/data",
-            ]
-            .map(String::from)
-            .into(),
-            ..Default::default()
-        }),
+    let mut page = Standard::default();
+    page.app = Some(App {
+        id: "org.example.ink".into(),
+        grants: [
+            "fs.write screenshots:/",
+            "fs.write app:/data/meter.png",
+            "fs.read app:/data",
+            "fs.write doc:/chosen",
+            "fs.write app:/tmp\nfs.write app:/data",
+        ]
+        .map(String::from)
+        .into(),
         ..Default::default()
-    };
+    });
     let ([data, cache, tmp], lines) = page.capture_files().unwrap();
     assert!(data.ends_with("Exact/apps/org.example.ink"));
     assert!(cache.ends_with("Exact/apps/cache/org.example.ink"));

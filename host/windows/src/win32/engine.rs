@@ -412,7 +412,9 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "web")]
             frames::publish(handle, &mut display)?;
             #[cfg(feature = "controls")]
-            if !minimized {
+            if minimized {
+                targets.options.lock().unwrap().hide(&mut display.host);
+            } else {
                 options::queue(handle, &mut display, files.as_deref_mut(), &sender);
             }
             #[cfg(feature = "hints")]

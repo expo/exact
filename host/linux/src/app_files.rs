@@ -36,6 +36,10 @@ impl Requests for Arc<AppFiles> {
 
     fn pick(&self, name: &str, copy: &Arc<File>, bytes: Range<u64>) {
         let mut picked = self.picked.lock().unwrap();
+        // Only this table holds weak references. Sweep once per copy, even for a whole folder.
+        if Arc::weak_count(copy) == 0 {
+            picked.retain(|_, (file, _)| file.strong_count() != 0);
+        }
         picked.insert(name.into(), (Arc::downgrade(copy), bytes));
     }
 
@@ -103,4 +107,17 @@ impl Read for Sending<'_> {
         self.part.progress.record(self.sent);
         Ok(got)
     }
+}
+
+#[test]
+fn registering_a_file_forgets_dead_picks_but_keeps_live_ones() {
+    let files = Arc::new(AppFiles::default());
+    let copy = || Arc::new(File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap());
+    files.pick("gone", &copy(), 0..1);
+    let kept = copy();
+    files.pick("first", &kept, 0..1);
+    files.pick("second", &kept, 1..2);
+    assert_eq!(files.picked.lock().unwrap().len(), 2);
+    assert_eq!(files.open("first").unwrap().1, 0..1);
+    assert_eq!(files.open("second").unwrap().1, 1..2);
 }

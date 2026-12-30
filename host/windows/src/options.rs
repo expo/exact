@@ -42,6 +42,13 @@ impl<F, M> Pending<F, M> {
         Some(request)
     }
 
+    pub fn hide<C: crate::Sources>(&mut self, host: &mut crate::Host<C>) {
+        host.take_opened();
+        if matches!(self, Self::Queued(_)) {
+            *self = Self::Idle;
+        }
+    }
+
     pub fn lists(&self, id: Id) -> bool {
         matches!(self, Self::Menu(open) if *open == id)
     }
@@ -78,4 +85,48 @@ fn an_open_dialog_excludes_a_menu_until_it_returns() {
     assert!(pending.begin(4).is_some());
     assert!(pending.lists(SELECT));
     assert!(!pending.post(Request::Files(())));
+}
+
+#[test]
+fn a_dropped_dialog_leaves_the_next_press_free() {
+    use crate::{files::Files, Display, Input};
+    let plan = contract::compile(
+        "component App:\n  view:\n    input type=\"file\" aria-label=\"Open\" testId=\"pick\"\n",
+    )
+    .unwrap();
+    let mut display = Display::with_calls(plan, (), (320, 200), 96, || {}).unwrap();
+    display
+        .dispatch(Input::Expose, |frame, _| Ok(frame))
+        .unwrap();
+    let host = &mut display.host;
+    let node = host.find("pick").unwrap();
+    let mut files = Files::default();
+    let mut pending = Pending::Idle;
+    let mut press = || {
+        host.press(node).unwrap();
+        Request::Files(files.take(host).unwrap().expect("ready for a new choice"))
+    };
+    assert!(pending.post(Request::Select(1, SELECT, ())));
+    assert!(pending.begin(1).is_some());
+    assert!(!pending.post(press()));
+    assert!(pending.lists(SELECT));
+    pending = Pending::Idle;
+
+    // The window lost focus before showing the dialog.
+    assert!(pending.post(press()));
+    drop(pending.begin(1).unwrap());
+    pending = Pending::Idle;
+
+    // Posting the window message failed.
+    assert!(pending.post(press()));
+    pending = Pending::Idle;
+    assert!(pending.post(press()));
+
+    // Minimize with one request posted and another press still on the host.
+    host.press(node).unwrap();
+    pending.hide(host);
+    assert!(host.take_opened().is_none());
+    assert!(pending.begin(1).is_none());
+    host.press(node).unwrap();
+    assert!(files.take(host).unwrap().is_ok());
 }

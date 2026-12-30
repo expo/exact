@@ -6,7 +6,7 @@ use std::{
     io::{self, Read},
     ops::Range,
     path::PathBuf,
-    sync::{mpsc, Arc},
+    sync::{Arc, Mutex},
 };
 
 mod filter;
@@ -16,16 +16,19 @@ const MAX_FILES: usize = 10_000;
 
 #[derive(Default)]
 pub struct Files {
-    pending: Option<Pending>,
+    pending: Slot,
     copies: Vec<Arc<File>>,
     count: usize,
     bytes: u64,
 }
 
+type Slot = Arc<Mutex<Option<Pending>>>;
+
 struct Pending {
     id: Id,
+    authored_id: Option<String>,
     picker: Picker,
-    answer: mpsc::Receiver<io::Result<Option<Batch>>>,
+    answer: Option<io::Result<Option<Batch>>>,
 }
 
 #[derive(Debug)]
@@ -35,12 +38,22 @@ pub struct Dialog {
     title: String,
     input: FileInput,
     remaining: (usize, u64),
-    answer: mpsc::Sender<io::Result<Option<Batch>>>,
+    pending: Option<Slot>,
+}
+
+// A rejected post or a window that lost focus drops the dialog without showing it.
+impl Drop for Dialog {
+    fn drop(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            *pending.lock().unwrap() = None;
+        }
+    }
 }
 
 struct Batch {
     copy: Arc<File>,
     entries: Vec<(String, Range<u64>)>,
+    bytes: u64,
     wire: String,
     title: String,
 }
@@ -48,19 +61,21 @@ struct Batch {
 impl Files {
     pub fn take<C: Sources>(&mut self, host: &mut Host<C>) -> Option<Result<Dialog, Busy>> {
         let (node, picker, input) = host.take_file()?;
-        if self.pending.is_some() {
-            return Some(Err(Busy));
-        }
         if input.folder {
             return None;
         }
         let id = Id::of(host, node)?;
-        let (answer, receive) = mpsc::channel();
-        self.pending = Some(Pending {
+        let mut pending = self.pending.lock().unwrap();
+        if pending.is_some() {
+            return Some(Err(Busy));
+        }
+        *pending = Some(Pending {
             id,
+            authored_id: host.companion().node(node).and_then(|m| m.id.clone()),
             picker,
-            answer: receive,
+            answer: None,
         });
+        drop(pending);
         let title = host
             .snapshot()
             .name(node)
@@ -70,27 +85,28 @@ impl Files {
             title,
             input,
             remaining: ((MAX_FILES - self.count).min(64), MAX_BYTES - self.bytes),
-            answer,
+            pending: Some(self.pending.clone()),
         }))
     }
 
     /// True asks the window to report a failed import that had no listener.
     pub fn finish<C: Sources>(&mut self, host: &mut Host<C>) -> Result<bool, String> {
-        let Some(job) = &self.pending else {
+        let mut pending = self.pending.lock().unwrap();
+        let Some(answer) = pending.as_mut().and_then(|job| job.answer.take()) else {
             return Ok(false);
         };
-        let answer = match job.answer.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return Ok(false),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.pending = None;
-                return Ok(false);
-            }
-        };
-        let Pending { id, picker, .. } = self.pending.take().unwrap();
+        let Pending {
+            id,
+            authored_id,
+            picker,
+            ..
+        } = pending.take().unwrap();
+        drop(pending);
         let node = id.node;
         let live = |host: &Host<C>| {
-            Id::of(host, node) == Some(id) && host.file_picker(node).as_ref() == Some(&picker)
+            Id::of(host, node) == Some(id)
+                && host.companion().node(node).and_then(|m| m.id.as_ref()) == authored_id.as_ref()
+                && host.file_picker(node).as_ref() == Some(&picker)
         };
         if !live(host) {
             return Ok(false);
@@ -108,7 +124,7 @@ impl Files {
                 }
                 if host.pick_files(node, Some(&batch.wire))? {
                     self.count += batch.entries.len();
-                    self.bytes += batch.entries.last().unwrap().1.end;
+                    self.bytes += batch.bytes;
                     self.copies.push(batch.copy);
                     if live(host) {
                         host.show_draft(node, &batch.title);
@@ -123,19 +139,19 @@ impl Files {
 impl Dialog {
     /// Present on the window thread. Copy on a worker, including for a network drive.
     pub fn show(
-        self,
+        mut self,
         choose: impl FnOnce(&str, &[(&str, &str)], bool) -> io::Result<Vec<PathBuf>>,
         wake: impl FnOnce() + Send + Clone + 'static,
     ) {
         let pattern = filter::pattern(&self.input.accept);
         let any = ("All files", "*.*");
-        let filters = [(pattern.as_str(), pattern.as_str()), any];
+        let filters = [("Matching files", pattern.as_str()), any];
         let start = usize::from(pattern.is_empty());
         let selected = choose(&self.title, &filters[start..], self.input.multiple);
+        let pending = self.pending.take().unwrap();
         let done = move |result| {
-            if self.answer.send(result).is_ok() {
-                wake();
-            }
+            pending.lock().unwrap().as_mut().unwrap().answer = Some(result);
+            wake();
         };
         match selected {
             Ok(paths) if paths.is_empty() => done(Ok(None)),
@@ -156,6 +172,9 @@ impl Dialog {
 
 /// One unnamed file per selection. The page can name each slice only by its opaque path.
 fn copy(paths: Vec<PathBuf>, limit: u64) -> io::Result<Batch> {
+    if paths.is_empty() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let mut copy = tempfile::tempfile()?;
     let key = getrandom::u64().map_err(|_| io::ErrorKind::Other)?;
     let mut fields = Vec::new();
@@ -193,6 +212,7 @@ fn copy(paths: Vec<PathBuf>, limit: u64) -> io::Result<Batch> {
     Ok(Batch {
         copy: Arc::new(copy),
         entries,
+        bytes: offset,
         wire: fields.join("\0"),
         title,
     })
@@ -200,6 +220,7 @@ fn copy(paths: Vec<PathBuf>, limit: u64) -> io::Result<Batch> {
 
 #[test]
 fn each_file_counts_towards_the_remaining_window_budget() {
+    assert!(copy(Vec::new(), 6).is_err());
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("part");
     std::fs::write(&file, b"abc").unwrap();
@@ -224,7 +245,7 @@ fn the_file_button_shows_its_selection_without_a_text_editor() {
     display.host.press(node).unwrap();
     let mut files = Files::default();
     let dialog = files.take(&mut display.host).unwrap().unwrap();
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::channel();
     dialog.show(
         |_, _, _| {
             Ok(vec![

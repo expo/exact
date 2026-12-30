@@ -66,6 +66,7 @@ fn file_button_reads_each_filter_and_delivers_one_selection_or_cancel() {
     answer(&mut files, &mut page, |title, filters, multiple| {
         assert_eq!(title, "Choose files");
         assert!(multiple);
+        assert_eq!(filters[0].0, "Matching files");
         let pictures: Vec<_> = filters[0].1.split(';').collect();
         assert!(pictures.contains(&"*.jpg") && pictures.contains(&"*.png"));
         assert!(!pictures.contains(&"*.csv"));
@@ -81,7 +82,7 @@ fn file_button_reads_each_filter_and_delivers_one_selection_or_cancel() {
     std::fs::write(&first, "abc").unwrap();
     click(&mut page, "files");
     answer(&mut files, &mut page, |_, filters, _| {
-        assert_eq!(filters, [("*.csv", "*.csv"), ("All files", "*.*")]);
+        assert_eq!(filters, [("Matching files", "*.csv"), ("All files", "*.*")]);
         Ok(vec![first.clone(), second.clone()])
     });
     assert_eq!(page.host.text("log").unwrap(), " cancel copy-failed");
@@ -173,5 +174,69 @@ fn a_single_file_button_reports_an_unhandled_failure_and_keeps_its_title() {
     assert_eq!(
         page.host.field_text(page.host.find("files").unwrap()),
         "note.txt"
+    );
+}
+
+#[test]
+fn a_file_button_takes_its_shortcut_and_keeps_enter_and_space_when_focused() {
+    let mut page = open(
+        r#"component App:
+  state wrong = false
+  action other:
+    wrong = true
+  view:
+    column:
+      input type="file" aria-label="Open" aria-keyshortcuts="F6" testId="files"
+      button "Other" aria-keyshortcuts="Enter Space" press=other
+"#,
+    );
+    let node = page.host.find("files").unwrap();
+    let opened = ["F6", "Tab", "Enter", " "].map(|key| {
+        send(&mut page, Input::Stroke(key, Held::default(), false));
+        page.host.take_opened()
+    });
+    assert_eq!(opened, [Some(node), None, Some(node), Some(node)]);
+}
+
+#[test]
+fn a_replacement_does_not_inherit_the_file_name() {
+    let mut page = open(
+        r#"component App:
+  state name = "First"
+  action swap:
+    name = "Second"
+  view:
+    column:
+      input type="file" id=name aria-label=name testId="files"
+      button "Replace" press=swap testId="swap"
+"#,
+    );
+    let watch = page.targets().watch();
+    show(&mut page);
+    let node = page.host.find("files").unwrap();
+    let mut files = Files::default();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    click(&mut page, "files");
+    answer(&mut files, &mut page, |_, _, _| Ok(vec![path]));
+    assert_eq!(page.host.field_text(node), "Cargo.toml");
+    click(&mut page, "files");
+    let dialog = files.take(&mut page.host).unwrap().unwrap();
+    click(&mut page, "swap");
+    dialog.show(|_, _, _| Err(std::io::ErrorKind::NotFound.into()), || {});
+    assert!(
+        !files.finish(&mut page.host).unwrap(),
+        "the previous button's error must be silent"
+    );
+    assert_eq!(page.host.find("files"), Some(node));
+    assert_eq!(page.host.find("Second"), Some(node));
+    assert_eq!(page.host.field_text(node), "");
+    let tree = watch.tree();
+    assert_eq!(
+        tree.items
+            .iter()
+            .find(|e| e.name == "Second")
+            .unwrap()
+            .description,
+        ""
     );
 }

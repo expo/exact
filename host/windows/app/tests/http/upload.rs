@@ -296,6 +296,8 @@ fn seeded_a_picked_file_is_its_own_bytes_for_as_long_as_the_window_has_it() {
     window.refuses(part(name, 0, Some(4)), "3 bytes");
     drop(copies);
     window.refuses(part(name, 0, None), "no longer has this file");
+    drop(test);
+    window.refuses(part(name, 0, None), "below app:/data/");
 }
 
 /// The server reads nothing until the sender has stopped, then all of it.
