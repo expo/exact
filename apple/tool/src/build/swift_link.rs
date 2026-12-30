@@ -333,7 +333,7 @@ pub(super) fn link_label_layout(sources: &mut Vec<PathBuf>) {
     }
 }
 
-/// Links the sender of `contextmenu`, with a text layout only for an app that reads the character.
+/// A menu or hover over text needs layout only if the app reads the character.
 pub(super) fn context_sources(
     sources: &mut Vec<PathBuf>,
     hooks: &swift_hooks::SwiftHooks,
@@ -347,7 +347,7 @@ pub(super) fn context_sources(
     );
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
-    if hooks.context_events && character {
+    if (hooks.context_events || hooks.hover_pointer) && character {
         sources.swift(true, "selection/CharacterRange");
         sources.swift(tier2, "selection/GlyphCharacter");
         link_label_layout(sources);
@@ -1260,7 +1260,7 @@ pub(super) fn compile_and_link(
         }
         args.extend(["-I".into(), ctx.out.display().to_string()]);
     }
-    if ctx.own.config.uikit.update_refusals && ctx.delivery_json.is_some() {
+    if ctx.own.config.update_refusals && ctx.delivery_json.is_some() {
         args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
     }
     if ctx.flags.field_change && per_app {

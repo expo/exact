@@ -1169,7 +1169,10 @@ component Pad(hear: action(bool, PointerEvent)):
             missing.contains_key("handlers.hover-pointer"),
             !matches!(
                 host,
-                AdmissionHost::AppKit | AdmissionHost::Gtk | AdmissionHost::AndroidCanvas
+                AdmissionHost::UIKit
+                    | AdmissionHost::AppKit
+                    | AdmissionHost::Gtk
+                    | AdmissionHost::AndroidCanvas
             ),
             "{missing:?}"
         );

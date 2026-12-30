@@ -71,6 +71,31 @@ impl super::Manifest {
         )
     }
 
+    const ANDROID_TARGET: &'static str = "/host/android/targetSdkVersion";
+
+    /// Resolve the app target independently of the installed SDK and the minimum device API.
+    pub fn android_target(config: &Value) -> Result<u32, String> {
+        let rule =
+            resolve("/properties/host/properties/android/properties/targetSdkVersion").unwrap();
+        let value = config
+            .pointer(Self::ANDROID_TARGET)
+            .unwrap_or(&rule["default"]);
+        if !rule["enum"].as_array().unwrap().contains(value) {
+            return Err(rule["x-hint"].as_str().unwrap().into());
+        }
+        let packages = &config["packages"];
+        let local = "@exact/local-network";
+        if value == 37
+            && (packages.get(local).is_some()
+                || packages
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(|name| name == local)))
+        {
+            return Err("Set host.android.targetSdkVersion to 36. @exact/local-network cannot request local network access on target API 37.".into());
+        }
+        Ok(value.as_u64().unwrap() as u32)
+    }
+
     /// JSON pointer to the Android minimum in an authored manifest.
     pub const ANDROID_MINIMUM: &'static str = "/host/android/minSdkVersion";
 
@@ -232,6 +257,11 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
                     u32::from(c)
                 ),
             );
+        }
+    }
+    if value.pointer(super::Manifest::ANDROID_TARGET).is_some() {
+        if let Err(why) = super::Manifest::android_target(value) {
+            issues.add("manifest-value", super::Manifest::ANDROID_TARGET, why);
         }
     }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
@@ -452,8 +482,10 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
         }
         for (key, member) in object {
             let pointer = format!("{at}/{}", segment(key));
-            // The minimum also depends on the top-level world declaration.
-            if pointer == super::Manifest::ANDROID_MINIMUM {
+            // SDK bounds depend on the app's worlds, surfaces and packages.
+            if pointer == super::Manifest::ANDROID_MINIMUM
+                || pointer == super::Manifest::ANDROID_TARGET
+            {
                 continue;
             }
             if let Some(names) = node.get("propertyNames") {

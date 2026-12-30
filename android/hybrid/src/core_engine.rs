@@ -161,6 +161,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !cfg!(exact_video_alpha) && native_tables::stacked_video(plan) {
         "alpha on a video requires --cfg exact_video_alpha"
+    } else if !cfg!(exact_video_start) && native_tables::video_start(plan) {
+        "-exact-video-start requires --cfg exact_video_start"
     } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
         "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))

@@ -100,7 +100,7 @@ impl Handlers<'_> {
                     Some("handlers.contextmenu-conditional")
                 }
                 E::Hover if p.hover_pointer(p.handler(id)) => match host {
-                    AppKit | AdmissionHost::Gtk => None,
+                    UIKit | AppKit | AdmissionHost::Gtk => None,
                     AndroidCanvas
                         if matches!(name, Some("TextInput" | "NativeView" | "WebView"))
                             || name == Some("Text") && runs::in_text(mounts, n) =>

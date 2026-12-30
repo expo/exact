@@ -1384,6 +1384,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
+            hover_pointer: bound,
             link_moves: bound,
             drag_results: bound,
             access_focus: bound,
@@ -1423,6 +1424,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             archives.push(origin);
         }
         for args in archives {
+            assert_eq!(
+                args.iter().any(|s| s.contains("exact_hover_pointer")),
+                bound
+            );
             // Without this choice the engine keeps every resolver, also that of `aria-actions`.
             assert!(!args.iter().any(|s| s.contains("exact_core_product")));
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();

@@ -20,37 +20,54 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent;
         let event_kind = EventKind::Hover;
         let entered = kind == NativeEvent::HoverEnter;
-        #[cfg(exact_host_appkit)]
-        let (value, pointer) = if exact_core_plan::EVENT_FACTS {
-            value
+        #[cfg(any(
+            exact_host_appkit,
+            exact_hover_pointer,
+            all(exact_android_canvas, exact_pointer_events),
+            test
+        ))]
+        let value = if cfg!(any(exact_hover_pointer, exact_android_canvas))
+            || exact_core_plan::EVENT_FACTS
+        {
+            #[cfg(not(exact_android_canvas))]
+            let (bounds, pointer) = value
                 .split_once('|')
-                .map_or((value, None), |(bounds, pointer)| (bounds, Some(pointer)))
-        } else {
-            (value, None)
-        };
-        #[cfg(all(exact_android_canvas, exact_pointer_events, not(exact_host_appkit)))]
-        let pointer = Some(value);
-        #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_pointer_events)))]
-        if (cfg!(exact_android_canvas) || exact_core_plan::EVENT_FACTS)
-            && self
-                .session
-                .as_ref()
-                .expect("mounted target")
+                .map_or((value, None), |(bounds, pointer)| (bounds, Some(pointer)));
+            #[cfg(exact_android_canvas)]
+            let bounds = value;
+            let session = self.session.as_ref().expect("mounted target");
+            if session
                 .handler_row(id, event_kind)
                 .is_some_and(|h| self.plan.hover_pointer(&h))
-        {
-            #[cfg(exact_host_appkit)]
-            let (event, edge) = (NativeEvent::PointerMove, [0.; 2]);
-            #[cfg(not(exact_host_appkit))]
-            let (event, edge) = (kind, self.view.scene.snapshot().padding_edge(target.node));
-            let Some(mut args) =
-                pointer.and_then(|sample| self.gesture_args(target, event, sample, edge))
-            else {
-                return Verdict::AppRefused;
-            };
-            args.insert(0, Value::Bool(entered));
-            return self.deliver_action_args(id, event_kind, &args, writes);
-        }
+            {
+                #[cfg(exact_android_canvas)]
+                let args = self.gesture_args(
+                    target,
+                    kind,
+                    value,
+                    self.view.scene.snapshot().padding_edge(target.node),
+                );
+                #[cfg(all(exact_host_appkit, not(exact_android_canvas)))]
+                let args = pointer.and_then(|sample| {
+                    self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2])
+                });
+                #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+                let args = {
+                    // A cancelled recognizer has no place. A real exit can be outside the box.
+                    let sample = pointer
+                        .or_else(|| (!entered && value.is_empty()).then_some("0,0,0,0,0,0,0"));
+                    sample.and_then(|sample| self.hover_pointer_args(id, kind, sample))
+                };
+                let Some(mut args) = args else {
+                    return Verdict::AppRefused;
+                };
+                args.insert(0, Value::Bool(entered));
+                return self.deliver_action_args(id, event_kind, &args, writes);
+            }
+            bounds
+        } else {
+            value
+        };
         match gesture_commit::hover_args(entered, value) {
             Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
             None => Verdict::AppRefused,
@@ -64,7 +81,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     feature = "contact-input",
     all(
         exact_native,
-        any(exact_host_appkit, exact_context_events, exact_pointer_events)
+        any(
+            exact_host_appkit,
+            exact_context_events,
+            exact_pointer_events,
+            exact_hover_pointer,
+            test
+        )
     )
 ))]
 pub(crate) fn pointer_record(
