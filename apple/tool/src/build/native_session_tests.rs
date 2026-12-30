@@ -1099,6 +1099,20 @@ fn embedded_list_rotors_link_both_sides_of_the_reader() {
         .required_sources
         .iter()
         .any(|path| path.ends_with("accessibility/ListRotors.swift")));
+    let plan = contract::compile(include_str!(
+        "../../tests/accessibility/a-rotor-quiet.contract"
+    ))
+    .unwrap();
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/WindowRotors.swift")));
+    for method in ["reports", "row_recycle"] {
+        assert!(refusals(host_without(method), &plan)
+            .iter()
+            .any(|(name, _)| name == method));
+    }
 }
 
 #[test]

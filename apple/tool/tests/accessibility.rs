@@ -490,6 +490,16 @@ fn rotor_follows_current_rows() -> Result<()> {
 
 #[test]
 #[ignore = "searches beyond the mounted list window on a simulator"]
+fn rotor_seeks_without_scroll_handlers() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-quiet")?,
+        serde_json::json!([{"overscan":true,"distant":true,"tail":true,"previous":true,"clamped":true}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches beyond the mounted list window on a simulator"]
 fn rotor_seeks_unmounted_rows() -> Result<()> {
     assert_eq!(
         accessibility_steps("a-rotor-window")?,
@@ -509,7 +519,7 @@ fn rotor_follows_the_presentation() -> Result<()> {
     assert_eq!(
         accessibility_steps("a-rotor-pages")?,
         serde_json::json!([
-            {"name":"Page","next":true,"previous":true},
+            {"name":"\nPage %","next":true,"previous":true},
             {"name":"Sheet","next":true,"previous":true},
         ])
     );

@@ -35,14 +35,17 @@ pub(super) fn project(core: &Reader<'_>, id: SlotId, value: String) -> String {
     out
 }
 
-pub(crate) fn windows(last: &Projection) -> impl Iterator<Item = u32> + '_ {
+pub(crate) fn windows<'a>(
+    numbers: &'a NodeNumbers,
+    last: &'a Projection,
+) -> impl Iterator<Item = SlotId> + 'a {
     last.tables
         .sides
         .sparse
         .list_rotors
         .values()
-        .filter(|(_, value)| value.starts_with('\n'))
-        .map(|(rotor, _)| rotor.node)
+        .filter(|(_, value)| value.starts_with('\n') && !value.starts_with("\n\n"))
+        .filter_map(|(rotor, _)| numbers.id(rotor.node))
 }
 
 // An edit outside the window can move a match without changing the list box.
@@ -52,8 +55,7 @@ pub(crate) fn refresh(
     last: &Projection,
     changed: &mut Vec<TextNode>,
 ) {
-    for node in windows(last) {
-        let Some(id) = numbers.id(node) else { continue };
+    for id in windows(numbers, last).filter(|&id| core.rotor_changed(id)) {
         if let Err(at) = changed.binary_search_by_key(&id, |row| row.id) {
             if let Some(row) = core.reader().get(id) {
                 changed.insert(at, row);

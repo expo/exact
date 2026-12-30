@@ -96,6 +96,7 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)
     }
+    if CommandLine.arguments.contains("--a-rotor-quiet") { return checkQuietRotor(host) }
     if CommandLine.arguments.contains("--a-rotor-window") { return checkRotorWindow(host) }
     if CommandLine.arguments.contains("--a-rotor-pages") { return checkRotorPages(host) }
     if CommandLine.arguments.contains("--a-rotor") { return checkRotor(host, snapshot) }
@@ -386,6 +387,41 @@ final class AccessibilityChecks {
     return rotor?.itemSearchBlock(query)?.targetElement as? NSObject
   }
 
+  private func checkQuietRotor(_ host: SessionView) {
+    func view(_ id: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == id }
+    }
+    guard let scroll = view("answers") as? UIScrollView,
+      let rotor = host.accessibilityCustomRotors?.first, rotor.name == "Missed %"
+    else {
+      failures.append("Missing quiet list or rotor")
+      return finish()
+    }
+    func seek(_ id: String, from: String? = nil, backwards: Bool = false) -> Bool {
+      let start = from.flatMap(view)
+      guard from == nil || start != nil,
+        let hit = search(rotor, from: start, backwards: backwards) as? UIView,
+        hit === view(id)
+      else { return false }
+      return scroll.bounds.contains(hit.convert(hit.bounds, to: scroll))
+    }
+    let overscan = view("Row 6") != nil && seek("Row 6", from: "Row 0")
+    let distant = seek("Row 1500", from: "Row 6")
+    let tail = seek("Row 1999", from: "Row 1500")
+    let previous = seek("Row 1500", from: "Row 1999", backwards: true)
+    // Simulate a clamped offset before the delegate has reported the tail.
+    let delegate = scroll.delegate
+    scroll.delegate = nil
+    scroll.contentOffset.y = scroll.contentSize.height - scroll.bounds.height
+    scroll.delegate = delegate
+    let clamped = view("Row 1999") == nil && seek("Row 1999", backwards: true)
+    records.append([
+      "overscan": overscan, "distant": distant, "tail": tail, "previous": previous,
+      "clamped": clamped,
+    ])
+    finish()
+  }
+
   private func checkRotorWindow(_ host: SessionView) {
     func view(_ id: String) -> UIView? {
       host.views.values.first { $0.accessibilityIdentifier == id }
@@ -401,7 +437,7 @@ final class AccessibilityChecks {
       return finish()
     }
     switch step {
-    case 1, 3, 6:
+    case 1, 5:
       guard let c = view("C"), scroll.contentOffset.y > 1000, view("A") == nil,
         c.accessibilityTraits.contains(.button),
         scroll.bounds.contains(c.convert(c.bounds, to: scroll))
@@ -419,8 +455,8 @@ final class AccessibilityChecks {
           "next": target ?? "", "previous": prior?.accessibilityIdentifier ?? "", "state": state(),
         ])
       }
-    case 4, 7:
-      (view(step == 4 ? "move" : "remove") as? UIControl)?.sendActions(for: .touchUpInside)
+    case 3, 6:
+      (view(step == 3 ? "move" : "remove") as? UIControl)?.sendActions(for: .touchUpInside)
     default:
       guard let a = view("A"), let b = view("B"), view("C") == nil else {
         failures.append("Expected A and B and no C at step \(step)")
@@ -436,6 +472,7 @@ final class AccessibilityChecks {
         var overtaken = false
         let watch = scroll.observe(\.contentOffset) { _, _ in
           if !overtaken {
+            overtaken = true
             overtaken =
               self.search(host.accessibilityCustomRotors?.first, from: b, backwards: true) === a
           }
@@ -443,7 +480,7 @@ final class AccessibilityChecks {
         let stale = search(retainedRotor, from: b)
         watch.invalidate()
         records.append(["previousWon": overtaken, "superseded": stale == nil])
-      case 5:
+      case 4:
         let stale = search(rotor, from: b)
         let moved = host.snapshot?.order.contains(where: { host.snapshot?.text($0) == "moved" })
         records.append(["moved": moved == true, "cancelled": stale == nil])

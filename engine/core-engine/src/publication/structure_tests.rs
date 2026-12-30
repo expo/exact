@@ -388,27 +388,35 @@ mod refill_equivalence {
     #[test]
     fn rotor_tracks_an_edit_beyond_the_window() {
         let src = r#"component App:
-  state rows: string[200] = range(200).map(i => i == 150 ? "C %" : `Row ${i}`)
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  state rows: string[200] = range(200).map(i => i == 150 ? "C %" : i == 199 ? "" : `Row ${i}`)
+  state keys: string[3] = ["C %", "gone", "C %"]
+  action last:
+    keys = [""]
   action move:
     rows = rows.map(r => r == "C %" ? "Row 151" : r == "Row 151" ? "C %" : r)
   view:
     column:
       button "Move" press=move testId="move"
-      list height=120 virtualized=true estimated-item-height=40 -exact-rotor=Rotor(name="Missed", keys=["C %", "gone", "C %"]):
+      button `Tick ${ticks}` press=tick testId="tick"
+      button "Last" press=last testId="last"
+      list height=120 virtualized=true estimated-item-height=40 -exact-rotor=Rotor(name="Missed", keys=keys):
         for row in rows key=row:
           text row height=40
 "#;
         let (mut fast, mut actual, mut oracle, mut expected) = boot_pair(src);
-        let position = |scene: &Snapshot| {
+        let position = |scene: &Snapshot, key: &str| {
             let rotors = &scene.tables().sides.sparse.list_rotors;
             assert_eq!(rotors.len(), 1);
             let wire = &rotors[&u64::from(list_node(scene))].1;
             let hits = wire.lines().skip(3).collect::<Vec<_>>();
             assert_eq!(hits.len(), 1);
-            assert!(hits[0].ends_with(" C%20%25"));
+            assert_eq!(hits[0].split(' ').nth(2), Some(key));
             hits[0].split_once(' ').unwrap().0.parse::<usize>().unwrap()
         };
-        assert_eq!(position(&actual), 150);
+        assert_eq!(position(&actual, "C%20%25"), 150);
         step_press(
             &mut fast,
             &mut actual,
@@ -417,7 +425,30 @@ mod refill_equivalence {
             "move",
             "move C",
         );
-        assert_eq!(position(&actual), 151);
+        assert_eq!(position(&actual, "C%20%25"), 151);
+        let before = fast.table_work().unwrap().sites_projected;
+        step_press(
+            &mut fast,
+            &mut actual,
+            &mut oracle,
+            &mut expected,
+            "tick",
+            "unrelated counter",
+        );
+        assert_eq!(
+            fast.table_work().unwrap().sites_projected - before,
+            1,
+            "only the counter changed"
+        );
+        step_press(
+            &mut fast,
+            &mut actual,
+            &mut oracle,
+            &mut expected,
+            "last",
+            "change the keys",
+        );
+        assert_eq!(position(&actual, ""), 199);
     }
 
     #[test]

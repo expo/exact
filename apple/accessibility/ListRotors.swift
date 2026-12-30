@@ -17,7 +17,7 @@ extension SessionView: ListRotorScope {
     let root = scope === self ? nil : UInt32(exactly: scope.tag)
     for id in scene.order {
       let name = listRotorName(scene, id)
-      if name.hasPrefix("\n"), views[id] is UIScrollView {
+      if name.hasPrefix("\n"), !name.hasPrefix("\n\n") {
         if accessReachable(id, in: scene, covered: covered, within: root),
           showsList(id, in: scope), let rotor = windowRotor(self, scope, id, name)
         {
@@ -50,7 +50,8 @@ extension SessionView: ListRotorScope {
   _ host: SessionView, _ scope: UIView, _ list: UInt32, _ generation: UInt32, _ name: String
 ) -> UIAccessibilityCustomRotor {
   let root = scope === host ? nil : UInt32(exactly: scope.tag)
-  return UIAccessibilityCustomRotor(name: name) { [weak host, weak scope] predicate in
+  let label = name.hasPrefix("\n\n") ? String(name.dropFirst()) : name
+  return UIAccessibilityCustomRotor(name: label) { [weak host, weak scope] predicate in
     guard let host, let scope, host.session != nil, let current = host.snapshot,
       current.node(list)?.generation == generation, host.showsList(list, in: scope)
     else { return nil }

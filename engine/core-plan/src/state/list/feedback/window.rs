@@ -436,6 +436,10 @@ impl List {
         // Trading top padding for bottom padding can keep the total
         // height unchanged while moving every row.
         let extent = (index.leading(), index.scroll_extent());
+        #[cfg(exact_list_rotors)]
+        {
+            self.rotor_changed |= extent != before;
+        }
         Ok(WindowFeedback {
             offset: (self.offset + index.leading()).max(0.0),
             maximum: index.max_offset(height) + index.leading(),
@@ -445,7 +449,23 @@ impl List {
     }
 }
 
+#[cfg(exact_list_rotors)]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn published_rotor(&mut self, id: SlotId) {
+        if let Some((list, _)) = self.window_mut(id) {
+            list.rotor_changed = false;
+        }
+    }
+}
+
 impl crate::paint::Reader<'_> {
+    #[cfg(exact_list_rotors)]
+    pub fn rotor_changed(&self, id: SlotId) -> bool {
+        self.windows
+            .and_then(|w| w.get(id))
+            .is_some_and(|(list, _)| list.rotor_changed)
+    }
+
     /// The index used for keyed reveals and the position of each displayed child.
     /// A spacer occupies a child slot but has no row.
     pub fn indexed_rows(

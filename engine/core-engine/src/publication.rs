@@ -96,7 +96,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
             let name = name.try_string().map_err(fault)?;
-            let value = if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            // A window binding starts with a URI component. Double a mounted
+            // name's leading newline so only a window has a single one.
+            let value = if cfg!(target_os = "ios") && name.starts_with('\n') {
+                format!("\n{name}")
+            } else if const { SELECT & exact_core_plan::WINDOWS != 0 } {
                 rotors::project(core, row.id, name)
             } else {
                 name

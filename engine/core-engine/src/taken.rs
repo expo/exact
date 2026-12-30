@@ -47,11 +47,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && self.view.status.dirty()
             && !self.view.status.in_flight()
             && !self.view.status.offset_only(session.core())
-            && self
-                .view
-                .last
-                .as_ref()
-                .is_some_and(|last| publication::rotors::windows(last).next().is_some());
+            && self.view.last.as_ref().is_some_and(|last| {
+                let reader = session.style_reader();
+                publication::rotors::windows(&self.view.numbers, last)
+                    .any(|id| reader.rotor_changed(id))
+            });
         #[cfg(not(all(exact_native, exact_list_rotors)))]
         let rotor_ready = false;
         if !self.view.status.ready(session.core()) && !dialog_ready && !placing && !rotor_ready {

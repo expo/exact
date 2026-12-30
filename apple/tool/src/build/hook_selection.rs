@@ -482,6 +482,7 @@ impl SwiftHooks {
                 | "a-rotor"
                 | "a-rotor-pages"
                 | "a-rotor-window"
+                | "a-rotor-quiet"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"
