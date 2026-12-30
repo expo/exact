@@ -276,7 +276,7 @@ Android check and build point to `animation` or `-exact-exit-animation` if the p
 
 ### Animation clocks
 
-An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS and the web can follow [a named scroller or an element inside it](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag), as can Android, macOS and Linux. Windows refuses `animation-timeline`.
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS, macOS and the web can follow [a named scroller or an element inside it](#follow-one-scroller-or-one-element). All three can follow [a drag](#follow-a-drag), as can Android and Linux. Windows refuses `animation-timeline`.
 
 ```contract
 keyframes slide:
@@ -299,7 +299,7 @@ Write a duration, such as `1s`, even though the scroll position sets the pace. W
 
 ### Follow one scroller or one element
 
-`scroll()` follows the nearest scroller around the animated element. To follow another one, give that scroller a name with `scroll-timeline` and use the name as the `animation-timeline`. This bar fills as the article scrolls:
+On the web, `scroll()` follows the nearest scroller around the animated element. On iOS, macOS and the web, give a scroller a name with `scroll-timeline` and use the name as the `animation-timeline`. The bar below fills as the article scrolls.
 
 ```contract
 keyframes fill:
@@ -330,7 +330,7 @@ component App:
 | `animation-timeline` | The animated element | `scroll()`, `view()`, a `--name`, or `auto` for the document's clock |
 | `animation-range` | The animated element | The part of the trip to play over, such as `entry` or `0% 50%` |
 
-On iOS and the web, `animation-timeline="view()"` follows the element through its nearest scroller. The animation starts when the top of the element reaches the bottom of the visible area and ends when its bottom reaches the top. Each row has its own progress, even if text above it wraps onto another line. This label has opacity 0.8 when centred. It needs no scroll handler.
+On iOS, macOS and the web, `animation-timeline="view()"` follows the element through its nearest scroller. The animation starts when the top of the element reaches the bottom of the visible area and ends when its bottom reaches the top. Each row has its own progress, even if text above it wraps onto another line. This label has opacity 0.8 when centred. It needs no scroll handler.
 
 ```contract
 keyframes fade:
@@ -345,14 +345,14 @@ component App:
       box height=300
 ```
 
-- iOS accepts `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. For `view()`, use `view(x)` or `view(inline)` to follow a horizontal scroller. The default is vertical (`view(y)` or `view(block)`). iOS refuses `scroll()` and explicit lengths or percentages inside `view()`.
-- On iOS and the web, put `view-timeline="--card x"` on a card and `animation-timeline="--card"` on the card or a child. To animate a sibling, put `timeline-scope="--card"` on their parent. Add `view-timeline-inset="10% 20px"` to the card to move the visible start and end edges inward. The default inset, `auto`, is zero on iOS and follows the scroller’s `scroll-padding` on the web. Set both insets explicitly for the same effect on both hosts.
+- iOS and macOS accept `scroll-timeline`, `timeline-scope`, `animation-timeline="--name"` and an `animation-range` in pixels or percentages, such as `0px 16px`. For `view()`, use `view(x)` or `view(inline)` to follow a horizontal scroller. The default is vertical (`view(y)` or `view(block)`). Both hosts refuse `scroll()` and explicit lengths or percentages inside `view()`. Pulling past either end holds the animation at its edge value.
+- On iOS, macOS and the web, put `view-timeline="--card x"` on a card and `animation-timeline="--card"` on the card or a child. To animate a sibling, put `timeline-scope="--card"` on their parent. Add `view-timeline-inset="10% 20px"` to the card to move the visible start and end edges inward. The default inset, `auto`, is zero on iOS and macOS and follows the scroller’s `scroll-padding` on the web. Set both insets explicitly for the same effect on all three hosts.
 - Use `animation-range="entry 0% entry 100%"` to play while the card enters, or `exit` as it leaves. The default `cover` spans the whole trip. The middle range, `contain`, lasts while the card is fully visible or fills the visible area.
-- Android, macOS and Linux accept `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuse `scroll-timeline`, `view-timeline`, `scroll()` and `view()`. Windows refuses all of them.
+- Android and Linux accept `timeline-scope`, `animation-timeline="--name"` and `animation-range` to follow [a drag](#follow-a-drag), and refuse `scroll-timeline`, `view-timeline`, `scroll()` and `view()`. Windows refuses all of them.
 - A name that nothing declares passes the check, and the animation never moves.
-- Keyframes on a timeline can change `opacity`, `translate`, `scale`, `rotate`, colours and `box-shadow`, but not a size (`lower-timeline-row`). That is why the bar slides into view rather than growing wider.
+- Use the keyframe properties the host supports, such as `opacity`, `translate`, `scale` and `rotate`. A timeline cannot change a size (`lower-timeline-row`). The bar above uses `translate` to slide into view.
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
-- The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does. With Reduce Motion on, iOS finishes the animation at once: the element keeps the last keyframe with `forwards` or `both`, and its own style otherwise.
+- The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does. With Reduce Motion on, iOS and macOS finish the animation at once. The element keeps the last keyframe with `forwards` or `both`, and its own style otherwise.
 
 On the other hosts, keep a header in view with `position="sticky"`, which works on every host. You can also store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it, except on Windows, which refuses the event. The web needs a choice between fixed values there, such as `opacity=(stuck ? 1 : 0)`.
 
@@ -763,7 +763,7 @@ component Counter:
 | `:active` with `scale` | Yes | Yes | Yes | Yes | Yes |
 | `-exact-press-haptic` | Yes | Yes | Yes | Refused | Refused |
 | `:hover` with `scale` | Yes | Immediate | Immediate | Yes | Yes |
-| `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Yes |
+| `:focus-visible` with `scale` | Yes | Not yet | Immediate | Not yet | Yes |
 
 - iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. Linux follows the `transition`, and changes at once without one. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.
 - On iOS, a link dims while it is held, unless its `:active` block styles the link or [a child it names](styles.md#a-child-in-its-parents-state).
@@ -1147,10 +1147,10 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-gesture-spec` | All | A `gesture` string, or one of the strings it chooses from, does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)` or `pinch` without a `pinch(...)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. The four cases that iOS reports under the `host.ios.drag-timeline` ids below. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
-| `value.style.animation_timeline` | iOS, Android, macOS, Linux | `scroll()` or a custom clock on any of them, `view()` on Android, macOS and Linux, or a length or percentage inside `view()` on iOS. |
+| `value.style.animation_timeline` | iOS, Android, macOS, Linux | `scroll()` or a custom clock on any of them, `view()` on Android and Linux, or a length or percentage inside `view()` on iOS and macOS. |
 | `host.macos.drag-timeline` | macOS | Give a box with a `swipe` gesture an `x` timeline, such as `-exact-drag-timeline="--grade x"`. |
 | `host.ios.drag-timeline` | iOS | Neither the element’s own `gesture` nor a descendant’s `transformDragFor` moves it along the axis of its `-exact-drag-timeline`, or the element also has `scroll-timeline`, `transformDragFor` or `heightDragFor`. |
-| `host.ios.drag-timeline-name`, `host.macos.drag-timeline-name` | iOS, macOS | A drag uses the same timeline name as a `scroll-timeline` or a `view-timeline`. On iOS, give each timeline its own name. macOS refuses both of those styles under any name, so remove them there. |
+| `host.ios.drag-timeline-name`, `host.macos.drag-timeline-name` | iOS, macOS | A drag uses the same timeline name as a `scroll-timeline` or a `view-timeline`. Give each timeline its own name. |
 | `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | An animation that follows a drag has no `animation-range` of two lengths, such as `0px 64px`. |
 | `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |

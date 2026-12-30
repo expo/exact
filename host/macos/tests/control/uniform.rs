@@ -184,6 +184,10 @@ fn the_uniform_renderer_shows_an_elements_states() {
   color="#000000"
   :hover:
     background-color="#0000ff"
+  :focus-visible:
+    background-color="#000000"
+    opacity=0.5
+    scale=0.9
   :active:
     background-color="#ff0000"
     scale=0.5
@@ -197,10 +201,18 @@ component Page:
     on = !on
   view:
     column width="100%" height="100%" background-color="#ffffff":
-      button testId="key" press=flip appearance="none" padding=0 width=100 height=80 style=key:
+      button tabindex=0 testId="key" press=flip appearance="none" padding=0 width=100 height=80 style=key:
         text "█" font-size=40 line-height=1 font-family="monospace"
       row testId="shy" width=100 height=100 margin-top=20 style=shy:
         box width=100 height=100 background-color="#00ff00"
+      view testId="tile" tabindex=0 inert=on width=100 height=40 background-color="#ffffff":
+        :focus-visible:
+          background-color="#000000"
+          opacity=0.5
+      box width=100 height=40 background-color="#000000" opacity=0.5
+      button "Panel" testId="open" popovertarget="panel"
+      column id="panel" popover="manual" width=180 height=80:
+        button "Mute" testId="mute" press=flip
 "##;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.states", "name": "States"});
