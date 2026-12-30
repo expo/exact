@@ -9,7 +9,7 @@ import {site} from '../routed-turn-differential/browser.mjs';
 import {countDoors} from '../route-loading/literal-browser.mjs';
 import {once} from '../support/differential.mjs';
 import {
-  checkReplace, coldEntryTests, coldLinkPlacement, coldWindow, deferredRefusal, fragmentEdit, lateLoad, reuseWindow,
+  checkReplace, coldEntryTests, coldLinkPlacement, coldWindow, deferredRefusal, fragmentEdit, lateLoad, reuseWindow, roundedBack,
 } from './scroll-ownership/cold-link.mjs';
 
 const modes = ['development', 'release'];
@@ -1023,6 +1023,8 @@ const placementChecks = [
     'the first link can filter the current visit while loading its continuation', ['release']],
   ['waiting-link', departures, lateLoad, [140,140],
     'a load cannot retry an earlier entry after a same-address link'],
+  ['rounded-back', departures, roundedBack, [221,323,72,96],
+    'a late load leaves the next scroll alone once Back reaches the nearest pixel'],
   ['fragment-edit', 'visit-edits', fragmentEdit, [[600,320],[600,320],'section',320],
     'a fragment alone requests no reset, and a new target can still take focus'],
   ['check-replace', 'visit-edits', checkReplace, ['/?filter=new',600,320],

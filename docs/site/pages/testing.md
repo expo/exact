@@ -565,7 +565,7 @@ A reply can hold up to 8 MiB, so a test can load as many rows as the app will ha
 
 Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
-While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method and URL. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
+While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method, the URL and the body. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
 
 Both forms of `expect fetch` match requests from the first launch through reloads. A request matches as soon as the app sends it, even if it gets no answer, fails or is cancelled. Neither check clears the batch. Clearing the batch leaves both checks unchanged.
 
@@ -620,21 +620,20 @@ The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and
 
 ### Tell requests to one URL apart
 
-An `answer fetch` rule matches the URL and the method. It does not read the body, so two requests that differ only in their body get the same answer. Check each body with `expect request`, and put the next answer before the step that sends the next request:
+An app can send several requests to one address and say in the body what it wants, such as the parts of a long list. Put `body` and what the request's JSON has to hold before `with`:
 
 ```contract-test
-test "Each week asks for its own hauls":
-  clock data
-  expect request POST "https://api.example.com/hauls" {"week":1}
+answer fetch "https://api.example.com/hauls" with 200 {"count":0}
+answer fetch "https://api.example.com/hauls" body {"week":1} with 200 {"count":3}
+answer fetch "https://api.example.com/hauls" body {"week":2} with 200 {"count":5}
+
+test "Each week shows its own hauls":
   expect text "hauls" == "3 hauls"
-  answer fetch "https://api.example.com/hauls" method POST with 200 {"count":5}
   tap "next-week"
-  clock data
-  expect request POST "https://api.example.com/hauls" {"week":2}
   expect text "hauls" == "5 hauls"
 ```
 
-Two requests that one step sends to the same URL with the same method cannot get different answers. If they only read, put what differs in the URL.
+Name only the fields that tell the requests apart, at any depth: `body {"args":{"part":2}}` also fits a body with more fields. A list has to be equal. A rule without `body` answers the requests that fit no other rule at the same address. If two bodies fit, the longer one wins.
 
 ### Deliver an old reply late
 
@@ -1165,7 +1164,7 @@ Press `a` again to turn input off. Each `exact dev` starts with it off. Without 
 
 Commands that would replace what you have on screen are refused: `open`, `clock`, `reopen`, `answer`, `undo`, `set-style` and `set-token`. To run them, use a copy of the app. `exact close ios` lets go of your app and leaves it open, and `exact open ios /` then starts the copy in a Simulator of its own. When you are done with the copy, run `exact close ios` and press `i` in the `exact dev` terminal. The commands then read your app again.
 
-This works for an app that runs in the development host of `exact dev ios`. If `exact dev ios` links the app with its own Swift code, the commands are refused and say that it has no listener. For a picture of the screen, run `xcrun simctl io booted screenshot screen.png`.
+This works for an app that runs in the prebuilt host of `exact dev ios`. If the app uses something that this host lacks, such as its own Swift code or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
 
 ## Walk the app with exact verify
 

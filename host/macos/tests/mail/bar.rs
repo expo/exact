@@ -12,6 +12,48 @@ fn a_hidden_bar_removes_back_from_the_toolbar() {
     );
 }
 
+#[test]
+#[ignore = "pushes a fullscreen review in one of two AppKit windows"]
+fn fullscreen_review_releases_the_empty_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Review",
+            include_str!("review.contract"),
+            include_str!("ReviewWindow.swift"),
+        );
+    }
+}
+
+#[test]
+fn only_a_fullscreen_page_can_release_the_reserved_toolbar() {
+    let review = include_str!("review.contract");
+    let pushed = review.replace(" fullscreen", "");
+    let mut config = exact_macos::MacosAppConfig::defaults_for("Review");
+    for (source, linked) in [
+        (review.to_owned(), true),
+        (review.replace(r#" navigationBar="none""#, ""), false),
+        (pushed.clone(), false),
+        (
+            pushed.replace("inset=0", r#"inset=0 navigationPresentation="fullscreen""#),
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        for (hidden, buttons) in [(false, true), (true, true), (true, false)] {
+            config.window.hidden_title = hidden;
+            config.window.traffic_lights = buttons;
+            let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+            let (_, swift) = exact_macos::build::emit_links(&selected);
+            assert_eq!(
+                swift.contains("restoreWindowToolbar"),
+                hidden && buttons && linked,
+                "{source}"
+            );
+        }
+    }
+}
+
 fn follow(case: &str, contract: &str, steps: &str) {
     let window = include_str!("BarSteps.swift");
     exercise_list_fixture(

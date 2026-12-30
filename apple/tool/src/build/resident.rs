@@ -16,7 +16,7 @@ pub enum InteractiveHost {
 }
 
 /// Whether `exact dev ios` can link an app whole. An installed toolchain has no sources to link.
-fn links_whole_apps() -> bool {
+pub fn links_whole_apps() -> bool {
     cfg!(target_os = "macos") && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
 }
 
