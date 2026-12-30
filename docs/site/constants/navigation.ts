@@ -469,6 +469,7 @@ export const sections: NavSection[] = [
           'lower-the-world-resolution-and-keep-the-hud-sharp': 'Draw the 3D world at a percentage of the canvas size while the HUD keeps every pixel, for lit and custom producers.',
           'draw-a-ripple-at-a-world-position': 'Write a post effect that turns depth into a world position and expands a ring across the surfaces around an impact.',
           'share-one-mesh-between-near-and-distant-views': 'Keep one vertex buffer and pick a shorter index range for views where small trim is too far away to see.',
+          'bake-a-model-export': 'Bake glTF meshes without indices or normals, find the field a refusal names, and test an export before a game uses it.',
           'pack-static-meshes-for-delivery': 'Shrink the baked bytes of rigid models with few distinct vertex positions, and check that every byte comes back.',
           'catch-a-character-walking-in-place': 'Compare the distance the walk cycle covers with the progress along a lane, and fail a test when they drift apart.',
           'layer-a-gesture-over-a-run': 'Play an upper-body clip over a run with its own clock, and trace the clips that move a joint and its parents.',
