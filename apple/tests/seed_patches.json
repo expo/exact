@@ -523,8 +523,8 @@
         "hidden-reachable"
       ],
       "infrastructure": false,
-      "find": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
-      "replace": "          guard let view = views[id] else { return true }\n          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
+      "find": "          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || concealed(Int64(id))\n          if view.accessibilityElementsHidden != hidden {\n",
+      "replace": "          let hidden =\n            (inert?(id) ?? chromeReadoutInert(self, id, scene) ?? scene.inert(id))\n            || (!seeded(\"hidden-reachable\") && concealed(Int64(id)))\n          if view.accessibilityElementsHidden != hidden {\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -533,8 +533,8 @@
         "hidden-visits-retained"
       ],
       "infrastructure": false,
-      "find": "          {\n            var pending = changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) { pending.append(contentsOf: scene.children(id)) }\n            }\n",
-      "replace": "          {\n            let revisit = self.seeded(\"hidden-rewalks-mounted\")\n            var pending = self.seeded(\"hidden-visits-retained\") ? scene.all : changed\n            while let id = pending.popLast() {\n              self.worked(\"hidden-visit\", id)\n              if project(id) || revisit { pending.append(contentsOf: scene.children(id)) }\n            }\n"
+      "find": "            if !pending.isEmpty, pending.remove(id) != nil {\n              pending.formUnion(scene.children(id))\n            }\n          },\n          {\n            guard !pending.isEmpty else { return }\n",
+      "replace": "            if !self.seeded(\"hidden-rewalks-mounted\"), !pending.isEmpty, pending.remove(id) != nil {\n              pending.formUnion(scene.children(id))\n            }\n          },\n          {\n            if self.seeded(\"hidden-visits-retained\") { pending = Set(scene.all) }\n            guard !pending.isEmpty else { return }\n"
     },
     {
       "file": "../accessibility/NavigationAccessibility.swift",

@@ -759,7 +759,7 @@ export async function engine({
     now,
     observe,
     gestureProgram,
-    /*order{*/order(root) { return bindReorder(w, root); },/*}else{*//*}order*/
+    /*order{*/order(root/*embedded{*/, own/*}else{*//*}embedded*/) { return bindReorder(w, root/*embedded{*/, own/*}else{*//*}embedded*/); },/*}else{*//*}order*/
     setVisible(id, visible) { w.m_set_visible?.(id, visible ? 1 : 0); },
     setStill,
     flush() { applyBatch(lower()); },
@@ -989,7 +989,7 @@ export async function mountMotion(root, options = {}) {
   const views = new Map(), records = new Map();
   const mo = await engine({views, viewId: el => records.get(el)?.id, ...options});
   /*photo{*/const owners = new WeakMap();/*}else{*//*}photo*/
-  /*order{*/const order = root?.nodeType ? mo.order(root) : null;/*}else{*//*}order*/
+  /*order{*/const order = root?.nodeType ? mo.order(root/*embedded{*/, options.own/*}else{*//*}embedded*/) : null;/*}else{*//*}order*/
   let nextId = 1, closed = false;
   function retire(el) {
     const record = records.get(el);
