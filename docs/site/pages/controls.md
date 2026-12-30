@@ -54,7 +54,7 @@ component App:
 
 For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
 
-On the web, Linux, iOS and macOS, [set `accept` from state or use `webkitdirectory=true` to choose a folder](contract-grammar.md#records-and-lists).
+On the web, Linux, iOS, macOS and Android, you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, iOS and macOS, use `webkitdirectory=true` to choose a folder.
 
 On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
@@ -124,7 +124,7 @@ Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fie
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
-The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`.
+The web accepts `buttonStyle` and ignores it: every style is the browser's plain button. To draw a prominent button there, give the button its own `background-color` in place of `buttonStyle`. If a condition chooses the style, as in `buttonStyle=(on ? "bordered-prominent" : "bordered")`, nothing on the web shows the choice, and `exact check web` warns with `web.button-style-ignored`.
 
 On Windows, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color` while the button is enabled. Its label is black or white, whichever has more contrast. In a Windows contrast theme, the button takes the theme's highlight colors instead.
 

@@ -291,7 +291,9 @@ pub(crate) fn lookup_for(
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
         #[cfg(not(exact_core_product))]
-        "style.transform" if !apple && !canvas && host != crate::AdmissionHost::Gtk => {
+        "style.transform"
+            if !apple && !canvas && !windows_fields && host != crate::AdmissionHost::Gtk =>
+        {
             Some(Metadata)
         }
         "style.transition" if !apple => Some(Metadata),

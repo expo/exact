@@ -100,6 +100,21 @@ const ORDER: [usize; 19] = [
 ];
 const MORE: &str = "its compressed data holds more than its pixels";
 
+/// Makes room for `more` bytes in an output of `expect`. It grows with what the
+/// stream yields, so a short file that claims a large picture holds little, and
+/// by halves of `expect`, so it never takes more than that.
+fn room(out: &mut Vec<u8>, more: usize, expect: usize) {
+    let needed = out.len() + more;
+    if needed <= out.capacity() {
+        return;
+    }
+    let mut size = expect;
+    while size / 2 >= needed.max(4096) {
+        size /= 2;
+    }
+    out.reserve_exact(size.max(needed) - out.len());
+}
+
 /// Inflates a zlib stream to exactly `expect` bytes.
 pub fn zlib(data: &[u8], expect: usize, seeds: Seeds) -> Result<Vec<u8>, &'static str> {
     let [cmf, flg] = [data.first(), data.get(1)].map(|b| b.copied().unwrap_or(0));
@@ -109,8 +124,6 @@ pub fn zlib(data: &[u8], expect: usize, seeds: Seeds) -> Result<Vec<u8>, &'stati
     if flg & 0x20 != 0 {
         return Err("its compressed data names a preset dictionary");
     }
-    // Grown as the stream yields bytes, so a short file that claims a large
-    // picture holds no more than it inflates to.
     let mut out = Vec::new();
     let mut bits = Bits {
         data: &data[2..],
@@ -161,6 +174,7 @@ fn stored(bits: &mut Bits, out: &mut Vec<u8>, expect: usize) -> Result<(), &'sta
     if out.len() + len as usize > expect {
         return Err(MORE);
     }
+    room(out, len as usize, expect);
     for _ in 0..len {
         out.push(bits.take(8)? as u8);
     }
@@ -213,6 +227,7 @@ fn block(
             if out.len() == expect {
                 return Err(MORE);
             }
+            room(out, 1, expect);
             out.push(symbol as u8);
             continue;
         }
@@ -233,6 +248,7 @@ fn block(
         if out.len() + len > expect {
             return Err(MORE);
         }
+        room(out, len, expect);
         for _ in 0..len {
             out.push(out[out.len() - back]);
         }

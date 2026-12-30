@@ -5,15 +5,17 @@
 
 use crate::layout::{self, Item};
 use crate::settings::{self, Manifest, Settings};
-use crate::{nearest, png, wav, Fault, Refusal, Seed, Seeds};
+use crate::{nearest, png, wav, Fault, Placed, Refusal, Seed, Seeds};
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
 use exact_game_asset::model::ModelRecord;
-use exact_game_asset::morph::{motion, MorphModel};
+use exact_game_asset::model_picture::{LARGE, POOLS, USUAL};
+use exact_game_asset::morph::motion;
 use exact_game_asset::record::{self, Cut, Rect, Sampling};
 use exact_game_asset::{Fact, Facts, Kind, FACT_NAMES};
 use exact_game_core::authoring::Asset;
 use exact_game_core::data::{encode, fnv1a, Hasher};
+use exact_game_glb::{digest as hash, layer_pool, model_entry, picture_entry};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -107,12 +109,6 @@ fn kind_name(kind: Kind) -> &'static str {
     ][kind as usize]
 }
 
-fn hash(bytes: &[u8]) -> u64 {
-    let mut h = Hasher::new();
-    h.bytes(bytes);
-    h.finish()
-}
-
 /// A name the bake checks: its text, its kind, whether a game makes it in code,
 /// and where it is written.
 struct Name<'a> {
@@ -193,7 +189,8 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
             }
             Ok(Ok(s))
                 if (*kind == Kind::Sound || *kind == Kind::Model)
-                    && (s.aseprite.is_some()
+                    && (*kind == Kind::Sound && s.large
+                        || s.aseprite.is_some()
                         || s.grid.is_some()
                         || !s.rects.is_empty()
                         || s.filter.is_some()
@@ -392,7 +389,9 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
             _ => n.text,
         })
         .collect();
-    let mut images = BTreeSet::new();
+    // Each picture a model names, and the largest side it is kept at.
+    let mut images = BTreeMap::new();
+    let large = |path: &str| set.get(path).is_some_and(|(s, _)| s.large);
     let mut buffers = BTreeMap::new();
     for path in named
         .iter()
@@ -417,16 +416,30 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
                             .at(at(path), 0),
                         );
                     }
-                    images.insert(picture);
+                    let side = match large(path) || large(&picture.path) {
+                        true => LARGE,
+                        false => USUAL,
+                    };
+                    let kept = images.entry(picture).or_insert(side);
+                    *kept = side.max(*kept);
                 }
             }
+        }
+    }
+    for (path, (_, settings)) in set.iter().filter(|(_, (s, _))| s.large) {
+        let drawn = assets[path].0 == Kind::Picture && named.contains(path);
+        if drawn && !images.keys().any(|i| i.path == *path) {
+            let message =
+                format!("`picture-side` is for a model's picture, and no model names `{path}`");
+            let fault = Fault::new("A-setting", message, "remove `picture-side` from this file");
+            refused.push(fault.at(at(settings), 0));
         }
     }
     if !refused.is_empty() {
         return Err(refused);
     }
     let mut notes: Vec<String> = (assets.keys())
-        .filter(|p| !named.contains(*p) && !images.iter().any(|i| i.path == **p))
+        .filter(|p| !named.contains(*p) && !images.keys().any(|i| i.path == **p))
         .map(|p| format!("{}: nothing names this file; it is not written", at(p)))
         .collect();
     let mut work = Work::default();
@@ -532,7 +545,7 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
     let mut picture_joint_keys: BTreeMap<u64, Vec<(u8, u64)>> = BTreeMap::new();
     let mut extra_variants: Vec<catalogue::Variant> = Vec::new();
     let mut extra_records: Vec<(u64, Rc<[u8]>)> = Vec::new();
-    for picture in &images {
+    for (picture, &largest) in &images {
         let bytes = if let Some(image) = picture.embedded {
             &buffers[picture.path.as_str()][image.offset..image.offset + image.length]
         } else {
@@ -585,21 +598,26 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
                 .filter(|m| {
                     !seeds.has(Seed::DecodeAll)
                         && hash(&m.record) == m.digest
-                        && exact_game_asset::model_picture::Mips::read(&m.record)
-                            .is_ok_and(|r| r.encoding == enc && r.srgb == picture.srgb)
+                        && exact_game_asset::model_picture::Mips::read(&m.record).is_ok_and(|r| {
+                            r.encoding == enc && r.srgb == picture.srgb && r.size <= largest
+                        })
                 });
             let made = match cached {
                 Some(m) => m.clone(),
                 None => {
                     let encoded = if let Some((name, ktx2_bytes)) = ktx2 {
                         work.decoded += 1;
-                        crate::model_picture::bake_encoded(ktx2_bytes, picture.srgb, enc, seeds)
+                        crate::model_picture::bake_ktx2_as(ktx2_bytes, picture.srgb, enc, largest)
                             .map_err(|f| f.at(at(name), 0))
                     } else {
                         if rgba_chain.is_none() {
                             work.decoded += 1;
-                            match crate::model_picture::build_rgba_chain(bytes, picture.srgb, seeds)
-                            {
+                            match exact_game_glb::picture::build_rgba_chain(
+                                bytes,
+                                picture.srgb,
+                                largest,
+                                seeds,
+                            ) {
                                 Ok(chain) => rgba_chain = Some(chain),
                                 Err(mut f) => {
                                     if let Some(image) = picture.embedded {
@@ -732,22 +750,18 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
     let mut entries = Vec::new();
     let mut rects_of: BTreeMap<u64, Vec<Rect>> = BTreeMap::new();
     let mut placed = places.iter();
-    let mut model_layers: [Vec<Vec<(u8, u64)>>; 6] = std::array::from_fn(|_| Vec::new());
+    let mut model_layers: [Vec<Vec<(u8, u64)>>; POOLS] = std::array::from_fn(|_| Vec::new());
     for (p, kind, s, m) in &held {
         let handle = fnv1a(p.as_bytes());
         let group = fnv1a(groups[group_of(s)].as_bytes());
         let (digest, bytes) = (m.digest, m.record.len() as u32);
         let entry = match (*kind, record::picture(&m.record), record::sound(&m.record)) {
             (Kind::ModelPicture, _, _) => {
-                let r =
-                    exact_game_asset::model_picture::Mips::read(&m.record).expect("checked mips");
-                let class = exact_game_asset::model_picture::CLASSES
-                    .iter()
-                    .position(|n| *n == r.size)
-                    .expect("checked class");
-                let layers = &mut model_layers[class + 3 * usize::from(!r.srgb)];
+                let mut entry =
+                    picture_entry(handle, group, digest, &m.record).expect("checked mips");
+                let layers = &mut model_layers[layer_pool(&entry)];
                 let joint = &picture_joint_keys[&handle];
-                let layer = match layers.iter().position(|k| k == joint) {
+                entry.layer = match layers.iter().position(|k| k == joint) {
                     Some(i) => i,
                     None => {
                         layers.push(joint.clone());
@@ -764,40 +778,10 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
                         .at(at(p), 0),
                     );
                 }
-                Entry {
-                    handle,
-                    digest,
-                    group,
-                    bytes,
-                    kind: Kind::ModelPicture,
-                    place: Place::Unplaced,
-                    sampling: Sampling::Linear,
-                    border: u32::from(r.srgb),
-                    layer,
-                    origin: [0, 0],
-                    size: [r.size; 2],
-                    cells: Cells::Grid([r.levels(), 1]),
-                    keepers: r.encoding as u32,
-                }
+                entry
             }
             (Kind::Model, _, _) => {
-                let n = geometry(&m.record).counts();
-                let morphs = MorphModel::read(&m.record);
-                Entry {
-                    handle,
-                    digest,
-                    group,
-                    bytes,
-                    kind: Kind::Model,
-                    place: Place::Unplaced,
-                    sampling: Sampling::Nearest,
-                    border: 0,
-                    layer: 0,
-                    origin: morphs.map_or([0; 2], |m| [m.weight_count(), m.words()]),
-                    size: [n[0], n[1]],
-                    cells: Cells::Grid([n[2], n[3]]),
-                    keepers: 0,
-                }
+                model_entry(handle, group, digest, &m.record).expect("checked model")
             }
             (Kind::Sound, _, Ok(r)) => Entry {
                 handle,
@@ -926,7 +910,7 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
         for clip in &made.clips {
             if let Some(prior) = clips.iter().find(|c| c.id() == clip.id()) {
                 if encode(prior) != encode(clip) {
-                    return Err(vec![crate::gltf_motion::no(
+                    return Err(vec![crate::gltf::no(
                         "A-model-clip-name",
                         path,
                         "models give one clip name different simulation content",

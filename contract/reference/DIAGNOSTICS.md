@@ -11485,7 +11485,7 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 `…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
-`…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS and macOS do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
+`…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS, macOS and Linux do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
 ### `surface-declaration-stale`

@@ -492,7 +492,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     let plain_http =
         network::sends(module)? || (!allow_cleartext && crate::app_code::plain_http(app, &config)?);
-    let picture = exact_core_plan::native_tables::drives_picture(plan);
+    let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
     let activities = activities::used(plan, &config);
