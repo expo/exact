@@ -83,7 +83,7 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
-        self.state_only_scene = !navigation && !self.account_view && plan.has_restoration_state();
+        self.state_only_scene = (!navigation || self.account_view) && plan.has_restoration_state();
         self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
@@ -181,7 +181,7 @@ impl SwiftHooks {
             "restoration/SceneRecord",
         );
         sources.swift(
-            self.local_collection && self.state_only_scene,
+            (self.local_collection || self.account_view) && self.state_only_scene,
             "restoration/OriginRecord",
         );
         sources.swift(

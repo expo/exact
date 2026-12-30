@@ -13,6 +13,8 @@
 mod admit;
 mod budget;
 mod catalogue;
+#[doc(hidden)]
+pub mod compress;
 mod convert;
 mod etc1s;
 mod fault;
@@ -37,6 +39,6 @@ mod zstd;
 
 pub use budget::{Budget, LargePictures};
 pub use catalogue::{catalogue, digest, layer_pool, model_entry, picture_entry};
-pub use convert::{convert, convert_with_ktx2, Converted, Picture};
+pub use convert::{convert, convert_encoded, convert_with_ktx2, Converted, Picture};
 pub use fault::Fault;
 pub use seeds::{Seed, Seeds};
