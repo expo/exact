@@ -1,4 +1,4 @@
-# test: --test weapons splash_reaches_exposed_capsules_including_the_rim
+# test: --test all weapons::splash_reaches_exposed_capsules_including_the_rim
 --- a/game/fixtures/arena-shooter/src/weapons.rs
 +++ b/game/fixtures/arena-shooter/src/weapons.rs
 @@ -322,2 +322,5 @@
