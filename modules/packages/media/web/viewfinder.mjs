@@ -224,9 +224,11 @@ class Viewfinder {
         const {videoWidth, videoHeight} = this.video;
         if (!videoWidth || !videoHeight) return;
         // Track capabilities give independent limits, never a list of size and rate pairs.
+        const range = track.getCapabilities?.()?.frameRate;
+        const complete = Number.isFinite(range?.min) && Number.isFinite(range?.max);
         this.events.emit('settingschange', {
-          settings: {width: width ?? videoWidth, height: height ?? videoHeight, frameRate, facingMode},
-          capabilities: {frameRate: track.getCapabilities?.().frameRate, formats: []},
+          settings: {width: width || videoWidth, height: height || videoHeight, frameRate, facingMode},
+          capabilities: {frameRate: complete ? range : undefined, formats: []},
         });
       };
       this.video.addEventListener('resize', report, {signal});

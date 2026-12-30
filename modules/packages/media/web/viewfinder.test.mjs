@@ -139,16 +139,19 @@ component App:
       text (shot ?? "") testId="shot"
 `;
 
-const reporting = `use Viewfinder as camera-view, CameraReport from "@exact/media"
+const reporting = `use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
 
 component App:
+  state formats: CameraFormat[] = []
   state report = ""
   action describe(info: CameraReport):
-    report = \`\${info.settings.width}/\${info.settings.height}/\${info.settings.frameRate ?? 0}/\${info.capabilities.frameRate?.min ?? 0}/\${info.capabilities.frameRate?.max ?? 0}\`
+    formats = info.capabilities.formats
+    report = \`\${info.settings.width}/\${info.settings.height}/\${info.settings.frameRate ?? 0}/\${info.capabilities.frameRate?.min ?? 0}/\${info.capabilities.frameRate?.max ?? 0}/\${info.settings.facingMode ?? "unknown"}\`
   view:
     column:
       camera-view settingschange=describe width=320 height=240
       text report
+      text \`formats: \${formats.length}\`
 `;
 
 let work, site, server;
@@ -238,6 +241,10 @@ function camera(settings) {
     if (camera.refuse) throw new DOMException('A name inside the browser', camera.refuse);
     const stream = canvas.captureStream(25), [track] = stream.getVideoTracks();
     track.getSettings = () => ({facingMode: camera.faces.includes(facingMode) ? facingMode : camera.faces[0]});
+    if (camera.report) {
+      track.getSettings = () => ({width: 0, height: 0, facingMode: 'user', frameRate: 25});
+      track.getCapabilities = camera.report === 'partial' ? () => ({frameRate: {max: 30}}) : undefined;
+    }
     camera.tracks.push(track);
     return stream;
   };
@@ -562,7 +569,7 @@ test('the live camera reports the track settings and frame rate limits again aft
         const [track] = video.srcObject.getVideoTracks();
         if (width) await track.applyConstraints({width: {exact: width}});
         const settings = track.getSettings(), range = track.getCapabilities().frameRate;
-        return [settings.width, settings.height, settings.frameRate, range.min, range.max].join('/');
+        return [settings.width, settings.height, settings.frameRate, range.min, range.max, settings.facingMode ?? 'unknown'].join('/');
       }, width);
       await page.getByText(expected, {exact: true}).waitFor({timeout: 3000});
     }
@@ -570,3 +577,14 @@ test('the live camera reports the track settings and frame rate limits again aft
     await browser.close();
   }
 }, 60000);
+
+for (const report of ['partial', 'absent']) {
+  test.each(engines)(`%s reports the preview with ${report} track capabilities`, async engine => {
+    const {page, close} = await open(engine, 'reporting', {report});
+    try {
+      await page.locator('video').click();
+      await page.getByText('1280/720/25/0/0/user', {exact: true}).waitFor();
+      await page.getByText('formats: 0', {exact: true}).waitFor();
+    } finally { await close(); }
+  }, 60000);
+}

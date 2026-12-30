@@ -270,3 +270,46 @@ fn stage_still(dir: &Path) -> PathBuf {
     stage_package(&app, &staged);
     staged
 }
+
+#[test]
+fn another_views_settings_event_does_not_link_camera_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let panel = app.join("modules/panel");
+    std::fs::create_dir_all(panel.join("android")).unwrap();
+    std::fs::write(
+        panel.join("android/Panel.kt"),
+        "package exact.local.panel\n",
+    )
+    .unwrap();
+    std::fs::write(
+        panel.join("module.contract"),
+        "module:\n  view settings-panel:\n    event settingschange(value: string)\n",
+    )
+    .unwrap();
+    let manifest = std::fs::read_to_string(tests().join("still/app.json")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        manifest.replace("\"@exact/media\"", "\"@exact/media\", \"local/panel\""),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use Viewfinder as camera-preview from "@exact/media"
+use settings-panel from "local/panel"
+component App:
+  state value = ""
+  action update(next: string):
+    value = next
+  view:
+    column:
+      camera-preview height=320
+      settings-panel height=40 settingschange=update
+      text value
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    stage_package(&app, &out);
+    assert!(!out.join("CameraReport.kt").exists());
+}

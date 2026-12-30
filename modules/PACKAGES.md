@@ -2757,8 +2757,8 @@ component App:
 The example shows zero for an unknown rate. `settings.facingMode` is the
 direction the camera reports. A browser may omit it even when the app
 requested a particular camera. On the web, `capabilities.frameRate` comes
-from the track. Browsers give separate limits for size and rate, so
-`capabilities.formats` is empty.
+from the track when it supplies both limits. Browsers give separate
+limits for size and rate, so `capabilities.formats` is empty.
 
 On Android, each entry in `info.capabilities.formats` has `width`,
 `height` and a `frameRate` range with `min` and `max`. Look for a range

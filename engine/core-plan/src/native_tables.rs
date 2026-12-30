@@ -165,6 +165,17 @@ pub fn plan_uses_return_default(plan: &Plan) -> bool {
     })
 }
 
+pub fn handles_view_event(plan: &Plan, tag: &str, event: &str) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|id| plan.view_event_name(plan.handler(id)) == Some(event))
+            && node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::NativeViewModuleName) && literal_string(plan, b.expr) == Some(tag)
+            })
+    })
+}
+
 pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     let (body, _) = plan.read_code_at(expr);
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))

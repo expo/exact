@@ -481,6 +481,9 @@ suspend fun main() {
         app.recorder.surface.events, listOf("pictures", "camera closed", "recorder stopped", "recorder released"),
         "the order of the end",
     )
+    app.start("environment", 640.0, 480.0, 60.0)()!!.getOrThrow()
+    same(app.recorder.size to app.recorder.rate, (640 to 480) to 30, "the nearest pair the sensor delivers")
+    app.stop().getOrThrow()
     app.start("environment", 1920.0, 1080.0, 60.0)()!!.getOrThrow()
     same(app.recorder.size to app.recorder.rate, (1920 to 1080) to 30, "the nearest pair that the encoder takes")
 

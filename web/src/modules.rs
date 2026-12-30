@@ -238,10 +238,11 @@ impl Modules {
                 _ => (page_name(ext, pkg), pkg),
             })
             .collect();
-        let finder = plan
+        let camera = plan
             .views
             .iter()
-            .any(|v| plan.str(v.package) == MEDIA_PROVIDER);
+            .find(|v| plan.str(v.package) == MEDIA_PROVIDER);
+        let finder = camera.is_some();
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -407,12 +408,13 @@ impl Modules {
                     };
                     assets.insert(path(name), bytes);
                 }
-                if finder && pkg == media::PACKAGE_ID {
+                if let Some(camera) = camera.filter(|_| pkg == media::PACKAGE_ID) {
                     let view = include_str!("../../modules/packages/media/web/viewfinder.mjs");
-                    let reports = plan
-                        .handlers
-                        .iter()
-                        .any(|h| plan.view_event_name(h) == Some("settingschange"));
+                    let reports = exact_core_plan::native_tables::handles_view_event(
+                        plan,
+                        plan.str(camera.tag),
+                        "settingschange",
+                    );
                     assets.insert(
                         path("viewfinder"),
                         select_template(view, "reports", reports).into_bytes(),
