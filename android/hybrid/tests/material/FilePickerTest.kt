@@ -11,6 +11,8 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.view.DragEvent
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.ByteBuffer
@@ -56,7 +58,7 @@ class Files : ContentProvider() {
 
     override fun getType(uri: Uri) = when {
         uri.lastPathSegment == "csv" -> "text/csv; charset=utf-8"
-        uri.lastPathSegment!!.startsWith("png") -> "image/png"
+        uri.lastPathSegment == "broken" || uri.lastPathSegment!!.startsWith("png") -> "image/png"
         else -> null
     }
     override fun insert(uri: Uri, values: ContentValues?) = null
@@ -145,6 +147,55 @@ class FilePickerTest {
     }
 
     private fun copy(path: String) = File(activity.cacheDir, path.removePrefix("app:/")).canonicalFile
+
+    @Test fun aDropHoldsOneGrantThroughBothCopiesAndRefusesMixedSelections() {
+        val a = provider.add("png1", "one.png")
+        val b = provider.add("png2", "two.png")
+        val csv = provider.add("csv", "data.csv")
+        val broken = provider.add("broken", "bad.png")
+        scene.dropFilters[INPUT] = "image/*"
+        var grants = 0
+        var releases = 0
+        val drops = FileDrops(activity, scene, { _, _ -> listOf(DropHit(INPUT, GENERATION, "image/*", 1f, 2f)) },
+            { grants++; { releases++ } }) { _, kind, value, done ->
+            sent += listOf(kind) to value
+            done(true)
+        }
+        fun drag(second: Uri) {
+            sent.clear()
+            val clip = ClipData("files", arrayOf("image/png"), ClipData.Item(a)).apply {
+                addItem(ClipData.Item(second))
+            }
+            val before = Thread.getAllStackTraces().keys
+            for (action in listOf(DragEvent.ACTION_DRAG_STARTED, DragEvent.ACTION_DRAG_LOCATION,
+                    DragEvent.ACTION_DROP, DragEvent.ACTION_DRAG_ENDED)) {
+                val e = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
+                ReflectionHelpers.setField(e, "mAction", action)
+                ReflectionHelpers.setField(e, "mClipDescription", clip.description)
+                if (action == DragEvent.ACTION_DROP) ReflectionHelpers.setField(e, "mClipData", clip)
+                drops.drag(e)
+                if (action == DragEvent.ACTION_DROP) assertEquals(grants - 1, releases)
+            }
+            settle(before)
+            assertEquals(grants, releases)
+        }
+        drag(csv)
+        assertEquals(listOf(33, 34, 35), sent.flatMap { it.first })
+        assertEquals(0, left())
+        drag(broken)
+        assertEquals(listOf(33, 34, 35, FILE_ERROR), sent.flatMap { it.first })
+        assertEquals(0, left())
+        drag(b)
+        assertEquals(3, releases)
+        assertEquals(listOf(33, 34, 32), sent.flatMap { it.first })
+        assertTrue(sent.first().second.startsWith("Files,image/png\n"))
+        val records = sent.last().second.split('\n', limit = 6).last().split('\u0000').chunked(4)
+        assertEquals(listOf("one.png", "two.png"), records.map { it[1] })
+        assertEquals(listOf("png1", "png2"), records.map { copy(it[0]).readText() })
+        drops.close()
+        settle()
+        assertEquals(0, left())
+    }
 
     @Test fun theIntentOffersWhatTheInputTakes() {
         shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("epub", "application/epub+zip")

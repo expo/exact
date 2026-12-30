@@ -210,6 +210,7 @@ class ExactCanvasView(
     )
 
     init {
+        if (FILE_DROPS) installDrops()
         if (FIELD_MOTION || EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_ENABLED || WEB_FRAMES) {
             gestures.onTransformUpdated = {
                 withLooks {

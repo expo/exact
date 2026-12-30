@@ -809,6 +809,13 @@ impl Mirror {
                 assert_eq!(node.solid >> 24, 255);
             }
         }
+        if bytes[r.at..].starts_with(b"DROP") {
+            r.take(4);
+            for _ in 0..r.u32() {
+                assert!(self.nodes.contains_key(&r.u32()));
+                assert!(!r.string().is_empty());
+            }
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == GLYPH_TAIL_MAGIC
         {

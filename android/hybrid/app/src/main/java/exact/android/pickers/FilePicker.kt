@@ -33,7 +33,7 @@ internal const val FILE_ERROR = 73
 internal class FileInput(val generation: Int, val accept: String, val multiple: Boolean, var caption: String)
 
 // Only products with a file input add this state to the scene.
-open class FileInputHost : SelectHost() {
+open class FileInputHost : DropHost() {
     internal val fileInputs = HashMap<Int, FileInput>()
 }
 
@@ -85,6 +85,10 @@ internal class FileAccept(accept: String) {
         return intent
     }
 
+    fun mayTake(type: String): Boolean =
+        type.endsWith("/*") || type == "application/octet-stream" ||
+            tokens.any { it.startsWith(".") } || takes("", type)
+
     fun takes(name: String, mime: String): Boolean {
         val type = Intent.normalizeMimeType(mime)
         return tokens.isEmpty() || tokens.indices.any { i ->
@@ -110,14 +114,16 @@ private fun copyName(index: Int, name: String): String {
     return "$index-${short.replace(Regex("[%\\\\]"), "_")}".encodeToByteArray().decodeToString()
 }
 
-private class PickedFiles(val directory: File, val caption: String, val value: String) {
+internal class PickedFiles(val directory: File, val caption: String, val value: String) {
     fun discard() {
         thread(name = "ExactFiles") { directory.deleteRecursively() }
     }
 }
 
+internal class RefusedFile : IOException()
+
 /** Copies every file, or throws and leaves none. [root] is the folder `app:/tmp/picked`. */
-private fun ContentResolver.copyFiles(files: List<Uri>, accept: FileAccept, root: File): PickedFiles {
+internal fun ContentResolver.copyFiles(files: List<Uri>, accept: FileAccept, root: File): PickedFiles {
     val process = "${Process.myPid()}-"
     // What a process left that Android ended before its window closed.
     root.listFiles()?.forEach { if (!it.name.startsWith(process)) it.deleteRecursively() }
@@ -133,7 +139,7 @@ private fun ContentResolver.copyFiles(files: List<Uri>, accept: FileAccept, root
             }
             val name = leaf(shown).also(names::add)
             val mime = getType(uri)?.ifEmpty { null } ?: "application/octet-stream"
-            if (!accept.takes(name, mime)) throw IOException("The input does not take this file")
+            if (!accept.takes(name, mime)) throw RefusedFile()
             val copy = File(directory, copyName(index, name))
             val input = openInputStream(uri) ?: throw IOException("The provider has no file")
             val size = input.use { from -> copy.outputStream().use { from.copyTo(it) } }

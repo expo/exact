@@ -217,9 +217,9 @@ impl Handlers<'_> {
                 E::Error if sites::file_input(p, n) => {
                     (host == AdmissionHost::Portable && !preview).then_some("handlers.file-error")
                 }
-                #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops))]
+                #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_file_drops, exact_android_file_drops))]
                 E::Error if handles(p, n, E::Drop) => {
-                    let files = host == AppKit
+                    let files = matches!(host, AppKit | AndroidCanvas)
                         && file_targets
                         && literal_text(p, n, PropId::DropAccept).is_some_and(file_drop_filter);
                     (!files && !preview).then_some("handlers.drop-error")
