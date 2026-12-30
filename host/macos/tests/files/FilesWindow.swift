@@ -90,8 +90,8 @@ extension ExactMacAppDelegate {
       window.attachedSheet?.contentViewController is PHPickerViewController
     }
     let picker = window.attachedSheet!.contentViewController as! PHPickerViewController
-    check(picker.delegate === photos)
-    picker.delegate!.picker(picker, didFinishPicking: [])
+    check(picker.__delegate === photos)
+    picker.__delegate!.picker(picker, didFinishPicking: [])
     settle("photos stayed open") { window.attachedSheet == nil && photos.sheet == nil }
 
     logs("[cancel]")
@@ -294,14 +294,16 @@ extension ExactMacAppDelegate {
     logs("[cancel]")
     settle("focus after the context menu") { host.activeFocusedMacNodeId() == find("row") }
 
-    struct Photo: FilePhotoResult { let itemProvider: NSItemProvider }
+    final class Photo: NSObject {
+      @objc let itemProvider: NSItemProvider
+      init(_ url: URL) { itemProvider = NSItemProvider(contentsOf: url)! }
+    }
     photos.performClick(nil)
     settle("no second photo picker") {
       window.attachedSheet?.contentViewController is PHPickerViewController
     }
     let next = window.attachedSheet!.contentViewController as! PHPickerViewController
-    photos.picker(
-      next, didFinishPicking: [Photo(itemProvider: NSItemProvider(contentsOf: sources[1])!)])
+    photos.picker(next, didFinishPicking: [Photo(sources[1])])
     logs(" image/png 4]")
     check(copies() == 6 && photos.sheet == nil)
 

@@ -289,7 +289,7 @@ fn resident_links() -> exact_core_plan::Links {
         .with_clipboard_writer(true)
         .with_wakelock(true)
         .with_orientationlock(true);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_OBSERVER);
     links
 }
 
@@ -627,6 +627,13 @@ fn inspect(
             admission.push(error, located(AdmissionSite::Node(node), &message));
         }
     }
+    for refusal in exact_core_link::uikit_vertical_refusals(plan) {
+        let message = format!("{}. {}", refusal.message, refusal.repair);
+        for site in refusal.sites {
+            let detail = located(site, &message);
+            admission.push(detail.clone().into(), detail);
+        }
+    }
     let live_core = live && canvas.drawers.is_empty();
     if !live_core && exact_core_plan::clipboard_writer_required(plan) {
         let message = if canvas.drawers.is_empty() {
@@ -637,7 +644,8 @@ fn inspect(
         admission.push(message.into(), message.into());
     }
     let checks = [
-        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
+        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false)
+            .or_else(|| classify::unlinked_template(plan)),
         classify::unlinked_list_strip(plan),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),

@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod delivery;
 pub mod haptics;
 mod motion;
+pub use motion::{motion_wire, timelines, NO_VIEW_TIMELINE};
 pub mod native_session;
 pub mod native_views;
 mod sdui;

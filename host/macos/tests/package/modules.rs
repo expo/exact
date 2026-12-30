@@ -857,6 +857,72 @@ fn restart_words() {
 }
 
 #[test]
+#[ignore = "opens Finder selections in AppKit windows"]
+fn finder_book_windows() {
+    let ws = workspace_root();
+    let home = exercise_window(
+        &ws.join("host/macos/tests/package/books"),
+        &ws.join("target/macos-books"),
+        "Books",
+        include_str!("books/Windows.swift"),
+        true,
+    );
+    for selection in ["--link", "--note", "--missing"] {
+        run_window(&home, "Books", [selection]);
+    }
+}
+
+#[test]
+#[ignore = "opens files in a status app without a Swift reader or protocol handlers"]
+fn finder_status_windows() {
+    let app = tempfile::tempdir().unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("books/app.json")).unwrap();
+    let settings = manifest.as_object_mut().unwrap();
+    settings.insert("packages".into(), serde_json::json!(["local/import-bar"]));
+    settings.remove("protocol_handlers");
+    manifest["host"]["macos"]["activationPolicy"] = "automatic".into();
+    let module = app.path().join("modules/import-bar");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    let schema = include_str!("../forms/modules/import-bar/module.contract")
+        .replace("module:", "module:\n  requires fs.read");
+    fs::write(module.join("module.contract"), schema).unwrap();
+    fs::write(
+        module.join("macos/ImportBar.swift"),
+        include_str!("../forms/modules/import-bar/macos/ImportBar.swift"),
+    )
+    .unwrap();
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"use import-bar from "local/import-bar"
+
+routes nav:
+  home "/"
+  read "/read"
+
+component App:
+  action show:
+    focus()
+  view:
+    column:
+      button "Books" -exact-menu="status" press=show
+      import-bar(label=top(nav).name, known=true, fraction=1, width=100, height=32)
+"#,
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-status-books"),
+        "TrayBooks",
+        include_str!("books/Status.swift"),
+        WindowMode::Visible,
+    );
+    run_window(&home, "TrayBooks", []);
+    run_window(&home, "TrayBooks", ["--pair"]);
+}
+
+#[test]
 #[ignore = "checks hit testing in an AppKit window"]
 fn a_reading_label_leaves_the_click_to_its_button() {
     let dir = tempfile::tempdir().unwrap();

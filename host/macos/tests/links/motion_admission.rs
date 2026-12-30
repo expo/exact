@@ -272,8 +272,16 @@ component App:
         .unwrap();
         admit_plan(&plan, dir.path(), false).unwrap();
         let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
-        assert_eq!(swift.contains("class MacDragTimelines"), enabled);
+        assert_eq!(swift.contains("class MacTimelines"), enabled);
         assert_eq!(swift.contains("class MacSwipeInput"), enabled);
+        if enabled {
+            // A swipe and its return need only the consumers of the card that moved.
+            let follow = swift.split_once("func follow(_ source:").unwrap().1;
+            let body = follow.split_once("\n  }").unwrap().0;
+            assert!(!body.contains("rows[source]"), "{body}");
+            assert!(!swift.contains("view: ViewTimeline?)]]"));
+            assert!(!swift.contains("timelineMotionChanged"));
+        }
     }
     for (before, after, key) in [
         ("--grade x", "--grade y", "drag-timeline"),
@@ -281,12 +289,49 @@ component App:
         ("0px 64px", "0px 50%", "drag-timeline-range"),
         (
             "timeline=\"--grade\"",
-            "timeline=\"view()\"",
+            "timeline=\"view(10%)\"",
             "animation_timeline",
         ),
     ] {
         let plan = contract::compile(&source.replace(before, after)).unwrap();
         let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
         assert!(errors.iter().any(|r| r.key.as_deref().is_some_and(|k| k.ends_with(key)) && r.guidance.is_some()), "{errors:?}");
+    }
+}
+
+#[test]
+fn macos_links_only_the_timeline_sources_an_animation_can_read() {
+    use exact_macos::{
+        build::{emit_links, select_for_plan},
+        MacosAppConfig,
+    };
+    let config = MacosAppConfig::defaults_for("Strip");
+    for (name, clock, view) in [
+        ("auto", false, false),
+        ("--strip", true, false),
+        ("--card", true, true),
+        ("view(x)", true, true),
+    ] {
+        let source = format!(
+            r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    scroll height=100 scroll-timeline="--strip x":
+      box view-timeline="--card x" animation="fade 1s linear both" animation-timeline="{name}"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("class MacTimelines"), clock, "{name}");
+        assert_eq!(
+            swift.contains("let named = ScrollProgress("),
+            clock,
+            "{name}"
+        );
+        assert_eq!(swift.contains("struct ViewTimeline {"), view, "{name}");
+        assert_eq!(swift.contains("view = MotionViewSource("), view, "{name}");
+        assert!(!swift.contains("class MacSwipeInput"));
     }
 }
