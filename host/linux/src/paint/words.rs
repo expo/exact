@@ -120,7 +120,8 @@ pub(super) fn lines<const HARDWARE: bool>(
         let spare = rect.w - (width * scale) as i32;
         let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
         if label.runs.is_empty() {
-            caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
+            let line = font::hyphenated(line);
+            caption::<HARDWARE>(frame, batch, &line, (left, top), scale, clip, label.ink);
             return;
         }
         // Each line is a slice of the displayed text.
@@ -131,6 +132,11 @@ pub(super) fn lines<const HARDWARE: bool>(
         let mut x = left;
         for run in runs.take_while(|r| r.bytes.start < end) {
             let part = &label.text[run.bytes.start.max(start)..run.bytes.end.min(end)];
+            let part = if run.bytes.end >= end {
+                font::hyphenated(part)
+            } else {
+                part.into()
+            };
             let width = (part.chars().map(|c| font::glyph(c).0).sum::<u32>() * scale) as i32;
             // The measured line leaves out the space after its last glyph.
             let space = if run.bytes.end >= end { scale } else { 0 };
@@ -140,7 +146,7 @@ pub(super) fn lines<const HARDWARE: bool>(
                 fill_inline::<HARDWARE>(frame, batch, native, area, clip, rgba);
             }
             if run.ink & 255 != 0 {
-                caption::<HARDWARE>(frame, batch, part, (x, top), scale, clip, run.ink);
+                caption::<HARDWARE>(frame, batch, &part, (x, top), scale, clip, run.ink);
             }
             x += width;
         }

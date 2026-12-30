@@ -42,24 +42,26 @@ pub struct NativeReason {
     pub key: Option<String>,
 }
 
-pub fn standalone_sdk(sdk: Option<&str>, unsigned: bool) -> Result<SdkTarget, String> {
+pub fn standalone_sdk(sdk: Option<&str>, device_build: bool) -> Result<SdkTarget, String> {
     let sdk = SdkTarget::parse(sdk.unwrap_or("simulator")).map_err(|e| e.message)?;
-    if (sdk == SdkTarget::Device) != unsigned {
-        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device bundle separately.".into());
+    if (sdk == SdkTarget::Device) != device_build {
+        return Err("For a standalone build use `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. To sign a development build with WidgetKit or a share extension, use `exact build ios --sdk device --sign-identity ID --provisioning-profile FILE` with one profile per bundle.".into());
     }
     Ok(sdk)
 }
 
-/// The standalone linker uses the manifest's identity and leaves device signing to the caller.
+/// The standalone linker uses the manifest's identity.
 pub fn standalone_plan(
     request: &exact_op::Request,
 ) -> Result<(SdkTarget, exact_op::Outcome), String> {
-    let sdk = standalone_sdk(request.string("sdk"), request.flag("unsigned"))?;
+    let sdk = standalone_sdk(
+        request.string("sdk"),
+        request.flag("unsigned") || request.string("sign-identity").is_some(),
+    )?;
     if [
         "bundle-id",
         "version",
         "build-number",
-        "sign-identity",
         "store-input",
         "expect",
         "notary-profile",

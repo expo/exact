@@ -38,7 +38,7 @@ pub struct Gpu {
     textures: Textures,
     /// The memory of pictures, by the texture that is in it, and that of textures that ended, with
     /// the number of the last work that can read each.
-    lent: HashMap<u32, Lease>,
+    pub lent: HashMap<u32, Lease>,
     returning: Vec<(u64, Lease)>,
     /// What the parts have for the GPU, and the textures in lent memory that end with it.
     frame: Frame,
@@ -60,7 +60,7 @@ impl Gpu {
             commands: vec![],
             bytes: vec![],
         };
-        Renderer::make(&mut frame, shaders[0], Format::Bgra8Unorm, KIT);
+        Renderer::make(&mut frame, shaders[0], Format::Bgra8Unorm, KIT, true);
         submissions.submit(&mut device, &frame);
         Self {
             device,
@@ -86,12 +86,18 @@ impl Gpu {
         }
     }
 
+    /// Makes what the first tile that is drawn in the colours of a display takes (D11).
+    pub fn prepare_display(&mut self) {
+        self.display.create(&mut self.frame, self.shaders[1]);
+        self.flush();
+    }
+
     /// The tiles of one more page.
     pub fn tiles(&mut self) -> Tiles {
         let first = FIRST + self.renderers * RANGE;
         self.renderers += 1;
         let renderer = Renderer::new(self.shaders[0], Format::Bgra8Unorm, first);
-        Tiles::new(renderer.with(KIT).on(self.asked))
+        Tiles::new(renderer.with(KIT).on(self.asked).packed())
     }
 
     /// Hears what the GPU has done. Gives the number of the last work that is.
@@ -180,7 +186,8 @@ impl Gpu {
 
     /// Whether there is memory left that [`Self::tidy`] can let the system have.
     pub fn waits(&self) -> bool {
-        !self.textures.leaving.is_empty() || self.display.waits() || self.drew
+        let pictures = !self.lent.is_empty() || !self.returning.is_empty();
+        pictures || !self.textures.leaving.is_empty() || self.display.waits() || self.drew
     }
 
     /// Lets the system have the memory that nothing on the screen needs. Whether to call it again a
@@ -193,7 +200,10 @@ impl Gpu {
         }
         self.flush();
         self.frame.bytes = vec![];
-        self.textures.let_go() || self.display.waits() || drew
+        // The GPU has nothing to do for a frame that only ends textures.
+        self.poll();
+        let returns = !self.returning.is_empty();
+        self.textures.let_go() || returns || self.display.waits() || drew
     }
 
     /// Lets the system have the memory of what every part has shown, once each is hidden.

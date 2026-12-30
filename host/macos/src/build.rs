@@ -1076,6 +1076,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "swift/Clock.c",
         "swift/FittingWidth.swift",
         "swift/LinkOffer.swift",
+        "url-result/URLPolicy.swift",
         "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
         "scene/Suggestions.swift",
@@ -1157,14 +1158,26 @@ pub fn build_dev_selection(
     app_dir: &Path,
     cache_dir: &Path,
     generation: Option<u64>,
-    mut inputs: Option<&mut Vec<PathBuf>>,
+    inputs: Option<&mut Vec<PathBuf>>,
     preview: Option<&str>,
 ) -> Result<MacosProduct, BuildError> {
+    build_dev_launch(app_dir, cache_dir, generation, inputs, preview).map(|(product, _)| product)
+}
+
+/// Return the setup from the same compilation that produced this generation.
+pub fn build_dev_launch(
+    app_dir: &Path,
+    cache_dir: &Path,
+    generation: Option<u64>,
+    mut inputs: Option<&mut Vec<PathBuf>>,
+    preview: Option<&str>,
+) -> Result<(MacosProduct, Option<String>), BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS dev host requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
 
     let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
+    let setup = compiled.map.preview_setup().map(str::to_owned);
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
     if config.app_code {
         if let Some(inputs) = inputs.as_deref_mut() {
@@ -1209,7 +1222,7 @@ pub fn build_dev_selection(
             Some((cache_dir, report)),
             inputs.as_deref_mut(),
         )?;
-        return Ok(product);
+        return Ok((product, setup));
     }
     if let Err(refusals) = crate::admit::development(&compiled.plan) {
         return Err(presentation(compiled.plan, compiled.map, refusals));
@@ -1364,22 +1377,25 @@ pub fn build_dev_selection(
     .map_err(|e| e.to_string())?;
     drop(lock);
     let host_exec = target_bundle.join(executable);
-    Ok(MacosProduct {
-        bundle: target_bundle,
-        executable: host_exec,
-        identifier: config.bundle_id,
-        catalogue: "rust-vectors-admission-images".to_owned(),
-        piece: "inputs".to_owned(),
-        no_std: false,
-        signed: true,
-        hardened_runtime: false,
-        entitlements_path: None,
-        dsym_archive: None,
-        compiler_work: work_dir,
-        executable_bytes,
-        bundle_bytes,
-        plan_digest: compiled.plan_digest,
-    })
+    Ok((
+        MacosProduct {
+            bundle: target_bundle,
+            executable: host_exec,
+            identifier: config.bundle_id,
+            catalogue: "rust-vectors-admission-images".to_owned(),
+            piece: "inputs".to_owned(),
+            no_std: false,
+            signed: true,
+            hardened_runtime: false,
+            entitlements_path: None,
+            dsym_archive: None,
+            compiler_work: work_dir,
+            executable_bytes,
+            bundle_bytes,
+            plan_digest: compiled.plan_digest,
+        },
+        setup,
+    ))
 }
 
 /// Build or reuse a cached stampable dynamic-core macOS dev host (`LLP 1252` D1.3, `LLP 1258.002` D2),

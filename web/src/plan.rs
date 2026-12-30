@@ -357,6 +357,7 @@ pub(crate) struct Facts {
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
     pub(crate) indexed_lists: OnceCell<bool>,
+    pub(crate) viewport_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -477,6 +478,7 @@ pub(crate) struct Facts {
     pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
+    pub(crate) keys_match: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
     pub(crate) pane_frames: OnceCell<bool>,

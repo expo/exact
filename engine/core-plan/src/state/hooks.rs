@@ -502,10 +502,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (id.0 != crate::lists::VIEW).then_some((id, ctx))
     }
 
-    /// The first sequence's tracks, tempo, first beat and count-in, or `None` while its gate is
-    /// closed.
+    /// The first sequence's tracks, tempo, first beat, count-in, clock input and clock output, or
+    /// `None` while its gate is closed.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    pub fn sequence_inputs(&self) -> Result<Option<[Value; 4]>, &'static str> {
+    pub fn sequence_inputs(&self) -> Result<Option<[Value; 6]>, &'static str> {
         let Some(row) = self.plan.sequences.first() else {
             return Ok(None);
         };
@@ -521,6 +521,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             read(row.bpm)?,
             read(row.from)?,
             read(row.count_in)?,
+            read(row.clock)?,
+            read(row.clock_out)?,
         ]))
     }
 
@@ -826,6 +828,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.state
                 .as_ref()
                 .and_then(|s| s.region.as_ref()?.descriptions),
+            links.product.is_some_and(|product| !product.grid),
             &refused,
         );
         #[cfg(exact_theme_modes)]
@@ -931,6 +934,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     |id| crate::style_refusal(p, id.0),
                 )
             })?;
+        refused.report(&mut journal);
         self.journal.append(&mut journal);
         if let Some((paint, link)) = paint_link {
             link(paint, p, &mut self.core, &order);

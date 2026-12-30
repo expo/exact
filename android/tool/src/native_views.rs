@@ -954,10 +954,8 @@ pub(crate) fn stage_or_check_with_cleartext(
         }
     }
     // Link after the app's modules so none can use a standard package's approvals.
-    let model = language_model::provider(plan).is_some();
-    if model {
-        language_model::link(&mut libraries, &root, plan, dir, min_sdk)?;
-    } else {
+    let shared = language_model::link_shared(&mut libraries, &root, plan, dir, min_sdk)?;
+    if !shared {
         if pushes {
             push::link(&mut libraries, plan, dir, min_sdk)?;
         }
@@ -1003,7 +1001,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
     }
-    if !model && maps::used(plan) {
+    if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
     if let Some(car) = &car {

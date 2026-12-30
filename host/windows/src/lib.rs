@@ -155,6 +155,8 @@ mod reads;
 mod sources;
 pub use reads::Host;
 pub use sources::Sources;
+#[cfg(feature = "surfaces")]
+pub use sources::SurfaceLibrary;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
@@ -1029,12 +1031,7 @@ impl<C: Sources> Display<C> {
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]
-        let surfaces = Box::new(surfaces::Canvases::new(
-            wake.clone(),
-            calls.surface_library(),
-            #[cfg(feature = "canvas-capture")]
-            calls.capture_files(),
-        ));
+        let surfaces = Box::new(surfaces::Canvases::new(wake.clone(), &calls));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
         let host = if !program.needs_wake {

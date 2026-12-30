@@ -442,6 +442,8 @@ pub(super) const DRAWS_IN_RUST: &str = "The resident iOS host cannot mount the `
 /// What a host that is linked before it has seen the app cannot take from its manifest.
 pub(super) fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
     reject_if!(manifest.draws_in_rust() => Failure::check(DRAWS_IN_RUST));
+    reject_if!(manifest.json.pointer("/host/ios/extensions").is_some() =>
+        Failure::check("The resident host cannot embed host.ios.extensions. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(manifest.json.pointer("/host/ios/widgetBundle").is_some() =>
         Failure::check("The resident host cannot embed host.ios.widgetBundle. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(manifest.json.get("controls").is_some() =>

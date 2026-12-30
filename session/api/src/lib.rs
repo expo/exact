@@ -22,6 +22,28 @@ pub struct Request {
     pub seq: u64,
     pub op: Op,
 }
+
+/// One operation on the virtual MIDI ports of an authored test.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TestMidi {
+    /// Set the named facts and keep the others.
+    Prefer {
+        state: Option<String>,
+        inputs: Option<Vec<String>>,
+        outputs: Option<Vec<String>>,
+    },
+    /// Messages from an input, in order. Each time is ms from now, from -50 to 0.
+    Receive {
+        input: String,
+        packets: Vec<(f64, Vec<u8>)>,
+    },
+    /// Whether a message is queued for an output, at session ms `at` if given.
+    Sent {
+        output: String,
+        data: Vec<u8>,
+        at: Option<f64>,
+    },
+}
 /// A scalar observation or an authored literal. A read reports only list
 /// emptiness. A comparison sends its literal to the session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -149,6 +171,16 @@ pub enum Op {
     TestDeadline,
     /// Advance through the next release or the end of the authored interval.
     TestClock(TestClock),
+    TestMidi(TestMidi),
+    TestSound {
+        src: String,
+        at: Option<f64>,
+        gain: Option<f64>,
+        ends: Option<f64>,
+        rate: Option<f64>,
+        pan: Option<f64>,
+        by: Option<String>,
+    },
     /// Match one committed value without exporting its contents.
     TestMatches {
         path: String,
@@ -429,6 +461,8 @@ pub enum Answer {
     TestDeadline(Result<TestSchedule, String>),
     TestClock(Result<Option<TestClock>, String>),
     TestMatches(Result<(), String>),
+    TestSound(Result<bool, String>),
+    TestMidi(Result<bool, String>),
     TestFailures(Result<Vec<TestFailure>, String>),
     Screen(Result<Vec<String>, String>),
     ImageNodes(Vec<u32>),

@@ -262,6 +262,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
     the inset, clip, placeholder colour, typed spaces and password mask.
     A focused field keeps its editor face so the focus edge and caret
     stay visible on transparent backgrounds.
+    Draw a field's text inside its border and padding, a written zero
+    included, and inside the default margins without either. Where the
+    painter draws its own frame, keep that pixel clear of the text
+    (`seeded_a_plain_field_keeps_its_text_inside_its_padding`).
   - A native painter can record each label at the number of fills that
     precede it. Keep the fills and labels together through expose. The
     Windows preview accepts up to 4,096 visible opaque labels with
@@ -308,6 +312,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - Paint, align and wrap a label in the content box used for measurement. Snap its edges after applying the resolved border and padding. Keep the background and hit target on the outer box (`label_wraps_inside_its_border_when_only_the_padding_changes`).
   - Select `bitmap-wrap` on a bitmap host that admits emergency breaks. This links the text engine’s grapheme tables. A build without them accepts omitted or literal `normal` and refuses any other `overflow-wrap` on a label before opening the plan, with the build option to enable them. A field draws its own text, so the `break-word` that Contract gives every `textarea` needs no tables. `panel-monitor` leaves the feature out, and its tests open one plan of each kind.
   - For `overflow-wrap="break-word"` or `"anywhere"`, move a word that does not fit to the next line. If it still overflows, break it between grapheme clusters. Only `anywhere` lowers the intrinsic minimum. Keep `pre` and `nowrap` unbroken except for explicit breaks in `pre`. Break lines at the content width plus one sixty-fourth of a pixel, rounded to whole pixels, as measurement does (LLP 1186), because the snapped edges of a label can be a pixel nearer or farther apart (`seeded_fractional_boxes_break_where_layout_measured`). Use these same lines for the scroll index. Compare twelve letters at a five-letter width with explicit lines of five, five and two, including the position of the following label (`seeded_emergency_wrap_matches_line_breaks_and_the_following_row`).
+  - Break a word at a soft hyphen where the part before it fits with a hyphen, which the line then shows in the ink of its last run. If the line has no other break, break there even when the hyphen has no room. A soft hyphen that breaks nothing shows nothing and has no width, and so does U+034F, which stands for it under `hyphens="none"` ([CSS Text 3](https://www.w3.org/TR/css-text-3/#hyphenation)). Check the lines and the pixels (`a_soft_hyphen_breaks_a_word_where_its_hyphen_fits`, `seeded_a_soft_hyphen_shows_only_where_it_breaks_a_word`).
   - Feed each line to measurement and painting with the same trimmed width. Trim only ordinary spaces. The strike paints a fallback glyph for a nonbreaking space, so its advance counts even at the end of a line. Carry each glyph advance once, including trailing spaces before the next word. When a word breaks the line, discard the separator and carry the word's own advance. Compare the text and width against measuring each candidate in full across all five whitespace modes and exact fits (`seeded_line_advance_keeps_spaces_and_exact_breaks`).
 - **D6. The surface.** The frame goes to the compositor as shared memory (`wl_shm`, `xdg-shell`), two buffers in one pool. Each little-endian XRGB word already has the byte order the buffer needs. The write borrows the frame on little-endian hosts and converts the words on big-endian hosts. Only a released or unused buffer takes a write. The host draws when the compositor asks for a frame and not before, so an app whose output is slowed or hidden draws at that pace. A key is its Linux key code, whatever the keymap prints on it, since a keypad's table names those codes. A seat's devices come and go, and the host holds one object for each while the seat has it, so no key or press is heard twice. The binary links no C library but the system's.
   - Pair each Wayland proxy with the event type from its protocol module. The queue delivers events directly to the owning surface. Each handler keeps the user data type supplied when the proxy was created.
@@ -333,7 +338,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
   `smooth-view-pictures` for both `paint` and `paint_native`.
   When each destination pixel spans at least eight source pixels on
   both axes, divide its footprint into eight rows and eight columns.
-  Average the 64 cell centres. When a centre falls on a source pixel
+  Average the 64 cell centres with equal weight. Read one row of eight
+  samples at a time. If all 64 are opaque, average the colour channels
+  directly. When a centre falls on a source pixel
   boundary, choose the pixel nearer the middle of the footprint so
   alternating stripes keep both colours at a 16-fold reduction.
   For smaller reductions and enlargements, use bilinear interpolation

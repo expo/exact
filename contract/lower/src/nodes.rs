@@ -551,11 +551,7 @@ impl Lowerer<'_> {
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
         // author's rows, and its sections' shape.
-        let grouped = grouped::sheet(
-            tag,
-            expanded,
-            self.cx.shortcut_platform.is_none_or(|p| p == "ios"),
-        )?;
+        let grouped = grouped::sheet(tag, expanded, self.cx.shortcut_platform)?;
         let listed;
         let mut sections = None;
         let (expanded, children) = match grouped {
@@ -568,7 +564,7 @@ impl Lowerer<'_> {
                     if !split {
                         return err(
                             "lower-grouped-list",
-                            r#"Use `listStyle="sidebar"` on the list named by an iOS split primary's `navigationScroll`. Elsewhere use `listStyle="inset-grouped"`."#,
+                            r#"Use `listStyle="sidebar"` on the list named by an iOS or macOS split primary's `navigationScroll`. Elsewhere use `listStyle="inset-grouped"`."#,
                             *span,
                         );
                     }
@@ -1022,6 +1018,16 @@ impl Lowerer<'_> {
                 || dataset::paint_part(&a.name)
                 || dataset::authored(tag, &a.name)
             {
+                continue;
+            }
+            if let Some(value) = crate::a11y_merge::replaced_hidden(a) {
+                let prop = exact_kernel_style::PropId::AccessibilityElementsHidden;
+                let ty = scope
+                    .probe(value, &self.types.shapes)
+                    .unwrap_or(Ty::Unknown);
+                let checked =
+                    values::check_prop_value(&self.cx, "aria-hidden", value, a.span, prop, &ty);
+                self.errors.extend(checked.err());
                 continue;
             }
             let own;

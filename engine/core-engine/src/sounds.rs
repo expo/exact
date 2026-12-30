@@ -3,10 +3,16 @@ use super::*;
 use exact_core::SmallSort;
 use exact_plan::{Plan, Value};
 
+#[cfg(exact_engine_development)]
+mod clock;
+#[cfg(exact_engine_development)]
+pub(crate) mod midi;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod segment;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod sequence;
+#[cfg(exact_engine_development)]
+pub(crate) use sequence::STALLED;
 
 #[derive(Debug, PartialEq)]
 pub enum Op {
@@ -35,8 +41,13 @@ pub enum Op {
     Dropped(&'static str),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Voices {
+    #[cfg(exact_engine_development)]
+    pub(crate) notes: Option<Notes>,
+    /// The ports of an authored test whose app declares the device.
+    #[cfg(exact_engine_development)]
+    pub(crate) midi: Option<Box<midi::Midi>>,
     next: u64,
     voices: Vec<Voice>,
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -46,6 +57,20 @@ pub struct Voices {
     hidden: bool,
 }
 
+/// What a recorder needs to know of the latest operations and a player does not.
+#[cfg(exact_engine_development)]
+#[derive(Clone, Default)]
+pub(crate) struct Notes {
+    pub(crate) impacts: Vec<(u64, &'static str)>,
+    /// Voices that an edit of the sequence retracted.
+    pub(crate) edited: Vec<u64>,
+    /// Voices that a followed clock retracted.
+    pub(crate) clocked: Vec<u64>,
+    /// Voices that a later one of their group cut, and when.
+    pub(crate) cut: Vec<(u64, f64)>,
+}
+
+#[derive(Clone)]
 struct Voice {
     id: u64,
     /// The beat of the sequence step that this voice plays.
@@ -127,6 +152,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 }
 
 impl Voices {
+    #[cfg(exact_engine_development)]
+    pub(crate) fn with_midi(midi: Option<Box<midi::Midi>>) -> Self {
+        Self {
+            midi,
+            ..Self::default()
+        }
+    }
+
     pub fn end(&mut self, now: f64) -> Vec<Op> {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         {
@@ -304,6 +337,10 @@ impl Voices {
             if same(w) && w.start <= at && at < w.cut {
                 w.cut = at;
                 ops.push(Op::End { id: w.id, at });
+                #[cfg(exact_engine_development)]
+                if let Some(notes) = &mut self.notes {
+                    notes.cut.push((w.id, at));
+                }
                 return w.start < at;
             }
             true
@@ -321,6 +358,10 @@ impl Voices {
         });
         if cut.is_finite() {
             ops.push(Op::End { id, at: cut });
+            #[cfg(exact_engine_development)]
+            if let Some(notes) = &mut self.notes {
+                notes.cut.push((id, cut));
+            }
         }
         self.voices.push(v);
     }
