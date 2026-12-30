@@ -58,6 +58,54 @@ fn node(reply: &Value, name: &str) -> Value {
 }
 
 #[test]
+#[ignore = "captures an AppKit toolbar on an unlocked display"]
+fn window_snapshot_includes_toolbar_search_and_first_row() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), include_str!("app.json")).unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("toolbar.contract").replace("SERVER", "127.0.0.1"),
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-control");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    let window = Control::visible(&host.executable);
+    let layout = window.send(r#"{"op":"layout"}"#);
+    let field = node(&layout, "find");
+    let echo = node(&layout, "echo");
+    let png = app.path().join("picture.png");
+    let capture = |scope| {
+        let request = json!({"op":"snapshot", "scope":scope, "path":png});
+        let reply = window.send(&request.to_string());
+        assert_eq!(reply["ok"], true, "{reply}");
+        Picture::read(&png)
+    };
+    let page = capture("page");
+    let picture = capture("window");
+    window.close();
+    assert_eq!(page.width, picture.width);
+    assert!(picture.height > page.height);
+    let scale = page.width as f64 / layout["width"].as_f64().unwrap();
+    let top = (picture.height - page.height) as f64 / scale;
+    // A blank strip above the page has the right size but none of the controls.
+    let has_ink = |x: f64, y: f64, w: f64, h: f64| {
+        let px = |v: f64| (v * scale) as usize;
+        (px(y)..px(y + h).min(picture.height)).any(|j| {
+            (px(x)..px(x + w).min(picture.width))
+                .any(|i| picture.pixel(i, j).iter().any(|c| *c < 180))
+        })
+    };
+    assert!(has_ink(10.0, 5.0, 65.0, top - 10.0), "window buttons");
+    for item in [field, echo] {
+        let n = |key: &str| item[key].as_f64().unwrap();
+        assert!(
+            has_ink(n("x"), top + n("y"), n("width"), n("height")),
+            "{item}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "drives a hidden development window through its control socket"]
 fn a_control_socket_captures_and_measures_a_hidden_window() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/control");
@@ -104,6 +152,14 @@ fn a_control_socket_captures_and_measures_a_hidden_window() {
 
         let png = out.path().join(format!("{scheme}.png"));
         for (request, reason) in [
+            (
+                json!({"op": "snapshot", "path": png, "scope": "window"}),
+                "show the window before taking a window snapshot",
+            ),
+            (
+                json!({"op": "snapshot", "path": png, "scope": "desktop"}),
+                "scope must be page or window",
+            ),
             (
                 json!({"op": "scroll", "testId": "rows", "deltaY": true}),
                 "deltaY must be a number",
