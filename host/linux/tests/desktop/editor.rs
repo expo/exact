@@ -416,3 +416,39 @@ fn seeded_maxlength_reaches_the_native_editor() {
     host.frame().unwrap();
     assert_eq!(limit(&host, "field"), Some(9));
 }
+
+/// GTK paints ranges in its editors. A `text` has no place for them.
+#[test]
+fn seeded_decorations_are_admitted_on_fields_alone() {
+    let describe = |view: &str| {
+        let area = view.starts_with("textarea");
+        let style = if area { " font-style=\"italic\"" } else { "" };
+        let source = format!(
+            r##"decoration comment color="#15803d"{style}
+component App
+  state draft = "// note"
+  derive marks = TextDecorations(value=draft, spans=[TextDecorationSpan(name="comment", start=0, end=7)])
+  action edit(next: string)
+    draft = next
+  view
+    {view} aria-label="Source"
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        exact_linux_api::describe(root.path(), &plan, false).map(drop)
+    };
+    describe("textarea value=draft input=edit decorations=marks").unwrap();
+    describe("input value=draft input=edit decorations=marks").unwrap();
+    for (view, reason) in [
+        (
+            "text draft decorations=marks",
+            "Linux draws `decorations` only on fields",
+        ),
+        ("textarea value=draft decorations=marks", "`input` handler"),
+    ] {
+        let refusals = describe(view).unwrap_err();
+        assert!(refusals.contains(reason), "{}", &*refusals);
+        assert_eq!(refusals.list()[0].sites.len(), 1);
+    }
+}

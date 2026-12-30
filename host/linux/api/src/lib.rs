@@ -350,6 +350,20 @@ use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
 
+fn decorations(p: &Plan) -> Result<(), Refusals> {
+    use exact_core_plan::BindingKey;
+    let checked = exact_core_link::check_decorations(p, exact_core_plan::AdmissionHost::Gtk);
+    let Err(message) = checked else { return Ok(()) };
+    let mut refusals = Refusals::default();
+    for (i, n) in p.nodes.iter().enumerate() {
+        if exact_core_plan::node_bindings(p, &n).any(|b| b.is_prop(PropId::Decorations)) {
+            let site = AdmissionSite::Node(exact_plan::NodesId(i as u32));
+            refusals.check(site, Err(message.clone()));
+        }
+    }
+    refusals.finish()
+}
+
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
     presenter::check_geometry(p)?;
     if app.id.len() > 120
@@ -550,6 +564,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(p, &missing).into());
     }
+    decorations(p)?;
     #[cfg(feature = "transfers")]
     if presenter.transfers() {
         transfers::validate(p)?;

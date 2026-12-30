@@ -645,6 +645,7 @@ mod fading;
 mod fields;
 mod hints;
 mod hollow;
+mod ink;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -867,7 +868,13 @@ impl Native {
                     field.insert_text(&text[..fits], at);
                 });
                 let changed = editor.changed(applying.clone());
-                field.connect_changed(move |v| changed(v.text().into()));
+                let weak = Rc::downgrade(editor);
+                field.connect_changed(move |v| {
+                    if let Some(edit) = weak.upgrade() {
+                        edit.ink.borrow_mut().changed(&ink::Editor::Entry(v));
+                    }
+                    changed(v.text().into())
+                });
                 let submit = tx.clone();
                 let weak = Rc::downgrade(editor);
                 field.connect_activate(move |entry| {
@@ -1389,7 +1396,6 @@ impl Native {
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
-            fields::speak_entry(field, c.language);
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
@@ -1403,12 +1409,21 @@ impl Native {
                     .and_then(|p| p.enter_key.as_deref())
                     == Some("next"),
             );
+            let inked = edit.ink.borrow().any(c);
+            if !inked {
+                fields::speak_entry(field, c.language);
+            }
             let differs = || field.text().as_str() != c.title;
-            if edit.ready(ack, differs) && differs() {
-                self.applying.set(true);
-                history::invalidate(edit);
-                replace_entry(field, &c.title);
-                self.applying.set(false);
+            if edit.ready(ack, || inked || differs()) {
+                if differs() {
+                    self.applying.set(true);
+                    history::invalidate(edit);
+                    replace_entry(field, &c.title);
+                    self.applying.set(false);
+                }
+                if inked {
+                    edit.ink.borrow_mut().show(&ink::Editor::Entry(field), c);
+                }
             }
             if let Some(text) = field
                 .first_child()
@@ -1453,7 +1468,8 @@ impl Native {
             let markdown = c.meta.markup_markdown || self.markdown.is_some();
             #[cfg(not(feature = "commands"))]
             let markdown = false;
-            if edit.ready(ack, || markdown || differs()) {
+            let inked = !markdown && edit.ink.borrow().any(c);
+            if edit.ready(ack, || markdown || inked || differs()) {
                 self.applying.set(true);
                 if markdown {
                     #[cfg(feature = "commands")]
@@ -1465,6 +1481,9 @@ impl Native {
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);
+                }
+                if inked {
+                    edit.ink.borrow_mut().show(&ink::Editor::Area(&buffer), c);
                 }
                 self.applying.set(false);
             }

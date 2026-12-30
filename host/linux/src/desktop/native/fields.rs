@@ -207,6 +207,7 @@ pub(super) struct FieldEdit {
     #[cfg(feature = "commands")]
     pub(super) markdown: Cell<bool>,
     pub(super) selection: Cell<u64>,
+    pub(super) ink: RefCell<ink::Shown>,
 }
 
 impl FieldEdit {
@@ -238,6 +239,7 @@ impl FieldEdit {
             #[cfg(feature = "commands")]
             markdown: Cell::default(),
             selection: Cell::default(),
+            ink: RefCell::default(),
         })
     }
 
@@ -330,6 +332,7 @@ impl FieldEdit {
         buffer.connect_changed(move |b| {
             keep_language(b);
             let Some(edit) = weak.upgrade() else { return };
+            edit.ink.borrow_mut().changed(&ink::Editor::Area(b));
             if applying.get() {
                 return;
             }

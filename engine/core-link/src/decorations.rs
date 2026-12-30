@@ -86,7 +86,8 @@ fn paint(plan: &Plan, name: &str, style: &StyleProps) -> Result<[u32; 5], String
     all(
         any(not(exact_core_product), exact_core_dynamic),
         exact_field_decorations
-    )
+    ),
+    feature = "field-decorations"
 ))]
 pub(super) fn opened(plan: &Plan, table: &str, name: &str) -> Option<[u32; 5]> {
     let _profiles = style::bind_profiles(plan);
@@ -120,9 +121,14 @@ pub(super) fn decode(plan: &Plan, kind: &str, table: &str) -> Result<StyleTable,
 pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> {
     if !matches!(
         host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+        AdmissionHost::UIKit
+            | AdmissionHost::AppKit
+            | AdmissionHost::AndroidCanvas
+            | AdmissionHost::Gtk
     ) {
-        return Err("Omit `decorations` on this host or build for iOS, macOS or Android.".into());
+        return Err(
+            "Omit `decorations` on this host or build for iOS, macOS, Android or Linux.".into(),
+        );
     }
     let mut tables = BTreeSet::new();
     let mut labels = false;
@@ -132,8 +138,13 @@ pub(super) fn field(plan: &Plan, host: AdmissionHost) -> Result<String, String> 
             continue;
         }
         if node.node_type == exact_kernel_style::NodeType::Text as u8 {
-            if host == AdmissionHost::AndroidCanvas {
-                return Err("Android draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web.".into());
+            let fields_only = match host {
+                AdmissionHost::AndroidCanvas => Some("Android"),
+                AdmissionHost::Gtk => Some("Linux"),
+                _ => None,
+            };
+            if let Some(name) = fields_only {
+                return Err(format!("{name} draws `decorations` only on fields. Remove `decorations` from `text` or build for iOS, macOS or the web."));
             }
             if node_bindings(plan, &node).any(|b| {
                 b.is_style(StyleId::WritingMode) && b.direct_text(plan) != Some("horizontal-tb")

@@ -147,6 +147,12 @@ pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublish
 mod anchors;
 #[cfg(exact_native)]
 mod native;
+#[cfg(any(
+    all(exact_native, exact_field_decorations),
+    feature = "field-decorations"
+))]
+#[path = "native/decorations.rs"]
+mod decorations;
 #[cfg(any(exact_orientationlock, feature = "development"))]
 pub mod orientation;
 #[cfg(not(exact_core_no_std))]
@@ -258,8 +264,8 @@ pub use intersections::{Intersection, Observer};
 pub use publication::HeldLooks;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldPreferences, ParagraphFacts, SnapFacts, TerminalCompanion,
-    TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
+    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack};
