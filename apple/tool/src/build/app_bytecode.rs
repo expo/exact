@@ -66,7 +66,7 @@ pub fn admit_kept(
 }
 
 /// Select one byte stream for both the delivery manifest and the installed carrier.
-pub(super) fn resolve(
+pub fn resolve(
     dir: &Path,
     plan: &Plan,
     map: &SourceMap,

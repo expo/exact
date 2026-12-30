@@ -29,6 +29,7 @@ name = "wake_allocations"
 path = "tests/wake_allocations.rs"
 
 [features]
+desktop-capture = []
 # A vector takes the platform colours that its host resolves.
 vector-roles = []
 uniform = []
