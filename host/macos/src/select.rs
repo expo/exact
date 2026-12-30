@@ -1071,13 +1071,11 @@ impl SelectedPlan {
             || self.hide_buttons
     }
 
-    pub(crate) fn needs_window_geometry(&self, plan: &Plan) -> bool {
-        self.archive_plan.mac_margins
-            || self.page_zoom
-            || self.window_corners
+    pub(crate) fn reads_window_geometry(&self, plan: &Plan) -> bool {
+        self.page_zoom
             || self.window_content_insets
             || self.screen_insets
-            || selection::appkit_viewport(plan)
+            || selection::appkit_viewport_reads(plan)
     }
 
     /// The display settings that the app reads, in the bits of the preference report.
@@ -1174,11 +1172,11 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
-    if matches!(session, Session::Origin | Session::Account) {
-        s.archive_plan.mac_margins = false;
-        s.window_corners = false;
-    }
-    s.viewport = s.system_scheme || s.needs_window_geometry(plan);
+    s.viewport = s.system_scheme
+        || s.archive_plan.mac_margins
+        || s.window_corners
+        || has_prop(PropId::ViewportFit)
+        || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
         || s.archive_plan.pinch

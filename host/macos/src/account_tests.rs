@@ -135,35 +135,56 @@ fn collection_windows_link_only_the_requested_screen_reader() {
 }
 
 #[test]
-fn a_macos_collection_keeps_the_fallback_of_its_container_margins_and_corners() {
+fn collection_windows_measure_only_the_margins_and_corners_they_use() {
     use super::{compile_presented_app, MacosAppConfig};
-    for name in ["fixtures/local", "release"] {
+    for (name, owner) in [("fixtures/local", "origin"), ("release", "account")] {
         let app = tempfile::tempdir().unwrap();
         let notes = super::root().join("apps/notes").join(name);
         fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
         let source = fs::read_to_string(notes.join("app.contract")).unwrap();
-        let view = "    column gap=8:\n";
-        assert!(source.contains(view), "{name}");
-        let path = app.path().join("app.contract");
-        let heading = format!(
-            r#"{view}      row border-radius=24 padding-inline-start="var(--exact-container-margins-inset-start, 16px)":
-        text "Notes" border-radius="-exact-concentric"
-      view height=80 border-radius="max(24px, -exact-concentric)"
-"#
-        );
-        fs::write(&path, source.replacen(view, &heading, 1)).unwrap();
-        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
-        crate::admit::admit_collection(&compiled).unwrap();
-        let presented = compile_presented_app(app.path(), None, false).unwrap();
-        let mut config = MacosAppConfig::load(app.path()).unwrap();
-        let selected = presented.select(&mut config, true);
-        assert!(selected.origin);
-        let (_, swift) = super::emit_links(&selected);
-        assert!(!swift.contains("class WindowCorners"));
-        assert!(
-            !selected.viewport && !selected.window_corners && !selected.archive_plan.mac_margins,
-            "{name}"
-        );
+        let view = "    column gap=8:";
+        assert!(source.contains(view));
+        let inset = r#"padding-inline-start="var(--exact-container-margins-inset-start, 16px)""#;
+        let radius = r#"border-radius="max(4px, -exact-concentric)""#;
+        for (padding, corner, split) in [
+            ("", "", false),
+            (inset, "", false),
+            ("", radius, false),
+            (inset, radius, true),
+        ] {
+            let margins = !padding.is_empty();
+            let corners = !corner.is_empty();
+            let mut body = source.replacen(
+                view,
+                &format!("{view}\n      view height=80 {padding} {corner}"),
+                1,
+            );
+            if split {
+                let (_, notes) = body.split_once("type Note =").unwrap();
+                body = format!(
+                    r#"routes nav:
+  notes "/" split width=320 minPane=240 maxPane=400 minWidth=600:
+    note "/notes/:id"
+
+type Note ={notes}"#
+                )
+                .replacen(view, r#"    column viewport-fit="cover":"#, 1);
+            }
+            fs::write(app.path().join("app.contract"), body).unwrap();
+            let presented = compile_presented_app(app.path(), None, false).unwrap();
+            let mut config = MacosAppConfig::load(app.path()).unwrap();
+            let selected = presented.select(&mut config, true);
+            let (header, swift) = super::emit_links(&selected);
+            let entry = |suffix| header.contains(&format!("exact_{owner}_view_{suffix}("));
+            assert_eq!(selected.viewport, margins || corners, "{name}");
+            assert_eq!(selected.archive_plan.mac_margins, margins);
+            assert_eq!(swift.contains("layoutMarginsGuide"), margins);
+            assert_eq!(entry("resize_with_window_insets"), margins);
+            assert_eq!(entry("resize_with_insets"), corners && !margins);
+            assert_eq!(swift.contains("class WindowCorners"), corners);
+            assert_eq!(entry("window_corners"), corners);
+            assert_eq!(entry("set_split_width"), split);
+        }
     }
 }
 
