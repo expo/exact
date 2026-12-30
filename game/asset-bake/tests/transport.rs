@@ -3,7 +3,7 @@
 //!
 //! `cargo test --release -p exact-game-asset-bake --test all transport:: -- --ignored --nocapture`
 
-mod common;
+use crate::common;
 
 use common::encode::{adaptive_scanlines, png_of_stream, zlib, Deflate};
 use exact_game_asset_bake::png::decode;

@@ -4,8 +4,7 @@
 //! from its includes' counts and refused past its ceiling before it is expanded.
 //! Each ceiling is generated at, one past and far past it, on a 256 KiB stack.
 
-#[macro_use]
-mod common;
+use crate::common;
 
 use common::*;
 use exact_game_core::authoring::describe;
@@ -20,6 +19,7 @@ use std::time::{Duration, Instant};
 
 /// A record one bracket deeper than any value may nest.
 pub mod deeper {
+    use crate::common::options;
     use exact_game_core::*;
     #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
     pub struct Deeper {

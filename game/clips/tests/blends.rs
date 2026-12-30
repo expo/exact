@@ -1,8 +1,8 @@
 //! Checks 6, 7 and 8: a crossfade, blend spaces, the spring and the tween.
 
-mod common;
+use crate::common;
 
-use common::{ensure, id, library, playing, sim, Args, Scene, Seeded};
+use common::{id, library, playing, sim, Args, Scene, Seeded};
 use exact_game_clips::{
     fade, sample, Blending, ClipId, Fading, Library, Mode, Playing, SpaceId, Spring, ONE,
 };

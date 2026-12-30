@@ -130,8 +130,9 @@ pub struct Linked(pub u8, pub Entity);
 /// An option `n` deep around a type, written `options!(u8; o o …)`.
 macro_rules! options {
     ($t:ty;) => { $t };
-    ($t:ty; o $($rest:tt)*) => { options!(Option<$t>; $($rest)*) };
+    ($t:ty; o $($rest:tt)*) => { $crate::common::options!(Option<$t>; $($rest)*) };
 }
+pub(crate) use options;
 
 /// A record of an option 31 deep: a value of it nests 32 brackets, the ceiling
 /// of a value's nesting.

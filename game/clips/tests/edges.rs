@@ -2,9 +2,9 @@
 //! changed through its operations, saved references, and the spring and the retarget
 //! at their edges.
 
-mod common;
+use crate::common;
 
-use common::{ensure, id, playing, Rng, Seeded};
+use common::{id, playing, Rng, Seeded};
 use exact_game_clips::{
     Blending, Clip, ClipId, Key, Kind, Library, Mode, Playing, Space, SpaceId, Spring, ONE,
 };

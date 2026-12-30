@@ -1,9 +1,9 @@
 //! Checks 1, 2 and 10: sampling against hand-computed values, markers against a
 //! brute definition, and the table of samples' pinned digest.
 
-mod common;
+use crate::common;
 
-use common::{ensure, id, playing, sample_at, table, Rng, Seeded};
+use common::{id, playing, sample_at, table, Rng, Seeded};
 use exact_game_clips::{Blending, Clip, Key, Kind, Library, Mode, Playing, Space, ONE};
 use exact_game_core::math::{atan2, Quat, Vec2, Vec3};
 

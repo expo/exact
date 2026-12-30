@@ -7,7 +7,6 @@ mod common;
 #[path = "common/indexed.rs"]
 mod indexed_fixture;
 
-use common::ensure;
 use exact_game_clips::{advance, advance_into, Crossed, Mode};
 use exact_game_core::World;
 use std::alloc::{GlobalAlloc, Layout, System};
