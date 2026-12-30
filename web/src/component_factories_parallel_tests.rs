@@ -263,3 +263,83 @@ fn a_command_that_only_a_worker_lowers_is_known_to_the_page() {
     page.facts.merge_view_worker_delta(delta);
     assert!(lowered(&page));
 }
+
+#[test]
+fn workers_keep_inset_aliases_and_skip_unreachable_destructive_ink() {
+    let source = arms(|i| {
+        match i {
+            0 => "          text \"Read\" padding-left=\"calc(var(--exact-readable-content-inset-left) + 8px)\"\n",
+            2 => "          text \"Edge\" padding-left=\"calc(var(--exact-layout-margins-inset-left) + 8px)\"\n",
+            4 => "          if false:\n            button \"Remove\" destructive=true press=edit(\"\")\n",
+            _ => "",
+        }
+        .into()
+    });
+    let page = Pair::new().build(&source);
+    for region in ["readable-content", "layout-margins"] {
+        assert!(page
+            .page()
+            .contains(&format!("--exact-{region}-inset-left:")));
+    }
+    assert!(!page.page().contains("data-destructive"));
+}
+
+#[test]
+fn a_hidden_mode_boundary_orders_the_host_layer() {
+    let source = arms(|i| {
+        if i == 0 {
+            r#"          column color="ink":
+            column -exact-mode=(open ? "density=roomy" : "density=compact"):
+              text "Pinned"
+"#
+            .into()
+        } else {
+            String::new()
+        }
+    });
+    let mut pair = Pair::new();
+    let design = "forma pins\naxes\n  density = compact | roomy\ntheme\n  \
+                  ink = #112233 scheme=fixed\n    when density=roomy: #aabbcc\n";
+    std::fs::write(pair.dir.path().join("app.forma"), design).unwrap();
+    let [serial, parallel] = [1, 4].map(|threads| {
+        let (result, page) = pair.envelope(&source, threads);
+        assert_eq!(result.exit_code, 0, "{result:?}");
+        assert_eq!(page.threads.is_empty(), threads == 1);
+        page
+    });
+    fn head(page: &Published) -> &str {
+        page.page().split_once("</head>").unwrap().0
+    }
+    assert!(head(&serial).contains("data-exact-layers"));
+    assert_eq!(head(&serial), head(&parallel));
+}
+
+fn check_inline_children(children: &str) {
+    let mut source = arms(|_| String::new());
+    let parent = format!("      text \"Parent\" markup=\"markdown\":\n{children}");
+    source.insert_str(source.find("      if open").unwrap(), &parent);
+    source.push_str("component Inline:\n  props:\n    label: string\n  view:\n    text label\n");
+    let mut pair = Pair::new();
+    let [serial, parallel] = [1, 4].map(|threads| {
+        let (result, page) = pair.envelope(&source, threads);
+        assert_eq!(result.exit_code, 1, "{threads} threads");
+        assert!(page.files.is_empty());
+        result.findings
+    });
+    assert_eq!(serial, parallel);
+}
+
+#[test]
+fn inline_markdown_skips_child_arms() {
+    let mut runs = String::new();
+    for i in 0..12 {
+        runs.push_str("        if open:\n");
+        runs.push_str(&lines(i).replace("      text", "          text"));
+    }
+    check_inline_children(&runs);
+}
+
+#[test]
+fn inline_markdown_skips_child_components() {
+    check_inline_children("        Inline(label=q)\n        Inline(label=q)\n");
+}

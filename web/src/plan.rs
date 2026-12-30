@@ -689,7 +689,7 @@ macro_rules! view_worker_delta {
                     self.fixed_buttons.set(Some(known || live));
                 }
                 self.local_insets
-                    .set(self.local_insets.get().max(delta.local_insets));
+                    .set(self.local_insets.get() | delta.local_insets);
                 let mut reads = self.outer_item_reads.borrow_mut();
                 for (lists, fields) in delta.outer_item_reads {
                     reads.entry(lists).or_default().extend(fields);

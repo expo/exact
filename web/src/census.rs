@@ -362,10 +362,12 @@ impl Census {
             .as_ref()
             .map(crate::provenance::Selections::worker);
         let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
+        let unreachable_destructive = &self.unreachable_destructive;
         move || Self {
             sites: vec![serde_json::Value::Null; sites],
             selections: selections.as_ref().map(|selections| selections()),
             mounted_shadows: mounted_shadows.clone(),
+            unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,
             ..worker()
         }

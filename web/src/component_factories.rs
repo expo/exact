@@ -39,6 +39,7 @@ struct PreemitItem {
     facts: crate::plan::ViewWorkerDelta,
     view_fns: crate::shapes::ViewFunctions,
     mode_css: std::collections::BTreeMap<(String, usize), String>,
+    ink_order: &'static str,
     list_windows: crate::list_window::Selection,
     root_height: bool,
     local_insets: u32,
@@ -169,6 +170,7 @@ fn parallel_preemit_defs_impl(
         || !plan.facts.viewport_bake.is_empty()
         || plan.facts.cold_region.is_some()
         || (plan.facts.shapes.get()).is_some_and(crate::shapes::Shapes::selected)
+        || plan.has_text_with_children()
     {
         return Ok(0);
     }
@@ -216,7 +218,6 @@ fn parallel_preemit_defs_impl(
     if work.len() < min_work_items {
         return Ok(0);
     }
-    let _ = plan.children_all(None, None);
     let scope_shares_fns = scope.shares_fns;
     let scope_turns = scope.turns;
     let scope_flat = scope.flat;
@@ -307,6 +308,7 @@ fn parallel_preemit_defs_impl(
                             };
                             let view_fns = std::mem::take(&mut local_census.view_functions);
                             let mode_css = std::mem::take(&mut local_census.mode_css);
+                            let ink_order = std::mem::take(&mut local_census.ink_order);
                             let list_windows = std::mem::take(&mut local_census.list_windows);
                             let root_height = std::mem::take(&mut local_census.root_height);
                             let local_insets = std::mem::take(&mut local_census.local_insets);
@@ -321,6 +323,7 @@ fn parallel_preemit_defs_impl(
                                     facts,
                                     view_fns,
                                     mode_css,
+                                    ink_order,
                                     list_windows,
                                     root_height,
                                     local_insets,
@@ -351,9 +354,12 @@ fn parallel_preemit_defs_impl(
         plan.facts.merge_view_worker_delta(item.facts);
         census.view_functions.merge_from(item.view_fns);
         census.mode_css.extend(item.mode_css);
+        if !item.ink_order.is_empty() {
+            census.ink_order = item.ink_order;
+        }
         census.list_windows.merge_from(&item.list_windows);
         census.root_height |= item.root_height;
-        census.local_insets = census.local_insets.max(item.local_insets);
+        census.local_insets |= item.local_insets;
         census.sides |= item.sides;
         census.merge_worker(item.delta, 0);
         if let (Some(a), Some(body)) = (arm_id, item.arm_body) {
