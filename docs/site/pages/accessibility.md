@@ -332,9 +332,9 @@ On both hosts, it cannot send VoiceOver or TalkBack to a heading or a button. To
 
 The hosts move the screen reader themselves when a screen changes:
 
-- **iOS:** opening a sheet moves VoiceOver into it. Closing it returns to the element that opened it, and scrolls that row back into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
+- **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** closing a dialog returns focus to the control that opened it.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts it without effect.
@@ -508,9 +508,30 @@ Keep controls and clocks outside the selectable text.
 Have `press` replace the selectable paragraphs or change their text. If the
 next page takes time to load, keep the current paragraphs in place until
 the new ones are ready. iOS gets one notification when the new page
-appears. Put its first line first in reading order. If you mount pages
-ahead of time, set `aria-hidden=true` on each inactive page and clear it
-when that page comes into view.
+appears. Put its first line first in reading order.
+
+If you mount pages ahead of time, set `aria-hidden=true` on each inactive
+page. Bind each page's position and `aria-hidden` to the same state so
+they change together. On a phone narrower than 600 points, this reader
+keeps page 3 off screen to the right. When it replaces page 2, both
+paragraphs on page 3 enter reading order. The other article and its Next
+button leave reading order.
+
+```contract
+component App:
+  state page = 1
+  action nextPage:
+    page = page + 1
+  view:
+    column padding=24:
+      article user-select="text" aria-hidden=(page == 3) position="absolute" left=(page == 3 ? -600 : 24) top=40 width=300:
+        text `Page ${page}`
+        text `Last line of page ${page}`
+        button "Next page" press=nextPage -exact-accessibility-action="page-next"
+      article user-select="text" aria-hidden=(page < 3) position="absolute" left=(page < 3 ? 600 : 24) top=40 width=300:
+        text "Page 3"
+        text "Last line of page 3"
+```
 
 On macOS, Android, the web, Linux and Windows, omit
 `-exact-accessibility-action` and keep the button for manual turns.

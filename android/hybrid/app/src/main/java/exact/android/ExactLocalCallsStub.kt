@@ -18,3 +18,4 @@ internal inline fun LocalCallSlot.saveRequests(state: android.os.Bundle) {}
 internal inline fun LocalCallSlot.activityResult(code: Int, result: Int, data: android.content.Intent?) = false
 internal inline fun LocalCallSlot.permissionResult(code: Int, names: Array<out String>, grants: IntArray) = false
 internal inline fun LocalCallSlot.refreshTargets(targets: CommandTargets) {}
+internal inline fun LocalCallSlot.authorization(name: String, url: String): String? = null

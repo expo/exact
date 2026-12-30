@@ -76,7 +76,7 @@ open class ExactActivity : SourcePictureActivity() {
     internal lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
-    private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
+    internal val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
     internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
@@ -334,6 +334,10 @@ open class ExactActivity : SourcePictureActivity() {
             },
             onLocalScroll = { syncOverlays() },
         )
+        if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
+            val canvas = canvasOf(node)
+            canvas.personScrolls(node.id) != null || canvas.movingScroll == node.id
+        }
         if (LIST_PLACEMENT) scene.placements.attach({ report ->
             owner.post {
                 val h = sessionHandle
@@ -528,6 +532,7 @@ open class ExactActivity : SourcePictureActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
+            hideLateSplash(window) { splashExit.hasPage }
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
                 splashExit.handoff(separateWindow) {

@@ -36,7 +36,12 @@ export function implementation(context, host = globalThis) {
     if (!pending.size) publish("");
   }
 
-  function cancelSpeech() {
+  function isCurrent(id) {
+    return pending.has(id) && state.utterance === id;
+  }
+
+  function cancelSpeech({id} = {}) {
+    if (id != null && !isCurrent(id)) return;
     if (!pending.size) return;
     for (const [id, request] of pending) finish(id, request.began ? "interrupted" : "canceled");
     voice.cancel();
@@ -44,14 +49,17 @@ export function implementation(context, host = globalThis) {
   }
 
   function control(id, action) {
-    if (!pending.has(id) || state.utterance !== id) return false;
+    if (!isCurrent(id)) return false;
     const pause = action === "pause";
     if (!voice.speaking || voice.paused === pause) return false;
     voice[action]();
     return voice.paused === pause;
   }
 
-  function speak({text, lang, rate, queue, voice: uri}) {
+  function speak({text, lang, rate, queue, voice: uri, audioSession}) {
+    if (audioSession != null) {
+      throw Object.assign(Error("Omit audioSession outside iOS."), {code: "invalidArgument"});
+    }
     if (!voice || !text || !lang) throw Error(unavailable);
     if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
     const u = new host.SpeechSynthesisUtterance(text);
@@ -65,7 +73,7 @@ export function implementation(context, host = globalThis) {
     const id = String(++serial);
     const splitsPair = i => i < text.length && (text.charCodeAt(i) & 0xfc00) === 0xdc00;
     u.onboundary = ({charIndex: start, charLength: length}) => {
-      if (state.paused || !pending.has(id) || state.utterance !== id || !Number.isInteger(start) || !Number.isInteger(length) ||
+      if (state.paused || !isCurrent(id) || !Number.isInteger(start) || !Number.isInteger(length) ||
           start < 0 || length <= 0 || start + length > text.length ||
           splitsPair(start) || splitsPair(start + length)) return;
       publish(id, start, length);
@@ -77,7 +85,7 @@ export function implementation(context, host = globalThis) {
       publish(id);
     };
     const report = paused => {
-      if (pending.has(id) && state.utterance === id)
+      if (isCurrent(id))
         publish(id, state.charIndex, state.charLength, paused);
     };
     u.onpause = () => report(true);

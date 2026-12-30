@@ -81,6 +81,7 @@ pub(crate) fn live_queries(plan: &Plan, dir: &Path, config: &MacosAppConfig) -> 
 pub(crate) struct Provider {
     pub ibc: Option<Vec<u8>>,
     pub queries: Option<Box<queries::Selection>>,
+    pub uses_app_code: bool,
 }
 
 pub(crate) fn compile_mapped(
@@ -100,27 +101,34 @@ pub(crate) fn compile_mapped(
         "macOS Origin collections cannot run app-owned Swift calls yet");
     reject_if!(origin && (has_ts || config.store) =>
         "macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.");
+    let signatures = widgets
+        .filter(|w| w.has_refresh())
+        .map(|w| w.source_plan(plan))
+        .transpose()?;
+    let signatures = signatures.as_ref().unwrap_or(plan);
     let mut sources = exact_core_plan::app_sources(plan);
+    let all_sources = exact_core_plan::app_sources(signatures);
     let mut elsewhere = config.store_sources.clone();
+    let mut uses_app_code = false;
     if config.app_code {
-        reject_if!(origin || config.store =>
-            "Use app.rs in a standalone app without collections and without host.macos.store.");
-        reject_if!(dir.join("delivery.json").exists() =>
-            "An app with app.rs takes no signed updates yet. Remove delivery.json.");
-        let own = app_code::sources(dir)?;
-        if has_ts {
-            let text =
-                std::fs::read_to_string(dir.join("app.ts")).map_err(|e| format!("app.ts: {e}"))?;
-            let twice = own
-                .iter()
-                .find(|name| exact_js_ts_build::check::export_offset(&text, name).is_some());
-            if let Some(name) = twice {
-                return Err(format!(
-                    "app.rs and app.ts both answer `{name}`. Remove it from one of them."
-                )
-                .into());
-            }
+        let (lang, _) = app_code::detect_for(dir, app_code::Host::Macos)?
+            .ok_or_else(|| "missing compiled app code file".to_owned())?;
+        let file = lang.file_name();
+        if lang == app_code::Language::Swift
+            && config.deployment_target().is_ok_and(|ver| ver[0] < 15)
+        {
+            return Err(
+                "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json."
+                    .to_owned()
+                    .into(),
+            );
         }
+        reject_if!(origin || config.store =>
+            format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
+        reject_if!(dir.join("delivery.json").exists() =>
+            format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
+        let own = app_code::check_sources(dir, lang, &all_sources)?;
+        uses_app_code = sources.iter().any(|source| own.contains(source));
         sources.retain(|source| !own.contains(source));
         elsewhere.extend(own);
     }
@@ -144,7 +152,10 @@ pub(crate) fn compile_mapped(
     }
     if !has_ts {
         if sources.is_empty() {
-            return Ok(Provider::default());
+            return Ok(Provider {
+                uses_app_code,
+                ..Default::default()
+            });
         }
         if let Some(package) = &config.rust_package {
             if live_queries(plan, dir, config) {
@@ -172,18 +183,16 @@ pub(crate) fn compile_mapped(
     }
     if sources.is_empty() && widgets.is_some_and(|w| w.has_refresh()) {
         // Only the extension calls app.ts. The widget compiler checked its exports.
-        return Ok(Provider::default());
+        return Ok(Provider {
+            uses_app_code,
+            ..Default::default()
+        });
     }
-    let signatures = widgets
-        .filter(|w| w.has_refresh())
-        .map(|w| w.source_plan(plan))
-        .transpose()?;
-    let signatures = signatures.as_ref().unwrap_or(plan);
     if widgets.is_some_and(|w| w.has_refresh()) {
-        sources = exact_core_plan::app_sources(signatures);
+        sources = all_sources;
         sources.retain(|name| !elsewhere.contains(name));
     }
-    let types = contract::typescript_exporting(signatures, None, &elsewhere)?;
+    let mut types = contract::typescript_exporting(signatures, None, &elsewhere)?;
     let env = exact_apple_tool::mac_widgets::public_env(map)?;
     let manifest = crate::build::mapped_manifest(dir, map)?;
     // The fallback bundle identifier comes from the folder name, which two apps can share.
@@ -191,6 +200,7 @@ pub(crate) fn compile_mapped(
     let id = app["app"].get("id").unwrap_or(&app["id"]);
     reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
         "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
+    manifest.declare_actor_reads(signatures, &mut types);
     let actor = manifest.data_actor();
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
     let reserved = calls::Reservations {
@@ -204,6 +214,7 @@ pub(crate) fn compile_mapped(
         .map_err(|why| format!("app.ts: {why}"))?;
     Ok(Provider {
         ibc: (!sources.is_empty()).then_some(bytes),
+        uses_app_code,
         ..Default::default()
     })
 }
@@ -280,6 +291,14 @@ void exact_mac_calls_close(void *);
         swift.push_str(r#"@inline(__always) func pauseMacDraft(_ host: SessionView, _ paused: Bool) {}
 @MainActor func discardMacDraft(_ host: SessionView, _ completion: @escaping @MainActor (Bool) -> Void) { completion(true) }
 "#);
+    }
+    if selected.embedded_session {
+        swift_sources!(swift; archive.app_modules => [r#"@MainActor func pumpMacCalls(_ host: SessionView) {
+  host.pumpAppModules()
+  pumpEmbeddedCalls(host)
+}
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { pumpEmbeddedCalls(host) }\n");
+        return;
     }
     if !calls {
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");

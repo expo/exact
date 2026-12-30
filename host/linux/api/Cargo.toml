@@ -6,20 +6,25 @@ license.workspace = true
 publish = false
 
 [features]
+picture-cache = []
 # Reduce a large JPEG while it decodes. Only a program that reads photos links it.
 local-photos = ["dep:jpeg-decoder"]
 commands = []
+# With `commands`, admit `openURL` in an app without an `iframe`.
+web-links = ["exact-core-plan/web-links"]
 # With `commands` or `providers`, admit menus in a window that shows a collection.
 collections = []
 tray = ["exact-core-plan/kept-window"]
 # Admit context menus in a window with Rust queries.
 context-menus = []
-reader = ["exact-core-plan/frame-moves", "exact-core-plan/web-links"]
+reader = ["exact-core-plan/frame-moves", "web-links"]
 event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []
 # Keep the original pictures below `assets/`, for the calls that hand them to other apps.
 photos = []
+# Admit an app that pastes pictures, and show them.
+pasted = []
 transfers = ["commands", "photos", "dep:exact-grants"]
 activities = ["query-clock", "dep:exact-plan-analysis"]
 activity-queries = ["activities"]
@@ -65,6 +70,6 @@ jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
 sha2 = "0.10"
 
 [dev-dependencies]
-exact-linux-api = { path = ".", features = ["local-photos", "photos", "queries"] }
+exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "queries"] }
 contract = { path = "../../../contract/cli" }
 tempfile = "3"

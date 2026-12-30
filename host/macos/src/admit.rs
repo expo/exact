@@ -82,6 +82,15 @@ pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
+    if let Some((lang, _)) = exact_apple_tool::build::app_code::detect_for(
+        dir,
+        exact_apple_tool::build::app_code::Host::Macos,
+    )? {
+        return Err(format!(
+            "Use {} in a standalone app without collections.",
+            lang.file_name()
+        ));
+    }
     let collection = &compiled.plan;
     reject_if!(exact_core_link::plan_uses_page_scroll(collection.plan()) =>
         "The macOS collection host cannot deliver scrollBy(x, y). Build without a collection or let the user scroll.");
@@ -92,15 +101,8 @@ pub(crate) fn collection_product(
     };
     let config = MacosAppConfig::load(dir)?;
     let plan = collection.plan();
-    let selected = crate::select::select_with_modules(
-        plan,
-        &config,
-        false,
-        local::has_views(plan),
-        local::has_calls(plan),
-        true,
-        false,
-    );
+    let selected =
+        crate::select::select_host(plan, &config, false, crate::select::Session::Account);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -538,6 +540,19 @@ pub(super) fn plan_refusals(
             "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
         ));
     }
+    if is_origin {
+        for (used, key) in [
+            (
+                exact_core_plan::calls_command(plan, "canOpenURL"),
+                "command.canOpenURL",
+            ),
+            (crate::select::url_replies(plan), "command.openURL.reply"),
+        ] {
+            if used {
+                out.push(keyed(key, format_refusal_guidance(key).1.unwrap()));
+            }
+        }
+    }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(
             format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND),
@@ -592,6 +607,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_start(plan) {
+            out.push(keyed(
+                "video.-exact-video-start",
+                "Remove `-exact-video-start` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_poster(plan) {
             out.push(keyed(
                 "video.poster",
@@ -953,7 +974,7 @@ pub fn refusal_guidance<'a>(
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
     if key == "value.style.animation_timeline" {
-        return Some("On macOS, name a horizontal swipe with `-exact-drag-timeline` and use that name in `animation-timeline`, or remove the timeline to play by time.".into());
+        return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());
     }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }

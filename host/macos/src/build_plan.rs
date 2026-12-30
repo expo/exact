@@ -85,6 +85,7 @@ pub(super) fn sandbox(
         || online
         || !plan.fetches.is_empty()
         || contract::needs_network_source(plan)
+        || exact_module_schema::local::uses_sign_in(plan, "google")
         || exact_apple_tool::build::app_socket(ibc, &manifest.data_actor());
     for grant in grants {
         match grant.split_whitespace().next() {
@@ -246,8 +247,10 @@ pub fn record_signing_plan(
         ));
     }
     if use_pack && config.app_code {
-        let refusal = exact_apple_tool::build::app_code::STANDALONE;
-        return Err(BuildError::Admission(refusal.into()));
+        let refusal = exact_apple_tool::build::app_code::standalone(
+            exact_apple_tool::build::app_code::file_name_in(app_dir),
+        );
+        return Err(BuildError::Admission(refusal));
     }
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;

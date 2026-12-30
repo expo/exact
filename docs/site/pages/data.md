@@ -166,7 +166,7 @@ In an app with several windows or tabs, each one would send the same text. [Let 
 
 ### Isolate a packaged macOS probe
 
-Pass `--exact-settings-dir <dir>` with `--exact-probe` to keep the app's persisted root state in a directory you control. Start with an empty directory for a fresh run. Reuse it to test a relaunch of the same app, then delete it to clear those settings.
+Pass `--exact-settings-dir <dir>` with `--exact-probe` to keep persisted root state, split widths and sidebar visibility in a directory you control. An empty directory starts each sidebar visible at its declared width. Reuse it to test a relaunch of the same app, then delete it to clear those settings.
 
 ```sh
 settings=$(mktemp -d)
@@ -201,7 +201,7 @@ component Mail:
 - The limit is 16 KiB of JSON, counted in UTF-8 bytes, for each state on the web. On Android, iOS and iPadOS, all the restored states of a window share 16 KiB with their names and a short header, and none of them is saved if they exceed it. A value that is not saved stays on the screen.
 - Signing out or replacing the router with `reset` gives the state its declared value again. On the web this also reaches the other open tabs, and in an app that calls `reset`, so does clearing the site's `localStorage` in one tab. A tab that missed either catches up when the person returns to it. It notices a missed clear only if the app had called `reset` before the clear. On Android, a sign-in or sign-out with Exact's sign-in does the same without `reset`. On a web page that uses [Exact's sign-in](sign-in.md#sign-in-on-the-web), the value ends when the account signs out or another signs in, and an app with routes cannot use `restore`.
 - Use `forget selection` to remove the choice from this tab or window and evaluate its declared value again. Other tabs and windows keep their choices.
-- In `exact test` and `exact test web`, `reload` keeps these values, and `stored selection "first"` opens the app with one. On the web, if a value goes over the limit above, `reload` brings back the last one that the tab saved. With `--target ios`, `macos` or `linux`, `reload` starts these states from their declared values and `stored` refuses them. The iOS test driver does not simulate UIKit restoring a scene. With `--target android`, going over it starts all of them from their declared values, and `stored` refuses the line that goes over it. In an app with Exact's sign-in the values belong to the signed-in account. `stored` refuses them there, so sign in and choose the value in the test. In an app with a `collection`, `reload` in `exact test` starts them from their declared values.
+- In `exact test` and `exact test web`, `reload` keeps these values, and `stored selection "first"` opens the app with one. On the web, if a value goes over the limit above, `reload` brings back the last one that the tab saved. With `--target ios`, `macos` or `linux`, `reload` starts these states from their declared values and `stored` refuses them. The iOS test driver does not simulate UIKit restoring a scene. With `--target android`, going over it starts all of them from their declared values, and `stored` refuses the line that goes over it. In an app with Exact's sign-in the values belong to the signed-in account. `stored` refuses them there, so sign in and choose the value in the test.
 
 ## Keep records in a collection
 

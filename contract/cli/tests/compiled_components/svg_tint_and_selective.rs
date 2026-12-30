@@ -29,7 +29,15 @@ fn lower_frames_and_inline(
     Result<Plan, contract_lower::LowerError>,
     Result<Plan, contract_lower::LowerError>,
 ) {
-    let file = parse_with_design(src, design);
+    lower_file(parse_with_design(src, design))
+}
+
+fn lower_file(
+    file: contract_syntax::File,
+) -> (
+    Result<Plan, contract_lower::LowerError>,
+    Result<Plan, contract_lower::LowerError>,
+) {
     let checked = contract_types::check(&file, contract_lower::is_module_tag).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
     let frames = contract_lower::lower_at_tier(
@@ -695,6 +703,375 @@ fn with_style_reaches_a_component_used_under_it() {
             [framed, inline].map(|plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap()));
         assert_eq!(framed, inline, "{src}");
     }
+}
+
+/// Two calls of a `Card(v, on)` whose view is `view`, after `derives`.
+fn two_cards((ty, one, two): (&str, &str, &str), derives: &str, view: &str) -> String {
+    format!("style Timed\n  animation-timeline=\"--drag\"\nkeyframes fade\n  from opacity=0\n  to opacity=1\nfn pad(n: number) -> string = n == 1 ? \"4px\" : \"8px\"\ncomponent App\n  view\n    column\n      Card(v={one}, on=true)\n      Card(v={two}, on=false)\ncomponent Card(v: {ty}, on: bool)\n{derives}  view\n    {view}\n")
+}
+
+/// Whether the two calls share a body, which must then draw what expansion does.
+fn shares(
+    name: &str,
+    (framed, inline): (
+        Result<Plan, contract_lower::LowerError>,
+        Result<Plan, contract_lower::LowerError>,
+    ),
+) -> bool {
+    let (framed, inline) = match (framed, inline) {
+        (Ok(framed), Ok(inline)) => (framed, inline),
+        (framed, inline) => {
+            let [framed, inline] =
+                [framed, inline].map(|plan| plan.map(|_| ()).map_err(|e| (e.id, e.span)));
+            assert_eq!(framed, inline, "{name}");
+            return false;
+        }
+    };
+    let shared = !framed.component_defs.is_empty();
+    let [framed, inline] =
+        [framed, inline].map(|plan| boot(plan.redecode().unwrap()).map(|r| snap_tree(&r)));
+    assert_eq!(framed, inline, "{name}");
+    shared
+}
+
+/// A box shorthand with one value for every side, and a `flex` whose results are literals, need no
+/// expansion. Any other value stays inline, where it is split or refused.
+#[test]
+fn a_shorthand_that_a_derive_supplies_shares_the_body_when_lowering_can_split_it() {
+    const N: (&str, &str, &str) = ("number", "1", "2");
+    const S: (&str, &str, &str) = ("string", r#""1px 2px""#, r#""3px""#);
+    const O: (&str, &str, &str) = ("option<string>", r#"some("1px 2px")"#, "none");
+    for (props, derives, rows, shared) in [
+        (
+            N,
+            "  derive t = on ? \"12px\" : \"4px\"\n",
+            "border-radius=t",
+            true,
+        ),
+        (N, "", "padding=`${v}px`", true),
+        (N, "", "padding=pad(v)", true),
+        (N, "  derive t = \"1\" + \"2px\"\n", "padding=t", true),
+        (
+            N,
+            "  derive t = on ? \"12px 2px\" : \"4px\"\n",
+            "border-radius=t",
+            false,
+        ),
+        (
+            N,
+            "  derive t = on ? \"10px / 4px\" : \"4px\"\n",
+            "border-radius=t",
+            false,
+        ),
+        (
+            N,
+            "  derive t = on ? \"12zz\" : \"4px\"\n",
+            "border-radius=t",
+            false,
+        ),
+        (
+            N,
+            "",
+            "border-radius=(on ? `${v}%` : \"calc(1ch + 2px)\")",
+            true,
+        ),
+        (N, "", "padding=`${v}px 2px`", false),
+        // The web prints no other template with a live number.
+        (N, "", "padding=`calc(${v}rem + 1px)`", false),
+        (N, "", "padding=`1${v}px`", false),
+        // A shared page stops at a padding below zero, and an expanded one ignores it.
+        (("number", "-1", "2"), "", "padding=`${v}px`", false),
+        (S, "", "padding=v", false),
+        (S, "  derive t = on ? v : \"3px\"\n", "padding=t", false),
+        (S, "  state own = \"1px\"\n", "padding=own", false),
+        (
+            O,
+            "  derive t = \"4px\"\n",
+            "padding=(match v { case some(t) => t, case none => \"2px\" })",
+            false,
+        ),
+        (N, "  derive t = \"0 1 auto\"\n", "flex=t", true),
+        (
+            N,
+            "  derive t = \"0 1 auto\"\n",
+            "flex=(on ? t : \"1\")",
+            true,
+        ),
+        (N, "  derive t = 2\n", "flex=t", true),
+        (N, "  derive t = -2\n", "flex=t", false),
+        (N, "  derive t = \"nope\"\n", "flex=t", false),
+        (
+            N,
+            "  derive t = on ? \"1\" : \"0 1 auto\"\n",
+            "flex=t",
+            false,
+        ),
+        (
+            O,
+            "  derive t = \"1\"\n",
+            "flex=(match v { case some(t) => t, case none => \"2\" })",
+            false,
+        ),
+        // A name of a `keyframes` and the literal regions are checked where they are expanded.
+        (
+            N,
+            "  derive t = on ? \"nofade 1s\" : \"none\"\n",
+            "animation=t",
+            false,
+        ),
+        (
+            N,
+            "  derive t = \"none\"\n",
+            "-exact-safe-area-ignore=t",
+            false,
+        ),
+    ] {
+        let source = two_cards(props, derives, &format!("column {rows}\n      text \"x\""));
+        let name = format!("{derives}{rows}");
+        assert_eq!(
+            shares(&name, lower_frames_and_inline(&source, None)),
+            shared,
+            "{name}"
+        );
+    }
+    let hidden =
+        "column\n      for t in [v] key=t\n        column flex=t padding=t\n          text \"x\"";
+    let source = two_cards(("number", "3", "4"), "  derive t = \"1\"\n", hidden);
+    assert!(!shares(
+        "a loop hides the derive",
+        lower_frames_and_inline(&source, None)
+    ));
+}
+
+/// A page with a call that has a key compiles again and shares more bodies. The other calls keep
+/// the words, the animations and the tokens that only expansion, or a native host, can read.
+#[test]
+fn a_page_that_keeps_keyed_calls_still_expands_what_needs_a_literal() {
+    let design = "forma app\n\ntheme\n  duration.fast = 120ms\n  card-min = 90px\n";
+    for (one, two, view, shared) in [
+        (
+            "1px",
+            "2px",
+            "column outline-width=v\n      text \"x\"",
+            true,
+        ),
+        // A host refuses this word, and must see it.
+        (
+            "self-start",
+            "center",
+            "column align-items=v\n      text \"x\"",
+            false,
+        ),
+        // Only a literal selects the renderer that can justify the text.
+        ("justify", "center", "text \"x\" text-align=v", false),
+        (
+            "pan-x",
+            "none",
+            "column touch-action=v\n      text \"x\"",
+            false,
+        ),
+        ("flex", "none", "column display=v\n      text \"x\"", false),
+        (
+            "sticky",
+            "relative",
+            "column position=v\n      text \"x\"",
+            false,
+        ),
+        (
+            "scroll",
+            "hidden",
+            "column overflow-y=v height=40\n      text \"x\"",
+            false,
+        ),
+        (
+            "fade 1s",
+            "none",
+            "column animation=v\n      text \"x\"",
+            false,
+        ),
+        (
+            "opacity duration.fast",
+            "none",
+            "column transition=v\n      text \"x\"",
+            false,
+        ),
+        (
+            "minmax(card-min, 1fr) 1fr",
+            "1fr",
+            "column display=\"grid\" grid-template-columns=v\n      text \"x\"",
+            false,
+        ),
+    ] {
+        let source = two_cards(
+            ("string", &format!("{one:?}"), &format!("{two:?}")),
+            "",
+            view,
+        );
+        let mut file = parse_with_design(&source, Some(design));
+        file.names.vnext_mut().keep_keyed_calls = true;
+        assert_eq!(shares(view, lower_file(file)), shared, "{view}");
+    }
+}
+
+/// A call with a key keeps its frame where the component reads motion or grid tracks from a prop,
+/// and checks the strings that it supplies.
+#[test]
+fn a_call_with_a_key_supplies_motion_and_tracks() {
+    let design = "forma app\n\ntheme\n  duration.fast = 120ms\n  card-min = 90px\n";
+    let svg = "svg width=10 height=10 viewBox=\"0 0 10 10\"\n      path d=\"M0 0h9\" transition=`opacity ${v}`";
+    for (one, view, refusal) in [
+        (
+            "opacity 120ms",
+            "column transition=v\n      text \"x\"",
+            None,
+        ),
+        ("120ms", svg, None),
+        ("fade 1s", "column animation=v\n      text \"x\"", None),
+        (
+            "40px 1fr",
+            "column display=\"grid\" grid-template-columns=v\n      text \"x\"",
+            None,
+        ),
+        (
+            "nofade 1s",
+            "column animation=v\n      text \"x\"",
+            Some(("lower-animation-name", "keyframes nofade")),
+        ),
+        (
+            "fade 1s infinite",
+            "column animation=v class=Timed\n      text \"x\"",
+            Some(("lower-timeline-endless", "")),
+        ),
+        (
+            "wide 1s",
+            "column transition=v\n      text \"x\"",
+            Some(("lower-attr-value", "`wide`")),
+        ),
+        (
+            "opacity duration.fast",
+            "column transition=v\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"opacity 120ms\"")),
+        ),
+        (
+            "duration.fast",
+            svg,
+            Some(("lower-attr-value", "Write \"120ms\"")),
+        ),
+        (
+            "minmax(card-min, 1fr)",
+            "column display=\"grid\" grid-template-columns=v\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"minmax(90px, 1fr)\"")),
+        ),
+        // A call can choose the part of a template that its component writes.
+        (r#"(wide ? "90ms" : "120ms")"#, svg, None),
+        (
+            r#"(wide ? "120ms" : "duration.fast")"#,
+            svg,
+            Some(("lower-attr-value", "Write \"120ms\"")),
+        ),
+        (
+            "duration.fast",
+            "column transition=`opacity ${v} linear ${wait}ms`\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"120ms\"")),
+        ),
+        (
+            "minmax(card-min, 1fr)",
+            "column display=\"grid\" grid-template-columns=`${v} ${wait}px`\n      text \"x\"",
+            Some(("lower-attr-value", "Write \"minmax(90px, 1fr)\"")),
+        ),
+        (
+            r#"(wide ? "fade" : "nofade")"#,
+            "column animation=`${v} 1s`\n      text \"x\"",
+            Some(("lower-animation-name", "keyframes nofade")),
+        ),
+        // `transform` lowers to rows that depend on what the `transition` names.
+        (
+            "transform 1s",
+            "column transform=\"translate(4px, 0)\" transition=v\n      text \"x\"",
+            Some(("lower-component-key", "")),
+        ),
+    ] {
+        let one = if one.starts_with('(') {
+            one.to_owned()
+        } else {
+            format!("{one:?}")
+        };
+        let source = two_cards(("string", &one, &one), "  state wait = 40\n", view).replacen(
+            "  view\n",
+            "  state wide = true\n  view\n",
+            1,
+        );
+        let lower = |source: &str| {
+            let mut file = parse_with_design(source, Some(design));
+            file.names.vnext_mut().keep_keyed_calls = true;
+            lower_file(file)
+        };
+        let keyed = lower(
+            &source
+                .replace("on=true)", "on=true) key=1")
+                .replace("on=false)", "on=false) key=2"),
+        )
+        .0;
+        match (keyed, refusal) {
+            (Ok(keyed), None) => {
+                assert_eq!(keyed.component_uses.len(), 2, "{view}");
+                // The core that these tests boot draws no computed tracks.
+                if !view.contains("grid") {
+                    let inline = lower(&source).1.unwrap();
+                    let [keyed, inline] =
+                        [keyed, inline].map(|plan| snap_tree(&boot(plan).unwrap()));
+                    assert_eq!(keyed, inline, "{view}");
+                }
+            }
+            (Err(e), Some((id, words))) => {
+                assert_eq!(e.id, id, "{view}: {e}");
+                assert!(e.message.contains(words), "{e}");
+            }
+            (keyed, _) => panic!("{one} {view}: {:?}", keyed.map(|_| ())),
+        }
+    }
+}
+
+/// A call with a key keeps its frame when a derive chooses how a box is placed or clipped.
+#[test]
+fn a_call_with_a_key_keeps_a_box_that_a_derive_chooses() {
+    let mut compared = 0;
+    for (row, yes, no) in [
+        ("position", "absolute", "relative"),
+        ("overflow-x", "scroll", "hidden"),
+        ("overflow-y", "hidden", "visible"),
+        ("display", "none", "flex"),
+    ] {
+        for word in [format!("{yes:?}"), format!("on ? {yes:?} : {no:?}")] {
+            let source = two_cards(
+                ("number", "1", "2"),
+                &format!("  derive word = {word}\n"),
+                &format!("column {row}=word\n      text \"x\""),
+            );
+            let lower = |source: &str| {
+                let mut file = parse_with_design(source, None);
+                file.names.vnext_mut().keep_keyed_calls = true;
+                lower_file(file)
+            };
+            let keyed = source
+                .replace("on=true)", "on=true) key=1")
+                .replace("on=false)", "on=false) key=2");
+            let keyed = lower(&keyed)
+                .0
+                .unwrap_or_else(|e| panic!("{row}={word}: {e}"));
+            assert_eq!(keyed.component_uses.len(), 2, "{row}={word}");
+            // The core that these tests boot refuses to compute some of these rows.
+            if let Ok(keyed) = boot(keyed) {
+                compared += 1;
+                assert_eq!(
+                    snap_tree(&keyed),
+                    snap_tree(&boot(lower(&source).1.unwrap()).unwrap()),
+                    "{row}={word}"
+                );
+            }
+        }
+    }
+    assert!(compared > 0);
 }
 
 #[test]

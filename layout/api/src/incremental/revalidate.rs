@@ -48,6 +48,10 @@ impl LayoutJob {
         slices: &LayoutCheckpoints,
     ) {
         self.child_changed(node);
+        let obs = self.state.caches.observation(&node);
+        if obs.is_some_and(|obs| obs.missed == Missed::Unmatched) {
+            self.state.txn.over_gap = Some(above);
+        }
         self.touch_local_with_undo(above);
         if self.state.txn.scratch_queued.insert(above) {
             let depth = if self.tree.parent(node) == Some(above) {
@@ -69,6 +73,17 @@ impl LayoutJob {
             at += 1;
         }
         inside.len() > FEW
+    }
+
+    /// Whether a box in the wrapping column `node` can take its width from its height. The hint
+    /// counts the column itself, and leaves out an image of a given height, which has another
+    /// width once the column makes it grow or shrink.
+    fn holds_width_by_height(&self, node: NodeKey) -> bool {
+        self.tree.hints(node).intrinsic_depends_on_block > 1
+            || self.tree.children(node).iter().any(|&child| {
+                let s = self.tree.style(child);
+                s.leaf_sizing.is_replaced() && s.size[0].is_auto_or_intrinsic()
+            })
     }
 
     /// Whether `node`, or a box around it, no longer stands at its content height, where the parent
@@ -177,6 +192,25 @@ impl LayoutJob {
         }
     }
 
+    /// Gives `node` a run of its own if no box above it, one of them hidden, asked for its layout
+    /// of `run`. The records below are of that layout and not of the accepted one, whose run it
+    /// may share.
+    fn leave_unasked(&mut self, node: NodeKey, run: u64) {
+        let Some(obs) = self.state.caches.observation(&node) else {
+            return;
+        };
+        let made = |id| self.state.arena.with(id, |f| f.key.1);
+        if obs.run_serial != run || obs.accepted().map(made) == Some(self.tree.epoch(node)) {
+            return;
+        }
+        self.state.save_observed_for_txn(node);
+        self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
+        let unshared = self.state.pass_serial;
+        if let Some(obs) = self.state.caches.observation_mut(&node) {
+            obs.set_run(unshared, false);
+        }
+    }
+
     async fn validate(
         &mut self,
         roots: &[(NodeKey, ConstraintSpace, Solver)],
@@ -223,6 +257,8 @@ impl LayoutJob {
             return Ok(out);
         }
         self.ensure_txn_turn();
+        // The boxes that answered otherwise than before, and in which run.
+        let mut answered = Vec::new();
         let mut answers = core::mem::take(&mut self.state.txn.scratch_answers);
         let mut heap = core::mem::take(&mut self.state.txn.scratch_heap);
         heap.clear();
@@ -231,6 +267,7 @@ impl LayoutJob {
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
         self.state.txn.walked = None;
+        self.state.txn.over_gap = None;
         self.state.txn.as_wide = AsWide::No;
         if !self.state.txn.other_dirty && self.state.txn.dirty.len() == 1 {
             let leaf = *self.state.txn.dirty.last_mut().expect("one");
@@ -404,7 +441,11 @@ impl LayoutJob {
                     let parent = obs.parent()?;
                     let refused = walked == Some(true)
                         || obs.missed != Missed::Nothing
-                        || obs.questions.is_empty()
+                        || obs.questions.as_slice().first().is_none_or(|old| {
+                            // The texts no longer answer a question of an earlier environment.
+                            let env = old.env(&self.state.arena);
+                            roots.iter().any(|(_, now, _)| now.env != env)
+                        })
                         || !self.tree.contains(parent)
                         || self.tree.style(node).display == Display::None
                         || self.state.txn.scratch_queued.contains(&parent)
@@ -423,11 +464,10 @@ impl LayoutJob {
                             && obs.asked_at_several_widths(&self.state.arena)
                             && self.is_large(node)
                         // Before a wrapping column has a width, the general solver only measures it
-                        // and leaves out what the height of an item gives its width. The column
-                        // counts as one such box itself.
+                        // and leaves out what the height of an item gives its width.
                         || wraps_as_column(self.tree.style(node))
-                            && self.tree.hints(node).intrinsic_depends_on_block > 1
-                            && obs.asked_before_its_width(&self.state.arena);
+                            && obs.asked_before_its_width(&self.state.arena)
+                            && self.holds_width_by_height(node);
                     debug_assert!(
                         walked.is_none() || self.asked_by_accepted_layout(node, obs, true)
                     );
@@ -636,11 +676,19 @@ impl LayoutJob {
                     drop(updated);
                     if layout_run_serial != 0 && !self.tree.children(node).is_empty() {
                         self.state.txn.isolated.insert(node, layout_run_serial);
+                        // After new texts alone the box above asks for that layout.
+                        if self.state.txn.other_dirty {
+                            answered.push((node, layout_run_serial));
+                        }
                     }
                     self.queue_above((depth, node), parent, &mut heap, slices)
                         .await;
                     self.state.txn.walked.get_or_insert((parent, false));
                 }
+            }
+            while let Some((node, run)) = answered.pop() {
+                slices.charge().await;
+                self.leave_unasked(node, run);
             }
             Ok(())
         }

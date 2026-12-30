@@ -1208,6 +1208,8 @@ fn a_constant_condition_leaves_only_its_taken_arm() {
         ("name == \"cart\"", 1),
         ("name != \"cart\"", 0),
         ("!(name == \"cart\")", 0),
+        ("name == \"cart\" && name == \"search\"", 0),
+        ("name == \"search\" || name == \"cart\"", 1),
     ] {
         let source = format!(
             "component App\n  view\n    Label(name=\"cart\")\ncomponent Label(name: enum<\"cart\", \"search\">)\n  view\n    column\n      if {condition}:\n        Box()\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n"
@@ -1293,6 +1295,11 @@ type P = {
         ),
         ("derived value", true, "  view\n    column\n      if true\n        Doubled(n=2)\n"),
         (
+            "live operand",
+            false,
+            "  state busy = false\n  view\n    column\n      if true || busy\n        Box()\n",
+        ),
+        (
             "state from a value, beside a request",
             false,
             "  view\n    column\n      if true\n        Starts(n=2)\n",
@@ -1337,4 +1344,42 @@ type P = {
         };
         assert_eq!(expand(false) != expand(true), folds, "{place}");
     }
+}
+
+#[test]
+fn only_unit_variants_decide_a_callers_arms() {
+    let file = crate::parse(
+        r#"enum Side = Left | Right | Panel(label: string)
+component App
+  state live: Side = Side.Left
+  view
+    column
+      Card(side=Side.Left)
+      Card(side=Side.Right)
+      Card(side=live)
+      Card(side=Side.Panel("left"))
+component Card(side: Side)
+  view
+    if side != Side.Left
+      text "other"
+    else
+      text "left"
+"#,
+    )
+    .unwrap();
+    let checked = super::expand(&file).unwrap();
+    let arms = |expanded: &super::Expanded| {
+        crate::Node::walk(&expanded.root.view)
+            .filter_map(|node| match node {
+                crate::Node::When {
+                    then, otherwise, ..
+                } => Some((then.len(), otherwise.len())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(arms(&checked), [(1, 1); 4]);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(arms(&pruned), [(0, 1), (1, 0), (1, 1), (1, 1)]);
 }

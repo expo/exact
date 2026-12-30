@@ -44,6 +44,7 @@ internal object UniformNative {
     @JvmStatic external fun wanted(view: Long): String?
     @JvmStatic external fun letter(view: Long, bitmap: Bitmap, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
+    @JvmStatic external fun place(view: Long, revision: Long, boxes: IntArray)
     @JvmStatic external fun refresh(
         view: Long, top: Int, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int,
         moves: IntArray,
@@ -53,7 +54,7 @@ internal object UniformNative {
         view: Long, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int, moves: IntArray,
         pulled: Int, x: Float, y: Float, due: Long, by: Long, refresh: Long,
     ): Int
-    @JvmStatic external fun rest(view: Long)
+    @JvmStatic external fun rest(view: Long): Boolean
     @JvmStatic external fun letGo(view: Long): String?
     @JvmStatic external fun missing(view: Long): String?
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int)
@@ -184,6 +185,8 @@ internal class UniformPage {
     private val ids = LinkedHashSet<Int>()
     /** Those of them that are where the scene has them, so that the host does nothing to them. */
     private val still = HashSet<Int>()
+    /** The boxes that the renderer has between two layouts. */
+    private var placed = emptySet<Int>()
     /** Whether the canvas has the pixels of the screen, for what is painted now. */
     private var onPixels = false
     /** The canvas of the page or dialog that is drawn now. Any other is recorded, and shown elsewhere. */
@@ -205,11 +208,15 @@ internal class UniformPage {
             val wait = drawn + REST_MS - SystemClock.uptimeMillis()
             rests = wait > 0 && view != 0L && main.postDelayed(this, wait)
             if (rests || view == 0L) return
-            UniformNative.rest(view)
+            val covered = UniformNative.rest(view)
             letGo()
             while (true) images?.give(UniformNative.letGo(view) ?: break)
+            if (covered) screen?.freeWindow()
         }
     }
+
+    /** Whether the renderer draws the page. The host does where it cannot. */
+    val draws: Boolean get() = view != 0L
 
     /** Takes the scenes of a session, before it gives the first. The compiled shaders are kept in `cache`. */
     fun join(session: Long, cache: File) {
@@ -234,8 +241,12 @@ internal class UniformPage {
 
     /** Draws what the host shows over `ground`, or says that it cannot. */
     fun draw(host: ExactCanvasView, canvas: Canvas, ground: Int): Boolean {
-        if (view == 0L) return false
-        if (host === page && screen?.covers(canvas) == true) return true
+        val screen = screen?.takeIf { host === page }
+        if (screen?.covers(canvas) == true) return true
+        if (view == 0L) {
+            screen?.fill(canvas)
+            return false
+        }
         val scene = host.scene
         for (id in scene.scrollableIds) {
             val node = scene.nodeById(id) ?: continue
@@ -256,6 +267,7 @@ internal class UniformPage {
         giveLetters(fonts, density)
         val top = host.renderRootOverride
         if (top !in shows) begin(host, top)
+        if (KEYBOARD_MOTION) place(scene)
         val moves = moves(host)
         if (whole(host, canvas, ground, density, moves)) return true
         val news = UniformNative.refresh(
@@ -265,7 +277,7 @@ internal class UniformPage {
         val shown = shows.getOrPut(top) { HashMap() }
         frame++
         if (collect(top, shown) < shown.size) shown.values.removeAll { it.frame != frame }
-        if (ground != 0) canvas.drawColor(ground)
+        if (ground != 0) canvas.drawColor(ground) else screen?.fill(canvas)
         direct = canvas
         paint(host, canvas, shown.getValue(top))
         if (EXIT_MOTION) scene.exits.drawOver(host, canvas)
@@ -596,6 +608,24 @@ internal class UniformPage {
         return moves
     }
 
+    /** Tells the renderer, whose scene has only the layout, where the keyboard has boxes now. */
+    private fun place(scene: SceneState) {
+        val moving = scene.keyboardMotion.moving
+        if (moving.isEmpty() && placed.isEmpty()) return
+        // Those that arrived are where the layout has them again.
+        val nodes = (placed + moving).mapNotNull { scene.nodes[it] }
+        val boxes = IntArray(nodes.size * 10)
+        var at = 0
+        for (node in nodes) {
+            boxes[at++] = node.id
+            for (part in floatArrayOf(
+                node.x, node.y, node.width, node.height, node.clipX, node.clipY, node.clipW, node.clipH, node.contentHeight,
+            )) boxes[at++] = part.toBits()
+        }
+        UniformNative.place(view, scene.revision, boxes)
+        placed = moving.toSet()
+    }
+
     /** Takes a view that shows `top` until it is gone. The page leaves out what another view shows. */
     private fun begin(host: ExactCanvasView, top: Int) {
         if (top == 0) page = host else page?.postInvalidateOnAnimation()
@@ -620,10 +650,16 @@ internal class UniformPage {
         givePictures(host)
     }
 
+    private fun forget(host: ExactCanvasView, url: String) {
+        UniformNative.forget(view, url)
+        // The store may have dropped the pixels, which the renderer had. Now nothing has them.
+        host.images.takeBack(url)
+    }
+
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
-        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) UniformNative.forget(view, url) } }
+        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
         for ((url, nodes) in scene.imageNodesByUrl) {
             val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                 .maxByOrNull { it.width } ?: continue

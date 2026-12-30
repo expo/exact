@@ -19,7 +19,6 @@ use crate::{
     census::Census,
     expr::{self, Scope},
     plan::Plan,
-    projection::styles::{css_name, disposition, Disposition, Printer},
     resource::quote,
     routes::InstanceSlots,
     visit_writes::finite_writes,
@@ -28,8 +27,8 @@ use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsRow, ComponentUsesId, DerivesId, Opcode, TypeKind};
 
-/// Format a numeric or tint binding that reads a component prop.
-pub(crate) fn dynamic_style(
+/// Format a text color that reads a component's string prop.
+pub(crate) fn prop_tint(
     plan: &Plan,
     b: &BindingsRow,
     scope: &Scope,
@@ -38,62 +37,18 @@ pub(crate) fn dynamic_style(
     let Some((def, start, len, _)) = scope.component_def else {
         return Ok(None);
     };
-    let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
+    if b.id != StyleId::TextColor as u16 {
+        return Ok(None);
+    }
+    let Some((Opcode::LoadDerive, prop)) = crate::bindings::stops::direct_read(plan, b.expr) else {
         return Ok(None);
     };
-    let Disposition::Print(printer) = disposition(style_id) else {
-        return Ok(None);
-    };
-    match printer {
-        // A numeric prop can feed a string like `25%`. Let the checked length
-        // printer keep the expression's unit, just as it does for an inline use.
-        Printer::Length if crate::bindings::styles::numeric(b).is_some() => return Ok(None),
-        Printer::Px | Printer::Length | Printer::Number | Printer::Percent => {}
-        _ if style_id == StyleId::TextColor => {}
-        _ => return Ok(None),
-    }
-    let ops = crate::plan::decode(plan, b.expr).map_err(|e| format!("{e:?}"))?;
-    if style_id == StyleId::TextColor {
-        let [load, ret] = ops.as_slice() else {
-            return Ok(None);
-        };
-        if load.op != Opcode::LoadDerive || ret.op != Opcode::Return {
-            return Ok(None);
-        }
-        let prop = load.args[0] as u32;
-        if !(start..start + len).contains(&prop)
-            || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
-        {
-            return Ok(None);
-        }
-        return svg_tint_style(plan, def, prop - start, leaf);
-    }
-    let reads_numeric_prop = ops.iter().any(|i| {
-        i.op == Opcode::LoadDerive
-            && plan
-                .derives
-                .get(i.args[0] as usize)
-                .is_some_and(|d| plan.type_(d.ty).kind == TypeKind::Number)
-    });
-    if !reads_numeric_prop {
+    if !(start..start + len).contains(&prop)
+        || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
+    {
         return Ok(None);
     }
-    // Text can carry its own unit. The checked printer keeps it, as for a single use.
-    // A plain number style adds no unit, so its text prints as it is.
-    if !matches!(printer, Printer::Number) && expr::has_text_arm(plan, b.expr, scope, style_id)? {
-        return Ok(None);
-    }
-    let value = expr::lower(plan, b.expr, scope)?;
-    let prop = css_name(style_id);
-    let expr = match printer {
-        Printer::Px | Printer::Length => {
-            format!("'{prop}:'+(({value})===0?'0':({value})+'px')+';'")
-        }
-        Printer::Percent => format!("'{prop}:'+({value})+'%;'"),
-        Printer::Number => format!("'{prop}:'+({value})+';'"),
-        _ => unreachable!(),
-    };
-    Ok(Some(expr))
+    svg_tint_style(plan, def, prop - start, leaf)
 }
 
 /// Format each possible tint once. The caller still passes the original string

@@ -321,6 +321,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.module_delivery(package, name, true, decode)
     }
 
+    /// A host wake may run while hidden. It never grants user activation.
+    pub fn module_wake(
+        &mut self,
+        package: &str,
+        name: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<Value>,
+    ) -> Verdict {
+        self.dispatch_module_event(package, name, "wake", decode)
+    }
+
     /// A foreground delivery carries no user activation.
     pub fn module_delivery(
         &mut self,
@@ -329,14 +339,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         activation: bool,
         decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<exact_plan::Value>,
     ) -> Verdict {
-        if !activation && self.window_page().hidden {
+        let raised = if activation { "activation" } else { "emit" };
+        self.dispatch_module_event(package, name, raised, decode)
+    }
+
+    fn dispatch_module_event(
+        &mut self,
+        package: &str,
+        name: &str,
+        raised: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<Value>,
+    ) -> Verdict {
+        if raised == "emit" && self.window_page().hidden {
             return Verdict::Dropped;
         }
         let plan = &self.plan;
         let Some(event) = plan.module_events.iter().find(|e| {
             plan.str(e.package) == package
                 && plan.str(e.declared) == name
-                && plan.str(e.raised) == if activation { "activation" } else { "emit" }
+                && plan.str(e.raised) == raised
         }) else {
             return Verdict::Dropped;
         };
@@ -361,7 +382,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let before = self.dev_snapshot_slots();
         let mut windows = WindowCommit::default();
         let (verdict, writes) = self.fire_action(Some(action), &mut windows, |s| {
-            if activation {
+            if raised == "activation" {
                 s.root_activation(action, arg.as_slice(), now)
             } else {
                 s.module_event_at(action, arg.as_slice(), now)
@@ -417,6 +438,55 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.apply_changes(windows);
         Some(verdict)
+    }
+
+    /// A reset can overtake the first call, before the host knows it opens a stream.
+    /// Only retry an outstanding resource. A send may already have reached the server.
+    pub fn retry_actor_read(&mut self, cap: &Capability) -> bool {
+        if !self.accepts_reply(cap) {
+            return false;
+        }
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
+            return false;
+        };
+        if session.call_page_budget(cap.record).is_some() || !session.retry_actor_read(index) {
+            return false;
+        }
+        self.publish_turn(false);
+        true
+    }
+
+    pub fn open_actor_read(&mut self, cap: &Capability) -> Verdict {
+        if let Err(verdict) = self.check_reply_admitted(cap) {
+            return verdict;
+        }
+        if self
+            .session
+            .as_mut()
+            .is_some_and(|s| s.open_actor_read(cap.record))
+        {
+            Verdict::Accepted
+        } else {
+            Verdict::AppRefused
+        }
+    }
+
+    pub fn finish_actor_read(&mut self, cap: &Capability) -> Verdict {
+        if let Err(verdict) = self.check_reply_admitted(cap) {
+            return verdict;
+        }
+        if self
+            .session
+            .as_mut()
+            .is_some_and(|s| s.finish_actor_read(cap.record).is_ok())
+        {
+            Verdict::Accepted
+        } else {
+            Verdict::AppRefused
+        }
     }
 
     /// The first sample is numbered 1. A rejected proposal consumes no sequence.
@@ -489,7 +559,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .and(self.session.as_ref())
             .map(|session| session.due_for_clock(live));
         let now = arrival.map(Arrival::ms);
-        let (verdict, refused) = self.take_sample(readers, value, now, &mut Vec::new());
+        let mut changed = Vec::new();
+        let (verdict, refused) = self.take_sample(readers, value, now, &mut changed);
         if verdict != Verdict::Accepted {
             return verdict;
         }
@@ -502,7 +573,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.retire_clock_arm();
         }
         self.timing.arm.commit_arrival(arrival);
-        self.publish_turn(false);
+        let windows = self.project_changes(&changed, false);
+        self.apply_changes(windows);
         verdict
     }
 

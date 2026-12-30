@@ -715,3 +715,334 @@ component Clock:
     let rows = "\n      for id in [1, 2] key=id:\n        column:\n          Clock()";
     assert!(!timed("", rows));
 }
+
+/// A shared body prints each length with its own unit, and refuses a unit the style refuses.
+#[test]
+fn a_reused_component_checks_each_arm_of_a_changing_length() {
+    let build = |style: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state points = 12
+  action enlarge:
+    points = 20
+  view:
+    column:
+      button "Enlarge" press=enlarge
+      Sample(points=points)
+      Sample(points=16)
+
+component Sample(points: number):
+  state wide = "2rem"
+  derive edge = `${{points}}px`
+  view:
+    text "Sample" {style}
+
+fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
+"#
+        ))
+    };
+    let cases = [
+        (
+            r#"padding-left=(points >= 16 ? "1rem" : `${points}%`)"#,
+            ["padding-left:12%;", "padding-left:1rem;"],
+        ),
+        (
+            r#"padding-left=(points >= 16 ? `${points}%` : `${points}px`)"#,
+            ["padding-left:12px;", "padding-left:20%;"],
+        ),
+        (
+            "padding-left=pick(points)",
+            ["padding-left:12%;", "padding-left:1rem;"],
+        ),
+        (
+            r#"padding-left=(points >= 16 ? wide.slice(0, 4) : "4px")"#,
+            ["padding-left:4px;", "padding-left:2rem;"],
+        ),
+        (
+            r#"margin-left=(points >= 16 ? "1rem" : points)"#,
+            ["margin-left:12px;", "margin-left:1rem;"],
+        ),
+        (
+            r#"font-size=(points >= 16 ? `${points}rem` : "4px")"#,
+            ["font-size:4px;", "font-size:20rem;"],
+        ),
+        (
+            r#"z-index=(points >= 16 ? "auto" : points)"#,
+            ["z-index:12;", "z-index:auto;"],
+        ),
+        (
+            r#"font-stretch=(points >= 16 ? "condensed" : `${points}%`)"#,
+            ["font-stretch:12%;", "font-stretch:75%;"],
+        ),
+        (
+            "padding-left=`${points}px`",
+            ["padding-left:12px;", "padding-left:20px;"],
+        ),
+        (
+            "padding-left=`${points}ch`",
+            ["padding-left:96px;", "padding-left:160px;"],
+        ),
+        (
+            "padding-left=`${points}lh`",
+            ["padding-left:12lh;", "padding-left:20lh;"],
+        ),
+        (
+            "row-gap=`${points}lh`",
+            ["row-gap:192px;", "row-gap:320px;"],
+        ),
+        (
+            "padding-left=edge",
+            ["padding-left:12px;", "padding-left:20px;"],
+        ),
+        (
+            "border-top-width=edge",
+            ["border-top-width:12px;", "border-top-width:20px;"],
+        ),
+        (
+            "letter-spacing=`-${points}px`",
+            ["letter-spacing:-12px;", "letter-spacing:-20px;"],
+        ),
+        (
+            "text-indent=`${points}ch`",
+            ["text-indent:96px;", "text-indent:160px;"],
+        ),
+        (
+            "letter-spacing=`${points - 40}px`",
+            ["letter-spacing:-28px;", "letter-spacing:-20px;"],
+        ),
+        (
+            "letter-spacing=`-${points}ch`",
+            ["letter-spacing:-96px;", "letter-spacing:-160px;"],
+        ),
+        (
+            "scroll-padding-top=`calc(1px * ${points})`",
+            [
+                "scroll-padding-top:calc(1px * 12);",
+                "scroll-padding-top:calc(1px * 20);",
+            ],
+        ),
+        (
+            "scroll-padding-top=`calc(${points}px + 1.5ch - 1lh)`",
+            [
+                "scroll-padding-top:calc(12px + 12px - 16px);",
+                "scroll-padding-top:calc(20px + 12px - 16px);",
+            ],
+        ),
+        (
+            "padding-left=`max(${points}px, 2ch, 1lh)`",
+            [
+                "padding-left:max(12px, 16px, 1lh);",
+                "padding-left:max(20px, 16px, 1lh);",
+            ],
+        ),
+        (
+            "padding-top=`calc(${points}rem + 1px)`",
+            [
+                "padding-top:calc(12rem + 1px);",
+                "padding-top:calc(20rem + 1px);",
+            ],
+        ),
+        (
+            "padding-top=`max(1px, -${points}vw)`",
+            [
+                "padding-top:max(1px, -12vw);",
+                "padding-top:max(1px, -20vw);",
+            ],
+        ),
+        (
+            "padding-top=`calc(${points}ch + ${points}lh)`",
+            [
+                "padding-top:calc(96px + 12lh);",
+                "padding-top:calc(160px + 20lh);",
+            ],
+        ),
+        (
+            "line-height=`${points}ch`",
+            ["line-height:96px;", "line-height:160px;"],
+        ),
+        (
+            "line-height=`${points}rem`",
+            ["line-height:12rem;", "line-height:20rem;"],
+        ),
+        ("z-index=`-${points}`", ["z-index:-12;", "z-index:-20;"]),
+        (
+            "stroke-miterlimit=(points - 12)",
+            ["stroke-miterlimit:1;", "stroke-miterlimit:8;"],
+        ),
+        (
+            "perspective=`${points - 12}px`",
+            ["perspective:none;", "perspective:8px;"],
+        ),
+    ];
+    // The style of a shared body, computed from `$p`.
+    let printed = |style: &str| {
+        let js = extract_scripts(&build(style).unwrap());
+        assert!(js.contains("function _c0("), "{style} must be shared");
+        assert!(!js.contains("$slice"), "{style} folds its slice");
+        let before_text = js.split_once(r#"},text:"Sample""#).unwrap().0;
+        let value = before_text.rsplit_once("attrs:{style:").unwrap().1;
+        value.to_owned()
+    };
+    for (style, expected) in cases {
+        let value = printed(style);
+        let output = crate::tests::run_js(&format!(
+            "console.log(JSON.stringify([12, 20].map(points => (($p) => {value})([points]))))"
+        ));
+        let actual: [String; 2] = serde_json::from_slice(&output).unwrap();
+        assert_eq!(actual, expected, "{style}");
+    }
+    // The page keeps its last valid style at a number that the style cannot take.
+    for (style, number) in [
+        ("border-top-width=`${points}px`", "-1"),
+        ("outline-width=`${points}px`", "NaN"),
+        ("letter-spacing=`${points}px`", "Infinity"),
+        ("letter-spacing=`-${points}px`", "-1"),
+        ("font-stretch=`${points}%`", "-1"),
+        ("scroll-padding-top=`calc(100% / ${points})`", "0"),
+    ] {
+        let value = printed(style);
+        let output = crate::tests::run_js(&format!(
+            "try {{ console.log((($p) => {value})([{number}])) }} catch (e) {{ console.log(e.message) }}"
+        ));
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.starts_with("Invalid "), "{style}: {output}");
+    }
+    for (style, refusal) in [
+        (
+            r#"font-size=(points >= 16 ? "1rem" : `${points}%`)"#,
+            "FontSize",
+        ),
+        ("letter-spacing=`${points}cqw`", "LetterSpacing"),
+        ("padding-top=`calc(${points}qu + 1px)`", "padding-top needs"),
+    ] {
+        let error = build(style).expect_err(style);
+        assert!(error.contains(refusal), "{style}: {error}");
+    }
+}
+
+/// A shared body writes a number that a call gives as the literal in its place, and refuses the
+/// numbers that the literal refuses.
+#[test]
+fn a_shared_body_prints_each_number_as_its_literal() {
+    let table: [(&str, &[f64], &[f64]); 6] = [
+        (
+            "letter-spacing text-indent outline-offset text-underline-offset inset-block-start \
+             scroll-margin-top margin-top left stroke-dashoffset",
+            &[-3.0, 0.0, 2.5, 12.0],
+            &[],
+        ),
+        (
+            "font-size row-gap column-gap border-top-width column-width scroll-padding-top \
+             -webkit-text-stroke-width perspective border-spacing outline-width \
+             shape-margin stroke-width padding-top width flex-grow flex-shrink",
+            &[0.0, 2.5, 12.0],
+            &[-3.0],
+        ),
+        ("opacity scale fill-opacity", &[-3.0, 0.0, 0.5, 12.0], &[]),
+        (
+            "z-index order",
+            &[-3.0, 0.0, 12.0],
+            &[2.5, -2147483649.0, 2147483648.0],
+        ),
+        (
+            "font-weight",
+            &[1.0, 400.0, 1000.0],
+            &[-3.0, 0.0, 2.5, 1001.0],
+        ),
+        (
+            "orphans widows",
+            &[1.0, 12.0, 65535.0],
+            &[-3.0, 0.0, 2.5, 65536.0],
+        ),
+    ];
+    let mut calls = String::new();
+    let mut bodies = String::new();
+    let mut literals = String::from("component App:\n  view:\n    column:\n");
+    let mut names = Vec::new();
+    for (styles, takes, refuses) in table {
+        for style in styles.split_ascii_whitespace() {
+            let name = format!("Sample{}", names.len());
+            calls.push_str(&format!(
+                "      {name}(points=points)\n      {name}(points=1)\n"
+            ));
+            bodies.push_str(&format!(
+                "\ncomponent {name}(points: number):\n  view:\n    text \"{style}\" {style}=points\n"
+            ));
+            for n in takes {
+                literals.push_str(&format!("      text \"{style} {n}\" {style}=({n})\n"));
+            }
+            for n in refuses {
+                let literal = format!("component App:\n  view:\n    text \"A\" {style}=({n})\n");
+                assert!(contract::compile(&literal).is_err(), "{style}={n}");
+            }
+            names.push((style, takes, refuses));
+        }
+    }
+    let shared = format!(
+        "component App:\n  state points = 1\n  action enlarge:\n    points = 12\n  view:\n    column:\n      \
+         button \"Enlarge\" press=enlarge\n{calls}{bodies}"
+    );
+    let js = extract_scripts(&crate::expr_tests::build(&shared).unwrap());
+    let literals = crate::expr_tests::build(&literals).unwrap();
+    let mut styles = String::new();
+    let mut expected = Vec::new();
+    for (style, takes, refuses) in names {
+        let before = js
+            .split_once(&format!(r#"}},text:"{style}""#))
+            .expect(style)
+            .0;
+        let value = before.rsplit_once("attrs:{style:").unwrap().1;
+        for n in takes.iter().chain(refuses) {
+            styles.push_str(&format!("()=>(($p)=>{value})([{n}]),"));
+        }
+        expected.extend(takes.iter().map(|n| {
+            let before = literals.split_once(&format!(">{style} {n}<")).unwrap().0;
+            let css = before.rsplit_once("style=\"").unwrap().1;
+            css.trim_end_matches('"').to_owned()
+        }));
+        expected.extend(refuses.iter().map(|_| format!("Invalid {style}")));
+    }
+    let output = crate::tests::run_js(&format!(
+        "console.log(JSON.stringify([{styles}].map(f => {{ try {{ return f() }} catch (e) {{ return e.message }} }})))"
+    ));
+    let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
+    assert_eq!(actual, expected);
+}
+
+/// `-2147483648` is the lowest `z-index`, and no number after a minus sign goes below it.
+#[test]
+fn a_negated_z_index_stays_within_the_range_of_its_literal() {
+    for (n, fits) in [("2147483648", true), ("2147483649", false)] {
+        let literal = format!("component App:\n  view:\n    text \"A\" z-index=\"-{n}\"\n");
+        assert_eq!(contract::compile(&literal).is_ok(), fits, "{n}");
+    }
+    let js = extract_scripts(
+        &crate::expr_tests::build(
+            "component App:
+  state points = 1
+  action enlarge:
+    points = 12
+  view:
+    column:
+      button \"Enlarge\" press=enlarge
+      Sample(points=points)
+      Sample(points=1)
+
+component Sample(points: number):
+  view:
+    text \"Sample\" z-index=`-${points}`
+",
+        )
+        .unwrap(),
+    );
+    let before = js.split_once(r#"},text:"Sample""#).unwrap().0;
+    let value = before.rsplit_once("attrs:{style:").unwrap().1;
+    let output = crate::tests::run_js(&format!(
+        "console.log(JSON.stringify([2147483648, 2147483649, -1, 0.5].map(n => {{
+           try {{ return (($p)=>{value})([n]) }} catch (e) {{ return e.message }}
+         }})))"
+    ));
+    let actual: Vec<String> = serde_json::from_slice(&output).unwrap();
+    let invalid = "Invalid z-index";
+    assert_eq!(actual, ["z-index:-2147483648;", invalid, invalid, invalid]);
+}

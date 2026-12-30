@@ -72,7 +72,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot read a computed `accept` in a file input. On Android, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
-        hosts: IOS,
+        hosts: APPLE,
         used: |plan| exact_core_plan::bar_groups(plan, true),
         site: |sites| sites.compact_group,
         message: r#"cannot use toolbarPlacement="menu". Use a button with a popovertarget that opens a menu"#,
@@ -286,7 +286,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         hosts: PAGES,
         used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
         site: |sites| sites.page_task,
-        message: "cannot run a task in a component on a page. Move the task and the state that it uses to the root component, and take them with `inject`",
+        message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
     },
 ];
 
@@ -425,7 +425,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
             "android",
         )
     {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
+        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS and macOS. On `android`, `startVideoRecording` records with sound from start to end."));
     }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)
@@ -436,7 +436,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if package != CLIPBOARD {
         return None;
     }
-    if operation == local::clipboard::READ_IMAGE && !matches!(target, "ios" | "macos") {
+    if operation == local::clipboard::READ_IMAGE && matches!(target, "android" | "windows") {
         return Some(local::clipboard_image_refusal(target));
     }
     if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {

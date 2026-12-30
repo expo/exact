@@ -6,7 +6,7 @@ use super::{ActionIntents, Demand, Session, State};
 use crate::host_facts::HostFacts;
 use crate::live_time::TimeContext;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
-use exact_core::layout_seam::Constraints;
+use exact_core::layout_seam::{Constraints, RefreshFonts, RootMargins};
 use exact_core::{
     style_ir::BodyFont, CoreFault, CoreSession, CoreVerdict, HostPublication, RefusalCause, SlotId,
     Turn,
@@ -68,8 +68,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &mut self,
             next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
         ) -> Result<(), CoreVerdict>;
+        /// Record the layout that the host shows, before its texts answer otherwise.
+        #[cfg(exact_host_appkit)]
+        pub fn settle_layout(&mut self);
         #[cfg(exact_host_appkit)]
         pub fn remeasure_text(&mut self) -> Result<(), CoreVerdict>;
+        pub fn refresh_fonts(&mut self, refresh: RefreshFonts) -> Result<(), CoreVerdict>;
         /// Constrain every root to a new viewport in one layout turn.
         pub fn resize_roots(
             &mut self,
@@ -266,6 +270,37 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         .map_err(|error| match error {
             super::ActionError::Core(verdict) => verdict,
             _ => CoreVerdict::Refused(RefusalCause::Fault(CoreFault::InvalidPlan)),
+        })
+    }
+    /// Lay the mounted boxes out in another viewport and read the largest size of a root in 1/64
+    /// px. A `fit` takes the width from the content: the least if `true`, else the widest. The
+    /// session keeps its layout, and the plan does not see the other viewport.
+    pub fn measure_roots(
+        &mut self,
+        roots: &[SlotId],
+        space: Constraints,
+        points: [f32; 2],
+        env: Option<exact_core::layout_seam::LayoutEnv>,
+        fit: Option<bool>,
+        margins: RootMargins,
+    ) -> Result<[i32; 2], CoreFault> {
+        self.core.trial(|turn| {
+            if let Some(env) = env {
+                turn.set_layout_env(env)?;
+            }
+            turn.set_font_viewport(points)?;
+            let mut size = [0; 2];
+            for &root in roots {
+                turn.constrain_root(root, space)?;
+                if let Some(least) = fit {
+                    turn.fit_width(root, least)?;
+                }
+            }
+            for &root in roots {
+                let [width, height] = turn.outer_size(root, space.width, margins)?;
+                size = [size[0].max(width), size[1].max(height)];
+            }
+            Ok(size)
         })
     }
     pub fn resize_sample(

@@ -54,11 +54,13 @@ const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offs
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
+const ROTATION_CONDITION_HINT: &str = "The angles are fine, but this host cannot follow the condition that chooses between them. It follows a state, a field of `exactViewport()`, `trim()`, `isEmpty()`, comparisons of these and a `derive` of them. It does not follow another call such as `includes()`, a `length`, or a prop or an injected value of a component that is used outside a keyed `for`. Write `if` and `else` around two elements, each with a literal `rotate`.";
+
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
-pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
+pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular, large or extra-large for `-exact-control-size`. Use a literal or a choice between these sizes.";
 pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS or macOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
@@ -66,8 +68,8 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
-        ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
-        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
+        ("command.canOpenURL", "Check the link in a standalone iOS or macOS app or offer a web link here."),
+        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS or macOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
@@ -133,7 +135,20 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
-/// For a refused transition, name the properties at `sites` that the host cannot animate.
+/// The hint for rotations whose angles the host can show and whose conditions it cannot follow.
+pub fn rotation_guidance<'a>(
+    plan: &Plan,
+    sites: impl IntoIterator<Item = &'a AdmissionSite>,
+) -> Option<String> {
+    let mut sites = sites.into_iter().peekable();
+    sites.peek()?;
+    sites
+        .all(|&site| exact_core_plan::presentation::refuses_condition(plan, site))
+        .then(|| ROTATION_CONDITION_HINT.into())
+}
+
+/// For a refused transition, name the properties at `sites` that the host cannot animate. For a
+/// refused rotation, tell a condition from an angle.
 pub fn refusal_guidance<'a>(
     plan: &Plan,
     key: &str,
@@ -143,7 +158,11 @@ pub fn refusal_guidance<'a>(
         let bindings = sites.into_iter().filter_map(|site| site.binding(plan));
         return Some(transition_guidance(plan, bindings));
     }
-    format_refusal_guidance(key).1
+    let hint = format_refusal_guidance(key).1;
+    if key.starts_with("value.style.rotate") {
+        return rotation_guidance(plan, sites).or(hint);
+    }
+    hint
 }
 
 fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>) -> String {
@@ -515,6 +534,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub video_start: bool,
     pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
@@ -540,6 +560,7 @@ impl Playback {
         self.audio
             || self.video_policy
             || self.part
+            || self.video_start
             || self.poster
             || self.picture
             || self.drives_video()
@@ -604,6 +625,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_start(plan))
         .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
@@ -642,6 +664,7 @@ pub(crate) fn playback(
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        video_start: exact_core_plan::native_tables::video_start(plan),
         poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),
         picture: picture.is_some() || button,
@@ -811,6 +834,15 @@ const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `m
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     refusals.extend(keyboard_context_refusal(plan));
+    if has_world {
+        if let Some((key, message)) = classify::unlinked_template(plan) {
+            refusals.push(IosAdmissionRefusal {
+                key: Some(key.into()),
+                message: message.into(),
+                ..Default::default()
+            });
+        }
+    }
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {

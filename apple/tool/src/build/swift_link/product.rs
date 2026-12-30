@@ -43,7 +43,7 @@ pub(super) fn link_and_finalize(
     package_build: &native_views::local::Build<'_>,
     names: &publication::ProductNames,
     mut args: Vec<String>,
-    action: BuildAction<'_>,
+    mut action: BuildAction<'_>,
     incremental: Option<std::ops::Range<usize>>,
     exported_hooks: &[String],
 ) -> Result<Option<Product>> {
@@ -52,6 +52,16 @@ pub(super) fn link_and_finalize(
         development,
         reference,
     } = ctx.options;
+    let entitlements = actor::entitlements(
+        ctx.own,
+        ctx.manifest,
+        ctx.identifier,
+        ctx.options,
+        ctx.origin,
+    );
+    let reads = ctx
+        .share_code
+        .is_some_and(share_target::ShareCode::reads_secrets);
     let mut delivery_links = None;
     if let Some(canvas) = ctx.canvas_product {
         args.push(canvas.archive.display().to_string());
@@ -138,20 +148,6 @@ pub(super) fn link_and_finalize(
         ctx.own.config.uikit.update_refusals,
     )?;
     account_origin::link(&mut args, ctx.auth.is_some(), ctx.origin, simulator)?;
-    let entitlements = ctx.own.packages.ios_entitlements(
-        ctx.manifest,
-        ctx.identifier,
-        if simulator {
-            exact_apple_stamp::SdkTarget::Simulator
-        } else {
-            exact_apple_stamp::SdkTarget::Device
-        },
-        development,
-        // Kept secrets live in the app's private Keychain group, as account records do.
-        ctx.origin.is_some_and(|origin| origin.account.is_some())
-            || ctx.own.config.app_secrets
-            || (ctx.own.config.queries.as_deref()).is_some_and(queries::Selection::keeps_secrets),
-    );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
     if let Some(archive) = &ctx.world_archive {
         world::link(archive, ctx.app_worlds, &mut args);
@@ -216,8 +212,8 @@ pub(super) fn link_and_finalize(
     if let Some(staged) = staged_order_file {
         staged.verify_link_map(&ctx.out.join("link.map"))?;
     }
-    if let BuildAction::RecordSwift { selection, .. } = action {
-        *selection = prebuilt::swift_flag_selection(&args);
+    if let BuildAction::RecordSwift { selection, .. } = &mut action {
+        **selection = prebuilt::swift_flag_selection(&args);
     }
     let symbols = run(
         "xcrun",
@@ -241,8 +237,9 @@ pub(super) fn link_and_finalize(
     }
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
-        ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "ShareCopies", "FilePreview", "FilePreviewCommand"];
-        ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool"];
+        ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "FilePreview", "FilePreviewCommand"];
+        ctx.own.config.uikit.show_file || ctx.own.config.share_files, "file previews or shares", "apple/share-files" => ["ShareCopies"];
+        ctx.own.tools.is_some(), "intents.tools", "Tool.swift" => ["ExactTool_", "exact_session_tool", "openWindowless", "adoptPendingSession", "windowlessSession", "deferIntentURL", "finishWindowlessWake"];
         ctx.own.activity_presses, "`press` in live_activities", "Press.swift and ActivityPress.swift" => ["ExactActivityPress", "pressActivity"];
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
         ctx.own.config.geometry_observers, "resize, intersect or truncationchange", "GeometryObservers.swift" => ["GeometryObservers"];
@@ -265,7 +262,7 @@ pub(super) fn link_and_finalize(
         super::super::streams::sockets(&ctx.own.config.event_streams), "a WebSocket source", "SocketStream.swift" => ["SocketStream"];
         ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.checkbox, "a checkbox", "Checkbox.swift" => ["SceneCheckbox"];
-        hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
+        hooks.switch_control, "a switch", "Switch.swift, SwitchSurround.swift and SwitchWidth.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder", "SwitchWidthWarning"];
         hooks.file_drops, "file drop targets", "FileDrop.swift" => ["FileDrop"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.file_folders, "folder inputs", "FileFolders.swift" => ["FolderOverflow"];
@@ -277,8 +274,9 @@ pub(super) fn link_and_finalize(
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and VideoResolution.swift" => ["SceneVideoView", "VideoResolution", "videoResolution"];
-        hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.config.share_files || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
+        hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
         hooks.app_http && !hooks.background_tasks.is_empty(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
@@ -370,6 +368,7 @@ pub(super) fn link_and_finalize(
     if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
+    extensions::package(ctx)?;
     watch::package(ctx, &opts)?;
     let product = publication::finalize_bundle(
         ctx.out,
@@ -377,12 +376,11 @@ pub(super) fn link_and_finalize(
         ctx.executable.to_path_buf(),
         ctx.identifier.to_owned(),
         &plist,
-        (!simulator).then(|| {
-            let reads = ctx
-                .share_code
-                .is_some_and(share_target::ShareCode::reads_secrets);
-            (entitlements, ctx.manifest, reads)
-        }),
+        match action {
+            BuildAction::LinkSigned { signer, .. } => publication::Signing::Development(signer),
+            _ if simulator => publication::Signing::Simulator,
+            _ => publication::Signing::External((entitlements, ctx.manifest, reads)),
+        },
         exported_hooks,
         linked_app_code
             .as_ref()

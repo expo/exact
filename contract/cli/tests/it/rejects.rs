@@ -189,6 +189,7 @@ const SECTIONS: &[Section] = &[
             "ndjson-",
             "orientationlock-",
             "page-platform-",
+            "permission-",
             "screenshot-",
             "send-key-",
             "share-",
@@ -215,6 +216,7 @@ const SECTIONS: &[Section] = &[
 const NOT_DIAGNOSTICS: &[&str] = &[
     "app-param",
     "app-token",
+    "aria-controls",
     "background-color",
     "button-context",
     "forma-check",

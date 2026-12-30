@@ -225,6 +225,7 @@ fn swift_files_are_formatted() {
     let mut unformatted = Vec::new();
     let folders = [
         "swift",
+        "intents",
         "scene",
         "share",
         "share-files",
@@ -234,6 +235,7 @@ fn swift_files_are_formatted() {
         "account-origin/swift",
         "row-raster",
         "selection",
+        "vertical",
         "image-pipeline",
         "video",
         "native-views",

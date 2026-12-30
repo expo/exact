@@ -5,6 +5,7 @@ import QuartzCore
 // What the uniform renderer's pages ask of AppKit (LLP 1172.023.007 D11).
 
 typealias PlatformView = NSView
+typealias PlatformColour = NSColor
 /// Below every layer that has a `z-index`.
 let uniformDepth = -CGFloat(1 << 34)
 /// Whether a link that is not paused always fires. That of a covered window does not.
@@ -86,23 +87,24 @@ let uniformFont: UniformFont = { session, face, size in
 @MainActor func uniformLook(_ host: SessionView, _ view: NSView, _ last: UniformLook?)
   -> UniformLook
 {
+  let (appearance, window, dark) = (view.effectiveAppearance, view.window, host.isDarkAppearance)
+  let colour = window?.isOpaque == true ? window?.backgroundColor : nil
+  if let last, last.traits === appearance, last.window === window, last.dark == dark,
+    last.behind.first === colour
+  {
+    return last
+  }
   var ground: UInt32 = 0
-  var from: [AnyObject] = []
-  if let window = view.window, window.isOpaque {
-    let (colour, appearance) = (window.backgroundColor!, view.effectiveAppearance)
-    from = [colour, appearance]
-    if let last, last.from.elementsEqual(from, by: ===) {
-      ground = last.ground
-    } else {
-      appearance.performAsCurrentDrawingAppearance {
-        guard let colour = colour.usingColorSpace(.sRGB) else { return }
-        ground = uniformColour(colour.redComponent, colour.greenComponent, colour.blueComponent)
-      }
+  if let colour {
+    appearance.performAsCurrentDrawingAppearance {
+      guard let colour = colour.usingColorSpace(.sRGB) else { return }
+      ground = uniformColour(colour.redComponent, colour.greenComponent, colour.blueComponent)
     }
   }
   return UniformLook(
-    scale: view.convertToBacking(NSSize(width: 1, height: 1)).width, dark: host.isDarkAppearance,
-    ground: ground, space: view.window?.colorSpace?.cgColorSpace, from: from)
+    scale: view.convertToBacking(NSSize(width: 1, height: 1)).width, dark: dark,
+    ground: ground, space: window?.colorSpace?.cgColorSpace, window: window, traits: appearance,
+    behind: colour.map { [$0] } ?? [])
 }
 
 /// Puts what the renderer has drawn in a view into pictures of its own, because AppKit's picture of the

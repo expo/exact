@@ -461,6 +461,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let session = self.session.as_mut().expect("a booted session");
         if let Some(next_covered) = coverage {
+            use exact_core::{CoreFault, CoreVerdict, RefusalCause};
             let reader = session.reader();
             let sides = &projection.tables.sides;
             // The projection has already resolved each scroll selector within its visit.
@@ -481,7 +482,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             if session
                 .set_navigation_coverage(&leaving, &entering, bars)
-                .map_err(|error| format!("navigation coverage: {error:?}"))?
+                .map_err(|error| match error {
+                    CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) => {
+                        session.layout_refusal(key)
+                    }
+                    error => format!("navigation coverage: {error:?}"),
+                })?
             {
                 self.view.covered_headers = next_covered;
                 if retry {

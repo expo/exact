@@ -748,7 +748,7 @@ pub(crate) fn project(
             out.activations
                 .insert(file.clone(), html.len() - page.activation.len()..html.len());
             if page.activation_module {
-                page.cold.deferred_media = page.cold.media && page.boot.startup.is_some();
+                page.cold.deferred = page.boot.startup.is_some();
                 out.colds.insert(file.clone(), page.cold);
             }
         }

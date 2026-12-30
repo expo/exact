@@ -1,5 +1,8 @@
 package exact.android
 
+import android.app.Activity
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.Canvas
 import android.graphics.RenderNode
 import android.os.Build
@@ -11,6 +14,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.EdgeEffect
 import kotlin.math.exp
@@ -42,6 +46,8 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** What the host draws for a whole frame goes nowhere: a page that shows one has nothing that the host draws. */
     private val nowhere = Canvas()
     private val nothing = RenderNode("edges")
+    /** Whether the window has drawn the page since its buffers were given back. */
+    private var drew = true
     /** Until when the canvas draws the page itself. */
     private var until = 0L
 
@@ -135,6 +141,16 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** Whether the window has nothing to draw on `canvas`, because a whole frame shows the page. */
     fun covers(canvas: Canvas) = shows && canvas !== nowhere && canvas.isHardwareAccelerated && !host.recordsPage
 
+    /**
+     * Paints the window's own background, while it has one, where Android cuts out the place of this view. It does that as
+     * soon as there is a surface, which is black until the first whole frame, and at a start the window can show before
+     * its copy of the splash screen is in it:
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/core/java/android/app/ActivityThread.java
+     */
+    fun fill(canvas: Canvas) {
+        host.rootView.background?.draw(canvas)
+    }
+
     /** The window system has a whole frame, before the window's next one. */
     fun show() {
         shows = true
@@ -145,7 +161,32 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         until = SystemClock.uptimeMillis() + CALM_MS
         if (!shows) return
         shows = false
+        drew = true
         asked = false
+        host.redraw()
+    }
+
+    /**
+     * Gives back the window's buffers, each as large as the screen. They show nothing while a whole frame is on the
+     * screen, but Android keeps them. HWUI makes the window's surface again, with one buffer, when the colour mode changes:
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/libs/hwui/renderthread/CanvasContext.cpp
+     */
+    fun freeWindow() {
+        val window = generateSequence(host.context) { (it as? ContextWrapper)?.baseContext }
+            .firstNotNullOfOrNull { it as? Activity }?.window
+        if (!shows || !drew || window == null || window.colorMode != ActivityInfo.COLOR_MODE_DEFAULT) return
+        // Without it the other mode is the same one.
+        if (!host.resources.configuration.isScreenWideColorGamut) return
+        drew = false
+        window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+        host.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            // Nothing is drawn in that mode, as the whole screen would change to it for a moment.
+            override fun onPreDraw(): Boolean {
+                host.viewTreeObserver.removeOnPreDrawListener(this)
+                window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+                return false
+            }
+        })
         host.redraw()
     }
 

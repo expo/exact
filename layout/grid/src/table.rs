@@ -196,8 +196,10 @@ impl TableTracks {
     #[cold]
     pub fn new(axis: usize, count: usize, style: &BoxStyle, kind: &QuestionKind) -> Box<Self> {
         Box::new(if axis == 0 {
-            let shares = style.part != Some(BoxPart::NestedTable)
-                || !matches!(kind, QuestionKind::Intrinsic(input) if !input.fits_nested_table);
+            // A table as wide as its `max-content` leaves the percentages out, as in browsers.
+            let shares = style.size[0] != LengthValue::Keyword(SizeKeyword::MaxContent)
+                && (style.part != Some(BoxPart::NestedTable)
+                    || !matches!(kind, QuestionKind::Intrinsic(input) if !input.fits_nested_table));
             Self::Columns(TableColumns::new(count, shares))
         } else {
             // The caption is outside an authored height, and inside the size a parent

@@ -62,7 +62,9 @@ path = "koma/main.rs"
 required-features = ["koma"]
 
 [features]
+authored-tests = ["semantics", "dep:serde_json"]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
+canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 shell = [
     "display/clear-ground",
@@ -101,6 +103,7 @@ post-attention = ["local-form", "display/post-attention"]
 local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_System_IO"]
 local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
+picture-cache = ["web-pictures", "display/picture-cache"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
 event-streams = ["reads", "display/event-streams", "windows-sys/Win32_System_IO"]
@@ -167,6 +170,7 @@ dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Pow
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
+login-item = ["tray"]
 resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
 tray = ["artwork", "forms", "outside", "resident", "display/status-item", "windows-sys/Win32_Globalization"]
@@ -337,6 +341,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+png = { version = "0.18", optional = true }
 exact-core = { path = "../../engine/core", optional = true }
 exact-core-engine = { path = "../../engine/core-engine", optional = true }
 exact-core-layout = { path = "../../engine/core-layout", optional = true }
@@ -399,6 +404,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+exact-gpu-surface = { path = "../../gpu/surface", features = ["test-files"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
 exact-schema = { path = "../../kernel/schema" }

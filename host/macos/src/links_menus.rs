@@ -27,7 +27,26 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
-    if selected.archive_plan.list_selection {
+    swift_sources!(swift; selected.sidebar_list => [include_str!("../swift/SidebarList.swift")]
+        else r#"@inline(__always) func syncMacSidebarFocus(_: ExactWindow) {}
+struct MacSidebarLists {
+  @inline(__always) func clear() {}
+  @inline(__always) func updateFocus() {}
+  @inline(__always) func holds(_: UInt32) -> Bool { false }
+  @inline(__always) func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
+}
+@inline(__always) func isMacSidebarBacking(_: NSView) -> Bool { false }
+"#);
+    // A list with `bind=` that is no sidebar.
+    swift_sources!(swift; selected.list_keys() && !selected.sidebar_list => [r#"@MainActor struct MacSidebarColumn {
+  var rows: [UInt32] { [] }
+  func move(_: SessionView, up: Bool, toEnd: Bool, at: TimeInterval) -> NSView? { nil }
+}
+extension MacSidebarLists {
+  @inline(__always) func column(_: UInt32) -> MacSidebarColumn? { nil }
+}
+"#]);
+    if selected.list_keys() {
         swift_sources!(swift; selected.list_menus && selected.shortcuts => [
             include_str!("../swift/ListClipboard.swift")
         ] else r#"extension FlippedDocumentView {
@@ -131,7 +150,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     at = UInt32(exactly: snapshot.parent(node))
   }
   defer { previous = group }
-  guard at != nil, let group, previous != group else { return nil }
+  guard at != nil, let group, previous != group, macSubmenu(snapshot, group) != group else { return nil }
   let title = snapshot.name(group)
   let item = existing ?? NSMenuItem.sectionHeader(title: title)
   if item.title != title { item.title = title }

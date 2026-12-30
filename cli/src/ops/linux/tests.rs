@@ -161,6 +161,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Motion,
         Local,
         Reads,
+        CachedReads,
         Sends,
         LocalCommands,
         ReadsCommands,
@@ -869,9 +870,8 @@ pub(super) fn open(
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
-        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
-            api::decode_desktop::<false, true>(&bytes).map(drop)
-        }
+        Local | Reads | CachedReads | Sends | LocalCommands | ReadsCommands | SendsCommands
+        | DataTransfer(_) => api::decode_desktop::<false, true>(&bytes).map(drop),
         MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
             api::decode_desktop::<true, true>(&bytes).map(drop)
         }
@@ -968,6 +968,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let (origin, account) = ("apps/notes/fixtures/local", "apps/notes/release");
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
+        (
+            "exact-linux-picture-cache",
+            format!(
+                "source thumb(token: string) -> Image:\n  url \"https://a.test/thumb\"\n  header \"Authorization\" \"Bearer {{token}}\"\n{}",
+                app("  state userId = \"one\"\n  resource cover = thumb(\"demo\")\n")
+            ),
+            "",
+            "",
+        ),
         ("exact-linux-sends", loads("  method POST\n"), "", ""),
         (
             "exact-linux-local",
@@ -1085,10 +1094,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             write("app.contract", &with(&source, extra));
             write(
                 "app.json",
-                if runner == "exact-linux-provider" {
-                    MODULE
-                } else {
-                    NAMED
+                match runner {
+                    "exact-linux-provider" => MODULE,
+                    "exact-linux-picture-cache" => {
+                        r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
+                    }
+                    _ => NAMED,
                 },
             );
             write(api::live::FILE, "worker");
@@ -1149,18 +1160,22 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
                     if extra == "frame counts" {
-                        // The policy of a linked region admits one pinned document.
-                        let named = reason.contains("A Linux game cannot read `exactFrames()`");
-                        assert!(
-                            named || runner == "exact-linux-regions",
-                            "{runner}: {reason}"
-                        );
+                        // The policy of a linked region admits one pinned document, and a cache of
+                        // pictures one kind of window.
+                        let cause = match runner {
+                            "exact-linux-regions" => "",
+                            "exact-linux-picture-cache" => "host.linux.pictureCache",
+                            _ => "A Linux game cannot read `exactFrames()`",
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     if extra == "fade" {
-                        assert!(
-                            reason.contains("The Linux window of an app with"),
-                            "{runner}: {reason}"
-                        );
+                        let cause = if runner == "exact-linux-picture-cache" {
+                            "host.linux.pictureCache"
+                        } else {
+                            "The Linux window of an app with"
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     continue;
                 }
@@ -1366,7 +1381,8 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
 fn seeded_the_debian_package_has_the_rust_providers() {
     let made = tempfile::tempdir().unwrap();
     let library = "exact_module_meter.so";
-    for file in ["app", "app.exact", library] {
+    let worker = exact_linux_api::live::FILE;
+    for file in ["app", "app.exact", library, worker] {
         std::fs::write(made.path().join(file), file).unwrap();
     }
     let app = exact_linux_api::App {
@@ -1380,7 +1396,12 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         regions: None,
         workspace: None,
         binding: None,
-        payload: None,
+        payload: Some(exact_linux_api::Payload::Providers(
+            exact_linux_api::providers::Linked {
+                queries: Some(exact_linux_api::live::Receipt::new("meter-logic", None)),
+                ..Default::default()
+            },
+        )),
         images: Default::default(),
         vectors: Default::default(),
         hint_delays: Default::default(),
@@ -1397,4 +1418,34 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         list.contains(&format!("/example.meter/{library}")),
         "{list}"
     );
+    let mut lines = list.lines();
+    let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
+    assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
+}
+
+#[test]
+fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
+    let made = tempfile::tempdir().unwrap();
+    let root = made.path();
+    let manifest = r#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    for (action, wanted) in [
+        ("openURL(\"https://help.example/\")", true),
+        ("asked = true", false),
+    ] {
+        let source = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    button \"Help\" press=help aria-keyshortcuts=\"Control+H\"\n");
+        std::fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        assert_eq!(
+            app.provider(&plan),
+            exact_linux_api::Provider::Commands,
+            "{action}"
+        );
+        let mut parts = super::parts(&app, &plan).into_iter();
+        assert_eq!(
+            parts.any(|(part, _)| part == exact_linux_api::LINKS),
+            wanted,
+            "{action}"
+        );
+    }
 }

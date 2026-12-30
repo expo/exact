@@ -321,13 +321,13 @@ pub struct ScrollBounds {
 impl super::LayoutRow {
     pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
         use crate::style_ir::{StylePropId, StyleValue};
-        let present = matches!(
-            self.interior.as_deref(),
-            Some([super::LayoutInterior::Scroll(_)])
-        );
-        let mut flags = u8::from(present) << 1;
-        if self.kind == LayoutKind::Scroll {
-            if style.horizontal_scroll() {
+        let bounds = match self.interior.as_deref() {
+            Some([super::LayoutInterior::Scroll(bounds)]) => Some(*bounds),
+            _ => None,
+        };
+        let mut flags = u8::from(bounds.is_some()) << 1;
+        if self.kind.is_scroll() {
+            if style.report_across(bounds.map_or((0., 0.), ScrollBounds::travel)) {
                 flags |= super::HORIZONTAL_SCROLL;
             }
             if let Some(StyleValue::Keyword(width)) = style.extension(StylePropId::SCROLLBAR_WIDTH)
@@ -363,9 +363,12 @@ impl super::Extended {
         self.field_margin_units().map(super::points)
     }
 
+    /// The top, right, bottom and left distances from a box to its content. They can all be zero
+    /// for a field with a written padding, in a window whose fields have margins of their own.
     pub fn content_insets(&self) -> Option<[f32; 4]> {
         let edges = self.bounds.padding;
-        (self.scroll().is_none() && edges != [0; 4]).then(|| edges.map(super::points))
+        let written = super::output::FIELD_MARGINS && self.bounds.left != 0;
+        (self.scroll().is_none() && (written || edges != [0; 4])).then(|| edges.map(super::points))
     }
 
     pub fn overscroll_y(&self) -> u8 {
@@ -725,9 +728,13 @@ pub trait LayoutDriver: core::any::Any {
         None
     }
 
+    /// The texts answer in this environment revision from now on. Called before the turn that sets
+    /// it, so that no layout of an earlier one is laid out again as that turn begins.
+    fn expect_env_revision(&mut self, _rev: u64) {}
+
     /// Update the host font/typography environment revision so cached Tier-2
     /// `PreparedCore` and layout fragments re-measure on Dynamic Type / Bold Text
-    /// / locale / font changes (`LLP 1186.004` D3).
+    /// / locale / font changes (`LLP 1186.004` D3). A revision never comes back.
     fn set_env_revision(&mut self, _rev: u64) {}
 
     /// Exact shrink-wrap width (in 1/64 px) preserving the line count at `max_width`

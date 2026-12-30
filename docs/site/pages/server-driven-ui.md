@@ -34,7 +34,7 @@ component Newsroom:
             text "This screen needs a connection." testId="placeholder"
 ```
 
-Save it as `app.contract`. An app with a `remote-surface` also publishes the client library, as eight files under `/sdui/`. An app without one publishes none of them.
+Save it as `app.contract`. An app with a `remote-surface` also publishes the client library, as eight files under `/sdui/`. An app without one publishes none of them. Each page of an app with a `remote-surface` carries the code of every route, because the page's one import map belongs to the client library.
 
 Contract also has `source name() as remote X3RS`, which declares a screen's address. It does not fill a `remote-surface` yet. On the web, the page requests that address and reads the reply as JSON, which fails for a real screen, so leave it out.
 
@@ -102,7 +102,7 @@ import("exact-sdui/surface-host").then(({ mountRemoteSurface, observeSduiSurface
 });
 ```
 
-Name the script in `app.json`. It must be a local `.js` file with `defer`:
+Name the script in `app.json`:
 
 ```json
 {
@@ -111,6 +111,7 @@ Name the script in `app.json`. It must be a local `.js` file with `defer`:
 }
 ```
 
+- With a server-driven screen, every script in `host.web.head` must be a file in `assets/`. The build refuses inline scripts, scripts from other sites, styles, stylesheets and `host.web.csp`. A script with `type: "module"` can also import `exact-sdui/surface-host` by name.
 - `observeSduiSurfaces` finds the surface by its `testId`, hides it and gives your function an empty element beside it.
 - If a load fails or the server cannot answer a press, `showScreen(false)` brings the placeholder back. Following a link to another section tries again.
 - Moving to another route can remove the drawn screen from the page. `entry.surface.after(host)` puts it back. The loop checks the address again after each reply in case the reader changed sections while waiting.
@@ -219,14 +220,15 @@ Choose styles by name. A `StyleSpec` can set a `surface` such as `card`, a `tone
 
 ## Run the page locally
 
-The script asks the page's own server for `/screens/today` and `/actions/save_story`. To try it locally, save this as `newsroom/serve.mjs`. It serves the built page and forwards those requests to Rust.
+The script asks the page's own server for `/screens/today` and `/actions/save_story`. To try it locally, save this as `newsroom/serve.mjs`. It serves the built page with its content security policy and forwards those requests to Rust.
 
 ```js
 import { createServer, request } from "node:http";
-import { serveStatic } from "../exact/web/serve/serve.mjs";
+import { serveStatic, staticPublication } from "../exact/web/serve/serve.mjs";
 
+const site = staticPublication("dist");
 createServer((req, res) => {
-  if (!/^\/(screens|actions)\//.test(req.url)) return serveStatic("dist", req, res);
+  if (!/^\/(screens|actions)\//.test(req.url)) return serveStatic("dist", req, res, null, null, site);
   const api = request({
     host: "127.0.0.1", port: 8790, path: req.url, method: req.method, headers: req.headers
   }, reply => {
@@ -241,11 +243,11 @@ createServer((req, res) => {
 Run `cargo run` in `newsroom-server/`. In another terminal, run these commands in `newsroom/` with Node.js 24.
 
 ```sh
-exact --static-web build . --out dist
+exact --static-web build . --out dist --json > dist.json
 node serve.mjs
 ```
 
-Open `http://127.0.0.1:8791/`, type a note and press **Save story**. The count goes up by one. Follow **Sport** and check that the note stays in the field. Stop the Rust server and reload the page to see the placeholder.
+The server reads the record of the build in `dist.json`. Open `http://127.0.0.1:8791/`, type a note and press **Save story**. The count goes up by one. Follow **Sport** and check that the note stays in the field. Stop the Rust server and reload the page to see the placeholder.
 
 ## Handle a button
 
@@ -289,7 +291,7 @@ A server can set text, pick from the named styles, place the islands you registe
 
 Nothing is signed. The page trusts whatever answers at that address, so serve it over HTTPS. The list of allowed actions protects the page, not the server: check who is asking on every action.
 
-The build writes a content security policy for each page to `sdui-csp.json`. Your web server has to send it as a header.
+The build writes a content security policy for each page to `sdui-csp.json`. The static host (`web/serve/serve.mjs --publication`) sends it. Any other web server has to send it as the `Content-Security-Policy` header.
 
 ## Widgets and web artifacts
 

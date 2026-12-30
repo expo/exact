@@ -65,16 +65,21 @@ impl Running {
         let attached = self.held.get(name)?.attached.as_ref()?;
         let why = match asked(op) {
             Asked::Read => return None,
-            Asked::Input(_) if attached.input => return None,
+            // Without a socket, permission would not help. The host says why.
+            Asked::Input(_) if attached.input || attached.socket.is_none() => return None,
             Asked::Input(verb) => format!(
                 "`{verb}` needs permission, because a person uses the app that `exact dev {name}` opened. They press a in that terminal, or start it with --agent-input."
             ),
             Asked::Other(verb) if name == "macos" => format!(
                 "`{verb}` cannot run in the shared Mac app. Use `exact close macos` to stop sharing and leave the app open."
             ),
-            Asked::Other(verb) => format!(
-                "`{verb}` does not run here, because a person owns the app that `exact dev {name}` opened. For a copy of your own, run `exact close {name}`, then `exact open {name} /`."
-            ),
+            Asked::Other(verb) => {
+                // Frames are recorded in device time.
+                let live = if verb == "record" { " --live" } else { "" };
+                format!(
+                    "`{verb}` does not run here, because a person owns the app that `exact dev {name}` opened. For a copy of your own, run `exact close {name}`, then `exact open {name} /{live}`."
+                )
+            }
         };
         Some(Refused::new(Code::Busy, why))
     }

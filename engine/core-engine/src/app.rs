@@ -419,6 +419,9 @@ impl NavSnapshot {
     }
 }
 
+#[cfg(exact_restoration_state)]
+type WindowWrites = Vec<(exact_plan::SlotsId, exact_plan::Value)>;
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Drop
     for crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -802,11 +805,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
-        let fenced = self.apply_sibling_fence();
+        let remaining = self.apply_sibling_fence();
+        let fenced = remaining.is_some();
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         self.adopt_saved_settings();
         // Its requests read the settings of the next person.
-        self.hear_reset();
+        self.hear_reset(remaining);
         fenced
     }
 
@@ -824,14 +828,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Another window called `reset`. This window's answers are from before it.
-    fn hear_reset(&mut self) {
+    fn hear_reset(&mut self, remaining: Option<Vec<usize>>) {
         let app = self.window.app.as_ref();
         let resets = app.map_or(0, |app| app.resets.load(Ordering::Acquire));
         if resets != self.window.seen_resets {
             self.window.seen_resets = resets;
             self.drop_kept();
             if let Some(session) = &mut self.session {
-                let settled = session.end_kept();
+                let settled = session.end_kept(remaining);
                 self.record_root_state(settled);
             }
             #[cfg(any(not(exact_core_product), exact_shared_settings))]
@@ -841,18 +845,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn apply_sibling_fence(&mut self) -> bool {
-        let Some(app) = self.window.app.as_ref() else {
-            return false;
-        };
+    fn apply_sibling_fence(&mut self) -> Option<Vec<usize>> {
+        let app = self.window.app.as_ref()?;
         if app.auth_epoch() == self.window.seen_auth_epoch {
-            return false;
+            return None;
         }
         let (epoch, fence_url) = app.fence_snapshot();
         if epoch == self.window.seen_auth_epoch {
-            return false;
+            return None;
         }
         self.window.seen_auth_epoch = epoch;
+        #[cfg(not(exact_core_no_std))]
+        self.calls.clear_decoder();
         #[cfg(exact_restoration_state)]
         self.reset_window_values();
         self.discard_window_launches();
@@ -885,6 +889,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             exact_engine_api::WindowIntent::Open { issued_epoch, .. }
             | exact_engine_api::WindowIntent::Close { issued_epoch, .. } => *issued_epoch >= epoch,
         });
+        let remaining = self
+            .session
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.resources_to_restart(true));
         if ROUTES && self.session.is_some() {
             let _ = self.apply_local_fence_reset(&fence_url);
         }
@@ -896,7 +904,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     issued_epoch: epoch,
                 });
         }
-        true
+        Some(remaining)
     }
 
     /// Last `ExactApp.auth_epoch` observed by this window (`0` when single-window or before any fence).
@@ -913,6 +921,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn snapshot_epoch(&self) -> u64 {
         let app = self.window.app.as_deref();
         app.map_or(self.window.seen_auth_epoch, ExactApp::auth_epoch)
+    }
+
+    // Epochs count fences within one app instance. Until its first fence, a new app
+    // can reopen a window saved at any epoch without advancing its own counter.
+    fn accepts_snapshot_epoch(&self, saved: u64) -> bool {
+        let current = self.snapshot_epoch();
+        current == 0 || current == saved
     }
 
     /// What a window record must match besides its epoch. `None` while no account is known.
@@ -952,30 +967,44 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// The writes that `record` asks for: none while it waits for its account.
+    /// Stage the record until the page and all its guards have passed validation.
     #[cfg(exact_restoration_state)]
-    fn read_window_record(
-        &mut self,
-        record: &str,
-    ) -> Result<Vec<(exact_plan::SlotsId, exact_plan::Value)>, String> {
+    fn read_window_record<'a>(
+        &self,
+        record: &'a str,
+    ) -> Result<(WindowWrites, Option<&'a str>), String> {
         if !self.plan.has_restoration_state() {
             return Err("window state does not apply to this launch".into());
         }
         if let Some(scope) = self.window_scope()? {
             let values = record.strip_prefix(&scope);
             let writes = values.and_then(|text| self.read_window_values(text));
-            return writes.ok_or("invalid window state or stale schema".into());
+            return Ok((writes.ok_or("invalid window state or stale schema")?, None));
         }
-        let store = self.kept.get_or_insert_with(Default::default);
-        store.waiting_window = Some(record.to_owned());
-        Ok(Vec::new())
+        Ok((Vec::new(), Some(record)))
+    }
+
+    #[cfg(exact_restoration_state)]
+    fn wait_for_window_account(&mut self, record: &str) {
+        self.kept
+            .get_or_insert_with(Default::default)
+            .waiting_window = Some(record.to_owned());
     }
 
     /// Restore the values of a [`Self::window_record`] of any length and leave the page alone.
     #[cfg(all(exact_restoration_state, not(exact_core_product)))]
     pub fn restore_window_record(&mut self, record: &str) -> Result<(), String> {
-        let writes = self.read_window_record(record)?;
-        self.apply_window_values(writes)
+        self.apply_window_record(record)
+    }
+
+    #[cfg(exact_restoration_state)]
+    fn apply_window_record(&mut self, record: &str) -> Result<(), String> {
+        let (writes, waiting) = self.read_window_record(record)?;
+        self.apply_window_values(writes)?;
+        if let Some(record) = waiting {
+            self.wait_for_window_account(record);
+        }
+        Ok(())
     }
 
     /// Name who is signed in, or nobody with `""`, on a host that learns it after the window
@@ -1033,10 +1062,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(exact_restoration_state)]
-    fn read_window_values(
-        &self,
-        text: &str,
-    ) -> Option<Vec<(exact_plan::SlotsId, exact_plan::Value)>> {
+    fn read_window_values(&self, text: &str) -> Option<WindowWrites> {
         let mut lines = text.split_terminator('\n');
         let mut writes = Vec::new();
         for row in &self.plan.restoration_state {
@@ -1140,10 +1166,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     #[cfg(exact_restoration_state)]
-    fn apply_window_values(
-        &mut self,
-        writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
-    ) -> Result<(), String> {
+    fn apply_window_values(&mut self, writes: WindowWrites) -> Result<(), String> {
         let choices: Vec<_> = writes.iter().map(|(id, _)| *id).collect();
         self.settle_window_values(writes, &choices)
     }
@@ -1152,7 +1175,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_restoration_state)]
     fn settle_window_values(
         &mut self,
-        writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+        writes: WindowWrites,
         _choices: &[exact_plan::SlotsId],
     ) -> Result<(), String> {
         match self.settle_root_state(writes) {
@@ -1185,7 +1208,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.sync_auth_fence();
         #[cfg(exact_restoration_state)]
-        let (bytes, mut writes) = if let Some(bytes) = bytes.strip_prefix(b"EXWS1 ") {
+        let (bytes, window) = if let Some(bytes) = bytes.strip_prefix(b"EXWS1 ") {
             let mut parts = bytes.splitn(2, |b| *b == 0);
             let text = std::str::from_utf8(parts.next().unwrap()).map_err(|e| e.to_string())?;
             let nav = parts.next().ok_or("missing window record boundary")?;
@@ -1197,19 +1220,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let (epoch, record) = text.split_once(' ').ok_or("missing window epoch")?;
             let epoch: u64 = epoch.parse().map_err(|_| "invalid window epoch")?;
-            let now = self.window.seen_auth_epoch;
-            // Each process counts from zero, so a higher epoch is from an earlier process. That
-            // is safe only for values that wait for the account they name.
-            if epoch < now || (epoch > now && self.window_scope()?.is_some()) {
-                return Err("stale window epoch".into());
-            }
-            let writes = self.read_window_record(record)?;
             if self.plan.router.is_none() {
-                return self.apply_window_values(writes);
+                if !self.accepts_snapshot_epoch(epoch) {
+                    return Err("stale window epoch".into());
+                }
+                return self.apply_window_record(record);
             }
-            (nav, writes)
+            (nav, Some((epoch, record)))
         } else {
-            (bytes, Vec::new())
+            (bytes, None)
         };
         if !ROUTES {
             return Err("plan has no routes".into());
@@ -1224,9 +1243,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if snap.plan_route_digest != NavSnapshot::route_table_digest(&self.plan) {
             return Err("nav snapshot route table digest mismatch".into());
         }
-        if snap.auth_epoch != self.snapshot_epoch() {
+        if !self.accepts_snapshot_epoch(snap.auth_epoch) {
             return Err("nav snapshot auth_epoch mismatch".into());
         }
+        #[cfg(exact_restoration_state)]
+        let (mut writes, waiting) = match window {
+            Some((epoch, record)) if epoch == snap.auth_epoch => self.read_window_record(record)?,
+            Some(_) => return Err("window and navigation epochs differ".into()),
+            None => (Vec::new(), None),
+        };
         let session = self.session.as_mut().ok_or("session is not open")?;
         let (routes, _) = session.route().ok_or("missing session route table")?;
         exact_route::validate_restored(&routes.table, &snap.router).map_err(|e| e.to_string())?;
@@ -1250,6 +1275,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let verdict = self.apply_restored_router(snap.router, hold);
         if verdict != exact_engine_api::Verdict::Accepted {
             return Err(format!("failed to apply restored router: {verdict:?}"));
+        }
+        #[cfg(exact_restoration_state)]
+        if let Some(record) = waiting {
+            self.wait_for_window_account(record);
         }
         #[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
         if self.plan.has_restoration_state() {

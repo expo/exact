@@ -6,7 +6,7 @@ use exact_apple_session::captured_session::{read, Session};
 use exact_apple_session::let_or_return;
 use exact_apple_session::{return_if, CoreEngine, Measure, ParkedInput, StyledMeasure};
 #[cfg(exact_native)]
-use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, SECTION_REORDER};
+use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, LIST_STRIP, SECTION_REORDER};
 pub use exact_core_scene::Target;
 use exact_engine_api::*;
 use exact_scene as scene;
@@ -96,6 +96,8 @@ struct ImageSession {
     // Protect the live field until the host takes the revision containing its edit.
     unpublished_edits: BTreeSet<(Node, u32)>,
 }
+
+const _: () = assert!(core::mem::offset_of!(ImageSession, base) == 0);
 
 enum Pending {
     Engine(ParkedInput),

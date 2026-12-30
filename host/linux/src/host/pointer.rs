@@ -81,7 +81,8 @@ pub(super) struct Contact {
     down: (f32, f32),
     last: (f32, f32),
     /// The control under the finger as it came down.
-    target: Option<u32>,
+    pub(super) target: Option<u32>,
+    pub(super) canceled: bool,
     /// Once the finger has left the slop: the scroller it moves, and where it last was.
     pan: Option<(Option<u32>, f32)>,
 }
@@ -299,10 +300,10 @@ impl<
             #[cfg(not(feature = "pointer-events"))]
             return self.release_slider(x);
             #[cfg(feature = "pointer-events")]
-            return self.pointer_lift(x, y, held);
+            return self.pointer_lift((x, y), at, held);
         }
         #[cfg(feature = "pointer-events")]
-        self.release_hold(x, y, held)?;
+        self.release_hold(at, held)?;
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
                 self.activate(node, (x, y), at, held)
@@ -387,6 +388,7 @@ impl<
             down: (x, y),
             last: (x, y),
             target,
+            canceled: false,
             pan: None,
         });
     }
@@ -407,6 +409,7 @@ impl<
                     return Ok(());
                 }
                 let target = self.scroll_target(contact.down, -dy).map(|(node, _)| node);
+                contact.target = None;
                 contact.pan = Some((target, y));
             }
             Some((scroller, last)) => {
@@ -427,7 +430,13 @@ impl<
             return Ok(());
         };
         self.contact = None;
-        if contact.pan.is_some() {
+        // A finger may drift within the slop. Check where it came down
+        // in case the page moved under it before the lift.
+        if contact.pan.is_some()
+            || contact.canceled
+            || contact.target.is_some()
+                && self.hit(contact.down.0, contact.down.1) != contact.target
+        {
             return Ok(());
         }
         self.aim(contact.target);

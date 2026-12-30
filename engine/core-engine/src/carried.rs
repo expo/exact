@@ -11,8 +11,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The session's journal lines, for a comparison of what each engine journals.
     #[doc(hidden)]
     pub fn journal_lines(&self) -> Vec<String> {
+        self.journal_since(&mut 0)
+    }
+    /// The lines since `read`, which moves to the journal's end. A new session starts a new journal.
+    #[doc(hidden)]
+    pub fn journal_since(&self, read: &mut usize) -> Vec<String> {
         let session = self.session.as_ref();
-        session.map_or(vec![], |session| session.journal().to_vec())
+        let journal = session.map_or(&[][..], |session| session.journal());
+        let start = core::mem::replace(read, journal.len());
+        journal.get(start..).unwrap_or(journal).to_vec()
     }
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
@@ -379,6 +386,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
             .is_some_and(|word| word == &"continuesIfPossible");
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
+    let best = cfg!(any(test, exact_video_start)) && column_text(set, PropId::VideoStart).is_some();
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -388,6 +396,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(continues) << 6)
         | (u32::from(stays) << 8)
         | (u32::from(stacked) << 9)
+        | (u32::from(best) << 11)
 }
 
 #[cfg(test)]

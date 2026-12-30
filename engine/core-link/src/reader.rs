@@ -155,7 +155,9 @@ pub fn page_address(text: &str) -> Option<String> {
 pub struct Web {
     /// The words of `sandbox` that it knows beside `allow-scripts`.
     pub allows: &'static [&'static str],
-    /// It tells the app where a page goes, with the events of `FRAME_EVENTS` after `load`.
+    /// It tells the app where a page goes, with the events of `FRAME_EVENTS` after `load`. It also
+    /// tells a link that the person presses from one of a script, so a document with scripts can
+    /// have `navigate`.
     pub moves: bool,
 }
 
@@ -224,7 +226,7 @@ pub fn documents(
             &refuse,
         )?;
         if setting(plan, &node, PropId::NativeViewProps).is_some() {
-            if host != "macOS" {
+            if !matches!(host, "macOS" | "iOS") {
                 return Err(refuse(FETCH));
             }
             if illustration(plan, &node).is_none() || sandbox != Some("") || messages || closes {
@@ -253,7 +255,7 @@ pub fn documents(
         let passive = navigates
             .then_some(Navigate)
             .or(loses.then_some(Navigateerror));
-        if let Some(event) = passive.filter(|_| events.contains(&Message)) {
+        if let Some(event) = passive.filter(|_| events.contains(&Message) && !moves) {
             if sandbox != Some("") || messages || closes {
                 let name = event.name();
                 return Err(refuse(&format!(
@@ -263,7 +265,7 @@ pub fn documents(
         }
         match sandbox {
             Some("") if !messages && !closes => {}
-            Some("allow-scripts") if messages => {}
+            Some("allow-scripts") if messages || navigates && moves => {}
             _ if !events.contains(&Message) => {
                 let scripts = sandbox.is_some_and(|s| {
                     s.split_ascii_whitespace()
@@ -276,9 +278,10 @@ pub fn documents(
                 }));
             }
             _ => {
+                let or = if moves { " or `navigate=`" } else { "" };
                 return Err(format!(
-                    r#"{host} iframe needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler for a local interactive document."#
-                ))
+                    r#"{host} iframe needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler{or} for a local interactive document."#
+                ));
             }
         }
         let Some(src) = src else {
@@ -486,16 +489,17 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     if veto && (page.sandbox != Some("") || partition.is_some() || origins.is_some()) {
         return Err(refuse(VETO));
     }
-    let mut names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
-    let mut unkept = false;
-    names.any(|b| {
+    let names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
+    let unkept = |name: exact_plan::Value| name.as_str().and_then(kept).is_none();
+    if names.into_iter().any(|b| {
+        let mut closed = false;
         binding_closed_values(plan, &b, |name| {
-            unkept |= name.as_str().and_then(kept).is_none();
+            closed |= unkept(name);
             Some(())
         });
-        unkept
-    });
-    if unkept {
+        // The app computes some names. Those written beside them are known here.
+        closed || exact_core_plan::written_results(plan, b.expr).any(unkept)
+    }) {
         return Err(refuse(
             r#"keeps the cookies and storage of a partition across launches. Write its name after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
         ));

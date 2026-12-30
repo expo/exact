@@ -455,6 +455,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("func macReadingOrder(")
                 || line.contains("func followAppNamedBoxes(")
                 || line.contains("func carryMacReveal(")
+                || line.contains("func pruneMacURLQueries(")
                 || line.contains("func hearMacReader(")
                 || line.contains("func macDrawsTextAlone(")
                 || line.contains("func macAudioView(")
@@ -469,7 +470,10 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
     let appearance = &text[text.find("func macViewAppearance(").unwrap()..];
-    let links = include_str!("../src/links_optional.rs");
+    let links = concat!(
+        include_str!("../src/links_optional.rs"),
+        include_str!("../src/links_toolbar.rs")
+    );
     let alias = "typealias MacKeyListeners = MacProjectionIndex<UInt32>";
     let keys = &links[links.find(alias).unwrap()..];
     let (key_sync, _) = keys.split_once("\n\"#").unwrap();
@@ -834,11 +838,38 @@ component Article:
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("set_split_width"), draggable);
         assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+        assert_eq!(swift.contains("ExactSplit."), draggable);
     }
 }
 
 #[test]
-fn only_an_app_that_names_a_pane_links_the_choice() {
+fn only_mac_splits_get_an_implicit_sidebar() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let fixed = include_str!("panes/book/app.contract").replace(" minPane=200 maxPane=360", "");
+    let stack = fixed.replace("split Library width=240", "Library");
+    for (source, target, sidebar) in [
+        (&fixed, "macos", true),
+        (&stack, "macos", false),
+        (&fixed, "ios", false),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, target).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(plan.pane_slots().count(), usize::from(sidebar));
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Library"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("class RouteHeader"), sidebar);
+        assert!(!swift.contains("class MacRouteDivider"));
+    }
+}
+
+#[test]
+fn a_portable_plan_links_the_choice_only_when_it_names_a_pane() {
     use exact_macos::build::{emit_links, select_for_plan};
     let (asks, plain) = (
         r#"paneHidden(nav, "library")"#,
@@ -877,8 +908,30 @@ component Article:
             choice,
             "{command} {read}"
         );
-        for name in ["func addMacSidebarCommand", "func toggleSidebar"] {
+        for name in [
+            "func addMacSidebarCommand",
+            "func toggleSidebar",
+            "ExactSplit.",
+        ] {
             assert_eq!(swift.contains(name), choice, "{name}: {command} {read}");
+        }
+    }
+}
+
+#[test]
+fn only_a_sidebar_list_links_its_selection_and_keys() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let sidebar = include_str!("mail/sidebar-list.contract");
+    for (style, linked) in [("sidebar", true), ("inset-grouped", false)] {
+        let source = sidebar.replace("listStyle=\"sidebar\"", &format!("listStyle=\"{style}\""));
+        let plan = contract::compile(&source).unwrap();
+        let config = MacosAppConfig::defaults_for("Library");
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        for name in [
+            "class MacSidebarLists",
+            "var acceptsFirstResponder: Bool { selects }",
+        ] {
+            assert_eq!(swift.contains(name), linked, "{style}: {name}");
         }
     }
 }
@@ -893,6 +946,7 @@ fn route_divider_tracks_mouse_keyboard_and_accessibility() {
         &[
             "swift/WorkspaceRules.swift",
             "swift/Dividers.swift",
+            "swift/SplitStore.swift",
             "swift/RouteDivider.swift",
             "tests/RouteDividerTests.swift",
         ],

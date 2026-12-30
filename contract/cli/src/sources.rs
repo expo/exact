@@ -59,6 +59,7 @@ thread_local! {
 
 #[derive(Clone)]
 pub(crate) struct Sources {
+    pub(crate) preview_setup: Option<String>,
     pub(crate) allow_web_options: bool,
     /// Compiled for a session that has neither a host nor a target.
     pub(crate) hostless: bool,
@@ -420,13 +421,15 @@ impl Loader<'_, '_> {
                         }
                         crate::dials::expand(file, &scopes, dial_words)?;
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
+                        crate::permission::name_sends(file);
                         crate::placed::name_kinds(file)?;
                         crate::modules::desugar(file, &scopes, clipboard_target)?;
                         crate::modules::service_types(file, json)?;
                         crate::modules::programs(file, json, target)
                     };
+                let mut setup = None;
                 if let Some((name, strings)) = preview {
-                    file = crate::previews::select(&file, name, strings, |base| {
+                    (file, setup) = crate::previews::select(&file, name, strings, target, |base| {
                         let normalized = contract_syntax::normalize_merged(base);
                         finish(base, normalized)
                     })
@@ -455,7 +458,7 @@ impl Loader<'_, '_> {
                     selected = selected.and_then(|mut file| lists(&mut file).ok().map(|()| file));
                 }
                 if let Some(host) = target {
-                    crate::modules::passkey_names(selected.as_ref().unwrap_or(&file), host)
+                    crate::modules::host_options(selected.as_ref().unwrap_or(&file), host)
                         .map_err(|errors| resolve(&self.sources, errors))?;
                 }
                 let normalized = contract_syntax::normalize_merged(&mut file);
@@ -473,6 +476,7 @@ impl Loader<'_, '_> {
                     .filter(|m| m.handler.is_some() && m.name != m.declared)
                     .map(|m| (m.declared.clone(), m.name.clone()))
                     .collect();
+                self.sources.preview_setup = setup;
                 self.sources.selected = selected;
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
@@ -813,6 +817,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             manifest_root: app_root,
             root_given: path.to_path_buf(),
             sources: Sources {
+                preview_setup: None,
                 allow_web_options: false,
                 hostless,
                 tested,

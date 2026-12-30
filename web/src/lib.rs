@@ -25,6 +25,7 @@ mod baked_arms;
 #[doc(hidden)]
 pub use app_data::{rust_snapshot, RustBakeEntry, RustBakeRefusal};
 pub(crate) mod assets;
+pub use assets::named_files;
 pub(crate) mod binding_elide;
 pub(crate) mod bindings;
 mod build_entry;
@@ -174,7 +175,9 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-pub use admission::{check_session, check_session_with_jobs, check_source, test_sources_build};
+pub use admission::{
+    check_options, check_session, check_session_with_jobs, check_source, test_sources_build,
+};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
@@ -225,6 +228,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    permissions_policy: Option<String>,
     local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>)>,
     /// Authored statuses of a publication without a route table, which would carry them.
@@ -481,6 +485,7 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
+                file_name,
                 app_rs,
                 module,
             }) => {
@@ -489,7 +494,7 @@ fn prepare_inner(
                         app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(exact_library_build::FILE.into(), app_rs);
+                inputs.insert(file_name.into(), app_rs);
                 app_module = module;
                 None
             }
@@ -529,7 +534,11 @@ fn prepare_inner(
         plan.facts.route_options.restored = drop;
     }
     if standalone {
-        plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
+        let compact = (plan.routes.iter())
+            .filter(|route| routes::split::compact_sheet(route))
+            .map(|route| plan.str(route.name).to_owned());
+        let sheets = map.declared_modals().iter().cloned().chain(compact);
+        plan.facts.route_options.sheets = sheets.collect();
     }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;
@@ -580,7 +589,7 @@ fn prepare_inner(
     if !app_module.fetch_origins.is_empty() {
         collected.head_sources.connect(&app_module.fetch_origins);
     }
-    if plan.has_pictures() {
+    if plan.has_pictures() || modules::pastes_pictures(&plan) {
         collected.head_sources.pictures();
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
@@ -808,6 +817,9 @@ fn prepare_inner(
         })
         .transpose()?;
     let exact_paths = static_pages::parse_exact_paths(manifest)?;
+    if static_pages::ignores_shell(&plan) {
+        plan.facts.route_options.client_shell = false;
+    }
     let routed = routes::enabled(&plan) && snapshot.is_none();
     if routed {
         regions::admit_stack_entry(&mut plan)?;
@@ -890,8 +902,12 @@ fn prepare_inner(
     let all_tabs = tab_keys::select(&plan);
     plan.facts.tab_keys.clone_from(&all_tabs);
     let client_shell = plan.facts.route_options.client_shell;
+    // A page can have only one import map, and server-driven views need it for their modules.
+    // Their document policy also excludes the blob modules of a split.
+    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !uses_sdui
         && !client_shell
         && !plan.facts.replies.enabled();
     let cache_session = client_shell && standalone && !options.development;
@@ -916,14 +932,10 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
-    // SDUI's document policy excludes the blob modules used by transactional route splits, and its
-    // import map would be the second in a page of the data split.
-    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     if uses_sdui {
-        collected
-            .site_head
-            .check_screens()
-            .map_err(input_error("Keep only metadata and discovery links"))?;
+        collected.site_head.check_screens().map_err(input_error(
+            "Keep only metadata, discovery links and scripts from assets/ files",
+        ))?;
     }
     let preview_script = preview_head.contains("<script").then_some(&*preview_head);
     census.map_in_head = collected.site_head.moves_map() || preview_script.is_some();
@@ -935,8 +947,7 @@ fn prepare_inner(
         snapshot.is_some(),
         literal_regions,
         request_regions,
-    ) && !uses_sdui
-        && can_split;
+    ) && can_split;
     let account = admission::auth::declared(&plan);
     let split_shell = cache_session && snapshot.is_none();
     census.data_regions = (full_documents || split_shell)
@@ -955,7 +966,7 @@ fn prepare_inner(
         && routed
         && !plan.facts.route_options.separate.is_empty()
         && !(census.split_regions || tx_split || census.data_regions)
-        && !(account || uses_sdui || height_drag::releases(&plan))
+        && !(account || height_drag::releases(&plan))
         && region_tx::only_weight(&plan);
     let tx_split = tx_split || census.weight_waived;
     census.tx_split = tx_split;
@@ -1190,16 +1201,6 @@ fn prepare_inner(
         &collected.head_sources,
     )
     .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
-    if uses_sdui {
-        sdui::publish::attach(
-            &document_files,
-            &mut files,
-            expr::dataset::has_custom_properties(&plan),
-            plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
-            plan.facts.modules.workers,
-        )
-        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
-    }
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();
@@ -1216,6 +1217,22 @@ fn prepare_inner(
                 + output::DOCUMENT_END)
                 .into_bytes()
         });
+    }
+    if uses_sdui {
+        let mut workers = plan.facts.modules.workers;
+        workers.own |= plan.facts.replies.reads() && manifest.get("web_source_worker").is_some();
+        // A script of the app also runs in the default not-found page.
+        let not_found = String::from("404.html");
+        let scripted = collected.head_sources.active() && !document_files.contains(&not_found);
+        sdui::publish::attach(
+            document_files.iter().chain(scripted.then_some(&not_found)),
+            [&preview_head, &collected.head],
+            &mut files,
+            expr::dataset::has_custom_properties(&plan),
+            plan.facts.links_wasm() || plan.facts.replies.reads(),
+            workers,
+        )
+        .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
     if census.agent_manifest && options.fragment.is_none() && !census.edit_only {
         agent_manifest::attach(&compiled, &mut files, &collected.fingerprints)?;
@@ -1252,6 +1269,7 @@ fn prepare_inner(
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
         warnings.extend(drawing::keyboard_notes(&plan, map, app));
+        warnings.extend(plan.facts.worlds.shake_note());
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));
@@ -1313,7 +1331,7 @@ fn prepare_inner(
         })
         .transpose()?;
     let reader = plan.facts.replies.reads();
-    let head_policies = if collected.head_sources.active() && !census.edit_only {
+    let head_policies = if collected.head_sources.active() && !census.edit_only && !uses_sdui {
         let docs = document_files
             .iter()
             .filter(|file| {
@@ -1335,7 +1353,7 @@ fn prepare_inner(
                 &files,
                 &import_map,
                 false,
-                plan.facts.motion.links_wasm() || plan.facts.app_module.links_wasm(),
+                plan.facts.links_wasm(),
                 plan.facts.modules.workers,
                 &collected.head_sources,
             )
@@ -1360,6 +1378,7 @@ fn prepare_inner(
     Ok(Prepared {
         server,
         head_policies,
+        permissions_policy: plan.facts.worlds.permissions_policy(),
         local_workers: plan.facts.modules.workers.own,
         regions: census.regions.clone(),
         reader_policies,

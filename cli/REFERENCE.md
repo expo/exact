@@ -1313,12 +1313,12 @@ Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, window-capture
+Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, login-item, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone, speech-synthesis
+Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants.
@@ -4941,7 +4941,7 @@ Usage: exact test [host] [file]... [--target <string>]...
 
 iOS needs a Mac with Xcode.
 
-Hosts: web, ios; optional (with none, runs hostless).
+Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
 Arguments:
   --target <string>  optional. Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.
@@ -5311,7 +5311,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Mobile stores need --release, --store-input, --expect and a fresh --out.
 Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
@@ -5336,11 +5336,11 @@ Arguments:
   --notary-profile <string>  optional. Mac Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
   --installer-identity <string>  optional. Mac App Store package signer.
-  --provisioning-profile <string>  optional. iOS development or Mac release.
+  --provisioning-profile <string>  optional. One per iOS bundle or one for a Mac release.
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.
-  --plan                      Offline blockers. Exits 0.
+  --plan                      Blockers and source errors.
   --unsigned                  Unsigned .app.
   --link-resources            Relink Android pack resources on Windows.
   --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.

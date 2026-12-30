@@ -2099,7 +2099,7 @@ summary = "Run Contract tests in fresh sessions."
 description = "iOS needs a Mac with Xcode."
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
-hosts = ["web", "ios"]
+hosts = ["web", "ios", "windows"]
 without_host = "runs hostless"
 args = [
     { name = "target", type = "string", required = false, many = true, omit_if_absent = true, help = "Hostless. Repeat for ios, macos, tvos, android, web, linux or windows." },
@@ -2556,7 +2556,7 @@ hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
   { name = "release", help = "Release build." },
-  { name = "plan", help = "Offline blockers. Exits 0." },
+  { name = "plan", help = "Blockers and source errors." },
   { name = "unsigned", help = "Unsigned .app." },
   { name = "link-resources", help = "Relink Android pack resources on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
@@ -2580,7 +2580,7 @@ args = [
   { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
   { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
   { name = "installer-identity", type = "string", required = false, help = "Mac App Store package signer." },
-  { name = "provisioning-profile", type = "string", required = false, help = "iOS development or Mac release." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per iOS bundle or one for a Mac release." },
   { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
@@ -2892,12 +2892,12 @@ Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
+Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, login-item, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, window-capture
+Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, login-item, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone, speech-synthesis
+Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants."""

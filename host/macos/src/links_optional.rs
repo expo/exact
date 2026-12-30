@@ -204,6 +204,7 @@ let macKeyFlags = SceneFlag.fieldKey
 "#);
     swift_sources!(swift; true => [
         "let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown",
+        optional(selected.archive_plan.focus_look, ", .otherMouseDown"),
         optional(selected.archive_plan.scroll_drags, ", .scrollWheel"),
         optional(selected.key_releases, ", .keyUp"),
         optional(selected.modifier_keys, ", .flagsChanged"),
@@ -243,7 +244,12 @@ let macKeyFlags = SceneFlag.fieldKey
         swift.push_str(&format!(
             "func openingViewportCover(_ session: UnsafeMutableRawPointer) -> Bool {{ {opening} }}\n"
         ));
-        if selected.system_scheme || selected.window_content_insets || selected.screen_insets {
+        if selected.archive_plan.mac_margins
+            || selected.system_scheme
+            || selected.window_content_insets
+            || selected.screen_insets
+        {
+            swift_sources!(swift; selected.archive_plan.mac_margins => [include_str!("../swift/ContainerMargins.swift")]);
             let prefix = selected.session_prefix();
             let scheme = optional(selected.system_scheme, "_and_preferences");
             let flags = optional(
@@ -299,6 +305,7 @@ let macKeyFlags = SceneFlag.fieldKey
                 swift_sources!(swift; !selected.route_inspectors => ["private func reportColumn(_ h: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafePointer<ExactOwnerSample>, _ geometry: UnsafePointer<ExactSheetGeometry>, _ frames: UnsafePointer<ExactWindowFrames>) -> Int32 { -1 }\n"]);
             }
             swift.push_str(include_str!("../swift/WindowInsets.swift"));
+            swift_sources!(swift; selected.archive_plan.glass_availability => [include_str!("../../../apple/glass/Availability.swift")]);
             swift_sources!(swift; selected.archive_plan.screen_turn => [include_str!("../swift/ScreenOrientation.swift")]);
             swift_sources!(swift; selected.system_scheme => [include_str!("../swift/SystemScheme.swift")]
                 else include_str!("../swift/GeometryOnly.swift"));
@@ -384,6 +391,16 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
         include_str!("../swift/AccessSets.swift")
     ] else include_str!("../swift/NoAccessSets.swift"));
+    if selected.archive_plan.mac_key_groups {
+        header.push_str(
+            r#"typedef struct {
+    uint32_t row, count;
+    double left, right;
+} ExactFocusCell;
+size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
+"#,
+        );
+    }
     swift_sources!(swift; selected.archive_plan.mac_key_groups => [
         &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
         r#"/// The engine marks a toolbar with `aria-orientation="vertical"`.
@@ -405,14 +422,15 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) static func recover(_: Held, _: SessionView) {}
 }
 "#);
-    swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
+    let list_keys = selected.list_keys();
+    swift_sources!(swift; list_keys => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macListTabOrigin(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }
 @inline(__always) func macListStopsChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
-    if selected.archive_plan.list_selection {
+    if list_keys {
         use exact_scene::state::{BOUNDLIST, SELECTIONMODE};
         writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();
         writeln!(swift, "let macBoundRowMask: UInt32 = {SELECTIONMODE}").unwrap();
@@ -505,18 +523,28 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabKeyView(_ view: NSView?) -> NSView?" => "MacTabStrip.inGroup(view)", "nil";
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
+    let panes = selected.archive_plan.pane_choice;
+    swift_sources!(swift; selected.tab_sidebar || panes => [
+        include_str!("../swift/SidebarPage.swift"),
+        optional(!selected.tab_sidebar, r#"
+@MainActor func placeMacPage(_ window: ExactWindow, _ page: SessionView) {
+  window.contentView = MacSidebarPage(page, minimumHeight: window.contentMinSize.height)
+}
+"#)
+    ]);
     swift_sources!(swift; selected.tab_sidebar => [
         include_str!("../swift/TabSidebar.swift"),
         if selected.archive_plan.mac_sidebar_sections {
             include_str!("../swift/SidebarSections.swift")
         } else {
             "typealias WindowSidebar = MacTabSidebar\n"
-        },
-        optional(!selected.archive_plan.bar_placement, r#"
-@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
-  updateMacSidebar(host, snapshot, revision)
-}
-"#)
+        }
+    ]);
+    swift_sources!(swift; (selected.tab_sidebar || panes) && !selected.archive_plan.bar_placement => [
+        "@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {\n",
+        optional(selected.tab_sidebar, "  updateMacSidebar(host, snapshot, revision)\n"),
+        optional(panes, "  host.syncRouteHeader()\n"),
+        "}\n"
     ]);
     let menus = selected.sidebar_menus && selected.context_menus && selected.native_hints;
     swift_sources!(swift; menus => [
@@ -553,7 +581,8 @@ struct MacInterest {
 "#);
     emit_router_and_href_links(selected, header, swift);
     emit_dialog_and_menu_links(selected, swift);
-    emit_chrome_material_and_scope_links(selected, swift);
+    crate::links_toolbar::emit_toolbar_links(selected, swift);
+    emit_material_and_scope_links(selected, swift);
 }
 
 fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) {
@@ -902,370 +931,7 @@ pub(crate) fn orders_items(selected: &SelectedPlan) -> bool {
     selected.item_order || selected.origin
 }
 
-fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {
-    swift_sources!(swift; selected.nav_chrome && selected.field && selected.worker_engine => [r#"@MainActor func prepareAppBackEdit(_ host: SessionView) -> Bool {
-  guard let toolbar = host.toolbarHostStorage as? MacToolbarHost,
-    let snapshot = host.snapshot else { return false }
-  // The field that confirmed the edit can lose focus before the worker replies.
-  if let pending = toolbar.confirmingField {
-    if let node = snapshot.node(pending.id), node.generation == pending.generation,
-      !macFieldSettled(host, node) { return false }
-    toolbar.confirmingField = nil
-  }
-  if let id = host.activeFocusedMacNodeId(), let node = snapshot.node(id) {
-    guard macFieldSettled(host, node) else { return false }
-    if macWorkspaceComposing(host) { toolbar.confirmingField = (id, node.generation) }
-  }
-  return true
-}
-"#] else "@inline(__always) func prepareAppBackEdit(_ host: SessionView) -> Bool { true }\n");
-    swift_sources!(swift; selected.search_controls && selected.field => [r#"@MainActor func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool {
-  guard let scene = host.snapshot, let control: ExactSceneKeyboardHints = scene.row(action, .keyboardhints),
-    control.flags & 32 != 0, let id = host.activeFocusedMacNodeId(),
-    let field: ExactSceneFieldHints = scene.row(id, .fieldhints), field.search != 0
-  else { return false }
-  return scene.parent(action) == scene.parent(id)
-}
-"#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
-    let header_select = selected.header_select
-        && selected.nav_chrome
-        && selected.form_controls
-        && selected.native_hints;
-    swift_sources!(swift; header_select => [include_str!("../swift/ToolbarSelect.swift")]);
-    let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
-    swift_sources!(swift; scopes => [
-        include_str!("../../../apple/scene/SearchOptions.swift"),
-        include_str!("../swift/SearchScopes.swift")
-    ]);
-    swift_sources!(swift; selected.nav_chrome && scopes => [r#"@MainActor func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? {
-  guard let host, let scene = host.snapshot else { return nil }
-  let control = MacSearchScopes()
-  control.configure(host, id, scene, !enabled, scene.name(id), host.testIds[id])
-  control.sizeToFit()
-  return control
-}
-"#] else "@inline(__always) func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? { nil }\n");
-    swift_sources! { swift;
-        selected.archive_plan.header_default && selected.nav_chrome => [include_str!("../swift/HeaderDefault.swift")]
-            else "@inline(__always) var macHeaderDefaultFlag: UInt32 { 0 }\n\
-                  @inline(__always) func macHeaderRoleTitle(_: UInt32) -> String? { nil }\n\
-                  @MainActor @inline(__always) func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Snapshot) {}\n";
-    }
-    swift_sources!(swift; selected.archive_plan.bar_priority && selected.nav_chrome => [r#"
-@inline(__always) var macPriorityMask: UInt32 { 3 << 21 }
-@MainActor func macApplyPriority(_ item: NSToolbarItem, _ flags: UInt32) {
-  item.visibilityPriority =
-    switch flags >> 21 & 3 {
-    case 1: .low
-    case 2: .high
-    default: .standard
-    }
-}
-"#] else "@inline(__always) var macPriorityMask: UInt32 { 0 }\n\
-          @MainActor @inline(__always) func macApplyPriority(_: NSToolbarItem, _: UInt32) {}\n");
-    swift_sources!(swift; selected.wordmark && selected.nav_chrome && selected.native_hints => [
-        include_str!("../swift/ToolbarWordmark.swift")
-    ] else "typealias MacToolbarState = NSObject\n");
-    let segments = selected.archive_plan.title_segments && selected.nav_chrome;
-    swift_sources!(swift; segments => [include_str!("../swift/ToolbarSegments.swift")]
-        else "@inline(__always) var macSegmentFlag: UInt32 { 0 }\n\
-             @inline(__always) func macToolbarSegments(_: SessionView, _: Snapshot, _: NSObject, _: [Any]) -> [NSToolbarItem] { [] }\n");
-    let search = selected.header_search && selected.nav_chrome && selected.native_hints;
-    let tokens = selected.search_tokens();
-    swift_sources!(swift; search || tokens => [include_str!("../swift/ToolbarSearch.swift")]);
-    swift_sources!(swift; tokens => [
-        &include_str!("../../../apple/scene/SearchFilters.swift").replace("SceneState.checked", "macFormCheckedMask"),
-        include_str!("../swift/SearchTokens.swift"),
-        "@MainActor func applySearchTokens(_ field: MacHeaderSearch, _ scene: Snapshot) { (field as? MacTokenSearch)?.applyTokens(scene) }\n"
-    ] else "@inline(__always) func projectsSearchTokens(_: Snapshot, _: UInt32) -> Bool { false }\n\
-             @inline(__always) func macTokenFields(_: Snapshot, _: some Sequence<UInt32>) -> [UInt32] { [] }\n");
-    swift_sources!(swift; search => [
-        optional(!tokens, "@MainActor func makeMacSearch(_ host: SessionView, _ node: ExactSceneNode, _: Snapshot) -> MacHeaderSearch { MacHeaderSearch(host, node) }\n\
-             @inline(__always) func matchesMacSearch(_: MacHeaderSearch, _: Snapshot, _: UInt32) -> Bool { true }\n\
-             @inline(__always) func applySearchTokens(_: MacHeaderSearch, _: Snapshot) {}\n"),
-        include_str!("../swift/ToolbarSearchItem.swift")
-    ]
-        else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
-             @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n");
-    if (search || tokens) && selected.archive_plan.field_length {
-        swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
-    }
-    swift_sources!(swift; selected.nav_chrome && selected.native_hints || selected.tab_sidebar => [
-        include_str!("../swift/ToolbarFrame.swift")
-    ]);
-    swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
-        include_str!("../swift/NavigationCover.swift"),
-        optional(selected.archive_plan.bar_placement, include_str!("../swift/WindowToolbar.swift")),
-        optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
-        if selected.navigation_scroll && !selected.origin {
-            r#"private func syncNavigationScroll(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ th: MacToolbarHost, whole: Bool) {
-  let previous = th.primaryScrolls
-  if whole {
-    th.primaryScrolls.removeAll(keepingCapacity: true)
-  } else {
-    for removal in revision.removals where removal.table == SceneTable.chrome.rawValue {
-      th.primaryScrolls.removeValue(forKey: UInt32(truncatingIfNeeded: removal.key))
-    }
-  }
-  for row in revision.chrome {
-    th.primaryScrolls[row.node] = row.scroll != 0 ? row.scroll : nil
-  }
-  for (route, id) in previous where th.primaryScrolls[route] != id {
-    (host.views[id] as? SceneScrollView)?.setNavigationInsets(primary: false, creditLimit: NSEdgeInsets())
-  }
-  refreshNavigationInsets(host)
-}
-func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
-  guard let th = host.toolbarHostStorage as? MacToolbarHost,
-    let session = host.session, let snapshot = host.snapshot else { return }
-  func refresh(_ id: UInt32) {
-    guard let scroll = host.views[id] as? SceneScrollView else { return }
-    var measured = ExactNavigationClearance()
-    guard exact_session_navigation_clearance(session, snapshot.header.revision, id, &measured) else { return }
-    func edges(_ value: ExactSafeAreaInsets) -> NSEdgeInsets {
-      NSEdgeInsets(top: CGFloat(value.top), left: CGFloat(value.left),
-        bottom: CGFloat(value.bottom), right: CGFloat(value.right))
-    }
-    scroll.setNavigationInsets(primary: true, creditLimit: edges(measured.credit),
-      padding: edges(measured.padding), readsInset: measured.edges != 0)
-  }
-  if let route {
-    if let id = th.primaryScrolls[route] { refresh(id) }
-  } else {
-    for id in th.primaryScrolls.values { refresh(id) }
-  }
-}
-"#
-        } else {
-            "@inline(__always) private func syncNavigationScroll(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ th: MacToolbarHost, whole: Bool) {}\n"
-        },
-        r#"@MainActor func syncAppToolbarChrome(
-  _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
-  changed: Set<UInt32>, removed: [UInt32], reordered: Bool
-) {
-  guard let win = host.window else { return }
-"#,
-        // Restore the display mode before the sidebar measures the title bar.
-        optional(selected.tab_sidebar && selected.archive_plan.bar_placement,
-            "  defer { updateMacSidebar(host, snapshot, revision) }\n"),
-        r#"  let th = MacToolbarHost.of(host)
-  syncNavigationScroll(host, snapshot, revision, th, whole: whole)
-"#,
-        optional(header_select, "  defer { refreshToolbarSelects(win, snapshot, whole ? nil : changed) }\n"),
-        optional(header_select && route_toolbars(selected), r#"  defer {
-    for sheet in host.routeSheets.windows {
-      refreshToolbarSelects(sheet, snapshot, whole ? nil : changed)
-    }
-  }
-"#),
-        r#"  var candidates = Set(revision.chrome_items.map(\.node))
-  var routesChanged = !revision.entries.isEmpty || !revision.chrome.isEmpty
-  var modalChanged = !revision.dialogs.isEmpty
-  var named = !revision.labels.isEmpty
-  for removal in revision.removals {
-    switch removal.table {
-    case SceneTable.chrome.rawValue, SceneTable.entry.rawValue: routesChanged = true
-    case SceneTable.chromeitem.rawValue: candidates.insert(UInt32(truncatingIfNeeded: removal.key))
-    case SceneTable.dialog.rawValue: modalChanged = true
-    case SceneTable.label.rawValue: named = true
-    default: break
-    }
-  }
-  var fieldChanged = false
-  let updated = th.actions.update(
-    whole: whole, candidates: candidates, changed: changed, removed: removed, reordered: reordered,
-    refreshAll: routesChanged || modalChanged,
-    roots: revision.children.prefix(Int(revision.header.roots)),
-    parent: { snapshot.parent($0) }, children: snapshot.children
-  ) { id in
-    guard let row = appToolbarChromeRow(snapshot, id),
-      let node = snapshot.node(id) else { return nil }
-    if node.kind == SceneKind.field.rawValue {
-      fieldChanged = true
-      let item = MacToolbarHost.ItemSpec(identifier: "exact.search.\(id).\(node.generation)",
-        title: snapshot.name(id), toolTip: nil, symbolName: nil, nodeId: id,
-        enabled: snapshot.acceptsTarget(id, generation: node.generation), leading: false)
-      return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
-    }
-    if isMacSearchCommand(snapshot, id) || projectsSearchTokens(snapshot, id) { return nil }
-    let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
-"#,
-        optional(selected.archive_plan.bar_placement, r#"
-    if row.flags & 64 != 0 {
-      var parts = LengthPrefixedParts(label)
-      guard let name = parts.next(), let group = parts.next(), let command = parts.next() else { return nil }
-      let identifier = "exact.window.\(group)"
-      if th.savedToolbar.identifier != identifier {
-        th.toolbar = MacSavedToolbar(identifier: identifier)
-      }
-      if let bar = th.toolbar as? MacSavedToolbar, bar.delegate == nil {
-        while let id = parts.next() { bar.defaults.append(.init("exact.command.\(id)")) }
-      }
-      let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
-        title: title.isEmpty ? name : title, toolTip: macAdvisoryTitle(snapshot, id),
-        symbolName: symbol.isEmpty ? nil : symbol, nodeId: id,
-        enabled: snapshot.acceptsTarget(id, generation: node.generation) && row.flags & 2 == 0,
-        leading: false, flags: row.flags & macPriorityMask,
-        detail: name.isEmpty || title.isEmpty || name == title ? nil : name,
-        hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
-      return MacToolbarHost.Action(route: 0, ordinal: row.ordinal, item: item)
-    }
-"#),
-        r#"    let scopes = row.flags & 1024 != 0
-    let fallback = scopes ? "Search" : macHeaderRoleTitle(row.flags) ?? "Action"
-    let display = scopes || title.isEmpty ? (label.isEmpty ? fallback : label) : title
-    // The native action replaces its covered header. Scene admission excludes
-    // that cover alone while retaining disabled, authored inert and modal checks.
-    let enabled = snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
-    let states = (scopes ? snapshot.children(id) : []).map {
-      (snapshot.node($0)?.flags ?? 0) & (SceneFlag.disabled | SceneFlag.authoredInert)
-    }
-    let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
-      toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty || row.flags & macSegmentFlag != 0 && !title.isEmpty ? nil : symbol,
-      nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      flags: row.flags & (2048 | 512 | 1024 | macPriorityMask | macHeaderDefaultFlag | macSegmentFlag), detail: scopes ? "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" : nil,
-      hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
-    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
-  }
-  let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
-  // Labels and title images can change without any change to the actions.
-"#,
-        "  let titleChanged = named && macSegmentFlag != 0 && th.actions.values.contains { $0.item.flags & macSegmentFlag != 0 }",
-        optional(selected.wordmark, " || th.wordmarkChanged(snapshot, revision, named || reordered)"),
-        optional(selected.wordmark && route_toolbars(selected), " || host.routeSheets.windows.contains { ($0.toolbarStorage as? MacToolbarHost)?.wordmarkChanged(snapshot, revision, named || reordered) == true }"),
-        "\n",
-        r#"  guard updated || whole || routesChanged || modalChanged || backChanged || fieldChanged || titleChanged else { return }
-  host.routeSheets.changedChrome()
-  installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
-    host.routeRoots.showBack, host.routeRoots.backRoute)
-}
-// A native dialog can open and close without a change to the header in the scene.
-@MainActor func refreshDialogToolbar(_ host: SessionView) {
-  guard let source = host.toolbarHostStorage as? MacToolbarHost, let win = host.window,
-    let snapshot = host.snapshot else { return }
-  installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
-    host.routeRoots.showBack, host.routeRoots.backRoute)
-"#,
-        optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
-        r#"
-}
-@MainActor private func installMacToolbar(_ host: SessionView, _ snapshot: Snapshot, _ win: NSWindow,
-  _ source: MacToolbarHost, _ th: MacToolbarHost, _ activeRoutes: Set<UInt32>,
-  _ showBack: Bool, _ backRoute: UInt32?) {
-    let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
-    var actions = source.actions.values
-"#,
-        optional(selected.archive_plan.bar_placement, r#"    if th !== source { actions.removeAll { $0.item.isCommand } }
-"#),
-        r#"    if macModalDialog(host) != nil {
-      for index in actions.indices { actions[index].item.enabled = false }
-    }
-    let activeRoutes = source.routes(activeRoutes, in: snapshot)
-    let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
-    func onPage(_ action: MacToolbarHost.Action) -> Bool {
-      activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route)
-    }
-    let tabs = macToolbarSegments(host, snapshot, th, actions.filter(onPage))
-"#,
-        if selected.wordmark {
-            "    let segments = macTitleItems(host, snapshot, win, th, activeRoutes, tabs)\n"
-        } else {
-            "    let segments = tabs\n"
-        },
-        r#"
-    syncMacSearchMenu(host, snapshot, search)
-    let items = actions.filter { action in
-      if action.item.flags & macSegmentFlag != 0 { return false }
-      if action.item.searchFlags != 0 {
-        return actions.contains { $0.field && $0.route == action.route && $0.item.identifier == search?.itemIdentifier.rawValue }
-      }
-      return !action.field && onPage(action)
-    }.sorted {
-      $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
-    }.map(\.item)
-    if let route = backRoute, route != 0,
-      let chrome: ExactSceneChrome = snapshot.row(route, .chrome),
-      chrome.header != 0, chrome.bar != 2, chrome.back != 0 {
-      th.bindBack(chrome, in: snapshot, dialogOpen: appOpenDialogsCount(host) > 0)
-    } else {
-      th.back = nil
-    }
-    let toolbar: NSToolbar? = items.isEmpty && segments.isEmpty && !showBack && search == nil && macSidebarItems(th) == nil ? nil : th.toolbar
-    th.sync(items: items, showBack: showBack, search: search, segments: segments)
-    showMacToolbar(win, th.toolbar, toolbar != nil)
-"#,
-        optional(selected.archive_plan.bar_placement, "    th.projectPage(win)\n"),
-        r#"    installHeaderDefault(win, toolbar == nil ? nil : th.toolbar, snapshot)
-}
-"#,
-        if selected.hidden_bars {
-            r#"
-@MainActor func macHidesBack(_ host: SessionView, _ snapshot: Snapshot, _ route: UInt32?) -> Bool {
-  let entries = snapshot.entries
-  // A tab numbers the pages of each split column from zero, so any visible page can be in front.
-  let ordered = entries.contains {
-    $0.node != 0 && $0.node == route && ($0.modal_group != 0 || entryPresentedStack($0) == 0)
-  }
-  let pages = entries.filter {
-    ordered ? $0.node == route
-      : $0.modal_group == 0 && $0.column != 3 && host.routeRoots.visible.contains($0.node)
-  }
-  let modes = pages.compactMap { (snapshot.row($0.node, .chrome) as ExactSceneChrome?)?.mode }
-  return !modes.isEmpty && modes.allSatisfy { $0 == 1 }
-}
-"#
-        } else {
-            "@inline(__always) func macHidesBack(_: SessionView, _: Snapshot, _: UInt32?) -> Bool { false }\n"
-        },
-        optional(route_toolbars(selected), r#"@MainActor func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {
-  guard let th = host.toolbarHostStorage as? MacToolbarHost else { return }
-  for sheet in host.routeSheets.windows {
-    guard let route = sheet.route else { continue }
-    let owner = sheet.toolbarStorage as? MacToolbarHost
-      ?? MacToolbarHost(identifier: "exact.sheet.\(ObjectIdentifier(sheet).hashValue)", host: host)
-    sheet.toolbarStorage = owner
-    let title = snapshot.sideText(route, .chrome)
-    if sheet.title != title { sheet.title = title }
-    installMacToolbar(host, snapshot, sheet, th, owner, [route], sheet.pushed, sheet.pushed ? route : nil)
-  }
-}
-"#),
-        r#"
-func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? {
-  ((host.routeSheets.toolbar ?? host.toolbarHostStorage) as? MacToolbarHost)?.back
-}
-func appToolbarChromeRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneChromeItem? {
-  (snapshot.row(id, .chromeitem) as ExactSceneChromeItem?).flatMap { ($0.flags & (1 << 5)) == 0 ? $0 : nil }
-}
-func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
-  appToolbarChromeRow(snapshot, id) != nil
-}
-"#
-    ] else "@inline(__always) func restoreMacCovers(_: SessionView, _: Snapshot, _: Revision, _: inout [UInt32]) {}\n\
-             @inline(__always) func macHeaderCovered(_: Snapshot, _: UInt32) -> Bool { false }\n\
-             @inline(__always) func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}\n\
-             @inline(__always) func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? { nil }\n\
-             @inline(__always) func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
-    let sheets = route_toolbars(selected);
-    swift_sources!(swift; selected.header_subtitle => [
-        r#"@MainActor func syncMacSubtitles(_ host: SessionView, _ snapshot: Snapshot) {
-  func show(_ route: UInt32?, in window: NSWindow) {
-    let row: ExactSceneChrome? = route.flatMap { snapshot.row($0, .chrome) }
-    let node = row?.subtitle ?? 0
-    let subtitle = node == 0 ? "" : collapseWhitespace(snapshot.text(node))
-    if window.subtitle != subtitle { window.subtitle = subtitle }
-  }
-  let routes = host.routeRoots.toolbarRoutes
-  let front = snapshot.entries.last { $0.node != 0 && routes.contains($0.node) }
-  // The entry of a page without an outlet does not name its node.
-  let page = front?.node ?? (routes != [0] ? nil : snapshot.all.first {
-    (snapshot.row($0, .chrome) as ExactSceneChrome?)?.header ?? 0 != 0 && snapshot.showsOutsideStack($0)
-  })
-  if let window = host.window { show(page, in: window) }
-"#,
-        optional(sheets, "  for sheet in host.routeSheets.windows { show(sheet.route, in: sheet) }\n"),
-        "}\n"
-    ] else "@inline(__always) func syncMacSubtitles(_: SessionView, _: Snapshot) {}\n");
+fn emit_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; selected.material && selected.native_hints && selected.field => [include_str!("../swift/FieldMaterials.swift")]
         else r#"struct MacFieldMaterials {
   @inline(__always) func compact(floor: Int) {}
@@ -1464,6 +1130,11 @@ typealias MacTitleCell = MacCaptionCell
 "#);
     }
     hooks! { swift, selected.scene_admission;
+        "macAuthoredAppearance(_ snapshot: Snapshot, _ id: UInt32) -> NSAppearance?" => [r#"{
+  let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
+  // The bits above the scheme hold the font smoothing.
+  return macSchemeAppearance((scope?.scheme ?? 0) & 3)
+}"#], "nil";
         @MainActor r#"applyAppColourScopes(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
   changed: Set<UInt32>, removed: [UInt32]
@@ -1479,9 +1150,7 @@ typealias MacTitleCell = MacCaptionCell
       host.installedColourScopes.remove(id)
       continue
     }
-    let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
-    // The bits above the scheme hold the font smoothing.
-    let desired = macSchemeAppearance((scope?.scheme ?? 0) & 3)
+    let desired = macAuthoredAppearance(snapshot, id)
     if desired != nil { host.installedColourScopes.insert(id) }
     else { host.installedColourScopes.remove(id) }
     if view.appearance?.name != desired?.name {

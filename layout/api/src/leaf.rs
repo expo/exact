@@ -360,7 +360,14 @@ pub fn measure_leaf_cached(
     let epoch = tree.epoch(node);
     let memo = leaf_memos.current(node, epoch, env);
     let empty = memo.last_w == NO_LEAF_UNIT && memo.max_w == NO_LEAF_UNIT;
-    let hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
+    let mut hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
+    if matches!(hit, Some(None)) && had_one_line(memo) && src.is_one_line_wherever_it_fits() {
+        // Its line then answers for each width that it fits (LLP 1186, "Few questions").
+        if let Some(text) = unwrapped(src).ok()? {
+            record_unwrapped(tree, node, src, text, memo);
+            hit = Some(lookup_memo(memo, Some(src), known, false));
+        }
+    }
     let fits = |m: &LeafMetrics| !(m.overflows() && shows_overflow(src, tree, node));
     let measure = || {
         let mut m = src.measure(known).ok()?;
@@ -462,7 +469,8 @@ pub fn measure_leaf_natural(
         )));
     }
     if let Some(text) = unwrapped(src)? {
-        record_unwrapped(tree, node, src, epoch, env, text, leaf_memos);
+        let memo = leaf_memos.current(node, epoch, env);
+        record_unwrapped(tree, node, src, text, memo);
         let [w, h, b] = text;
         return Ok(Some((None, w, h, Some(b))));
     }

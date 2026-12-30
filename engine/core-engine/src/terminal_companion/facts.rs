@@ -337,6 +337,8 @@ pub struct PointerHandlers {
     pub cancel: bool,
     /// `touch-action="none"`: a finger on the element scrolls nothing.
     pub keeps_touch: bool,
+    /// Its `hover` action takes a `PointerEvent`.
+    pub crosses: bool,
 }
 
 #[cfg(feature = "pointer-events")]
@@ -419,6 +421,7 @@ pub enum AudioEvent {
 pub struct MarkdownText {
     source: String,
     transform: u8,
+    hyphens: exact_schema::Hyphens,
 }
 
 #[cfg(feature = "markdown-pieces")]
@@ -427,12 +430,18 @@ impl MarkdownText {
         Self {
             source: row.text.with_str(|text| text.into()),
             transform: style.text_transform(),
+            hyphens: viewport::paragraph_hyphens(style.typography().hyphens),
         }
     }
 
     /// The styled runs that the text shows.
     pub fn pieces(&self) -> Vec<exact_markdown::Piece> {
-        carried::markdown_pieces(&self.source, self.transform)
+        let mut pieces = carried::markdown_pieces(&self.source, self.transform);
+        for piece in &mut pieces {
+            let text = std::mem::take(&mut piece.text);
+            piece.text = self.hyphens.shown(text.into()).into_owned();
+        }
+        pieces
     }
 
     /// The runs in a text of this face, as [`measure_points`](crate::viewport) measures them.
@@ -536,6 +545,8 @@ pub struct TerminalCompanion {
     /// Each Markdown text. Its `Text` row holds the words it shows without their looks.
     #[cfg(feature = "markdown-pieces")]
     pub markdown: BTreeMap<u32, MarkdownText>,
+    /// The top, right, bottom and left distances from a box to its text. A field that has none
+    /// gets the host's own margins.
     pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: Option<Box<BTreeMap<u32, exact_core_plan::paint::ColourScope>>>,
 }
@@ -556,6 +567,14 @@ impl TerminalCompanion {
 
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
+    }
+
+    /// The dialog with this `id`. Another element can have the same `id` or `testId`.
+    pub fn dialog(&self, id: &str) -> Option<u32> {
+        self.nodes.iter().find_map(|(&node, m)| {
+            let dialog = m.semantic_tag.as_deref() == Some("dialog");
+            (dialog && m.id.as_deref() == Some(id)).then_some(node)
+        })
     }
 
     #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]

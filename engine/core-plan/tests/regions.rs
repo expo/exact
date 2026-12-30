@@ -4,6 +4,8 @@ use exact_plan::{ActionsId, Plan};
 const EACH: &str = include_str!("fixtures/each.contract");
 const WHEN: &str = include_str!("fixtures/when.contract");
 
+#[path = "regions/computed_heights.rs"]
+mod computed_heights;
 #[path = "regions/keyed_width.rs"]
 mod keyed_width;
 
@@ -291,6 +293,36 @@ fn when_publishes_just_the_selected_arm() {
     let cold = compile(&WHEN.replace("state visible = false", "state visible = true"));
     let expected = boot(&cold, 2, Default::default(), Column::Web).unwrap();
     assert_eq!(visible(&s), visible(&expected));
+}
+
+#[test]
+fn appkit_windows_only_the_strip_with_a_drop_handler() {
+    let source = r#"component App:
+  state moved = ""
+  action drop(item: string, before: string?):
+    moved = item
+  view:
+    column:
+      list id="clips" virtualized=true height=72 display="flex" reorderdrop=drop:
+        for clip in ["A", "B"] key=clip:
+          box width=90 height=72 reorderFor="clips" touch-action="none"
+      list virtualized=true height=72 display="flex" estimated-item-width=90:
+        for i in range(2000) key=i:
+          text `${i}` width=90
+"#;
+    let plan = contract::compile(source).unwrap();
+    for (host, column, expected) in [
+        (Host::AppKit, Column::Mac, Some(1)),
+        (Host::UIKit, Column::Ios, None),
+    ] {
+        let gaps = exact_core_link::DYNAMIC
+            .in_column(column)
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+        assert!(!gaps.contains_key("list.window-policy"));
+    }
 }
 
 #[test]

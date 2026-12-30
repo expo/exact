@@ -83,6 +83,10 @@ pub(crate) enum Missed {
     Height,
     /// A run asked more than is recorded.
     Asked,
+    /// So did a fast run, which measured the height of the box in one layout and placed another:
+    /// the records below the box cover only one of the two. The general solver records both, and
+    /// answers the parent once an edit comes up from here.
+    Unmatched,
     /// So did a measuring frame: a later run's list is not complete either.
     Standing,
 }
@@ -269,6 +273,14 @@ impl ObservedEntry {
         match *self {
             Self::Box(_, _, asked, answer) => Some(arena.space(asked.space(arena, answer))),
             _ => None,
+        }
+    }
+
+    /// The environment that the question was asked in.
+    pub(super) fn env(&self, arena: &FragmentArena) -> EnvRevision {
+        match self {
+            Self::Box(_, _, asked, answer) => arena.space(asked.space(arena, *answer)).env,
+            Self::Intrinsic(_, of) | Self::Allows(_, of) => of.input().env,
         }
     }
 

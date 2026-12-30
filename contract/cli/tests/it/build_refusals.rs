@@ -4,6 +4,7 @@ use super::diagnostics::{diagnostics, App};
 use std::fs;
 
 mod maps;
+mod serving;
 mod streams;
 
 const BUNDLE: &str = "app.bundle.mjs";

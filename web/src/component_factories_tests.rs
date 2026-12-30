@@ -174,17 +174,17 @@ component Quote(points: number):
     }
     assert_eq!(
         style("Numeric"),
-        "'font-size:'+(($p[0])===0?'0':($p[0])+'px')+';'"
+        "('font-size:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid font-size');return v})($p[0])+'px;')"
     );
     assert_eq!(
         style("Unitless"),
-        r#"'font-size:'+(((($p[0]>=16)?"0":"-0"))===0?'0':((($p[0]>=16)?"0":"-0"))+'px')+';'"#
+        r#"(($p[0]>=16)?"font-size:0px;":"font-size:0px;")"#
     );
     assert_eq!(style("Template"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'px;')");
     assert_eq!(style("Percentage"), "('width:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid width');return v})($p[0])+'%;')");
     assert_eq!(
         style("Padding"),
-        r#"'padding-left:'+(((String($p[0])+"%"))===0?'0':((String($p[0])+"%"))+'px')+';'"#
+        "('padding-left:'+((v)=>{if(!Number.isFinite(v)||v<0)throw Error('Invalid padding-left');return v})($p[0])+'%;')"
     );
 
     let invalid = source.replace(
@@ -200,91 +200,6 @@ component Quote(points: number):
         "{:?}",
         result.findings
     );
-}
-
-/// A shared body prints a length, or refuses it, as a body with one use does.
-#[test]
-fn a_reused_component_checks_each_arm_of_a_changing_length() {
-    let build = |style: &str| {
-        crate::expr_tests::build(&format!(
-            r#"component App:
-  state points = 12
-  action enlarge:
-    points = 20
-  view:
-    column:
-      button "Enlarge" press=enlarge
-      Sample(points=points)
-      Sample(points=16)
-
-component Sample(points: number):
-  state wide = "2rem"
-  view:
-    text "Sample" {style}
-
-fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
-"#
-        ))
-    };
-    let cases = [
-        (
-            r#"padding-left=(points >= 16 ? "1rem" : `${points}%`)"#,
-            ["padding-left:12%;", "padding-left:1rem;"],
-        ),
-        (
-            r#"padding-left=(points >= 16 ? `${points}%` : `${points}px`)"#,
-            ["padding-left:12px;", "padding-left:20%;"],
-        ),
-        (
-            "padding-left=pick(points)",
-            ["padding-left:12%;", "padding-left:1rem;"],
-        ),
-        (
-            r#"padding-left=(points >= 16 ? wide.slice(0, 4) : "4px")"#,
-            ["padding-left:4px;", "padding-left:2rem;"],
-        ),
-        (
-            r#"margin-left=(points >= 16 ? "1rem" : points)"#,
-            ["margin-left:12px;", "margin-left:1rem;"],
-        ),
-        (
-            r#"font-size=(points >= 16 ? `${points}rem` : "4px")"#,
-            ["font-size:4px;", "font-size:20rem;"],
-        ),
-        (
-            r#"z-index=(points >= 16 ? "auto" : points)"#,
-            ["z-index:12;", "z-index:auto;"],
-        ),
-    ];
-    for (style, expected) in cases {
-        let js = extract_scripts(&build(style).unwrap());
-        assert!(js.contains("function _c0("), "{style} must be shared");
-        assert!(!js.contains("$slice"), "{style} folds its slice");
-        let before_text = js.split_once(r#"},text:"Sample""#).unwrap().0;
-        let value = before_text.rsplit_once("attrs:{style:").unwrap().1;
-        let output = crate::tests::run_js(&format!(
-            "console.log(JSON.stringify([12, 20].map(points => (($p) => {value})([points]))))"
-        ));
-        let actual: [String; 2] = serde_json::from_slice(&output).unwrap();
-        assert_eq!(actual, expected, "{style}");
-    }
-    for (style, refusal) in [
-        (
-            r#"font-size=(points >= 16 ? "1rem" : `${points}%`)"#,
-            "FontSize",
-        ),
-        (
-            r#"letter-spacing=(points >= 16 ? "1rem" : `${points}px`)"#,
-            "value needs finite constant alternatives",
-        ),
-        (
-            r#"font-stretch=(points >= 16 ? "condensed" : `${points}%`)"#,
-            "value needs finite constant alternatives",
-        ),
-    ] {
-        let error = build(style).expect_err(style);
-        assert!(error.contains(refusal), "{style}: {error}");
-    }
 }
 
 #[test]
@@ -754,7 +669,11 @@ component Badge(label: string, count: number):
         .split("function ")
         .find(|f| f.contains("items indices"))
         .unwrap();
-    assert!(row.contains("(_,k){") && !row.contains("env.at("), "{row}");
+    let (_, body) = row.split_once("){").unwrap();
+    assert!(
+        !body.contains("env.at(") && !body.replace("items indices", "").contains("items"),
+        "{row}"
+    );
 }
 
 #[test]
