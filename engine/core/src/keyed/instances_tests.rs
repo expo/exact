@@ -88,6 +88,21 @@ fn a_patch_replaces_under_its_prefixes_only() {
     );
 }
 
+#[test]
+fn a_static_site_retires_both_sides_of_its_decimal_neighbors() {
+    let mut live = Instances::default();
+    for key in ["/1", "/1/0", "/10", "/100/0", "/1:3:a/b", "/1:1:x/0", "/2"] {
+        site(&mut live, key);
+    }
+    let mut render = Instances::default();
+    render.bind("/1:1:x/0", 7, &Context::default());
+    let next = live.staged_sites(&["/1".into()], &[], render);
+    assert_eq!(next.site("/1:1:x/0").unwrap().0, 7);
+    let keys: Vec<&str> = next.sites.keys().map(AsRef::as_ref).collect();
+    assert_eq!(keys, ["/10", "/100/0", "/1:1:x/0", "/2"]);
+    assert_eq!(live.sites.len(), 7);
+}
+
 /// Cost law: staging one occurrence's render over n held occurrences copies at most
 /// 2·(1.45 log2 n + 2) index nodes, at 1,000 and at 8,000 occurrences, and shares
 /// every other. The seed stages by copying every entry, and the same check refuses it.

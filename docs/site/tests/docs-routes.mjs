@@ -188,6 +188,17 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     }));
   }
 
+  test('the not-found redirect puts the query before a redirect target fragment', () => withPage({}, async page => {
+    const old = '/docs/recipes/persisted-setting';
+    const response = await page.request.get(getOrigin() + '/404.html');
+    await page.route(getOrigin() + old, route => route.fulfill({ response, status: 404 }));
+    await visit(page, old);
+    await page.waitForURL(url => url.pathname === '/docs/learn/data' && url.hash === '#save-a-small-value');
+    expect(new URL(page.url()).searchParams.get('from')).toBe(old);
+    await page.getByTestId('redirected').waitFor();
+    await headingInView(page, 'h-save-a-small-value');
+  }));
+
   test('a bookmark to a section that became a page opens that page and keeps the query', () => withPage({}, async page => {
     for (const [guide, anchor, section] of [
       ['learn/games', '14-a-page', 'a-page'],
@@ -230,18 +241,20 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       path: '/docs',
       title: 'Exact Documentation',
     });
-    for (const [given, value, location] of [
-      ['/docs', 'Opened /docs.', '/docs'],
-      ['/start', 'Opened /docs/start.', '/docs/start'],
-      ['/recipes/website#routes-with-parameters', 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters'],
-      [`${site.origin || origin}/recipes/website.md#routes-with-parameters`, 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters'],
+    for (const [given, value, location, heading] of [
+      ['/docs', 'Opened /docs.', '/docs', ''],
+      ['/start', 'Opened /docs/start.', '/docs/start', ''],
+      ['/docs/recipes/persisted-setting', 'Opened /docs/learn/data.', '/docs/learn/data#save-a-small-value', 'h-save-a-small-value'],
+      ['/docs/recipes/persisted-setting?utm=1', 'Opened /docs/learn/data.', '/docs/learn/data?utm=1#save-a-small-value', 'h-save-a-small-value'],
+      ['/recipes/website#routes-with-parameters', 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters', 'h-routes-with-parameters'],
+      [`${site.origin || origin}/recipes/website.md#routes-with-parameters`, 'Opened /docs/start-site.', '/docs/start-site#routes-with-parameters', 'h-routes-with-parameters'],
     ]) {
       expect([given, await call('navigate_page', { path: given })]).toMatchObject([given, { outcome: 'ok', value }]);
       await page.waitForURL(origin + location);
       await page.waitForSelector('html[data-boot-ms]');
       await page.waitForFunction(() => window.offered.length === 6);
+      if (heading) await headingInView(page, heading);
     }
-    await headingInView(page);
   }));
 
   test('landing GitHub stars load once, remain cached for an hour and stay beside the release', () => withPage({}, async page => {
