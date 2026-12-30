@@ -90,7 +90,6 @@ type Install<C> = Box<dyn FnOnce(&mut Host<C>) -> Result<(), String>>;
 #[cfg(feature = "picture-preview")]
 pub(crate) fn provider<C: Sources>(
     _plan: &Plan,
-    #[cfg(feature = "provider-images")] pixels: (u32, u32),
     calls: &C,
     _http: &Carrier,
     _wake: std::sync::Weak<impl Fn() + Send + Sync + 'static>,
@@ -113,24 +112,24 @@ pub(crate) fn provider<C: Sources>(
             )?),
             false => None,
         };
+        let scale = detail.scale.unwrap_or((1., 1.));
         #[cfg(feature = "provider-images")]
         let measure = artwork
             .decoders
             .as_ref()
             .map(|_| (artwork.clone(), detail.clone()));
         let (pictures, artist) = crate::artwork::pictures(artwork, web, detail, _wake);
+        // The first request for a picture already knows its box.
         return Ok(Some(Box::new(move |host| {
+            host.artwork_with(artist, scale)?;
             #[cfg(feature = "provider-images")]
             if let Some((art, detail)) = measure {
-                host.artwork_with(artist)?;
-                host.measure_pictures(pixels, move |scene, images, scale| {
+                host.measure_pictures(Box::new(move |scene, images, scale| {
                     detail.measure(&art, scene, images, scale);
-                });
-                host.still_pictures_with(pictures);
-                return Ok(());
+                }));
             }
             host.still_pictures_with(pictures);
-            host.artwork_with(artist)
+            host.settle()
         })));
     }
     #[cfg(feature = "web-pictures")]

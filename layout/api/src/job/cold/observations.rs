@@ -157,7 +157,9 @@ impl<T: LayoutTree> Asking<'_, T> {
             let parent_epoch = match last_parent {
                 Some((p, ep)) if p == rec.parent => ep,
                 _ => {
-                    let ep = self.tree.epoch(rec.parent);
+                    let resized = self.state.deferred.resized;
+                    let resized = resized.filter(|&(root, _)| root == rec.parent);
+                    let ep = resized.map_or_else(|| self.tree.epoch(rec.parent), |of| of.1);
                     last_parent = Some((rec.parent, ep));
                     ep
                 }
@@ -189,10 +191,13 @@ impl<T: LayoutTree> Asking<'_, T> {
                     orthogonal_flow: space.orthogonal_flow,
                     epoch: info.epoch,
                     // A row shrinks a box to the least width of its content, which the answer for
-                    // a box of `max-content` does not show.
+                    // a box of `max-content` or of a width of its own does not show.
                     ignore_preferred_inline_size: rec.parent_solver == Solver::Flex
                         && !rec.max_content_only
-                        && info.style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent),
+                        && (info.style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent)
+                            || rec.allows
+                                && !info.style.size[0].is_auto()
+                                && !info.style.size[0].is_intrinsic_keyword()),
                     max_content_only: rec.max_content_only,
                     ..IntrinsicInput::new(HeightKnown::First)
                 }

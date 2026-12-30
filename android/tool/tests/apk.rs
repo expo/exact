@@ -16,7 +16,7 @@ use std::{fs, path::PathBuf, time::Instant};
 const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";
 const FORMATTING: &str = "exact_core_eval::format";
 /// Hello needs no pictures, motion or component calls, even with delivery.
-const REFUSED: [&str; 10] = [
+const REFUSED: [&str; 12] = [
     "gimli::",
     "exact_core_plan::kinds::",
     "exact_core_plan::inspection::selected::",
@@ -27,9 +27,11 @@ const REFUSED: [&str; 10] = [
     "url::",
     "libm::",
     "exact_core_plan::mounts::",
+    "exact_core_plan::regions::",
+    "exact_core::style_ir::tokens::",
 ];
-/// Delivery parses the signed bootstrap and can receive another plan.
-const FIXED_ONLY: [&str; 2] = ["serde_json::", "exact_core_plan::regions::"];
+/// Delivery parses the signed bootstrap.
+const PLAIN_ONLY: [&str; 1] = ["serde_json::"];
 
 fn namespace_token(name: &str, namespace: &str) -> bool {
     name.match_indices(namespace)
@@ -51,7 +53,7 @@ fn refuse_symbols(symbols: &str, prefixes: &[&str]) -> Result<()> {
 fn hello_symbols(symbols: &str) -> Result<()> {
     verify::no_driver(symbols)?;
     refuse_symbols(symbols, &REFUSED)?;
-    refuse_symbols(symbols, &FIXED_ONLY)?;
+    refuse_symbols(symbols, &PLAIN_ONLY)?;
     if symbols.contains(CHECKED_ROUTER) {
         return Err("core-only Hello retained the checked router".into());
     }
@@ -63,7 +65,7 @@ fn refused_namespaces_match_whole_tokens() {
     for name in ["app::my_gimli::decode", "<app_url::Resolver>::visit"] {
         hello_symbols(&format!("0000000000004000 t {name}")).unwrap();
     }
-    for namespace in REFUSED.into_iter().chain(FIXED_ONLY) {
+    for namespace in REFUSED.into_iter().chain(PLAIN_ONLY) {
         let symbol = format!("0000000000004000 t <&{namespace}Item as Trait>::run");
         assert_eq!(
             hello_symbols(&symbol).unwrap_err(),
@@ -713,12 +715,12 @@ fn hourly_refuses_another_plan_in_hellos_session() {
     let hello = stage("hello", &hello);
     // Settings for a named target stay out of the build scripts.
     let command = ["test", "--locked", "--target", "host-tuple"];
-    let build = |plan: &Path, code: Option<&str>, flags: &[&str]| {
+    let build = |plan: &Path, code: Option<&str>| {
         let mut cargo = std::process::Command::new(env!("CARGO"));
         cargo
             .current_dir(&workspace)
             .env("EXACT_ANDROID_PLAN", plan)
-            .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"))
+            .env("CARGO_ENCODED_RUSTFLAGS", build::FIXED_TEXT.join("\u{1f}"))
             .env_remove("EXACT_ORIGIN_CODE")
             .envs(code.map(|code| ("EXACT_ORIGIN_CODE", code)))
             .args(command)
@@ -749,7 +751,7 @@ fn hourly_refuses_another_plan_in_hellos_session() {
             shared,
         ),
     ] {
-        let refused = build(&stage(name, &app(body)), given, &build::FIXED_TEXT);
+        let refused = build(&stage(name, &app(body)), given);
         let error = String::from_utf8_lossy(&refused.stderr);
         assert!(!refused.status.success() && error.contains(fix), "{error}");
     }
@@ -767,13 +769,11 @@ fn hourly_refuses_another_plan_in_hellos_session() {
         !refused.status.success() && error.contains("Set EXACT_ORIGIN_CODE to `paged+defaults`"),
         "{error}"
     );
-    for flags in [&build::FIXED_TEXT[..], &build::TEXT_ADMISSION[..]] {
-        let output = build(&hello, Some("paged"), flags);
-        let shown = String::from_utf8_lossy(&output.stdout);
-        println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
-        // Without its settings the file holds no test.
-        assert!(output.status.success() && shown.contains("test result: ok. 1 passed"));
-    }
+    let output = build(&hello, Some("paged"));
+    let shown = String::from_utf8_lossy(&output.stdout);
+    println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
+    // Without its settings the file holds no test.
+    assert!(output.status.success() && shown.contains("test result: ok. 1 passed"));
 }
 
 /// Links the old Hello example, which reads no plan. It reports the staged plan, as Hello's

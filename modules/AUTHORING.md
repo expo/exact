@@ -2321,6 +2321,11 @@ See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts
 Run `exact module install group-storage` in each app. The installer binds
 the module to one root. The app can sign for other groups too.
 
+On iOS, [list the extensions that share the module’s group](../contract/reference/APP-JSON.md#share-files-between-ios-apps)
+to give a widget or keyboard access to that container. Run
+`exact check ios --sdk device --json` and look up each bundle ID under
+`result.bundle_requirements` to see its grants, entitlements and plist entries.
+
 From `app.ts`, read the last complete value when the app opens.
 
 ```ts
@@ -4400,6 +4405,9 @@ dependency or an AAR that ships beside the module’s Kotlin files or is
 built by its Gradle project. Only application and service metadata can use
 `android:resource`. An app with [car screens](#show-screens-on-android-auto)
 or a [media browser](#let-android-auto-browse-audio) uses the descriptor the build writes for it.
+For the built-in messaging screen, set `host.android.carMessagingService` to `true` in
+`app.json`. Omit the descriptor and its metadata from both manifests. Exact adds
+`notification` alongside any other capabilities and generates the launcher service.
 
 ### Show screens on Android Auto
 

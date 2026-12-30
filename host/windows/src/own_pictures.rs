@@ -130,7 +130,9 @@ impl Files {
                         let mut own = own.lock().unwrap();
                         let state = match (own.get(&source), state) {
                             // The page keeps the picture that it has.
-                            (Some(State::Loading(Some(size))), State::Failed(..)) => {
+                            (Some(State::Loading(Some(size))), State::Failed(..))
+                                if !detail.empty(&source) =>
+                            {
                                 detail.holds(&source, None);
                                 State::Taken(*size)
                             }
@@ -167,14 +169,14 @@ fn read(art: &Artwork, source: &str, detail: &Detail) -> Result<Shown, String> {
     };
     let show = |bytes: Vec<u8>| {
         within(bytes.len() as u64)?;
-        let cover = detail.cover(source);
+        let cover = detail.cover(source, false);
         let bytes = Arc::new(bytes);
         #[cfg(feature = "provider-images")]
         let input = bytes.clone();
-        let result = shown(bytes, File::Saved, &art.codec, cover);
+        let result = shown(bytes, File::Saved, &art.codec, &cover);
         #[cfg(feature = "provider-images")]
         if result.is_err() {
-            if let Some(answer) = fallback(art, source, &input, cover) {
+            if let Some(answer) = fallback(art, source, &input, detail.target(source)) {
                 return answer;
             }
         }
@@ -231,7 +233,8 @@ fn decoded(
 ) -> Result<Shown, String> {
     let size = (raster.width, raster.height);
     // A decoder can choose a smaller level. Asking again for the same box would loop.
-    let held = (size != natural).then_some((size.0.max(target.0), size.1.max(target.1)));
+    let covered = (size.0.max(target.0), size.1.max(target.1));
+    let limit = (size != natural).then_some(crate::detail::Limit::Covered(covered));
     #[cfg(all(windows, feature = "uniform"))]
     let file = Some(crate::uniform::File::pixels(raster, natural));
     #[cfg(all(windows, feature = "uniform"))]
@@ -245,7 +248,7 @@ fn decoded(
     Ok(Shown {
         picture,
         natural: (natural.0 as f32, natural.1 as f32),
-        held,
+        limit,
         #[cfg(all(windows, feature = "uniform"))]
         file,
     })
@@ -277,5 +280,51 @@ fn saved_decoder_respects_ownership_limits_and_an_unknown_box() {
     assert!(ask(source, &heic).is_none());
     let shown = ask(source, b"DOT").unwrap().unwrap();
     assert_eq!(shown.natural, (4000., 3000.));
-    assert_eq!(shown.held, Some((2048, 2048)));
+    assert_eq!(
+        shown.limit,
+        Some(crate::detail::Limit::Covered((2048, 2048)))
+    );
+}
+
+#[cfg(all(test, feature = "provider-images"))]
+#[test]
+fn saved_decoder_keeps_the_thumbnail_when_growth_fails() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("modules/photo");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a"), b"DOT").unwrap();
+    let source = "app:/data/modules/photo/a";
+    let mut art = Artwork::default();
+    art.folder = Some(data.path().to_owned());
+    let decoder: exact_linux_api::providers::Decoder = Arc::new(|_, target| {
+        if target == (80, 60) {
+            return Some(Err("no larger picture".into()));
+        }
+        assert_eq!(target, (40, 30));
+        let raster = exact_linux_api::Raster {
+            width: 40,
+            height: 30,
+            rgba: vec![255; 40 * 30 * 4],
+        };
+        Some(Ok((raster, (4000, 3000))))
+    });
+    art.decoders
+        .get_or_insert_with(Default::default)
+        .0
+        .insert("photo".into(), decoder);
+    let (send, done) = mpsc::channel();
+    let wake = Arc::new(move || send.send(()).unwrap());
+    let detail = Detail::default();
+    let (mut files, own) = Files::new(Arc::new(art), detail.clone(), Arc::downgrade(&wake));
+    let ask = |files: &mut Files, size, growing| {
+        detail.request(source, size);
+        assert_eq!(detail.wants(source), growing);
+        assert!(files.ask(source).is_none());
+        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(own.outcome(source), Some(Ok((4000., 3000.))));
+    };
+    ask(&mut files, (40, 30), false);
+    let _thumbnail = files.ask(source).unwrap();
+    ask(&mut files, (80, 60), true);
+    assert!(!detail.wants(source));
 }

@@ -645,15 +645,12 @@ fn wait_for_color(page: &mut Page, color: u32) {
 }
 
 #[cfg(feature = "provider-images")]
-#[test]
-fn saved_decoder_measures_the_new_layout_at_the_new_dpi() {
-    use exact_windows::Input;
-    let data = tempfile::tempdir().unwrap();
+fn saved_page(folder: &Path, dpi: u32) -> (Page, std::sync::mpsc::Receiver<(u32, u32)>) {
     let file = "modules/photo/a";
-    write(data.path(), file, b"DOT");
+    write(folder, file, b"DOT");
     let source = page(&format!("app:/data/{file}"))
         .replace("image shot", r#"image shot width="100%" height=30"#);
-    let (plan, mut page) = linked(&source, data.path());
+    let (plan, mut page) = linked(&source, folder);
     let art = Arc::make_mut(page.artwork.as_mut().unwrap());
     let (report, asked) = std::sync::mpsc::channel();
     let decoders = art.decoders.get_or_insert_with(Default::default);
@@ -674,8 +671,17 @@ fn saved_decoder_measures_the_new_layout_at_the_new_dpi() {
             Some(Ok((raster, (4000, 3000))))
         }),
     );
-    let mut page = Page::open(|wake| Display::with_calls(plan, page, SIZE, 192, wake).unwrap());
+    let mut page = Page::open(|wake| Display::with_calls(plan, page, SIZE, dpi, wake).unwrap());
     page.says("1 loaded, 0 failed");
+    (page, asked)
+}
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn saved_decoder_measures_the_new_layout_at_the_new_dpi() {
+    use exact_windows::Input;
+    let data = tempfile::tempdir().unwrap();
+    let (mut page, asked) = saved_page(data.path(), 192);
     assert_eq!(asked.try_recv().unwrap(), (400, 60));
     // Both the layout and the DPI change on this move.
     send(&mut page.display, Input::Resize((500, 400), 96));
@@ -688,4 +694,24 @@ fn saved_decoder_measures_the_new_layout_at_the_new_dpi() {
     send(&mut page.display, Input::Resize((1000, 800), 192));
     wait_for_color(&mut page, 0x0000ff);
     assert_eq!(asked.try_recv().unwrap(), (1000, 60));
+}
+
+#[cfg(feature = "provider-images")]
+#[test]
+fn saved_decoder_reports_a_missing_file_after_remount() {
+    let data = tempfile::tempdir().unwrap();
+    let (mut page, _asked) = saved_page(data.path(), 96);
+    click(&mut page.display, "turn");
+    assert!(page.display.host.find("shot").is_none());
+    send(
+        &mut page.display,
+        exact_windows::Input::Resize((600, 400), 96),
+    );
+    fs::rename(
+        data.path().join("modules/photo/a"),
+        data.path().join("gone"),
+    )
+    .unwrap();
+    click(&mut page.display, "turn");
+    page.says("1 loaded, 1 failed");
 }

@@ -416,9 +416,14 @@ pub(super) fn link(
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();
-        let bytes = std::fs::read(folder.join(&file)).map_err(|e| format!("{file}: {e}"))?;
-        let decoder = library.image_decoder(&bytes);
-        libraries.push((file, Sha256::digest(&bytes).into(), decoder));
+        let path = folder.join(&file);
+        let (hash, decoder) = if stage.provider_images {
+            let bytes = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+            (Sha256::digest(&bytes).into(), library.image_decoder(&bytes))
+        } else {
+            (digest(&path)?, None)
+        };
+        libraries.push((file, hash, decoder));
     }
     let source = source()?;
     let lock = source.join("Cargo.lock");

@@ -55,7 +55,8 @@ pub mod rust;
 #[cfg(test)]
 use release::release_for;
 pub use release::{
-    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record, Release,
+    check_ios_calls, inspect, linux_providers, protocol_routes, release, release_record,
+    release_with_bundles, IosBundles, Release,
 };
 
 /// URI scheme syntax (RFC 3986 §3.1). Each host checks which schemes it can handle.
@@ -713,6 +714,7 @@ impl ModuleSchema {
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
             "show" => SHOW_REFUSAL,
+            "wake" => PUSH_MESSAGE_REFUSAL,
             _ => return Some(reason),
         }.into())
     }
@@ -772,20 +774,26 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+pub const PUSH_MESSAGE_REFUSAL: &str =
+    "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.";
+pub const PUSH_MESSAGE: &str = "pushmessage";
 pub const NOTIFICATION_CLICK: &str = "notificationclick";
 
 pub fn push_messages(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, "pushmessage")
+    notification_event(plan, PUSH_MESSAGE).is_some()
 }
 
 pub fn notification_clicks(plan: &exact_plan::Plan) -> bool {
-    notification_event(plan, NOTIFICATION_CLICK)
+    notification_event(plan, NOTIFICATION_CLICK).is_some()
 }
 
-fn notification_event(plan: &exact_plan::Plan, event: &str) -> bool {
+fn notification_event<'a>(
+    plan: &'a exact_plan::Plan,
+    event: &str,
+) -> Option<&'a exact_plan::ModuleEventsRow> {
     plan.module_events
         .iter()
-        .any(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
+        .find(|e| plan.str(e.package) == NOTIFICATIONS && plan.str(e.declared) == event)
 }
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
