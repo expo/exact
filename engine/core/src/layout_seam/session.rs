@@ -673,10 +673,17 @@ impl CoreSession {
     /// A backing scale change can alter intrinsic widths at a fixed viewport.
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     pub fn remeasure_text(&mut self) -> Result<(), crate::CoreVerdict> {
+        self.refresh_fonts(|driver| {
+            driver.remeasure_text();
+            Ok(())
+        })
+    }
+
+    pub fn refresh_fonts(&mut self, refresh: RefreshFonts) -> Result<(), crate::CoreVerdict> {
         self.turn(|turn| {
             let session = &mut *turn.session;
             if let Some(driver) = session.layout_links.driver.as_deref_mut() {
-                driver.remeasure_text();
+                refresh(driver)?;
                 session.layout.needs_flush = true;
             }
             Ok(())
@@ -807,6 +814,46 @@ impl Turn<'_> {
         })
     }
 
+    /// Give a root the width of its content where its own follows the viewport: its min-content
+    /// width, or its max-content width. The caller takes the turn back.
+    pub fn fit_width(&mut self, id: SlotId, least: bool) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let mut style = s.layout.style(id).ok_or(CoreFault::StaleSlot)?.clone();
+            if matches!(style.width, StyleValue::Auto | StyleValue::Percent(_)) {
+                style.width = StyleValue::Keyword(u16::from(!least));
+                let driver = s.layout_links.driver.as_mut();
+                driver
+                    .ok_or(CoreFault::InvalidPlan)?
+                    .set_style(id, &style)?;
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+
+    /// A root's settled width and height with its margins, in 1/64 px.
+    pub fn outer_size(
+        &mut self,
+        id: SlotId,
+        basis: i32,
+        margins: RootMargins,
+    ) -> Result<[i32; 2], CoreFault> {
+        let rect = self.layout_rect(id)?;
+        let style = self.session.layout.style(id).ok_or(CoreFault::StaleSlot)?;
+        if style.margin == [StyleValue::Length(0); 4] {
+            return Ok([rect.width, rect.height]);
+        }
+        let driver = self.session.layout_driver().ok_or(CoreFault::InvalidPlan)?;
+        let [top, right, bottom, left] = margins(driver, id, basis)?;
+        Ok([
+            rect.width.saturating_add(left).saturating_add(right).max(0),
+            rect.height
+                .saturating_add(top)
+                .saturating_add(bottom)
+                .max(0),
+        ])
+    }
+
     /// A missing text binding contributes no run. An authored empty run still has metrics.
     pub fn text_present(&mut self, id: SlotId, present: bool) -> Result<(), CoreFault> {
         self.change_kind(id, LayoutKind::AbsentText, LayoutKind::Text, present)
@@ -824,6 +871,11 @@ impl Turn<'_> {
     /// Switch a container between ordinary flow and an out-of-flow modal dialog block.
     pub fn dialog_block(&mut self, id: SlotId, modal: bool) -> Result<(), CoreFault> {
         self.change_kind(id, LayoutKind::Container, LayoutKind::Dialog, modal)
+    }
+    /// A box is out of the flow of its parent while it has a `popover`, whatever its value.
+    pub fn popover_present(&mut self, id: SlotId, present: bool) -> Result<(), CoreFault> {
+        self.change_kind(id, LayoutKind::Container, LayoutKind::Popover, present)?;
+        self.change_kind(id, LayoutKind::Scroll, LayoutKind::ScrollPopover, present)
     }
     pub fn set_intrinsic_size(
         &mut self,

@@ -2,6 +2,9 @@
 //! them written since the last upload. A report reads the same bytes a shader does,
 //! and a rebuilt device is given them whole.
 
+use crate::frame::Writer;
+use exact_gpu_device::{Buffer, Handle};
+
 /// Runs of elements written and not yet uploaded.
 #[derive(Clone, Default)]
 pub(crate) struct Dirty {
@@ -72,7 +75,7 @@ impl Mirror {
         }
     }
 
-    /// Fixed geometry. The device allocation marks what has arrived for upload.
+    /// Fixed geometry. Registration marks the ranges to upload.
     pub fn of(stride: usize, bytes: Vec<u8>) -> Mirror {
         Mirror {
             bytes,
@@ -171,6 +174,49 @@ impl Mirror {
             }
         }
         self.dirty.runs.clear();
+    }
+
+    pub fn pending_bytes(&mut self) -> usize {
+        self.dirty.merge();
+        let mut count = 0;
+        for &(start, end) in &self.dirty.runs {
+            count += end - start;
+        }
+        count as usize * self.stride()
+    }
+
+    /// Geometry never shrinks. Leave any unwritten suffix dirty so a later
+    /// edit can join it, including an edit before the last submitted byte.
+    pub fn upload_geometry(
+        &mut self,
+        w: &mut Writer,
+        buffer: Handle<Buffer>,
+        limit: usize,
+    ) -> bool {
+        if self.dirty.runs.is_empty() {
+            return true;
+        }
+        self.dirty.merge();
+        let stride = self.stride();
+        let mut done = 0;
+        for (start, end) in &mut self.dirty.runs {
+            // A compact index write must contain a whole number of pairs.
+            let room = limit.saturating_sub(w.bytes.len()) & !3;
+            let count = ((*end - *start) as usize).min(room / stride);
+            let offset = *start as usize * stride;
+            w.write(
+                buffer,
+                offset as u64,
+                &self.bytes[offset..offset + count * stride],
+            );
+            *start += count as u32;
+            if *start != *end {
+                break;
+            }
+            done += 1;
+        }
+        self.dirty.runs.drain(..done);
+        self.dirty.runs.is_empty()
     }
 
     /// Marks every element, for a buffer that was made again.

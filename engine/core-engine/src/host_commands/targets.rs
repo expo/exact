@@ -79,7 +79,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The places of the published rows, while they still describe the mounted tree. A take
     /// that finds nothing to send clears the dirty flag, so this compares epochs.
-    fn published_rows(&self) -> Option<&exact_core::scene_names::PublishedRows> {
+    pub(crate) fn published_rows(&self) -> Option<&exact_core::scene_names::PublishedRows> {
         let base = self.session.as_ref()?.core().scene_base();
         let current = base.head == base.frozen.unwrap_or(base.acknowledged);
         let last = self.view.last.as_ref();

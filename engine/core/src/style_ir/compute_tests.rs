@@ -505,3 +505,17 @@ fn scaled_font_wire_checks_the_role_and_size() {
     assert!(StyleIr::compile(&[rule(size, StyleValue::ScaledFont(u16::MAX, 1))]).is_err());
     assert!(StyleIr::compile(&[rule(StylePropId::WIDTH, font(20.))]).is_err());
 }
+
+#[test]
+fn report_axis_ignores_visible_travel_beside_clip() {
+    let mut style = ComputedStyle::default();
+    style.display = Display::Flex;
+    style.flex_direction = FlexDirection::Column;
+    assert!(style.report_across((120., 0.)));
+    style
+        .apply(StylePropId::OVERFLOW_Y, StyleValue::Keyword(4), 16.)
+        .unwrap();
+    for travel in [(120., 0.), (0., 50.), (0., 0.)] {
+        assert!(!style.report_across(travel));
+    }
+}

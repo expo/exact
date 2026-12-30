@@ -213,6 +213,19 @@ data class Export(val isFunction: Boolean, val name: String, val digest: String)
     }
 }
 
+/** Exported sources and factory for an [App] type, named once in `app.kt` with [exactExport]. */
+class AppExport(
+    val sources: List<String>,
+    val makeApp: (Boolean) -> App,
+) {
+    fun encodedExports(): ByteArray =
+        Export.encode(sources.map { Export.source(it, "") })
+}
+
+/** Names the [App] constructor and its exported sources once in `app.kt`. */
+fun exactExport(makeApp: (Boolean) -> App, vararg sources: String): AppExport =
+    AppExport(sources.toList(), makeApp)
+
 internal suspend fun currentCallContext(): CallContext {
     val ctx = coroutineContext[CallContext]
         ?: throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")

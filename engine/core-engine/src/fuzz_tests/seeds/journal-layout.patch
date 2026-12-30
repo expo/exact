@@ -1,8 +1,8 @@
-diff --git a/engine/core/src/journal.rs b/engine/core/src/journal.rs
-index bd3aa2ad4..7949e503a 100644
+# test: exact-core all turn_laws::generated_core_turns_keep_the_turn_laws
+# expect: Text(None, 19): want None, got Some(StaleSlot)
 --- a/engine/core/src/journal.rs
 +++ b/engine/core/src/journal.rs
-@@ -238,12 +238,10 @@ impl TxnJournal {
+@@ -406,12 +406,10 @@
              match undo {
                  Undo::Ticket(old) => session.door.restore(old)?,
                  Undo::Layout(slot, previous) => {
@@ -16,6 +16,6 @@ index bd3aa2ad4..7949e503a 100644
 +                    if self.layout_rows.pop().ok_or(CoreFault::InvalidPlan)?.1 {
 +                        self.layout_preimages.pop().ok_or(CoreFault::InvalidPlan)?;
 +                    }
-                     *self
-                         .layout_marks
-                         .get_mut(slot)
+                     self.layout_marks.restore(slot, previous)?;
+                 }
+                 Undo::LayoutText(id, previous, text) => {

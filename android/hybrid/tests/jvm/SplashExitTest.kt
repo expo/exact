@@ -21,7 +21,7 @@ internal fun testSplashExit() {
         exit.handoff(animated) { removed++ }
         val timer = timeout
         check((timer == null) == animated) { "$label used the wrong handoff rule" }
-        check(exit.afterApply(scene) == null) { "$label armed on the empty root" }
+        check(exit.afterApply(scene) == null && !exit.hasPage) { "$label armed on the empty root" }
         if (stalled) timer!!.run()
         val alreadyGone = if (stalled || animated) 1 else 0
         check(removed == alreadyGone && cleared == 0) { "$label cleared before content" }
@@ -34,7 +34,7 @@ internal fun testSplashExit() {
             scene.nodes[node.id] = node
         }
         val frame = checkNotNull(exit.afterApply(scene)) { "$label missed the first frame" }
-        check(exit.afterApply(scene) == null) { "$label armed twice" }
+        check(exit.afterApply(scene) == null && exit.hasPage) { "$label armed twice" }
         check(removed == alreadyGone && cleared == 0 && !exit.backgroundCleared) {
             "$label changed the window during apply"
         }

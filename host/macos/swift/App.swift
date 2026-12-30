@@ -196,6 +196,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     MacLaunchParts.registerDefaults()
     let regular = !ExactWindow.headless && !macAccessory
     if regular { DispatchQueue.global(qos: .userInitiated).async { prepareMacMenuFonts() } }
+    prepareMacUniform()
     let app = NSApplication.shared
     let delegate = ExactMacAppDelegate()
     app.delegate = delegate

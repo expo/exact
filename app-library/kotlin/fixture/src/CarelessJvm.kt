@@ -240,8 +240,9 @@ object TestProbes {
         )
         if (!java.lang.reflect.Modifier.isPrivate(wake.modifiers)) return 1
         val open = bridge.getDeclaredMethod(
-            "open",
+            "openWithLoader",
             String::class.java,
+            ClassLoader::class.java,
             Long::class.javaPrimitiveType,
             Long::class.javaPrimitiveType,
             Long::class.javaPrimitiveType,

@@ -518,7 +518,7 @@ component Gym:
             "no effect on web. Build widgets with `exact build ios`, `exact build macos`",
         ),
         (
-            "build ios --sdk device --sign-identity me --provisioning-profile gym",
+            "build ios --host-pack pack --sdk device --sign-identity me --provisioning-profile gym",
             "widgets needs a standalone iOS development build",
         ),
     ] {
@@ -635,7 +635,9 @@ component Gym:
         }
     }
     write("app.json", activity);
-    let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
+    let findings = run(
+        "build ios --host-pack pack --sdk device --sign-identity me --provisioning-profile gym",
+    );
     let said = "live_activities needs a standalone iOS development build";
     assert!(
         findings.iter().any(|f| f.message.contains(said)),
