@@ -434,11 +434,22 @@ impl Cache {
         if api::own_file(url) {
             return self.opening.inputs.folder.is_some();
         }
+        #[cfg(feature = "clipboard-paste")]
+        if self.pasted(url).is_some() {
+            return true;
+        }
         #[cfg(feature = "commands")]
         if url.starts_with("app:/") {
             return self.imports.previews.contains_key(url);
         }
         url.starts_with(api::SOURCE_PICTURE) || self.opening.inputs.permits(url)
+    }
+
+    /// The window's pasted pictures, if `url` names one.
+    #[cfg(feature = "clipboard-paste")]
+    fn pasted(&self, url: &str) -> Option<&api::pasted::Pasted> {
+        let pasted = self.opening.inputs.pasted.as_ref()?;
+        pasted.holds(url).then_some(pasted)
     }
 
     /// Load `url` for a box of `cover` device pixels, or load it again for a larger box.
@@ -536,6 +547,13 @@ impl Cache {
                     heif::EDGE,
                     Box::new(move || preview.read().map(Arc::new)) as _,
                 ))
+            });
+            #[cfg(feature = "clipboard-paste")]
+            let held = held.or_else(|| {
+                let (pasted, source) = (self.pasted(url)?.clone(), url.to_owned());
+                let most = api::STILL_BYTES as u64 + 1;
+                let read = move || pasted.read(&source, most).map(Arc::new);
+                Some((api::PACKAGED_EDGE, Box::new(read) as _))
             });
             #[cfg(feature = "reads")]
             let held = held.or_else(|| {

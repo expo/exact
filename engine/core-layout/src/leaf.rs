@@ -396,6 +396,15 @@ impl CoreLeaf {
                     LayoutKind::Range => self.measurer.borrow().slider_height().unwrap_or(h),
                     _ => h,
                 };
+                #[cfg(exact_host_appkit)]
+                let [w, h] = match k {
+                    LayoutKind::Checkbox | LayoutKind::Switch => self
+                        .extras
+                        .as_ref()
+                        .and_then(|e| e.control_fit)
+                        .unwrap_or([w, h]),
+                    _ => [w, h],
+                };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;
                 let mut m = control(w, h);
@@ -823,7 +832,7 @@ impl super::CoreLayoutDriver {
         }
         leaf.set_authored_ratio(style);
         #[cfg(exact_host_appkit)]
-        leaf.set_field_padding(style);
+        leaf.set_control_metrics(style);
         if cfg!(any(not(exact_core_product), exact_native)) && kind == LayoutKind::NativeView {
             if let Some(extras) = &mut leaf.extras {
                 let meta = self.nodes.find(&super::slot_key(id));
@@ -850,16 +859,15 @@ impl super::CoreLayoutDriver {
         }
     }
 
-    #[cfg(any(exact_host_appkit, exact_button_metrics))]
-    pub(crate) fn refresh_text_leaves(&mut self) {
+    pub(crate) fn refresh_text_leaves<const ALL: bool>(&mut self) {
         let leaves: alloc::vec::Vec<_> = self
             .nodes
             .iter()
             .filter_map(|(_, meta)| {
                 let key = meta.key?;
                 let kind = meta.kind;
-                #[cfg(not(exact_host_appkit))]
-                if kind != LayoutKind::Button
+                if !ALL
+                    && kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
                     && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
                     && !(cfg!(exact_select_control) && kind.is_select())

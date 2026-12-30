@@ -483,9 +483,22 @@ fn route_projection_lowers_a_viewport_derive_chain_on_workers() {
         writeln!(derives, "  derive d{n} = d{} + screen.width", n - 1).unwrap();
     }
     let page = project_viewport_on_workers(&derives, "          text(`${d32}`)\n");
+    let table: Vec<_> = page
+        .split("var [")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(']'))
+        .filter(|(_, init)| init.starts_with("=$dt"))
+        .flat_map(|(names, _)| names.split(','))
+        .collect();
+    assert!(
+        !table.is_empty(),
+        "the repeated links should share a factory"
+    );
     for id in 0..32 {
-        let declaration = format!("function d{id}(");
-        assert_eq!(page.matches(&declaration).count(), 1, "{declaration}");
+        let name = format!("d{id}");
+        let functions = page.matches(&format!("function {name}(")).count();
+        let bindings = table.iter().filter(|&&entry| entry == name).count();
+        assert_eq!(functions + bindings, 1, "{name}");
     }
 }
 

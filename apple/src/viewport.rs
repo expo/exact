@@ -180,6 +180,23 @@ macro_rules! appkit_inset_entry {
     };
 }
 
+/// Read the system spacing on the main thread before handing the sample to a worker.
+#[doc(hidden)]
+pub fn appkit_margins() -> exact_engine_api::WindowInsets {
+    let window = exact_engine_api::WindowInsets::default();
+    #[cfg(exact_mac_margins)]
+    let window = {
+        unsafe extern "C" {
+            fn exact_mac_container_margins(left: *mut f32, right: *mut f32);
+        }
+        let mut window = window;
+        let [left, right] = &mut window.margins;
+        unsafe { exact_mac_container_margins(left, right) };
+        window
+    };
+    window
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! appkit_window_entries {
@@ -223,6 +240,7 @@ macro_rules! appkit_window_entries {
                 screen_reader,
                 fullscreen,
                 display,
+                ..$crate::appkit_margins()
             };
             let viewport = $crate::host_viewport(width, height, font);
             $submit(raw, viewport, insets, window)

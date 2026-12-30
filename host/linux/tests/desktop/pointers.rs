@@ -269,3 +269,32 @@ fn seeded_a_pointer_event_names_its_target_and_a_contact_of_one_pixel() {
         "log: inner 1x1, outer 1x1, after 1x1, page 1x1, 1x1, outer 1x1, inner 1x1,"
     );
 }
+
+#[test]
+fn a_fixed_box_names_the_elements_around_it_that_hear_hover() {
+    let plan = contract::compile(
+        r#"component App:
+  state over = false
+  action hover(on: bool):
+    over = on
+  view:
+    column width=300 height=200:
+      box width=100 height=40 hover=hover testId="outer":
+        box width=100 height=40:
+          box width=100 height=40 hover=hover testId="inner":
+            text "Page"
+            box hover=hover pointer-events="none":
+              box position="fixed" left=200 top=0 width=60 height=60 pointer-events="auto" testId="fixed":
+                text "Fixed"
+"#,
+    )
+    .unwrap();
+    let host: Host =
+        Host::boot_product(plan, "/", (), (), (320, 200), api::desktop_links()).unwrap();
+    let [outer, inner, fixed] = ["outer", "inner", "fixed"].map(|id| target(&host, id));
+    let frames = replies(host, [Action::Presented(1), Action::End]);
+    let controls = &frames[0].controls;
+    let shown = controls.iter().find(|c| c.target == fixed).unwrap();
+    let around = shown.around.as_ref().unwrap();
+    assert_eq!(around.hovers, [(inner, false), (outer, false)]);
+}

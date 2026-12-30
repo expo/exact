@@ -1,13 +1,14 @@
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-/** The spans of a run in order. An error names the run and the span, not the text. */
-function ordered({ id, base, spans }) {
-  const edges = new Set([base.length]);
-  for (const { index } of graphemes.segment(base)) edges.add(index);
+function ordered({ id, base, spans }, offset, edges) {
+  if (!edges.has(offset + base.length)) {
+    throw Error(`Run "${id}" ends inside a character. Keep the whole character in one run`);
+  }
   let last = 0;
   return [...spans].sort((a, b) => a.start - b.start).map(span => {
     const { start, end } = span;
-    if (start < last || end <= start || !edges.has(start) || !edges.has(end)) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < last || end <= start ||
+        end > base.length || !edges.has(offset + start) || !edges.has(offset + end)) {
       throw Error(`Span "${span.id}" of run "${id}" covers ${start} to ${end}. Give each span whole characters of the base, in UTF-16 offsets, without overlap`);
     }
     last = end;
@@ -34,7 +35,15 @@ class ReadingText {
     const text = JSON.stringify(runs);
     if (this.text !== text || this.singleLine !== singleLine) {
       const readings = [], bases = [];
-      const nodes = runs.map(run => this.run(run, readings, bases, singleLine));
+      const sentence = runs.map(run => run.base).join('');
+      const edges = new Set([sentence.length]);
+      for (const { index } of graphemes.segment(sentence)) edges.add(index);
+      let offset = 0;
+      const nodes = runs.map(run => {
+        const spans = ordered(run, offset, edges);
+        offset += run.base.length;
+        return this.run(run, spans, readings, bases, singleLine);
+      });
       this.singleLine = singleLine;
       this.root.style.cssText = singleLine
         ? 'margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;-webkit-user-select:none;user-select:none'
@@ -56,12 +65,12 @@ class ReadingText {
     }
   }
 
-  run(run, readings, bases, singleLine) {
+  run(run, spans, readings, bases, singleLine) {
     const { id, base, reading } = run;
     const text = this.document.createElement('span');
     bases.push([id, text]);
     let at = 0;
-    for (const span of ordered(run)) {
+    for (const span of spans) {
       const part = this.part(span.id, base.slice(span.start, span.end), singleLine);
       bases.push([span.id, part]);
       text.append(base.slice(at, span.start), part);

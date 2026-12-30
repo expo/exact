@@ -799,7 +799,7 @@ impl<
     pub(super) fn open_url(&mut self, commands: &[(String, Vec<Value>)]) {
         let asked = commands.iter().find(|(name, _)| name == "openURL");
         if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
-            #[cfg(feature = "reader")]
+            #[cfg(all(feature = "desktop", feature = "web-links"))]
             if crate::web_address(address) {
                 self.links.push(address.into());
             }
