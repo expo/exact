@@ -1,7 +1,7 @@
 //! Packed device rows and contiguous writes from retained staging storage.
 use super::*;
 
-fn stage(p: &mut Palettes, slot: usize, model: usize, instance: Option<usize>) {
+fn stage<L: Layer>(p: &mut Palettes<L>, slot: usize, model: usize, instance: Option<usize>) {
     let m = &p.models[model];
     let Some(record) = &m.record else { return };
     let rows = instance.map_or(&m.rest, |i| {
@@ -28,7 +28,7 @@ fn stage(p: &mut Palettes, slot: usize, model: usize, instance: Option<usize>) {
     }
 }
 
-pub(super) fn frame(p: &mut Palettes, at: &FrameAt, out: &mut FrameData<'_>) {
+pub(super) fn frame<L: Layer>(p: &mut Palettes<L>, at: &FrameAt, out: &mut FrameData<'_>) {
     let time = (at.tick, at.phase);
     let n = p
         .views
@@ -50,7 +50,7 @@ pub(super) fn frame(p: &mut Palettes, at: &FrameAt, out: &mut FrameData<'_>) {
         for i in 0..p.instances.len() {
             if p.instances[i]
                 .as_ref()
-                .is_some_and(|s| s.key.0.is_none_or(|id| id == at.view))
+                .is_some_and(|s| s.scope.is_none_or(|id| id == at.view))
             {
                 p.views[n].marked.resize(p.instances.len(), false);
                 if !p.views[n].marked[i] {
@@ -65,7 +65,7 @@ pub(super) fn frame(p: &mut Palettes, at: &FrameAt, out: &mut FrameData<'_>) {
         let i = p.playing[at_playing];
         if p.instances[i]
             .as_ref()
-            .is_some_and(|s| s.key.0.is_none_or(|id| id == at.view))
+            .is_some_and(|s| s.scope.is_none_or(|id| id == at.view))
         {
             p.evaluate(i, time);
         }
@@ -76,7 +76,7 @@ pub(super) fn frame(p: &mut Palettes, at: &FrameAt, out: &mut FrameData<'_>) {
     for i in pending.drain(..) {
         if p.instances[i]
             .as_ref()
-            .is_none_or(|s| s.key.0.is_some_and(|id| id != at.view))
+            .is_none_or(|s| s.scope.is_some_and(|id| id != at.view))
         {
             p.views[n].marked[i] = false;
             continue;

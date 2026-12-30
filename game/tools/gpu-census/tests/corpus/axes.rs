@@ -112,6 +112,9 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("animated_models", "swept"),
             // The selections family's socketed animation choice, crossed with its lamp axis.
             ("socket_models", "swept"),
+            // The two producers above with joint turns: matrix rows only.
+            ("turned_models", "data"),
+            ("turned_socket_models", "data"),
             ("socket_lamps", "swept"),
             ("shape", "data"),
             ("cull", "data"),

@@ -39,8 +39,8 @@ impl JointTurn {
 }
 
 /// An animated model's joint turns, applied in order beside [`crate::Animate`] or
-/// over the rest pose without it. The producer draws them once
-/// [`crate::AnimationState::joint_turns`] enables them.
+/// over the rest pose without it. [`crate::Solids::turned_models`] and
+/// [`crate::Solids::turned_socket_models`] draw them.
 ///
 /// A frame between two ticks mixes their poses, counting a joint named at only
 /// one of them as unturned at the other. Adding or removing the look itself is a

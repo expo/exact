@@ -49,7 +49,7 @@ pub use joints::{list as joint_list, JointTurn, JointTurns};
 mod sockets;
 pub use sockets::{list as socket_list, AtJoint};
 mod cascade;
-pub use animate::{animation_list, Animate, AnimationState};
+pub use animate::{animation_list, Animate, AnimationState, Turned};
 pub use cascade::{shadow_receiver_wgsl, SHADOW_PASSES};
 mod finishes;
 pub use finishes::FINISHES;

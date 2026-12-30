@@ -31,8 +31,8 @@ struct SocketView {
 }
 
 // Instantiation stays at the opting-in call, keeping helpers out of rigid deliveries.
-pub(super) struct Sockets<const ENABLED: bool> {
-    palettes: Rc<RefCell<Palettes>>,
+pub(super) struct Sockets<L, const ENABLED: bool> {
+    palettes: Rc<RefCell<Palettes<L>>>,
     hosts: Vec<Host>,
     rows: Vec<Socket>,
     pending: Vec<Key>,
@@ -52,8 +52,8 @@ fn insert<T: Ord>(rows: &mut Vec<T>, value: T) {
 fn host_key(look: &AtJoint) -> Key {
     (look.scope, Owner::Entity(look.host))
 }
-impl<const ENABLED: bool> Sockets<ENABLED> {
-    pub(super) fn new(palettes: Rc<RefCell<Palettes>>) -> Self {
+impl<L: Layer, const ENABLED: bool> Sockets<L, ENABLED> {
+    pub(super) fn new(palettes: Rc<RefCell<Palettes<L>>>) -> Self {
         Self {
             palettes,
             hosts: vec![],
@@ -304,7 +304,7 @@ impl<const ENABLED: bool> Sockets<ENABLED> {
 #[path = "socket_draw.rs"]
 mod drawing;
 
-impl<const ENABLED: bool> Motion for Sockets<ENABLED> {
+impl<L: Layer, const ENABLED: bool> Motion for Sockets<L, ENABLED> {
     fn sockets(&self) -> bool {
         true
     }
@@ -460,13 +460,11 @@ impl<const ENABLED: bool> Motion for Sockets<ENABLED> {
         for (owner, _) in c.of::<Animate>() {
             self.queue_host(&(scope, owner.clone()));
         }
-        let mut n = 0;
-        loop {
-            let Some(key) = self.palettes.borrow().turned(n).cloned() else {
-                break;
-            };
-            self.queue_host(&key);
-            n += 1;
+        if L::ENABLED {
+            let turned = self.palettes.borrow().turns.synced().to_vec();
+            for key in &turned {
+                self.queue_host(key);
+            }
         }
         if !c.arrival() {
             for (owner, look) in c.of::<crate::ModelLook>() {

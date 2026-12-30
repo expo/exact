@@ -1,6 +1,8 @@
 //! Joint turns over sampled clips, judged by the angles of a two-joint arm.
 use crate::{animation_scene, device};
-use exact_game_3d::{Animate, AnimationState, AtJoint, JointTurn, JointTurns, ModelLook};
+use exact_game_3d::{
+    Animate, AnimationState, AtJoint, JointTurn, JointTurns, ModelLook, Solids, Turned,
+};
 use exact_game_asset::{skeleton::Matrix, Model};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
@@ -20,6 +22,8 @@ struct Control {
     replaces: bool,
     listed: bool,
     absent: bool,
+    /// Every rotation is the quaternion of no length.
+    flat: bool,
     clip: bool,
     held: bool,
     /// The clip's place is taken by one the model has no motion for.
@@ -101,8 +105,17 @@ impl Game for Scene {
                     JointTurn::add
                 };
                 let turn = |joint, axis, angle| {
-                    (angle != 0.0)
-                        .then(|| make(joint, Quat::from_axis_angle(axis, angle)).weight(c.weight))
+                    let rotation = if c.flat {
+                        Quat {
+                            x: 0.0,
+                            y: 0.0,
+                            z: 0.0,
+                            w: 0.0,
+                        }
+                    } else {
+                        Quat::from_axis_angle(axis, angle)
+                    };
+                    (angle != 0.0).then(|| make(joint, rotation).weight(c.weight))
                 };
                 out.look(JointTurns(
                     [
@@ -145,31 +158,25 @@ struct Run {
     sim: Sim,
     view: View,
     renderer: Renderer,
-    state: AnimationState,
+    state: AnimationState<Turned>,
     drawn: bool,
 }
 impl Run {
     fn new(control: Control) -> Self {
-        Self::with(control, vec![(1, animation_scene::record())], true)
+        Self::with(control, vec![(1, animation_scene::record())])
     }
-    fn with(control: Control, records: Vec<(u64, Vec<u8>)>, enabled: bool) -> Self {
+    fn with(control: Control, records: Vec<(u64, Vec<u8>)>) -> Self {
         let args = animation_scene::Args {
             shadows: control.shadows,
             ..Default::default()
         };
-        let (renderer, state, refused) = animation_scene::renderer_prepared::<false, true>(
-            args,
-            records,
-            true,
-            2,
-            8,
-            false,
-            |state| {
-                if enabled {
-                    state.joint_turns();
-                }
-            },
-        );
+        let build = |solids: Solids, assets| {
+            let (solids, state) = solids.turned_socket_models(assets, 2, 8).unwrap();
+            let assets = state.assets().clone();
+            (solids, state, assets)
+        };
+        let (renderer, state, refused) =
+            animation_scene::renderer_built(args, records, Some(build), false, false);
         assert!(refused.is_none());
         let size = Size {
             width: 96.0,
@@ -391,6 +398,73 @@ fn a_changed_turn_draws_until_its_interval_ends_then_costs_nothing() {
     }
 }
 
+/// Edits the tick already shown and presents it again.
+fn edit(run: &mut Run, change: impl FnOnce(&mut Control)) {
+    run.sim.edit(|w| change(&mut w.resource_mut::<Control>()));
+    run.advance(0);
+}
+
+#[test]
+fn an_edit_that_puts_a_turn_back_ends_its_interval() {
+    let mut run = Run::new(listed());
+    run.change(|c| c.shoulder = 0.6);
+    run.draw(0.25);
+    edit(&mut run, |c| c.shoulder = 0.0);
+    for _ in 0..3 {
+        run.draw(0.5);
+    }
+    assert!(!run.renderer.wants_frame(&run.sim, &run.view));
+    // Another edit of the same tick still starts from the last tick's turn.
+    edit(&mut run, |c| c.shoulder = 0.8);
+    run.is(0.5, [0.4; 2]);
+}
+
+#[test]
+fn an_edit_of_a_tick_already_drawn_mixes_from_the_last_tick() {
+    let mut run = Run::new(listed());
+    run.advance(1);
+    run.is(0.5, [0.0; 2]);
+    edit(&mut run, |c| c.shoulder = 0.6);
+    run.is(0.0, [0.0; 2]);
+    run.is(0.5, [0.3; 2]);
+    // An edit of the tick that added the look stays a cut.
+    let mut run = Run::new(listed());
+    edit(&mut run, |c| c.shoulder = 0.6);
+    run.is(0.0, [0.6; 2]);
+}
+
+#[test]
+fn a_restored_turn_is_a_cut() {
+    let mut run = Run::new(Control {
+        shoulder: 0.2,
+        ..listed()
+    });
+    run.sim.hold_confirmation();
+    let first = run.sim.checkpoint();
+    run.change(|c| c.shoulder = 0.6);
+    run.is(0.0, [0.2; 2]);
+    run.sim.restore(&first).unwrap();
+    run.change(|c| c.shoulder = 0.9);
+    for phase in [0.0, 0.5, 1.0] {
+        run.is(phase, [0.9; 2]);
+    }
+}
+
+#[test]
+fn a_report_places_the_turned_model() {
+    let rect = |shoulder| {
+        let run = Run::new(Control {
+            shoulder,
+            ..listed()
+        });
+        let report = run.renderer.report(&run.sim, &run.view, 1.0);
+        let owner = Owner::Entity(arm());
+        let arm = report.seen.iter().find(|s| s.owner == owner).unwrap();
+        arm.placed.rect
+    };
+    assert_ne!(rect(0.0), rect(FRAC_PI_2));
+}
+
 #[test]
 fn a_socket_follows_a_turned_joint_between_ticks() {
     let mut run = Run::new(listed());
@@ -438,6 +512,11 @@ fn faults_name_their_cause_and_leave_the_other_joints_turning() {
     run.change(|c| (c.weight, c.shoulder) = (1.0, f32::NAN));
     assert_eq!(run.rejected(), ["A-joint-value"]);
     run.is(1.0, [FRAC_PI_2; 2]);
+    run.change(|c| c.absent = true);
+    assert_eq!(run.rejected(), ["A-joint-name", "A-joint-value"]);
+    run.change(|c| (c.absent, c.shoulder, c.flat) = (false, 0.3, true));
+    assert_eq!(run.rejected(), ["A-joint-value"]);
+    run.is(1.0, [FRAC_PI_2; 2]);
 }
 
 #[test]
@@ -452,7 +531,6 @@ fn a_replaced_model_finds_the_names_again() {
             ..listed()
         },
         vec![(1, bytes), (2, renamed)],
-        true,
     );
     run.is(1.0, [0.3; 2]);
     run.change(|c| c.second = true);
@@ -473,25 +551,44 @@ fn a_model_with_no_motion_refuses_turns() {
             ..listed()
         },
         vec![(1, rigid)],
-        true,
     );
     assert_eq!(run.rejected(), ["A-joint-motion"]);
 }
 
 #[test]
 fn a_producer_without_joint_turns_ignores_the_look() {
-    let control = Control {
+    let mut run = Run::new(Control {
         shoulder: 0.3,
         ..held()
-    };
-    let run = Run::with(control, vec![(1, animation_scene::record())], false);
-    run.is(1.0, [FRAC_PI_2; 2]);
+    });
+    let records = vec![(1, animation_scene::record())];
+    let (mut renderer, state, _) =
+        animation_scene::renderer_options::<false, true>(Default::default(), records, true, 2, 8);
+    let views = &mut [&mut run.view];
+    renderer.advance(&mut run.sim, views, 1, &Settings::default());
+    let time = (run.sim.tick(), 1.0);
+    let arm = Owner::Entity(arm());
+    let shoulder = state.unwrap().node(None, &arm, time, 0).unwrap().0;
+    assert!((shoulder[1][0].atan2(shoulder[0][0]) - FRAC_PI_2).abs() < 1e-3);
 }
 
 #[test]
-#[should_panic(expected = "A-joint-order")]
-fn joint_turns_are_refused_after_registration() {
-    Run::new(listed()).state.joint_turns();
+fn turned_models_turn_without_sockets() {
+    let build = |solids: Solids, assets| {
+        let (solids, state) = solids.turned_models(assets, 1, 8).unwrap();
+        let assets = state.assets().clone();
+        (solids, state, assets)
+    };
+    let records = vec![(1, animation_scene::record())];
+    let mut run = Run::new(Control {
+        shoulder: 0.3,
+        ..held()
+    });
+    let (renderer, state, _) =
+        animation_scene::renderer_built(Default::default(), records, Some(build), false, false);
+    (run.renderer, run.state) = (renderer, state.unwrap());
+    run.advance(1);
+    run.is(1.0, [FRAC_PI_2 + 0.3; 2]);
 }
 
 /// The arm as drawn at the end of its first tick.

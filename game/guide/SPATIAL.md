@@ -782,16 +782,15 @@ assert_eq!(looks.0.len(), 4);
 
 `add` turns the joint further from where the clip leaves it, about the joint’s own axes. `replace` sets its rotation relative to its parent, whatever the clip does. `weight` runs from 0, the clip alone, to 1, the whole turn. Lower it to 0 over a few ticks when tracking is lost. Turns apply in order, so one joint can take several. A joint’s children follow it, and so does a model attached with `AtJoint`.
 
-Enable the turns before the renderer is given the producer, and add `joint_list()` to the game’s registration:
+Build the producer with `turned_models`, or with `turned_socket_models` when it also draws `AtJoint`, and add `joint_list()` to the game’s registration:
 
 ```rust
-use exact_game_3d::{AnimationState, ModelAssets, Solids};
+use exact_game_3d::{AnimationState, ModelAssets, Solids, Turned};
 use exact_game_render_core::Renderer;
 
-fn add_characters(renderer: &mut Renderer, assets: ModelAssets) -> AnimationState {
+fn add_characters(renderer: &mut Renderer, assets: ModelAssets) -> AnimationState<Turned> {
     // Up to 8 characters of at most 160 nodes and joints together.
-    let (solids, animation) = Solids::new().animated_models(assets, 8, 160).unwrap();
-    animation.joint_turns();
+    let (solids, animation) = Solids::new().turned_models(assets, 8, 160).unwrap();
     renderer.add(solids);
     animation
 }
@@ -802,7 +801,7 @@ Frames between two ticks mix the two poses, so a tracker slower than the display
 Without `Animate` the turns apply to the rest pose. The model must have a skin or a clip. The look report names what it cannot apply, and the other joints still turn:
 
 - `A-joint-name`: the model has no node of that name.
-- `A-joint-value`: a weight is outside 0 to 1, or a rotation is not finite or has no length.
+- `A-joint-value`: a weight is outside 0 to 1, or a rotation is not finite or has no length. A look can report this and `A-joint-name` together.
 - `A-joint-motion`: the model file has neither a skin nor a clip.
 
 ## Make a 3D scene look great

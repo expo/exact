@@ -1,5 +1,7 @@
 #![allow(dead_code)]
-use exact_game_3d::{Animate, AnimationState, ModelAssets, ModelLook, Shadows, Solids, Sun};
+use exact_game_3d::{
+    Animate, Animated, AnimationState, ModelAssets, ModelLook, Shadows, Solids, Sun,
+};
 use exact_game_asset::START;
 use exact_game_asset::{Cells, Entry, Kind, Model, Place, Sampling, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing};
@@ -185,21 +187,35 @@ pub fn renderer_for<const LAMPS: bool, const SOCKETS: bool>(
     Option<AnimationState>,
     Option<exact_game_asset::Missed>,
 ) {
-    renderer_prepared::<LAMPS, SOCKETS>(args, records, animate, capacity, rows, cull, |_| {})
+    let build = |solids: Solids, assets| {
+        let (mut solids, state) = if SOCKETS {
+            solids.socket_models(assets, capacity, rows)
+        } else {
+            solids.animated_models(assets, capacity, rows)
+        }
+        .unwrap();
+        if LAMPS && SOCKETS {
+            solids.socket_lamps();
+        }
+        let assets = state.assets().clone();
+        (solids, state, assets)
+    };
+    let lamps = LAMPS && !SOCKETS;
+    renderer_built(args, records, animate.then_some(build), lamps, cull)
 }
 
-/// `prepare` sees the animation before the renderer is given its producer.
-pub fn renderer_prepared<const LAMPS: bool, const SOCKETS: bool>(
+/// `animate` builds the animated producer, its state and its catalogue.
+pub fn renderer_built<L>(
     args: Args,
     records: Vec<(u64, Vec<u8>)>,
-    animate: bool,
-    capacity: u32,
-    rows: u32,
+    animate: Option<
+        impl FnOnce(Solids, ModelAssets) -> (Solids<Animated>, AnimationState<L>, ModelAssets<Animated>),
+    >,
+    lamps: bool,
     cull: bool,
-    prepare: impl FnOnce(&AnimationState),
 ) -> (
     Renderer,
-    Option<AnimationState>,
+    Option<AnimationState<L>>,
     Option<exact_game_asset::Missed>,
 ) {
     let entries: Vec<_> = records
@@ -212,7 +228,7 @@ pub fn renderer_prepared<const LAMPS: bool, const SOCKETS: bool>(
     if cull {
         solids.cull();
     }
-    if LAMPS && !SOCKETS {
+    if lamps {
         solids.lamps();
     }
     if args.shadows {
@@ -226,20 +242,11 @@ pub fn renderer_prepared<const LAMPS: bool, const SOCKETS: bool>(
         solids.shadows(Shadows::new().size(64).cascades(1).distance(10.0));
     }
     let mut r = Renderer::new(Default::default(), 1, 1);
-    let (state, refusal) = if animate {
-        let (mut solids, state) = if SOCKETS {
-            solids.socket_models(assets, capacity, rows)
-        } else {
-            solids.animated_models(assets, capacity, rows)
-        }
-        .unwrap();
-        if LAMPS && SOCKETS {
-            solids.socket_lamps();
-        }
-        prepare(&state);
+    let (state, refusal) = if let Some(animate) = animate {
+        let (solids, state, assets) = animate(solids, assets);
         r.add(solids);
         r.add(Post::builtins().lit());
-        let mut arrival = state.assets().group("start", 65536).unwrap();
+        let mut arrival = assets.group("start", 65536).unwrap();
         let refusal = entries
             .iter()
             .zip(&records)
