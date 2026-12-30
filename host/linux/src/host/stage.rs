@@ -358,6 +358,12 @@ impl<
                     }
                 }
             }
+            #[cfg(feature = "videos")]
+            ("fastSeek", Some(id)) => {
+                if let Some(&Value::Number(second)) = arguments.get(1) {
+                    self.seeks.push((id.into(), second));
+                }
+            }
             ("preventDefault", _) => self.prevented = true,
             #[cfg(feature = "commands")]
             ("removeAllRanges", _) => {
@@ -459,6 +465,15 @@ impl<
             }
             _ => {}
         }
+    }
+
+    /// The moves that actions asked of videos since the last call, in order.
+    #[cfg(feature = "videos")]
+    pub fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        let seeks = std::mem::take(&mut self.seeks).into_iter();
+        let finite = seeks.filter(|(_, second)| second.is_finite());
+        let named = finite.filter_map(|(id, at)| Some((editor_node(&self.companion, &id)?, at)));
+        named.collect()
     }
 
     /// A seek names a unique element in the committed action's input frame.

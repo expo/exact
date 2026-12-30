@@ -794,6 +794,14 @@ impl WindowState {
                 native.ask(ask);
             }
         }
+        #[cfg(feature = "videos")]
+        for (node, second) in frame.seeks {
+            let mut shown = self.widgets.iter();
+            let shown = shown.find(|(target, _)| target.node == node);
+            if let Some(view) = shown.and_then(|(_, n)| n.widget.downcast_ref::<video::View>()) {
+                view.seek(second);
+            }
+        }
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
@@ -849,6 +857,8 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
+#[cfg(feature = "videos")]
+mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(feature = "sends")]

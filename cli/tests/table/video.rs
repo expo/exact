@@ -180,18 +180,41 @@ fn a_video_plays_a_part_of_its_file_on_apple_and_android() {
 
 #[test]
 fn desktop_video_refusals_name_the_part_and_its_remedy() {
-    for host in ["linux", "windows"] {
-        let out = check(host, &["startTime=1", "endTime=2"]);
-        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
-        for (name, line) in [("startTime", 5), ("endTime", 6)] {
-            let found = out.findings.iter().any(|f| {
-                f.message.contains(name)
-                    && f.message.contains("Remove")
-                    && f.range.as_ref().is_some_and(|r| r.line == line)
-            });
-            assert!(found, "{host}: {name}: {:?}", out.findings);
-        }
+    let refused = |out: Envelope, name: &str, line: usize| {
+        let found = out.findings.iter().any(|f| {
+            f.message.contains(name)
+                && (f.message.contains("Remove") || f.message.contains("Give it"))
+                && f.range.as_ref().is_some_and(|r| r.line == line)
+        });
+        assert!(found, "{name}: {:?}", out.findings);
+    };
+    for (name, line) in [("startTime", 5), ("endTime", 6)] {
+        refused(check("windows", &["startTime=1", "endTime=2"]), name, line);
     }
+    refused(check("linux", &["startTime=1"]), "assets/clip.mp4", 5);
+    let linux = |player: &str| {
+        let app = format!("component App:\n  state second = 0\n  action tick(t: number):\n    second = t\n  view:\n    column:\n      {player} width=320 height=180\n");
+        let manifest = br#"{"app":{"id":"org.example.player","name":"Player"}}"#;
+        let clip = ("assets/clip.mp4", &b"clip"[..]);
+        run(
+            "exact check linux --strict",
+            &[
+                ("app.contract", app.as_bytes()),
+                ("app.json", manifest),
+                clip,
+            ],
+        )
+        .0
+    };
+    let part = r#"video "assets/clip.mp4" startTime=1 endTime=2 loop=true timeupdate=tick"#;
+    let out = linux(part);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    refused(
+        linux(&format!("{part} controls=true").replace(" startTime=1 endTime=2", "")),
+        "controls",
+        7,
+    );
+    refused(linux(&format!("{part} playbackRate=2")), "playbackRate", 7);
 }
 
 #[test]

@@ -1,0 +1,56 @@
+//! Which videos a GTK window plays, and what an app hears about the others (LLP 1042).
+use exact_linux_api::{describe, videos};
+
+const HEAD: &str = "component App:
+  state from = 0
+  state to = 2.5
+  state again = true
+  state second = 0
+  action next:
+    from = 2.5
+    to = 8.1
+    again = false
+  action skip:
+    fastSeek(\"clip\", 3)
+  action failed(why: string):
+    again = why == \"\"
+  action tick(t: number):
+    second = t
+  view:
+    column:
+";
+
+fn check(view: &str) -> Result<Vec<String>, String> {
+    let root = tempfile::tempdir().unwrap();
+    let plan = contract::compile(&format!("{HEAD}      {view}\n")).unwrap();
+    describe(root.path(), &plan, false)?;
+    Ok(videos::files(&plan).into_iter().collect())
+}
+
+#[test]
+fn seeded_a_window_plays_parts_of_its_own_files() {
+    let parts = r#"video "assets/character.mp4" id="clip" testId="clip" muted=true autoplay=true startTime=from endTime=to loop=again ended=next play=skip playing=tick pause=skip error=failed timeupdate=tick durationchange=tick controls=false volume=0.5 currentTime=1 aria-label="Wave" width=240 height=320 object-fit="cover" border-radius=12"#;
+    assert_eq!(check(parts).unwrap(), ["assets/character.mp4"]);
+    let two = r#"video (again ? "assets/a.webm" : "assets/b.mov") paused=true width=20 height=20"#;
+    assert_eq!(check(two).unwrap(), ["assets/a.webm", "assets/b.mov"]);
+}
+
+#[test]
+fn seeded_a_video_that_a_window_cannot_play_is_refused_with_its_repair() {
+    for (view, repair) in [
+        (r#"video "https://example.com/a.mp4""#, "app's own files"),
+        (r#"video "assets/../a.mp4""#, "app's own files"),
+        (r#"video "assets/a.ogv""#, "app's own files"),
+        (r#"video `assets/${second}.mp4`"#, "Give it a literal `src`"),
+        (r#"video "assets/a.mp4" controls=true"#, "Remove `controls`"),
+        (r#"video "assets/a.mp4" poster="assets/a.png""#, "poster"),
+        (r#"video "assets/a.mp4" playbackRate=2"#, "playbackRate"),
+        (r#"audio "assets/a.mp3""#, "audio"),
+    ] {
+        let refused = check(view).unwrap_err().to_lowercase();
+        assert!(
+            refused.contains(&repair.to_lowercase()),
+            "{view}: {refused}"
+        );
+    }
+}

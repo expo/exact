@@ -785,6 +785,8 @@ impl Native {
                 content = Some(view.clone().upcast());
                 view.upcast()
             }
+            #[cfg(feature = "videos")]
+            Kind::Video => video::View::new(tx.clone()).upcast(),
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas => {
                 let layer = gtk4::Overlay::new();
@@ -1222,6 +1224,7 @@ impl Native {
                 push_fill(&mut properties, c.kind, p.background_light);
             }
             if c.material.is_some()
+                || c.kind == Kind::Video
                 || p.background_light & 255 != 0
                 || p.top + p.right + p.bottom + p.left > 0.
             {
@@ -1255,6 +1258,10 @@ impl Native {
         }
         #[cfg(feature = "surfaces")]
         if let Some(view) = w.downcast_ref::<surface::View>() {
+            view.apply(c);
+        }
+        #[cfg(feature = "videos")]
+        if let Some(view) = w.downcast_ref::<video::View>() {
             view.apply(c);
         }
         #[cfg(feature = "uniform")]
