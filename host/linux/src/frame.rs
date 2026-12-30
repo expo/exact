@@ -603,15 +603,14 @@ impl Frame {
                     // Where the inner curves cross, the row has no hole, and the sides meet halfway.
                     let split = from.min(from.midpoint(to));
                     let split = split.clamp(inner.x, inner.x + inner.w);
-                    for (x, pixel) in (x..).zip(row) {
-                        if !(from..to).contains(&x) {
-                            let mut inked = *pixel;
-                            blend(&mut inked, if x < split { left } else { right });
-                            // The rim blends later, so this is the border's share of the box alone.
-                            let whole = shape.share(x).max(1);
-                            let border = whole.saturating_sub(hole.share(x));
-                            rim::mix(pixel, inked, border * 255 / whole);
-                        }
+                    for column in rim::edges(x, x + row.len() as i32, (from, to)) {
+                        let pixel = &mut row[(column - x) as usize];
+                        let mut inked = *pixel;
+                        blend(&mut inked, if column < split { left } else { right });
+                        // The rim blends later, so this is the border's share of the box alone.
+                        let whole = shape.share(column).max(1);
+                        let border = whole.saturating_sub(hole.share(column));
+                        rim::mix(pixel, inked, border * 255 / whole);
                     }
                     return;
                 }
@@ -689,19 +688,14 @@ impl Frame {
         let mut under = Vec::new();
         for y in area.y..area.y + area.h {
             let rim = rim::Rim::new(shapes, y);
-            let ((from, to), (left, right)) = (rim.touched(), rim.filled());
+            let (from, to) = rim.touched();
             if from == to {
                 continue;
             }
             let row = &mut self.pixels[y as usize * self.width as usize..];
             let row = &mut row[from as usize..to as usize];
-            let edge = |x: &i32| !(left..right).contains(x);
             under.clear();
-            under.extend(
-                (from..to)
-                    .filter(edge)
-                    .map(|x| (x, row[(x - from) as usize])),
-            );
+            under.extend(rim::edges(from, to, rim.filled()).map(|x| (x, row[(x - from) as usize])));
             paint(from, y, row);
             for &(x, before) in &under {
                 let pixel = &mut row[(x - from) as usize];
