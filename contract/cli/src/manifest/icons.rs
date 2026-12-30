@@ -59,9 +59,12 @@ impl Manifest {
             .flatten()
         {
             let name = set["name"].as_str().unwrap_or_default();
-            let (src, png) = Self::largest_png(set, app_dir, "maskable")?.ok_or_else(|| {
-                format!("app.json: the alternate icon {name:?} needs a PNG in icons for Android.")
-            })?;
+            let (src, png) =
+                Self::largest_png(set, app_dir, "maskable", false)?.ok_or_else(|| {
+                    format!(
+                        "app.json: the alternate icon {name:?} needs a PNG in icons for Android."
+                    )
+                })?;
             let name = name.into();
             icons.current.push(AlternateIcon { name, src, png });
         }

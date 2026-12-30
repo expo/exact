@@ -356,13 +356,14 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     // The host with updates.
     let mut kt = walk(Path::new(HOST), "kt");
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
-    // Markdown without pills has its own copy of what `Atoms.kt` declares.
-    kt.retain(|path| !path.ends_with("RustSources.kt") && !path.ends_with("MarkdownLabels.kt"));
     // A signed update cannot replace widget plans, so widgets.sh selects the stub.
     kt.retain(|path| !path.parent().unwrap().ends_with("android/widget"));
     kt.push(Path::new(HOST).join("WidgetValuesStub.kt"));
+    // A release uses AppCode.kt. Atoms.kt already declares the markdown labels.
     kt.retain(|path| {
-        !path.ends_with("world/SurfaceKeyboard.kt")
+        !path.ends_with("appcode/AppCodeDev.kt")
+            && !path.ends_with("RustSources.kt")
+            && !path.ends_with("world/SurfaceKeyboard.kt")
             && !path.ends_with("atoms/MarkdownLabels.kt")
             && !path.ends_with("world/ExactSurfaceHost.kt")
             && !path.ends_with("world/SurfaceNative.kt")
@@ -370,6 +371,8 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.extend(["ExactProtocolStub.kt", "ExactControlsStub.kt"].map(|n| Path::new(HOST).join(n)));
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
     kt.push(hybrid.join("../../modules/packages/clipboard/android/ClipboardText.kt"));
+    kt.push(hybrid.join("tests/jvm/live_updates/Declared.kt"));
+    kt.push(hybrid.join("tests/jvm/share/ShowFileGrants.kt"));
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
     kt.push(hybrid.join("tests/jvm/capture/CaptureGrants.kt"));
     kt.push(hybrid.join("tests/jvm/SoundSession.kt"));

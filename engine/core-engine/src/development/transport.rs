@@ -61,7 +61,7 @@ impl Hit {
         let waiting = self.at >= at;
         self.by = if notes.edited.contains(&self.id) {
             "edit"
-        } else if notes.cut.contains(&self.id) {
+        } else if notes.cut.contains(&(self.id, at)) {
             ["group", "cut"][usize::from(waiting)]
         } else {
             ["stop", "cancelled"][usize::from(waiting)]

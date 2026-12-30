@@ -23,7 +23,7 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
-pub use feedback::WindowFeedback;
+pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 mod nodes;
 mod place;
@@ -1253,6 +1253,8 @@ impl List {
         let selected = (!self.duplicates && self.subject.is_disjoint(changed))
             .then(|| program.forest()?.selected_keys(p, self.site.region, scope))
             .flatten();
+        #[cfg(exact_list_selection)]
+        let selected = selected.filter(|_| !self.bound_selection_changed(p, changed));
         for child in window {
             let prior = prior_mount(child);
             let held = prior.map(|at| &old.mounted[at]);

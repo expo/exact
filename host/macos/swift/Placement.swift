@@ -114,7 +114,9 @@ extension SessionView {
         orderedNodes.sort { ($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0) }
       }
       let current = parent.subviews
-      var fullDesired = current.filter { isAppBackdropSubview($0) || MacParagraph.isReader($0) }
+      var fullDesired = current.filter {
+        isAppBackdropSubview($0) || MacParagraph.isReader($0) || isMacSidebarBacking($0)
+      }
       fullDesired.reserveCapacity(orderedNodes.count)
       for (nid, v) in orderedNodes {
         for carrier in appOuterShadowCarriers(self, nid) where carrier.superview === parent {
