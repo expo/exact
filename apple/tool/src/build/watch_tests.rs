@@ -81,7 +81,7 @@ fn only_an_app_query_selects_the_data_crate() {
 }
 
 #[test]
-fn a_grant_that_a_watch_cannot_serve_is_refused_by_name() {
+fn a_grant_or_a_send_that_a_watch_cannot_serve_is_refused_by_name() {
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path().join("app");
     let write = |path: &str, text: &str| {
@@ -117,6 +117,17 @@ fn a_grant_that_a_watch_cannot_serve_is_refused_by_name() {
             "{errors:?}"
         );
     }
+    write("data/src/lib.rs", "");
+    write(
+        "watch.contract",
+        "component Pulse:\n  resource rate = rate() as shape string\n  mutation kept as shape bool\n  action keep:\n    send kept = save(rate)\n  view:\n    button rate press=keep\n",
+    );
+    let errors = compile(&app, &entry).err().unwrap();
+    let refusal = "A watch app cannot send `save`";
+    assert!(
+        errors.iter().any(|e| e.message.contains(refusal)),
+        "{errors:?}"
+    );
 }
 
 #[test]

@@ -230,7 +230,10 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             );
         }
         if !exact_core_plan::has_app_sources(plan) {
-            return Err("Linux live Rust expects declared resource queries".into());
+            return Err(
+                "Linux live Rust expects a resource or a mutation that the data crate answers"
+                    .into(),
+            );
         }
     }
     if data.collection.is_some() || data.module.is_some() {
