@@ -26,9 +26,13 @@ The first run can take several minutes to prepare the Simulator host. The termin
 
 To open one named example on the prebuilt Simulator host, run `exact dev ios --preview "Long title"`. Use the exact name of a `preview` in `app.contract` or one of its imports. Omitted callbacks do nothing. A save that needs a new view tree reopens the selected preview automatically. If an edit breaks the sample or renames it, the last working sample stays open until the selected name builds again.
 
-For example, add this row and preview beside your app component.
+For example, this app has a row and a preview of it with a longer title.
 
 ```contract
+component App:
+  view:
+    Row(title="Lunch")
+
 component Row(title: string):
   view:
     column padding=16:

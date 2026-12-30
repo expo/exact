@@ -56,6 +56,8 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
+mod paste;
 #[cfg(feature = "artwork")]
 pub use artwork::Artwork;
 #[cfg(feature = "fields")]

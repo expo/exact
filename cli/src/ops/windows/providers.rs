@@ -127,6 +127,8 @@ pub(super) fn stage(
                     Target::Windows,
                 )?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.clipboard_read_image = schema.slice(local::clipboard::PASTE).is_some();
+                stage.clipboard_write_image = schema.slice(local::clipboard::IMAGE).is_some();
                 stage.files.insert(
                     IMAGE.into(),
                     serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
@@ -579,7 +581,12 @@ fn program(
         feature.push_str(r#", "clipboard-rgba""#);
     }
     if stage.files.contains_key(IMAGE) {
-        feature.push_str(r#", "clipboard-image""#);
+        if stage.clipboard_read_image {
+            feature.push_str(r#", "clipboard-read-image""#);
+        }
+        if stage.clipboard_write_image {
+            feature.push_str(r#", "clipboard-image""#);
+        }
         extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
     }
     let mut dependencies = String::new();

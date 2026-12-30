@@ -294,9 +294,8 @@ pub fn schema() -> ModuleSchema {
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
                         Target::Ios | Target::Macos => (None, None),
-                        Target::Android => (Some(vec![CORE, IMAGE, PASTE]), Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.")),
-                        _ => (
-                            Some(vec![CORE, IMAGE]),
+                        Target::Android | Target::Windows => (
+                            Some(vec![CORE, IMAGE, PASTE]),
                             Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };

@@ -267,10 +267,10 @@ impl Art {
 }
 
 #[cfg(any(feature = "modules", feature = "video"))]
-pub(crate) fn copies_picture(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
-    use exact_core_plan::clipboard_identity::{PACKAGE_ID, WRITE_IMAGE};
+pub(crate) fn is_clipboard(plan: &Plan, module: &exact_plan::ModulesRow, names: &[&str]) -> bool {
+    use exact_core_plan::clipboard_identity::PACKAGE_ID;
     plan.str(module.package).strip_prefix("local/") == Some(PACKAGE_ID)
-        && plan.str(module.declared) == WRITE_IMAGE
+        && names.contains(&plan.str(module.declared))
 }
 
 #[cfg(feature = "modules")]
@@ -281,7 +281,13 @@ fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
     let names: BTreeSet<_> = plan
         .modules
         .iter()
-        .filter(|row| copies_picture(plan, row))
+        .filter(|row| {
+            is_clipboard(
+                plan,
+                row,
+                &[exact_core_plan::clipboard_identity::WRITE_IMAGE],
+            )
+        })
         .map(|row| plan.sources[row.source.0 as usize].name.0 as u64)
         .collect();
     let mut paths = BTreeSet::new();

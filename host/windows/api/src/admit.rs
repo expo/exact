@@ -859,6 +859,7 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
 /// The player owns the window's picture provider. A repeated declaration
 /// could mount several decoders, even though it names just one source.
 pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
+    use exact_core_plan::clipboard_identity::{READ_IMAGE, WRITE_IMAGE};
     let videos = || {
         plan.nodes
             .iter()
@@ -889,10 +890,10 @@ pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
     if plan
         .modules
         .iter()
-        .any(|m| crate::art::copies_picture(plan, &m))
+        .any(|m| crate::art::is_clipboard(plan, &m, &[READ_IMAGE, WRITE_IMAGE]))
     {
         return Err(refusal(
-            "Use a video without `writeImage` in the same Windows app.",
+            "Use a video without `readImage` or `writeImage` in the same Windows app.",
         ));
     }
     if plan.nodes.iter().any(|n| {
