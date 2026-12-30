@@ -292,6 +292,113 @@ fn a_linux_app_that_reads_the_clock_plays_a_video() {
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
 
+const NOTES: &str = "type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+";
+const ROWS: &str = "      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+";
+
+/// An app for Linux with a video that hears, repeats and moves.
+fn player(head: &str, actions: &str, view: &str) -> String {
+    format!(
+        r#"{head}component App:
+  state at = 0
+{actions}  action seen:
+    at = 0
+  action told(second: number):
+    at = second
+  action again:
+    fastSeek("clip", 1)
+  view:
+    column:
+      video "assets/clip.mp4" id="clip" startTime=1 endTime=2 loop=true ended=seen timeupdate=told width=320 height=180
+      button "Again" press=again
+{view}"#
+    )
+}
+
+#[test]
+fn seeded_a_linux_app_plays_a_video_beside_its_data_and_modules() {
+    let notes = player(NOTES, "", ROWS);
+    let account = include_str!("../../../apps/notes/release/app.contract").replacen(
+        "          button \"Add note\"",
+        "          video \"assets/clip.mp4\" ended=add width=320 height=180\n          button \"Add note\"",
+        1,
+    );
+    let meter = player(
+        "use read from \"local/meter\"\n",
+        "  mutation reading as shape string\n  action measure:\n    send reading = read(name=\"a\")\n",
+        "      button \"Measure\" press=measure\n",
+    );
+    let app = r#"{"app":{"id":"org.example.player","name":"Player"}"#;
+    for (name, source, manifest) in [
+        ("collection", notes, format!("{app}}}")),
+        (
+            "account",
+            account,
+            include_str!("../../../apps/notes/release/app.json").into(),
+        ),
+        (
+            "module",
+            meter,
+            format!(r#"{app},"packages":["local/meter"]}}"#),
+        ),
+    ] {
+        let files: super::Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", manifest.as_bytes()),
+            ("assets/clip.mp4", b"clip"),
+            (
+                "modules/meter/module.contract",
+                b"module:\n  async read(name: string) -> string\n",
+            ),
+            ("modules/meter/linux/lib.rs", b"// boundary double"),
+        ];
+        let (out, _) = run("exact check linux --strict", files);
+        assert_eq!(out.exit_code, 0, "{name}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn a_linux_window_that_plays_no_video_names_what_is_left() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../host/linux/trials/gtk/departure/"
+    );
+    let read = |file| std::fs::read_to_string(format!("{folder}{file}")).unwrap();
+    let placement = read("activities.contract");
+    let column = "    column gap=12 padding=24:\n";
+    let clip = "      video \"assets/clip.mp4\" width=320 height=180\n";
+    let live = read("app.contract").replacen(column, &format!("{column}{clip}"), 1);
+    let ordinary = format!("component App:\n  view:\n{column}{clip}");
+    let uniform = r#"{"app":{"id":"org.example.player","name":"Player"},"renderer":"uniform"}"#;
+    for (source, manifest, reason) in [
+        (
+            live,
+            read("app.json"),
+            "An app plays none with live activities, signed updates, server regions or a game.",
+        ),
+        (
+            ordinary,
+            uniform.into(),
+            "The uniform renderer draws no Linux app with a video,",
+        ),
+    ] {
+        let files: super::Files = &[
+            ("app.contract", source.as_bytes()),
+            ("activities.contract", placement.as_bytes()),
+            ("app.json", manifest.as_bytes()),
+            ("assets/clip.mp4", b"clip"),
+        ];
+        let (out, _) = run("exact check linux", files);
+        let mut messages = out.findings.iter().map(|f| &f.message);
+        assert!(messages.any(|m| m.contains(reason)), "{:?}", out.findings);
+    }
+}
+
 #[test]
 fn web_video_checks_player_options_and_keeps_browser_attributes() {
     refused("web", PLAYER);

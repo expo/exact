@@ -119,3 +119,14 @@ unsafe extern "C" fn on_timer(context: *mut c_void) {
 #[cfg(all(test, not(feature = "shown-archive"), not(exact_core_product)))]
 #[path = "worker_boot_tests.rs"]
 mod tests;
+
+/// A gesture can outlast a report batch or produce no reports at all.
+/// # Safety
+/// Main owns a live worker session and pairs each start with one end.
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_scroll_active(raw: *mut c_void, active: bool) {
+    if let Some(session) = raw.cast::<super::WorkerSession>().as_ref() {
+        let meta = &session.meta;
+        meta.0.lock().unwrap().idle_relief.scroll(meta, active);
+    }
+}

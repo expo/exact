@@ -5,7 +5,7 @@ mod stream;
 mod stream_tests;
 #[cfg(test)]
 mod tests;
-use super::{Action, Control};
+use super::{worker::Target, Action, Control};
 use exact_core_engine::{CoreEngine, VideoFacts};
 use exact_plan::EventKind;
 use exact_scene::{Paint, Snapshot};
@@ -21,7 +21,7 @@ use stream::Room;
 
 /// What the app asks of a video.
 pub(super) struct Packet {
-    facts: VideoFacts,
+    pub(super) facts: VideoFacts,
     fit: u32,
     /// The widths of the top, right, bottom and left border, which the picture leaves free.
     edges: [f32; 4],
@@ -48,15 +48,24 @@ impl Packet {
 
 /// What a player tells its app.
 pub(super) struct Event {
-    key: (u32, u32),
-    source: String,
-    kind: EventKind,
-    time: Option<f64>,
+    pub(super) target: Target,
+    pub(super) source: String,
+    pub(super) kind: EventKind,
+    pub(super) time: Option<f64>,
 }
 
 impl Event {
+    fn key(&self) -> (u32, u32) {
+        (self.target.node, self.target.generation)
+    }
+
     pub fn apply(self, engine: &mut CoreEngine) -> Result<(), String> {
-        engine.video_event(self.key, &self.source, self.kind, self.time)
+        engine.video_event(self.key(), &self.source, self.kind, self.time)
+    }
+
+    #[cfg(feature = "origin")]
+    pub fn collect(self, engine: &mut exact_engine_origin::Collecting) -> Result<(), String> {
+        engine.video_event(self.key(), &self.source, self.kind, self.time)
     }
 }
 
@@ -188,10 +197,7 @@ impl View {
         });
         let (show, mut pictures) = newest();
         let app = self.imp().app.borrow().clone().unwrap();
-        let (key, source) = (
-            (c.target.node, c.target.generation),
-            packet.facts.source.clone(),
-        );
+        let (target, source) = (c.target, packet.facts.source.clone());
         let ticks = packet.ticks;
         let player = Player::open(uri, room, packet.facts.clone(), move |said| match said {
             Said::Picture(picture) => {
@@ -202,7 +208,7 @@ impl View {
             Said::Event(EventKind::Timeupdate, _) if !ticks => {}
             Said::Event(kind, time) => {
                 let _ = app.send(Action::Played(Box::new(Event {
-                    key,
+                    target,
                     source: source.clone(),
                     kind,
                     time,

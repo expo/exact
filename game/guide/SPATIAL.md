@@ -878,7 +878,7 @@ assert!(!animation.assets().ready(STAGE));
 - **What a model needs.** `colour_layers` holds base colour and emission, and `data_layers` holds normals, roughness and occlusion. Each lists the layers for 256, 512, 1,024 and 2,048 pixels. If the models and layers pass the limit given to `ModelAssets::with_limit`, 2,048 pixel pictures are drawn at 1,024 pixels, also those of later uploads. `reserve` reserves RGBA8 layers. Use `reserve_for` for compressed layers. For models with morph targets, use `morphed_models` and set `morph_weights` and `morph_words`.
 - **Without animations.** `ModelAssets::load` and `ModelAssets::unload` do the same for a producer that takes its models with `Solids::models`.
 
-The loop that calls `step` needs the `Renderer`. A `Session`, which the window and page hosts use, does not hand out its renderer after the first frame, so this is for a host that owns one.
+The loop that calls `step` needs the `Renderer`, so this is for a host that owns one. A host that keeps a `Session` calls `Session::reserve`, `load_model`, `step_model` and `unload_model` instead. The web host does this for a game, and an app [loads a model with one call](WEB.md#load-a-model-into-a-running-world).
 
 ## Pack static meshes for delivery
 

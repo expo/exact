@@ -153,3 +153,40 @@ fn screen_brightness_reads_the_committed_request() {
     }
     assert_eq!(read(ptr::null()), -1.);
 }
+
+#[test]
+fn world_motion_answers_reach_the_page_through_the_session_abi() {
+    use crate::window::{exact_session_answer_motion, exact_session_motion_target};
+
+    let source = r#"component App:
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "world")
+  view:
+    column:
+      canvas surface=world() width=80 height=48 testId="game"
+      button "Shake" press=ask testId="ask"
+      text (failed(answer) ? "failed" : answer ?? "waiting")
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    for (ready, available, expected) in [
+        (true, true, "granted"),
+        (true, false, "unavailable"),
+        (false, true, "failed"),
+    ] {
+        let mut session =
+            Session::boot::<true>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+        presented(&mut session);
+        assert_eq!(pressed(&mut session, "ask"), Verdict::Accepted);
+        let raw = (&mut session as *mut Session).cast();
+        let mut node = u32::MAX;
+        // SAFETY: The session and the output slot live through this synchronous exchange.
+        unsafe {
+            assert!(exact_session_motion_target(raw, &mut node));
+            assert_ne!(node, u32::MAX);
+            assert!(exact_session_answer_motion(raw, ready, available));
+            assert!(!exact_session_motion_target(raw, &mut node));
+        }
+        assert!(text(&mut session).contains(expected), "{expected}");
+    }
+}

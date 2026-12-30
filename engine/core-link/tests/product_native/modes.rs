@@ -90,6 +90,36 @@ theme
     assert!(!links.contains(DIALS) && !links.contains("dials::"));
 }
 
+/// A product has the ink of a token that only a canvas passes on, where hex cannot give it.
+#[test]
+fn a_canvas_links_the_values_of_a_token_that_varies() {
+    let page = "component App:\n  view:\n    canvas surface=board(a=color(\"surface.page\"))\n";
+    let dial = "dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+theme
+  surface.page = oklch(0.6 0.1 hue)
+";
+    let wide = DESIGN.replace("#15202b", "oklch(0.3 0.04 250)");
+    for (design, varies, ink) in [
+        (DESIGN, true, None),
+        (&wide, true, Some("ColorPair([4294967295, 506413567])")),
+        (dial, true, Some("Formula { l: 0.6")),
+        ("theme\n  surface.page = #ffffff\n", false, None),
+    ] {
+        let plan = compile(page, design);
+        for links in [
+            exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap(),
+            exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap(),
+            exact_core_link::emit_android(&plan).unwrap(),
+        ] {
+            assert_eq!(links.contains(THEME_MODES), varies);
+            assert_eq!(links.contains("Set(Color"), ink.is_some(), "{links}");
+            assert!(ink.is_none_or(|ink| links.contains(ink)), "{links}");
+        }
+    }
+}
+
 #[test]
 fn an_android_caret_has_the_colour_of_each_mode() {
     let source =

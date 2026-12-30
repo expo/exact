@@ -75,10 +75,16 @@ struct MacPickerFocus {
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
         else "struct MacWindowFade { @inline(__always) mutating func consume(_: SessionView, _: UInt32, _: UInt32) -> Bool { false } }\n@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let windows = selected.multi_window && !selected.origin;
-    let restoration = selected.archive_plan.restoration_state && selected.account.is_none();
+    let restoration = selected.archive_plan.restoration_state;
     if restoration {
         swift_sources!(swift; selected.archive_plan.development => ["let macRestoreWindows = Bundle.main.object(forInfoDictionaryKey: \"ExactRestoreWindows\") as? Bool == true\n"]
             else "let macRestoreWindows = true\n");
+        if selected.account.is_some() {
+            header.push_str("bool exact_account_view_waiting_for_login(void *);\n");
+            swift.push_str("let waitingForLogin = exact_account_view_waiting_for_login\n");
+        } else {
+            swift.push_str("@inline(__always) func waitingForLogin(_: UnsafeMutableRawPointer) -> Bool { false }\n");
+        }
         swift.push_str(include_str!("../swift/WindowRecord.swift"));
         if !selected.workspace {
             swift.push_str("extension ExactMacAppDelegate { func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true } }\n");
@@ -107,13 +113,21 @@ struct MacPickerFocus {
 "#,
             );
         }
-        swift_sources!(swift; windows => [r#"@MainActor func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {
-  guard let handle = app.appHandle else { return }
-  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
+        let handle = optional(
+            windows,
+            "  guard let handle = app.appHandle else { return }\n",
+        );
+        let epoch = if windows {
+            "exact_app_auth_epoch(handle)"
+        } else {
+            "0"
+        };
+        swift_sources!(swift; selected.multi_window => [r#"@MainActor func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {
+"#, handle, r#"  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
   app.windowRegistryStorage = registry
-  registry.appHandle = handle
+  registry.appHandle = app.appHandle
   _ = registry.openAuxiliaryWindow(planData: app.planData, url: app.defaultStartURL, title: macAppName,
-    size: window.frame.size, reuse: false, epoch: exact_app_auth_epoch(handle), present: false,
+    size: window.frame.size, reuse: false, epoch: "#, epoch, r#", present: false,
     restoring: window)
 }
 "#] else "func reopenMacWindow(_ app: ExactMacAppDelegate, _ window: ExactWindow) {}\n");

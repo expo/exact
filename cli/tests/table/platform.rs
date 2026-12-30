@@ -278,8 +278,7 @@ fn a_check_gives_the_warnings_that_only_its_host_has() {
 }
 
 #[test]
-fn toolbar_and_grid_keys_follow_the_host() {
-    let id = "[lower-role-keys]";
+fn every_host_supplies_the_keys_of_toolbars_and_grids() {
     let names = "  state heard = \"\"\n  action hear(key: string):\n    heard = key\n";
     let toolbar = "row role=ROLE:\n  button \"Bold\"\n  button \"Italic\"\ntext heard";
     let grid =
@@ -293,77 +292,21 @@ fn toolbar_and_grid_keys_follow_the_host() {
         "{:?}",
         out.findings
     );
+    let toolbar = toolbar.replace("ROLE", r#""toolbar" aria-orientation="vertical""#);
+    let grid = grid.replace("ROLE", r#""grid""#);
     for (role, body) in [("toolbar", toolbar), ("grid", grid)] {
-        let source = |value: &str| app(names, &body.replace("ROLE", value));
-        let written = format!("\"{role}\"");
-        for host in HOSTS {
-            let out = run_app(&format!("exact check {host}"), &source(&written));
-            let warned = finding(&out, id);
-            match (host, role) {
-                ("web" | "macos" | "linux" | "android", _) | ("ios", "grid") => {
-                    assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
-                    assert!(warned.is_none(), "{host} {role}: {warned:?}");
-                }
-                // UIKit presents a toolbar only in a native bar.
-                ("ios", "toolbar") => assert_eq!(out.exit_code, 1, "{role}: {:?}", out.findings),
-                _ => {
-                    // An app that built with a warning before still builds.
-                    assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
-                    let message = &warned.expect(host).message;
-                    let hosts = if role == "grid" {
-                        "the web, macOS, Linux, Android and iOS"
-                    } else {
-                        "the web, macOS, Linux and Android"
-                    };
-                    let named = format!("Only {hosts} give `role={written}` one Tab stop");
-                    assert!(message.contains(&named), "{message}");
-                }
-            }
-            // The two remedies of the warning.
-            let platform = format!("(page.platform == \"{host}\" ? \"group\" : {written})");
-            let out = run_app(&format!("exact check {host}"), &source(&platform));
-            assert!(
-                finding(&out, id).is_none(),
-                "{host} {role}: {:?}",
-                out.findings
-            );
-            let keyed = source(&format!("{written} keydown=hear"));
-            let out = run_app(&format!("exact check {host}"), &keyed);
-            assert!(
-                finding(&out, id).is_none(),
-                "{host} {role}: {:?}",
-                out.findings
-            );
-            // The keys of a text field in the group are its own.
-            let typed = body.replace("text heard", "").replace("ROLE", &written);
-            let typed = typed.trim_end().to_owned() + "\n  input aria-label=\"Find\" keydown=hear";
-            let out = run_app(&format!("exact check {host}"), &app(names, &typed));
+        for host in HOSTS.into_iter().chain(["linux", "windows"]) {
+            let out = run_app(&format!("exact check {host}"), &app(names, &body));
+            // UIKit presents a toolbar only in a native bar.
+            let refused = (host, role) == ("ios", "toolbar");
             assert_eq!(
-                finding(&out, id).is_some(),
-                !matches!(host, "web" | "macos" | "linux" | "android" | "ios"),
+                out.exit_code,
+                i32::from(refused),
                 "{host} {role}: {:?}",
                 out.findings
             );
-            // Only a toolbar can be a native bar.
-            let placed = source(&format!("{written} toolbarPlacement=\"bottom\""));
-            let out = run_app(&format!("exact check {host}"), &placed);
-            assert_eq!(
-                finding(&out, id).is_some(),
-                role == "grid" && !matches!(host, "web" | "macos" | "linux" | "android" | "ios"),
-                "{host} {role}: {:?}",
-                out.findings
-            );
-            // An arm of another host is not this one's.
-            let arm = format!(
-                "if page.platform == \"web\":\n  {}",
-                body.replace("ROLE", &written).replace('\n', "\n  ")
-            );
-            let out = run_app(&format!("exact check {host}"), &app(names, &arm));
-            assert!(
-                finding(&out, id).is_none(),
-                "{host} {role}: {:?}",
-                out.findings
-            );
+            let warned = finding(&out, "[lower-role-keys]");
+            assert!(warned.is_none(), "{host} {role}: {warned:?}");
         }
     }
 }
@@ -1097,7 +1040,7 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
 }
 
 #[test]
-fn apple_collections_refuse_unlinked_screen_readers_by_name() {
+fn apple_collections_admit_screen_readers() {
     let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
     let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
     for (manifest, partition, resource) in [
@@ -1134,21 +1077,11 @@ collection notes: Note key id origin:
             for host in ["ios", "macos"] {
                 let files: Files = &[("app.contract", source.as_bytes()), ("app.json", manifest)];
                 let out = run(&format!("exact check {host}"), files).0;
-                if field == "width" {
-                    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-                } else {
-                    assert!(
-                        out.exit_code != 0
-                            && out.findings.iter().any(|f| f.message.contains(field)
-                                && f.message.contains(if field == "liquidGlassAvailable" {
-                                    "Remove"
-                                } else {
-                                    "width > height"
-                                })),
-                        "{host} {partition} {field}: {:?}",
-                        out.findings
-                    );
-                }
+                assert_eq!(
+                    out.exit_code, 0,
+                    "{host} {partition} {field}: {:?}",
+                    out.findings
+                );
             }
         }
     }

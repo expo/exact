@@ -68,7 +68,7 @@
 /// The rows on screen before a revision. A publication can cross several steps of
 /// the reader's movement, so the rows shown at delivery decide how far to move.
 struct ShownRows {
-  private var rows: [(id: UInt32, generation: UInt32, top: Float)] = []
+  private var rows: [(id: UInt32, generation: UInt32, top: Float, visible: Bool)] = []
 
   mutating func clear() { rows.removeAll(keepingCapacity: true) }
 
@@ -76,7 +76,8 @@ struct ShownRows {
   private var across = false
 
   /// Grouped lists add three levels above the row wrappers (slot, section, card).
-  /// Only visible wrappers with children vote. Spacers are empty and nested content moves with its row.
+  /// Only wrappers with children count. Spacers are empty and nested content moves with its row.
+  /// The rows within a viewport of the visible ones show whether one of those left its place.
   mutating func capture(
     _ snapshot: Snapshot, _ list: UInt32, from start: Float, to end: Float, origin: Float = 0,
     inside: Bool = false, across: Bool = false
@@ -84,45 +85,50 @@ struct ShownRows {
     clear()
     self.across = across
     depth = inside ? 3 : 0
+    let port = end - start
     func visit(_ parent: UInt32, _ y: Float, _ levels: Int) {
       for child in snapshot.children(parent) {
         guard let node = snapshot.node(child) else { continue }
         let startOfRow = y + (across ? node.x : node.y)
         let size = across ? node.width : node.height
-        guard size > 0, startOfRow < end, startOfRow + size > start,
+        guard size > 0, startOfRow < end + port, startOfRow + size > start - port,
           !snapshot.children(child).isEmpty
         else { continue }
         if levels > 0 {
           visit(child, startOfRow, levels - 1)
         } else {
-          rows.append((child, node.generation, startOfRow - origin))
+          let visible = startOfRow < end && startOfRow + size > start
+          rows.append((child, node.generation, startOfRow - origin, visible))
         }
       }
     }
     visit(list, 0, depth)
   }
 
-  /// How far the majority of the surviving rows moved, or the first without one.
-  func movement(_ snapshot: Snapshot, origin: Float = 0) -> Double? {
-    guard !rows.isEmpty else { return nil }
-    var votes = [Float: Int]()
-    var first: Float?
-    var count = 0
-    vote: for old in rows {
-      guard let node = snapshot.node(old.id), node.generation == old.generation else { continue }
+  /// How far the reader's row moved: the first visible one that still stands between its old
+  /// neighbours, so a row that a reorder takes away does not carry the reader along. Without
+  /// one, the first visible row. If Core `moved` the reader, a first row that stands is a
+  /// "Loading…" row with a page behind it.
+  func movement(_ snapshot: Snapshot, origin: Float = 0, moved: Bool) -> Double? {
+    guard rows.contains(where: \.visible) else { return nil }
+    var kept = rows.compactMap { old -> (top: Float, shift: Float, visible: Bool)? in
+      guard let node = snapshot.node(old.id), node.generation == old.generation else { return nil }
       var (top, id) = (across ? node.x : node.y, old.id)
       for _ in 0..<depth {
         guard let parent = UInt32(exactly: snapshot.parent(id)), let box = snapshot.node(parent)
-        else { continue vote }
+        else { return nil }
         top += across ? box.x : box.y
         id = parent
       }
-      let shift = ((top - origin - old.top) * 64).rounded() / 64
-      first = first ?? shift
-      votes[shift, default: 0] += 1
-      count += 1
+      return (top, ((top - origin - old.top) * 64).rounded() / 64, old.visible)
     }
-    return Double(votes.first { $0.value > count / 2 }?.key ?? first ?? 0)
+    if moved, kept.first?.shift == 0 { kept.removeFirst() }
+    let shown = kept.indices.filter { kept[$0].visible }
+    let settled = shown.first { i in
+      (i == 0 || kept[i - 1].top < kept[i].top)
+        && (i == kept.count - 1 || kept[i].top < kept[i + 1].top)
+    }
+    return Double((settled ?? shown.first).map { kept[$0].shift } ?? 0)
   }
 }
 

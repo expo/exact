@@ -154,7 +154,7 @@ pub(crate) fn is_length_prop(attr: &str) -> bool {
             | "refX"
             | "refY"
             | "orient"
-    ) || FE_ATTRS.contains(&attr)
+    ) || crate::style_names::contains!(FE_ATTRS, attr)
 }
 
 /// A filter primitive's attributes, as props holding authored text.

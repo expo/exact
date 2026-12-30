@@ -758,6 +758,30 @@ component Section(title: string):
       children
 ```
 
+A layout can also scroll what it shows. Each use has its own rows and its own scroll position:
+
+```contract
+component App:
+  state messages = ["Hello", "Lunch?", "See you at two", "Running late"]
+  view:
+    column(gap=16):
+      Panel(title="Inbox"):
+        for message in messages key=message:
+          text(message, height=44)
+      Panel(title="Sent"):
+        text("On my way", height=44)
+
+component Panel(title: string):
+  slot
+  view:
+    column(gap=8):
+      text(title, font-weight=700)
+      list(height=120):
+        children
+```
+
+A web page holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. In iOS, macOS, Android, Linux and Windows builds, every use of a component that scrolls its `children` is a copy.
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
@@ -1282,7 +1306,7 @@ component App:
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
-- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the activity is signed in. Sign in again when the token expires.
+- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the person is signed in. If the provider issued a refresh token, Android renews the access token at most once per request: before sending if the token has expired, or after a 401. After a 401 it asks for the picture once more if it gets a new token. Without a refresh token, sign in again when the access token expires or the activity is recreated.
 - On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
@@ -1496,7 +1520,7 @@ component App:
 
 When `date` moves to a neighbour, `selected` takes the answer that `near` holds for that day, in the same update. `current(selected)` is true at once. `pending(selected)` is also true, because `selected` still asks, and the new answer replaces the one it took. The day that was selected passes to `near` the same way.
 
-A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. Pass the account as an argument, as here, so that one account never shows the answer of another.
+A resource takes an answer only from another resource of its component that calls the same function with equal arguments and has not failed. The answer must be on hand when the arguments change: Exact keeps no answers that no resource holds. While a source in `dataActor` still sends values to a resource, no other resource starts from them. Pass the account as an argument, as here, so that one account never shows the answer of another.
 
 ### Load more pages
 

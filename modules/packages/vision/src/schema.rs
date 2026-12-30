@@ -22,23 +22,23 @@ pub fn schema() -> ModuleSchema {
             Target::Web => Some(("createImageBitmap", None)),
             _ => None,
         },
-        "Use @exact/vision on iOS or macOS, detectFaces on Android or cropImage on the web.",
+        "Use @exact/vision on iOS or macOS, detectFaces or cropImage on Android or cropImage on the web.",
     );
     for row in &mut schema.providers[0].targets {
-        let (slice, remedy) = match row.target {
+        let (slices, remedy) = match row.target {
             Target::Android => (
-                "faces",
-                "Android supports detectFaces. Use cropImage on iOS, macOS or the web. Use detectBarcodes and detectText on iOS or macOS.",
+                vec!["faces".into(), "crop".into()],
+                "Android supports detectFaces and cropImage. Use detectBarcodes and detectText on iOS or macOS.",
             ),
             Target::Web => (
-                "crop",
+                vec!["crop".into()],
                 "The web supports cropImage. Use detectBarcodes and detectText on iOS or macOS, and detectFaces on iOS, macOS or Android.",
             ),
             _ => continue,
         };
         row.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),
-            allowed_values: vec![slice.into()],
+            allowed_values: slices,
         });
         row.refusal_reason = Some(remedy.into());
     }
@@ -60,12 +60,15 @@ pub fn schema() -> ModuleSchema {
                     target,
                     paths: vec!["swift/Picture.swift".into(), source.clone()],
                 })
-                .chain(
-                    (slice == "faces").then(|| BundleContribution::AdapterSources {
+                .chain(matches!(slice, "faces" | "crop").then(|| {
+                    BundleContribution::AdapterSources {
                         target: Target::Android,
-                        paths: vec!["android/Faces.kt".into()],
-                    }),
-                )
+                        paths: vec![
+                            "android/Picture.kt".into(),
+                            format!("android/{}.kt", codegen::pascal_slug(slice)),
+                        ],
+                    }
+                }))
                 .chain(
                     (slice == "crop").then(|| BundleContribution::AdapterSources {
                         target: Target::Web,

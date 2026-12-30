@@ -58,8 +58,8 @@ pub use images::pasted;
 pub use images::{copied_png, copied_raster};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
-    own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still,
-    still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
+    own_still, packaged_sources, plain_size, png, png_pixels, raster, sources as image_sources,
+    still, still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{

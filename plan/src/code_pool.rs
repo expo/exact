@@ -363,15 +363,19 @@ impl<'a> CodeSlice<'a> {
     pub fn digest(&self) -> u64 {
         let bytes = self.as_slice();
         let mut h = (bytes.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        // Swap halves so an operand across a word boundary does not
+        // fold its two bytes into the same bits.
         let mut chunks = bytes.chunks_exact(8);
         for chunk in &mut chunks {
             let word = u64::from_le_bytes(chunk.try_into().unwrap());
-            h = (h.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+            h = (h.rotate_left(32) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
         for &b in chunks.remainder() {
-            h = (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+            h = (h.rotate_left(32) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
         }
-        h
+        // The interner masks the low bits. Only the high bits see a field
+        // index in the second half of the last word.
+        h.rotate_left(16)
     }
 }
 
@@ -907,6 +911,22 @@ mod tests {
                 assert_eq!(&out[4..], raw.as_slice());
             }
         }
+    }
+
+    #[test]
+    fn field_indices_reach_distinct_starting_buckets() {
+        let mut plan = Plan::default();
+        let mut buckets = [false; 512];
+        for field in 0..256 {
+            let mut body = crate::asm::Asm::new();
+            body.load_item(0).field(field).simple(crate::Opcode::Not);
+            let bytes = body.finish();
+            let len = bytes.len() as u32;
+            plan.replace_code(bytes);
+            let hash = plan.code_at(Code { offset: 0, len }).digest();
+            buckets[hash as usize % 512] = true;
+        }
+        assert!(buckets.iter().filter(|&&used| used).count() >= 128);
     }
 
     #[test]

@@ -26,13 +26,13 @@ final class ScreenController: UIViewController {
   var rootedLaunch = true
   let isPrimaryScene = true
   var view: ScreenController { self }
-  func addSubview(_: SessionView) {}
   var location = "/"
   var restorationActivity: String? = "previous"
   func handled(_ location: String) {}
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.first }
 }
+func mountPreview(_: ScreenController, _: SessionView) {}
 func installAppTransport(_: ScreenController, _ view: SessionView) {
   view.transport = TransportOwner()
 }
@@ -226,11 +226,11 @@ func exact_session_widget_values(
     let scene = SceneDelegate()
     let screen = scene.rootViewController as! ScreenController
     ui.connectedScenes = [scene]
-    guard toolHost() == nil else { exit(1) }
+    guard wakeSession() == nil else { exit(1) }
     let modules = AppModuleHost()
     app.modules = modules
     let before = hostNow()
-    guard toolHost(start: true) != nil else {
+    guard wakeSession(start: true) != nil else {
       print("connected scene before layout")
       exit(1)
     }
@@ -259,7 +259,7 @@ func exact_session_widget_values(
     check(
       WidgetCenter.shared.kinds.sorted() == ["list", "note"] && engine.frames.isEmpty, "reload")
     ui.connectedScenes = [SceneDelegate(), SceneDelegate()]
-    check(toolHost() == nil, "multiple scenes")
+    check(wakeSession() == nil, "multiple scenes")
     ui.connectedScenes = [scene]
     screen.open("/note")
     check(
@@ -282,7 +282,7 @@ func exact_session_widget_values(
     let external = SceneDelegate()
     external.owned = false
     ui.connectedScenes = [external, scene]
-    check(toolHost() === first, "unowned scene")
+    check(wakeSession() === first, "unowned scene")
     ui.connectedScenes = []
     first.take()
     if first.viewport != frame.size {

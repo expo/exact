@@ -429,7 +429,7 @@ impl FieldHost for Port {
                 .find(|c| c.id == field)
                 .ok_or(E_UNEXPECTED)?;
             if (current != parent && current != control.hwnd)
-                || !control.replace_range(self, revision, &edit)?
+                || !control.replace_range(self, Some(revision), &edit)?
             {
                 return Ok(());
             }

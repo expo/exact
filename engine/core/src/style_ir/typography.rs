@@ -177,7 +177,7 @@ const FIRST_TYPOGRAPHY: u16 = P::LETTER_SPACING.0 | 0x8000;
 impl ComputedStyle {
     pub fn typography(&self) -> TypographyRows {
         let mut rows = self.measurement_typography().unwrap_or_default();
-        rows.decoration = self.decoration();
+        rows.decoration = self.text_decoration_line();
         #[cfg(exact_numerals)]
         if let Some(V::Keyword(mode)) = self.extension(P::CONTENT_TRANSITION) {
             rows.text_box |= (mode as u8) << 6;
@@ -187,7 +187,7 @@ impl ComputedStyle {
 
     /// Terminal-order white-space code (`0=normal, 1=nowrap, 2=pre, 3=pre-wrap, 4=pre-line`).
     pub fn white_space(&self) -> u8 {
-        match self.typography().whitespace {
+        match self.text_keyword(P::WHITE_SPACE) {
             2 => 1,
             4 => 2,
             1 => 3,
@@ -197,15 +197,19 @@ impl ComputedStyle {
     }
 
     pub fn text_overflow(&self) -> u8 {
-        self.typography().overflow
+        self.text_keyword(P::TEXT_OVERFLOW)
     }
 
     pub fn text_decoration_line(&self) -> u8 {
-        self.typography().decoration
+        self.text_keyword(P::TEXT_DECORATION)
     }
 
     pub fn text_transform(&self) -> u8 {
-        match self.extension(P::TEXT_TRANSFORM) {
+        self.text_keyword(P::TEXT_TRANSFORM)
+    }
+
+    fn text_keyword(&self, property: P) -> u8 {
+        match self.extension(property) {
             Some(V::Keyword(k)) => k as u8,
             _ => 0,
         }
@@ -285,20 +289,9 @@ impl ComputedStyle {
             && (self.text_fit().is_none() || self.text.start == other.text.start)
     }
 
-    fn decoration(&self) -> u8 {
-        match self.extension(P::TEXT_DECORATION) {
-            Some(V::Keyword(lines)) => lines as u8,
-            _ => 0,
-        }
-    }
-
     #[cfg(exact_typography)]
     pub(crate) fn effective_decoration(&self) -> u8 {
-        let ancestor = match self.extension(ANCESTOR_DECORATION) {
-            Some(V::Keyword(lines)) => lines as u8,
-            _ => 0,
-        };
-        self.decoration() | ancestor
+        self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION)
     }
 
     /// The light and dark colour of the underline and of the line through the text, where the box
@@ -361,7 +354,7 @@ impl ComputedStyle {
         parent: Option<&Self>,
         resolve: impl Fn((u32, f64), f32) -> Option<crate::layout_seam::FontCalculation>,
     ) -> Result<(), CoreFault> {
-        let own = self.decoration();
+        let own = self.text_decoration_line();
         for (i, line) in LINE_INKS.into_iter().enumerate() {
             let ink = if own & (1 << i) != 0 {
                 self.extension(P::TEXT_DECORATION_COLOR)
@@ -440,10 +433,7 @@ impl ComputedStyle {
         #[cfg(exact_face_options)]
         {
             use crate::layout_seam::LayoutKind::Image;
-            let set = |prop| match self.extension(prop) {
-                Some(V::Keyword(value)) => value as u8,
-                _ => 0,
-            };
+            let set = |prop| self.text_keyword(prop);
             let options = match kind {
                 Image => set(P::SYMBOL_VARIANT) << 3,
                 _ => set(P::FONT_VARIANT_CAPS) << 1 | set(P::ALLOWS_TIGHTENING) << 4,
@@ -523,7 +513,7 @@ impl ComputedStyle {
         }
         #[cfg(exact_typography)]
         if parent_dec != 0 {
-            let ancestor = parent_dec & !self.decoration();
+            let ancestor = parent_dec & !self.text_decoration_line();
             if ancestor != 0 {
                 self.set_extension(ANCESTOR_DECORATION, V::Keyword(ancestor.into()))?;
             }

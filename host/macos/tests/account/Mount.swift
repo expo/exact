@@ -1,5 +1,7 @@
 import AppKit
 
+func restoreMacValues(_: SessionView, _: UnsafeMutableRawPointer) {}
+
 // Drive the real window swap with two different engine handles. Keep the old view alive
 // through the second mount so relying on deinit to retire its editor fails this check.
 @main @MainActor

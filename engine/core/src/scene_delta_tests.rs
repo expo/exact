@@ -27,6 +27,11 @@ fn resolving_a_reused_slot_leaves_the_text_pool_alone() {
     scratch.write(|_| {
         assert_eq!(session.reader_frame(next), Some(frame));
         assert_eq!(session.reader_frame(first), None);
+        assert_eq!(
+            session.with_row(first, |_| panic!("retired slot")),
+            None::<()>
+        );
+        assert_eq!(session.with_row(next, |row| row.number), Some(new));
         assert!(session.scene.visible(next));
         assert!(!session.scene.visible(first));
         assert_eq!(held.resolve(old), Some(first));
