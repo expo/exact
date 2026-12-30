@@ -158,8 +158,7 @@ DTXcode* both
 Exact* both
 INAlternativeAppNames ios host.ios.alternativeNames
 LSApplicationCategoryType ios categories
-LSApplicationQueriesSchemes ios open_url.schemes
-LSApplicationQueriesSchemes macos -
+LSApplicationQueriesSchemes both open_url.schemes
 LSMinimumSystemVersion macos host.macos.minimumOS
 LSRequiresIPhoneOS ios
 LSSupportsGameMode ios host.ios.gameMode

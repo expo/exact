@@ -446,7 +446,7 @@ pub(super) fn record_ios_needs(
     }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
     let worlds = publication::worlds(&manifest.json)?;
-    let shown = worlds.keys().next();
+    let shown = super::default_world(&worlds);
     let shown = shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first));
     cfg.linked_capabilities.extend(shown);
     let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;

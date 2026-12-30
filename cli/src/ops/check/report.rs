@@ -364,10 +364,15 @@ pub(super) fn check_report(
             let message = "No PNG in `icons` of app.json has `\"sizes\": \"1024x1024\"`, so the app that `exact build ios` links whole has a blank icon. List an opaque PNG of 1024 × 1024 pixels with that size.";
             findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
         }
-        if host == "macos" && request.verb == "check" {
+        let system = match host {
+            "macos" => Some("macOS"),
+            "windows" => Some("Windows"),
+            _ => None,
+        };
+        if let Some(system) = system.filter(|_| request.verb == "check") {
             findings.extend(
                 map.admitted_manifest()
-                    .and_then(|(m, _)| icon_warning(m, app_dir, "macOS")),
+                    .and_then(|(m, _)| icon_warning(m, app_dir, system)),
             );
         }
         let manifest = map.admitted_manifest().filter(|_| host == "ios");
