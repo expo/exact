@@ -960,7 +960,9 @@ A `keydown`, `keycapture` or `keyup` action on the group or on an element inside
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-On Android, each button in a toolbar or grid stays in the Tab order. On both Android and Linux, when you remove, disable or set `aria-hidden=true` on the focused button, focus goes to the next available button in the old row, then back if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works with a `keydown` action too. To choose another enabled button, call `focus(id)` in the action. On iOS and Windows the action must move focus itself.
+On Android, each control in a toolbar or grid keeps its own Tab stop. Keyboard focus recovery applies to pressable controls such as buttons, links, checkboxes and switches. Text fields, sliders and links inside a paragraph do not take part.
+
+On Android and Linux, when you remove, disable or set `aria-hidden=true` on the focused control, focus goes to the next available control in the old row, then back if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works with a `keydown` action too. To choose another enabled button, call `focus(id)` in the action. On iOS and Windows the action must move focus itself.
 
 For example, focus Underline in this toolbar and press Enter. Code takes focus. Press Enter again and focus moves back to Italic.
 

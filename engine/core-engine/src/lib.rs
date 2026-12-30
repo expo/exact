@@ -33,8 +33,8 @@ mod page_motion;
 #[cfg(any(
     not(exact_core_product),
     exact_mac_key_groups,
-    target_os = "linux",
-    target_os = "android"
+    exact_focus_groups,
+    target_os = "linux"
 ))]
 pub mod recovery;
 pub mod sounds;

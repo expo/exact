@@ -100,13 +100,7 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     fun available(node: SceneNode) = node.width > 0f && node.height > 0f && buttonTarget(node) &&
         isCanvasTargetLive(scene, node.id, node.generation, canvas.renderRootOverride)
 
-    fun focusButton(id: Int): Boolean {
-        val node = scene.nodes[id]?.takeIf(::available) ?: return false
-        if (!NATIVE_CONTROLS || KEY_SURFACES && node.takesKeys) {
-            return take(id, shown || view.hasFocus() && !view.isFocused && !view.isInTouchMode)
-        }
-        return view.findViewWithTag<View>(id)?.requestFocus() == true
-    }
+    fun takeButton(id: Int) = take(id, shown || view.hasFocus() && !view.isFocused && !view.isInTouchMode)
 
     private fun isStop(node: SceneNode) = node.width > 0f && node.height > 0f &&
         (KEY_SURFACES && node.takesKeys || isSlider(node) || isButton(node)) &&

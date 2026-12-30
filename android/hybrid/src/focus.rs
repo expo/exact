@@ -1,6 +1,9 @@
 //! Decode the previous keyboard group from the Android canvas.
 pub(super) fn focus_order(bytes: &[u8], focused: i32) -> Vec<i32> {
     use exact_core_engine::recovery::{recovery_order, FocusCell};
+    let Ok(focused) = usize::try_from(focused) else {
+        return Vec::new();
+    };
     let mut cells = Vec::new();
     let mut previous = None;
     for record in bytes.chunks_exact(16) {
@@ -17,7 +20,7 @@ pub(super) fn focus_order(bytes: &[u8], focused: i32) -> Vec<i32> {
         }
         cells.last_mut().unwrap().count += 1;
     }
-    recovery_order(&cells, focused as usize)
+    recovery_order(&cells, focused)
         .into_iter()
         .map(|i| i as i32)
         .collect()
@@ -35,6 +38,7 @@ fn the_android_focus_records_preserve_rows_columns_and_slots() {
         .chain(record(13, 5, 0.))
         .chain(record(13, 6, 200.))
         .collect();
+    assert!(focus_order(&grid, -1).is_empty());
     assert_eq!(focus_order(&grid, 1), [0, 3, 2]);
     let bar: Vec<_> = (3..7).flat_map(|id| record(0, id, 0.)).collect();
     assert_eq!(focus_order(&bar, 2), [3, 1, 0]);

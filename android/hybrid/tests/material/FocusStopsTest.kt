@@ -42,7 +42,9 @@ private const val LAST = 10
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [GroupOrder::class], sdk = [29, 36, 37], manifest = Config.NONE, qualifiers = "mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class FocusStopsTest {
+class FocusStopsTest : FocusStopCases()
+
+abstract class FocusStopCases {
     private val controller = Robolectric.buildActivity(Activity::class.java).setup()
     private val activity = controller.get()
     private val scene = SceneState()
@@ -97,9 +99,9 @@ class FocusStopsTest {
     }
 
     /** Give the canvas the scene and draw it. */
-    private fun update() {
+    private fun update(topologyChanged: Boolean = true) {
         scene.revision++
-        scene.axTopologyChanged = true
+        scene.axTopologyChanged = topologyChanged
         canvas.onSceneUpdated()
         image.eraseColor(Color.TRANSPARENT)
         canvas.draw(Canvas(image))
@@ -155,7 +157,7 @@ class FocusStopsTest {
                 BOX, DRAWING -> assertEquals(listOf("$id ArrowUp", "$id ArrowUp"), heard)
                 else -> assertEquals(emptyList<String>(), heard)
             }
-            if (id in listOf(VOLUME, BOX, DRAWING)) assertEquals(listOf(id), rings())
+            if (id in listOf(VOLUME, BOX, DRAWING) || !NATIVE_CONTROLS && id in listOf(SAVE, DELETE)) assertEquals(listOf(id), rings())
             else assertEquals("$id has the platform's own look", emptyList<Int>(), rings())
         }
     }
@@ -261,10 +263,82 @@ class FocusStopsTest {
         val down = MotionEvent.obtain(1, 1, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
         canvas.dispatchTouchEvent(down)
         down.recycle()
-        scene.nodes.getValue(3).flags = FLAG_DISABLED
+        scene.nodes.remove(3)
+        scene.nodes.getValue(11).children = intArrayOf(4, 5, 6)
         update()
         assertFalse(focused() in listOf(4, 5, 6))
         assertEquals(emptyList<Int>(), rings())
+    }
+
+    @Test fun focusReachesAButtonEnabledInTheSameAction() {
+        toolbar()
+        val target = scene.nodes.getValue(6)
+        target.flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update()
+        move(View.FOCUS_FORWARD)
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        target.flags = FLAG_PRESSABLE
+        fields.moveFocus(canvas, 6, false)
+        update()
+        assertEquals(6, focused())
+    }
+
+    @Test fun aLaterFocusCancelsARequestWaitingForTheButton() {
+        toolbar()
+        val target = scene.nodes.getValue(6)
+        target.flags = FLAG_PRESSABLE or FLAG_AX_HIDDEN
+        update()
+        target.flags = FLAG_PRESSABLE
+        fields.moveFocus(canvas, 6, false)
+        fields.moveFocus(canvas, 4, false)
+        update()
+        assertEquals(4, focused())
+    }
+
+    @Test fun enablingASiblingUpdatesTheOrderWithoutAnAccessibilityTreeChange() {
+        toolbar()
+        scene.enableAccessibilityTracking()
+        val next = scene.nodes.getValue(5)
+        next.flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update()
+        move(View.FOCUS_FORWARD)
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        next.flags = FLAG_PRESSABLE
+        update(topologyChanged = false)
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update(topologyChanged = false)
+        assertEquals(5, focused())
+    }
+
+    @Test fun aDisabledSiblingLeavesThePreviousOrder() {
+        toolbar()
+        scene.enableAccessibilityTracking()
+        move(View.FOCUS_FORWARD)
+        assertEquals(4, move(View.FOCUS_FORWARD))
+        val next = scene.nodes.getValue(5)
+        next.flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update(topologyChanged = false)
+        next.flags = FLAG_PRESSABLE
+        scene.nodes.getValue(4).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update(topologyChanged = false)
+        assertEquals(6, focused())
+    }
+
+    @Test fun recoveryIncludesTogglesAndSkipsEditorsAndSliders() {
+        toolbar()
+        scene.nodes.getValue(3).kind = KIND_CHECKBOX
+        scene.nodes.getValue(5).kind = KIND_SWITCH
+        scene.nodes.getValue(4).apply {
+            kind = KIND_FIELD
+            flags = FLAG_EDITABLE
+        }
+        scene.nodes.getValue(6).kind = KIND_RANGE
+        update()
+        assertEquals(3, move(View.FOCUS_FORWARD))
+        scene.nodes.getValue(3).flags = FLAG_PRESSABLE or FLAG_DISABLED
+        update()
+        assertEquals(5, focused())
     }
 
     @Test fun recoverySkipsHiddenAndReusedButtonsAndYieldsToAnExplicitFocus() {
@@ -285,7 +359,13 @@ class FocusStopsTest {
         assertEquals(6, focused())
     }
 
-    @Test fun aRemovedGridRowKeepsTheColumn() {
+    @Test fun aRemovedGridRowKeepsTheColumn() = removeRow(0f, 6)
+
+    @Test fun aScrolledRowUsesTheColumnOnScreen() = removeRow(200f, 5)
+
+    @Test fun scrollingBetweenRevisionsChangesTheColumn() = removeRow(200f, 5, local = true)
+
+    private fun removeRow(scroll: Float, expected: Int, local: Boolean = false) {
         toolbar()
         scene.nodes.getValue(11).apply {
             role = 35
@@ -310,10 +390,22 @@ class FocusStopsTest {
         update()
         move(View.FOCUS_FORWARD)
         assertEquals(4, move(View.FOCUS_FORWARD))
+        if (scroll != 0f) {
+            scene.nodes.getValue(12).apply {
+                kind = KIND_SCROLL
+                flags = FLAG_SCROLLS
+                width = 200f
+                contentWidth = 400f
+            }
+            if (local) update()
+            val row = scene.nodes.getValue(12)
+            row.scrollX = scroll
+            if (local) canvas.scrolledLocally(row) else update()
+        }
         scene.nodes.getValue(11).children = intArrayOf(13)
         for (id in listOf(12, 3, 4)) scene.nodes.remove(id)
         update()
-        assertEquals(6, focused())
+        assertEquals(expected, focused())
     }
 }
 
@@ -327,10 +419,12 @@ class GroupOrder {
                 assertEquals(1, focused)
                 assertEquals(13, data.getInt(48))
                 assertEquals(200f, data.getFloat(56), 0f)
-                return intArrayOf(0, 3, 2)
+                return if (data.getFloat(24) == 0f) intArrayOf(0, 2, 3) else intArrayOf(0, 3, 2)
             }
             return when (cells.size / 16 to focused) {
                 4 to 2 -> intArrayOf(3, 1, 0)
+                2 to 0 -> intArrayOf(1)
+                3 to 1 -> intArrayOf(2, 0)
                 3 to 2 -> intArrayOf(1, 0)
                 4 to 1 -> intArrayOf(2, 3, 0)
                 else -> error("Unexpected focus at $focused in ${cells.size / 16} controls")

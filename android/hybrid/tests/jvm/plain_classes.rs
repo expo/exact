@@ -161,6 +161,7 @@ pub(super) fn check(android: &Path, compile_only: &str) {
                 "trackRing",
                 "TogglesStubKt",
                 "KeySurfaceStubKt",
+                "FocusGroupsStubKt",
                 "FocusStopsStubKt",
                 "ShortcutsStubKt",
                 "pressShortcut",

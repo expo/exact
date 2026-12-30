@@ -306,6 +306,7 @@ class ExactCanvasView(
         if (syncOverlays) onLocalScroll()
         // Also a move along the axis that `scroll` does not report.
         if (SNAP_CHANGES) snaps?.moved(node)
+        if (FOCUS_GROUPS && node.canScrollX) groupScrolled(node)
         ax.scrolled(node)
     }
 
