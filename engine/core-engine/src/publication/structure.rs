@@ -544,6 +544,45 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         built: &Built,
     ) -> bool {
+        #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+        if self.custom_sidebar() && !self.drawn_bars() {
+            use crate::viewport::owner::is_custom_sidebar_aside;
+            let reader = core.reader();
+            let current = |node: u32| {
+                last.tables
+                    .sides
+                    .tab_bar_items
+                    .get(&u64::from(node))
+                    .is_some_and(|(item, _)| item.flags == crate::tab_bar::CUSTOM_SIDEBAR_FLAG)
+            };
+            // Hiding an ancestor can promote a different aside even when both asides survive.
+            let changed = |node: u32| {
+                let hidden = last
+                    .tables
+                    .sides
+                    .roles
+                    .get(&u64::from(node))
+                    .is_some_and(|(r, _)| r.state & exact_scene::state::DISPLAYNONE != 0);
+                current(node)
+                    || numbers
+                        .id(node)
+                        .and_then(|slot| reader.get(slot))
+                        .is_some_and(|row| {
+                            row.layout.is_some_and(|l| l.display == Display::None) != hidden
+                                || is_custom_sidebar_aside(&row)
+                        })
+            };
+            if built.removed.iter().any(|&(_, node, _)| current(node))
+                || built.rebuilt.iter().any(|&(_, node, _, _)| changed(node))
+                || built.fresh.iter().any(|f| {
+                    reader
+                        .get(f.id)
+                        .is_some_and(|row| is_custom_sidebar_aside(&row))
+                })
+            {
+                return false;
+            }
+        }
         let (items, rows, removals) = (&built.items, &built.rows, &built.rebuilt_removals);
         (!self.reorder || !built.list_changed && self.keeps_lists(core, numbers, last))
             && (!self.snap || self.keeps_snap(core, numbers, last, items, rows, removals))
@@ -713,9 +752,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut runs: Vec<Run> = Vec::with_capacity(change.parents.len());
         for &x in &change.parents {
             let ix = at(x)?;
-            let order = reader.child_order(x);
-            let mut ids = Vec::with_capacity(order.len() as usize);
-            ids.extend((0..order.len()).filter_map(|i| order.get(i)));
+            let mut ids = Vec::new();
+            reader.append_children(x, &mut ids);
             let target = if reuse_staged {
                 &mut staged
             } else {
@@ -1079,13 +1117,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return Ok(None);
             }
             let row = reader.get(id).ok_or("a created node is not mounted")?;
-            let order = reader.child_order(id);
-            let children = if order.len() == 0 {
+            ids.clear();
+            reader.append_children(id, ids);
+            let children = if ids.is_empty() {
                 Vec::new()
             } else {
-                ids.clear();
-                ids.reserve(order.len() as usize);
-                ids.extend((0..order.len()).filter_map(|i| order.get(i)));
                 #[cfg(all(test, debug_assertions))]
                 if self.defects.misnumbered {
                     seed_misnumbered(

@@ -232,6 +232,7 @@ fn bridge_classes(
             exact_core_link::plan_uses_markdown_field(plan),
             &["style", "format"],
         ),
+        ("FieldToolbarStubKt", false, &[]),
         ("MarkdownFieldStubKt", false, &[]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),

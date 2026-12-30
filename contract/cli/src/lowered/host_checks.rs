@@ -715,6 +715,8 @@ pub(super) fn sidebar_tabs(
             "sidebar" | "sidebar-collapsed" | "sidebar-adaptable"
         ) {
             continue;
+        } else if tag == "aside" && placement == "sidebar" {
+            continue;
         } else if placement != "sidebar-adaptable" {
             if !matches!(host, None | Some("ios" | "macos")) {
                 "requires iOS 18 or later or macOS. Remove the placement and show ordinary links on this host."

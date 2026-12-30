@@ -117,6 +117,54 @@ pub struct Preview {
     pub sites: Vec<u8>,
 }
 
+impl Preview {
+    fn of(compiled: &PresentedApp) -> Result<Option<Self>, BuildError> {
+        let Some(launch) = compiled.map.preview_launch() else {
+            return Ok(None);
+        };
+        let sites = compiled
+            .map
+            .development_table(&compiled.plan.encode(), compiled.map.compiled_app_root())?;
+        Ok(Some(Self {
+            launch: launch.clone(),
+            setup_location: compiled.map.preview_setup_location(),
+            sites,
+        }))
+    }
+
+    /// Reuse the signed host only for saves confined to the selected Contract sources.
+    pub fn edit(
+        app: &Path,
+        name: &str,
+        changed: &std::collections::BTreeSet<PathBuf>,
+        plan: &str,
+        setup: Option<&str>,
+        inputs: &mut Vec<PathBuf>,
+    ) -> Option<Self> {
+        if changed.is_empty()
+            || changed.iter().any(|p| {
+                p.extension().is_none_or(|ext| ext != "contract") || p.ends_with("module.contract")
+            })
+        {
+            return None;
+        }
+        let compiled =
+            compile_presentation(&resolve(app).ok()?, Some(inputs), false, Some(name)).ok()?;
+        if compiled.plan_digest != plan
+            || compiled.map.preview_setup() != setup
+            || !changed.iter().all(|p| {
+                compiled
+                    .map
+                    .compiled_sources()
+                    .any(|(source, _)| source == p)
+            })
+        {
+            return None;
+        }
+        Self::of(&compiled).ok()?
+    }
+}
+
 const PREVIEW: &str = concat!(
     include_str!("../../../apple/preview/PreviewDisplay.swift"),
     include_str!("../swift/Preview.swift")
@@ -150,17 +198,7 @@ pub fn build_dev_launch(
     let app_dir = resolve(app_dir)?;
 
     let compiled = compile_presentation(&app_dir, inputs.as_deref_mut(), false, preview)?;
-    let preview = if let Some(launch) = compiled.map.preview_launch() {
-        Some(Preview {
-            launch: launch.clone(),
-            setup_location: compiled.map.preview_setup_location(),
-            sites: compiled
-                .map
-                .development_table(&compiled.plan.encode(), compiled.map.compiled_app_root())?,
-        })
-    } else {
-        None
-    };
+    let preview = Preview::of(&compiled)?;
     let mut config = MacosAppConfig::load_mapped(&app_dir, Some(&compiled.map))?;
     if config.app_code {
         if let Some(inputs) = inputs.as_deref_mut() {

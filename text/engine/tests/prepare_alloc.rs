@@ -338,6 +338,15 @@ fn uniform_shaping_flags_need_no_heap_storage() {
             assert_eq!(cached.safe_at(byte), byte != first);
         }
     }
+    // Safe flags apply to clusters. Byte 2 starts none, with or without
+    // a separate cluster table.
+    for last in [1, 3] {
+        let mut gap = shaped(false);
+        gap.glyphs = gap.glyphs[..3].into();
+        gap.glyphs[2].cluster = last;
+        let cached = CachedRun::new(run.clone(), gap);
+        assert!(!cached.safe_at(2));
+    }
     let mut short = shaped(false);
     short.unsafe_to_break.as_mut().unwrap().truncate(65);
     let cached = CachedRun::new(run, short);

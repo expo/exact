@@ -1181,9 +1181,12 @@ open class ExactActivity : SourcePictureActivity() {
                                         fields(id).moveFocus(own ?: if (sheet) sheetCanvas else canvasView, id, blur)
                                         // Without an id it takes the focus from any element.
                                         if (NATIVE_SLOTS && id == 0) scene.eachSlot { it.fields.moveFocus(it.canvas, id, blur) }
-                                    }) { id, words ->
+                                    }, { id, words ->
                                         val fields = fields(id)
                                         fields.inOrder(id) { fields?.formatField(id, words) }
+                                    }) { id, text, start, end, mode ->
+                                        val fields = fields(id)
+                                        fields.inOrder(id) { fields?.replaceRange(id, text, start, end, mode) }
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }

@@ -99,6 +99,14 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
 
+To balance a short heading, build the app with `exact build ios --sdk simulator`. Leave out `color` to use the system label colour in light and dark mode.
+
+```contract
+component App:
+  view:
+    text "Choose a time for your next visit" text-wrap-style="balance" width="12rem"
+```
+
 ### Seed a Swift preview
 
 For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator.
