@@ -62,7 +62,7 @@ path = "koma/main.rs"
 required-features = ["koma"]
 
 [features]
-authored-tests = ["semantics", "dep:serde_json"]
+authored-tests = ["semantics", "display/surface-rest", "dep:serde_json"]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
@@ -277,9 +277,10 @@ text-export = [
 ]
 range-text = ["fields", "display/range-text"]
 slider = ["display/slider"]
-# Painted controls and their system menus and dialogs (LLP 1271.002 D5).
+# Painted controls and their system menus and dialogs (LLP 1271.002 D5), and the keys of
+# toolbars and grids (D9).
 controls = [
-    "semantics", "slider", "toggles", "file-picker",
+    "semantics", "slider", "toggles", "file-picker", "display/focus-groups",
     "dep:tempfile", "dep:exact-schema", "dep:getrandom",
     "windows/Win32_Storage_FileSystem", "windows-sys/Win32_System_Registry",
 ]

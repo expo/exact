@@ -54,7 +54,7 @@ component App:
 
 For a file input, call `showPicker` within five seconds of a press, key down or menu choice. Each can open one picker. A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. For the other pickers, call `showPicker` directly in the press handler. On Linux, a key down does not count, so use a press or a menu choice. Enter or Space on the focused button counts as a press, and so does a shortcut in the button's `aria-keyshortcuts`.
 
-On every host you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, iOS and macOS, use `webkitdirectory=true` to choose a folder.
+On every host you can [set `accept` from state](contract-grammar.md#records-and-lists). On the web, Linux, Windows, iOS and macOS, use `webkitdirectory=true` to choose a folder.
 
 On iOS and macOS, a literal `accept="image/*"` opens the files, not the photos. The photo picker needs a condition in `accept` that returns the literal, as [the rules for `accept`](contract-grammar.md#records-and-lists) say. Android refuses a condition there and shows photos for the literal, so an app for both phones has two inputs:
 
@@ -972,7 +972,7 @@ Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`
 
 ## Toolbars and grids
 
-On the web, macOS, Linux and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. For a row of buttons in the page on iOS, use `role="group"` in place of the toolbar below. Exact adds no arrow keys to that group.
+On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. For a row of buttons in the page on iOS, use `role="group"` in place of the toolbar below. Exact adds no arrow keys to that group.
 
 ```contract
 component App:
@@ -996,14 +996,27 @@ component App:
 ```
 
 - In a toolbar, Left and Right move between its buttons, links and checkboxes, and go around at the ends. With `aria-orientation="vertical"`, Up and Down do. Home and End reach the first and the last.
-- In a grid, put the cells of each line in a `role="row"`. Give each cell `role="gridcell"`. On the web, macOS, Linux and Android, a `columnheader` or `rowheader` can also be a cell. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
-- A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS, Linux, Android and iOS, the arrows skip a cell without a control.
-- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS, Linux, Android and iOS use the positions of the cells on screen and need no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
+- In a grid, put the cells of each line in a `role="row"`. Give each cell `role="gridcell"`. On the web, macOS, Linux, Windows and Android, a `columnheader` or `rowheader` can also be a cell. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
+- A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS, Linux, Windows, Android and iOS, the arrows skip a cell without a control.
+- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS, Linux, Windows, Android and iOS use the positions of the cells on screen and need no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
 - Tab returns to the control that had the focus last, or in a grid to the cell with `aria-selected=true`.
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Android, the focused control receives `keydown` first and the event bubbles from there before the default action moves focus. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions.
+A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Windows and Android, that outer action hears an arrow before the focus moves, and `preventDefault()` keeps the focus where it is. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions. Windows refuses both.
+
+On macOS, set `direction="rtl"` on the toolbar or on a column around it to put the first button on the right. In this row, Left moves from Bold to Italic and Right returns to Bold. Home reaches the first remaining button.
+
+```contract
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  action drop(name: string):
+    tools = tools.filter(tool => tool != name)
+  view:
+    row role="toolbar" aria-label="Formatting" direction="rtl":
+      for tool in tools key=tool:
+        button tool press=drop(tool)
+```
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
@@ -1022,15 +1035,15 @@ component App:
         button tool press=drop(tool)
 ```
 
-On Android, use `role="toolbar"` in place of `role="group"` in the example above. Tab enters at the last button you focused. If Material has scrolled that button out of view, Tab enters at the first visible button instead. In a grid or a row of `role="tab"` buttons inside a `role="tablist"`, a selected member takes priority and scrolls into view. Arrows move focus without pressing a button. Press Enter to choose it. A second Tab leaves the group.
+On Android, Linux and Windows, use `role="toolbar"` in place of `role="group"` in the example above.
+
+On Android, Tab enters at the last button you focused. If Material has scrolled that button out of view, Tab enters at the first visible button instead. In a grid or a row of `role="tab"` buttons inside a `role="tablist"`, a selected member takes priority and scrolls into view. Arrows move focus without pressing a button. Press Enter to choose it. A second Tab leaves the group.
 
 On Android, group keys and focus recovery apply to pressable controls such as buttons, links, checkboxes and switches. In a button’s `keydown` action, call `preventDefault()` to cancel an arrow move or to stop Enter or Space from pressing the button. This works with or without `tabindex`. When a key moves focus, Exact scrolls the destination into view. Text fields, sliders and links inside a paragraph do not take part.
 
-On Android and Linux, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. On Windows the action must move focus itself.
+On Android, Linux and Windows, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled.
 
-Windows supplies no arrow keys for toolbars or grids. For a literal `role="toolbar"` or `role="grid"` in the page, `exact check` warns `lower-role-keys` unless the group or a member has a `keydown` or `keycapture` action, or another element names the group in `aria-controls`. A text field's action counts only if the field has `aria-activedescendant`. On Windows, use `keydown` on the control that takes focus. Windows refuses `keycapture`.
-
-iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS or Windows, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" || page.platform == "android" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`.
+iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS, write `role=(page.platform == "ios" ? "group" : "toolbar")`, with `resource page = exactPage() as shape Page`.
 
 ## Press a widget on the web
 

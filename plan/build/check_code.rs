@@ -66,10 +66,9 @@ pub(super) fn write_check_code(w: &mut String, opcodes: &[Opcode]) {
             // operand still reports the index error first.
             macro_rules! read {
                 ($kind:ident) => {{
-                    let end = at + core::mem::size_of::<$kind>();
-                    let value = bytes.get(at..end).ok_or(CodeError::Truncated { pc })?;
-                    at = end;
-                    $kind::from_le_bytes(value.try_into().unwrap())
+                    let value = bytes[at..].first_chunk().ok_or(CodeError::Truncated { pc })?;
+                    at += value.len();
+                    $kind::from_le_bytes(*value)
                 }};
             }
             match b {

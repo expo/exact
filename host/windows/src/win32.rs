@@ -845,17 +845,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     };
     #[cfg(feature = "controls")]
     if message == options::FAILED {
-        if wparam == 1 {
-            MessageBoxW(
-                hwnd,
-                w!("Wait for the current import to finish."),
-                w!("Importing files"),
-                MB_ICONINFORMATION,
-            );
-        } else {
-            MessageBoxW(hwnd, w!("Choose up to 64 readable files at a time. Each window can hold up to 10,000 files or 512 MiB."),
-                w!("Could not import files"), MB_ICONERROR);
-        }
+        options::report(hwnd, wparam);
         return 0;
     }
     #[cfg(feature = "controls")]
@@ -998,6 +988,16 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             // DirectComposition retains the visual across exposure.
             #[cfg(not(feature = "warp"))]
             post(Input::Expose);
+        }
+        #[cfg(feature = "authored-tests")]
+        observations::HOLD => {
+            // Paint what a removed field uncovered. The engine reads the request after that.
+            RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
+            let mut event = targets.capture(Input::Tick);
+            event.hold = Some(wparam);
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
         }
         WM_SIZE if wparam == SIZE_MINIMIZED as usize => post(Input::Size(0, 0)),
         #[cfg(feature = "appearance")]

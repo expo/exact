@@ -2,12 +2,45 @@
 use super::*;
 use crate::options::Request;
 use crate::tree::{Action, Id};
+use display::folder::Refused;
 use display::host::choosing::{Choices, MenuRow};
 use std::sync::atomic::Ordering;
 
 pub(super) const SHOW: u32 = WM_APP + 44;
 
+/// The window's own word on a file input, with one of the reasons below.
 pub(super) const FAILED: u32 = WM_APP + 55;
+const UNREADABLE: WPARAM = 0;
+const BUSY: WPARAM = 1;
+const TOO_MANY: WPARAM = 2;
+
+pub(super) fn failure(why: Refused) -> WPARAM {
+    match why {
+        Refused::Unreadable => UNREADABLE,
+        Refused::TooMany => TOO_MANY,
+    }
+}
+
+pub(super) unsafe fn report(hwnd: HWND, why: WPARAM) {
+    let (text, title, icon) = match why {
+        BUSY => (
+            w!("Wait for the current import to finish."),
+            w!("Importing files"),
+            MB_ICONINFORMATION,
+        ),
+        TOO_MANY => (
+            w!("Choose a folder with at most 10,000 matching files."),
+            w!("Could not import files"),
+            MB_ICONERROR,
+        ),
+        _ => (
+            w!("Choose up to 64 readable files at a time, or a folder inside a drive. Each window can hold up to 10,000 files or 512 MiB."),
+            w!("Could not import files"),
+            MB_ICONERROR,
+        ),
+    };
+    MessageBoxW(hwnd, text, title, icon);
+}
 
 pub(crate) struct FileDialog {
     dialog: Box<crate::files::Dialog>,
@@ -33,7 +66,7 @@ pub(super) fn queue<C: crate::Sources>(
     let targets = &display.view.targets;
     if let Some(dialog) = files.and_then(|f| f.take(&mut display.host)) {
         let Ok(dialog) = dialog else {
-            unsafe { PostMessageW(handle as HWND, FAILED, 1, 0) };
+            unsafe { PostMessageW(handle as HWND, FAILED, BUSY, 0) };
             return;
         };
         return post(
