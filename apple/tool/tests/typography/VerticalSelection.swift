@@ -173,6 +173,7 @@ extension MultilineLineHeightMain {
     host.addSubview(reader)
     host.font = .systemFont(ofSize: 17)
     scene.style = ExactSceneTextStyle()
+    let original = reader.textLayoutManager!.delegate
     let reference = UITextView()
     reference.textContainerInset = .zero
     reference.textContainer.lineFragmentPadding = 0
@@ -222,6 +223,14 @@ extension MultilineLineHeightMain {
         }
       }
     }
+    scene.style.whitespace = SceneKernelWhiteSpace.prewrap.rawValue
+    scene.words = "release-42 3-7"
+    applySelectableParagraph(host, 1, reader)
+    check(reader.textLayoutManager!.delegate === original, "hyphens need no join delegate")
+    scene.words = "Recipes/Breakfast"
+    applySelectableParagraph(host, 1, reader)
+    reader.resetForReuse()
+    check(reader.textLayoutManager!.delegate === original, "restore delegate on reuse")
   }
 
   static func checkRuns(_ host: SessionView, _ frame: CGRect, _ boxes: [CGRect]) {

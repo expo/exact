@@ -14,6 +14,7 @@ import UIKit
       self.original = original
     }
 
+    // UITextView owns the delegate we forward to for the lifetime of the view.
     override func responds(to selector: Selector!) -> Bool {
       super.responds(to: selector) || original?.responds(to: selector) == true
     }
@@ -56,6 +57,9 @@ import UIKit
   #endif
 
   func resetForReuse() {
+    #if TYPOGRAPHY
+      setPrewrap(false)
+    #endif
     observeParagraph(self, nil, 0)
     readingHost = nil
     if isFirstResponder { resignFirstResponder() }
@@ -137,11 +141,12 @@ import UIKit
   func display(_ attributes: [NSAttributedString.Key: Any]) {
     let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
     let content = paragraph.formatted(atomText(host, id, source, paragraph), host, id, white)
+    paragraph.display(content)
     #if TYPOGRAPHY
       paragraph.setPrewrap(
-        white == SceneKernelWhiteSpace.prewrap.rawValue && needsPrewrapHints(content.string))
+        white == SceneKernelWhiteSpace.prewrap.rawValue
+          && needsPrewrapHints(content.string, includeHyphens: false))
     #endif
-    paragraph.display(content)
   }
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   #if TYPOGRAPHY

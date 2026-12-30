@@ -138,8 +138,8 @@ func prewrappedLayout(
   return result
 }
 
-func needsPrewrapHints(_ text: String) -> Bool {
-  text.utf8.contains { $0 == 0x2F || $0 == 0x2D || $0 == 0x3A }
+func needsPrewrapHints(_ text: String, includeHyphens: Bool = true) -> Bool {
+  text.utf8.contains { $0 == 0x2F || $0 == 0x3A || (includeHyphens && $0 == 0x2D) }
 }
 
 extension SessionView {

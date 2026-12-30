@@ -462,6 +462,12 @@ fn vertical_selection() {
     assert!(output.contains("SELECTION_PASSED"), "{output}");
     for (file, find, replacement, expected) in [
         (
+            "SelectableParagraph",
+            "if prewrapJoins(",
+            "if false && prewrapJoins(",
+            "breaks at 280",
+        ),
+        (
             "ColumnSelection",
             "CGFloat(index) * step",
             "CGFloat(index) * 0",
