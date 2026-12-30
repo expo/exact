@@ -220,8 +220,15 @@ pub(super) fn describe(
     plan: &Plan,
     dev: bool,
     release: bool,
+    package: Option<&str>,
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
+    if let Some(name) = package {
+        if root.join("rust").exists() {
+            return Err("A Linux app with native modules or the clipboard answers its Rust queries while it runs. Use live queries in the folders logic and data in place of rust/answers.json.".into());
+        }
+        exact_engine_carrier::live::resource_queries(root, name, plan, false)?;
+    }
     if root.join("app.ibc").exists() {
         return Err("Use app.ts without app.ibc in a Linux app with native modules.".into());
     }
@@ -243,6 +250,7 @@ pub(super) fn describe(
     }
     let linked = api::providers::Linked {
         input: sources.identity(),
+        queries: package.map(|name| api::live::Receipt::new(name, None)),
         collection: None,
         module: script
             .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
@@ -294,6 +302,7 @@ pub(super) fn window(
     let linked = api::providers::Linked {
         input: Sources::collect(root, plan)?.identity(),
         collection,
+        queries: None,
         module: script
             .then(|| super::compile_script(super::calls::compile, map, plan, &[], release))
             .transpose()?,
@@ -458,9 +467,19 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
             "{head}component Reader:\n{state}  view:\n    column:\n      button \"Go\" {button}\n"
         );
         write("app.contract", &source);
-        let (app, plan, _) = super::compile(root, false, None)?;
+        let (mut app, plan, _) = super::compile(root, false, None)?;
         super::tests::open(&app, &plan, root).unwrap();
-        Ok::<_, String>(services(&app, &plan, false))
+        let (features, lock) = services(&app, &plan, false);
+        let Some(api::Payload::Providers(data)) = &mut app.payload else {
+            panic!("the app links its providers")
+        };
+        data.queries = Some(api::live::Receipt::new("reader-logic", None));
+        let beside = (
+            format!(r#"{features}", "queries"#),
+            format!("queries-{lock}"),
+        );
+        assert_eq!(services(&app, &plan, false), beside);
+        Ok::<_, String>((features, lock))
     };
     let copy = "  state words = \"\"\n  action go:\n    copyText(words)\n";
     let call =
@@ -495,6 +514,12 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
             for button in ["pointerdown=go", "press=go aria-keyshortcuts=\"Control+G\""] {
                 assert_eq!(build(&head, &state, button).unwrap(), commands, "{button}");
             }
+            let opens = format!("{state}    openURL(\"https://help.example/\")\n");
+            let links = (
+                format!(r#"{transport}", "commands", "web-links"#),
+                format!("commands-{lock}"),
+            );
+            assert_eq!(build(&head, &opens, "press=go").unwrap(), links);
             for fact in ["exactPage", "exactViewport"] {
                 let state = format!("  resource page = {fact}() as shape Page\n{state}");
                 let page = page.replace(
@@ -758,7 +783,7 @@ component App:
     let contract::PortCompiled::Ordinary(plan, map) = compiled else {
         panic!("the app has no collection");
     };
-    let app = describe(&map, &plan, false, false).unwrap();
+    let app = describe(&map, &plan, false, false, None).unwrap();
     assert!(app.surfaces.unwrap().names.contains("meter"));
 }
 
@@ -824,6 +849,7 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
         Transport::Sends => ("sends", "sends.lock"),
     };
     let mut features = extra.to_owned();
+    let mut lock = lock.to_owned();
     if let Some(row) = api::providers::WindowServices::for_app(app, plan) {
         for name in row.features {
             features.push_str(&format!(r#"", "{name}"#));
@@ -833,13 +859,23 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     if script {
         // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
         features.push_str(r#"", "script"#);
+        if api::opens_browser(plan) {
+            features.push_str(r#"", "web-links"#);
+        }
         return (features, "script-Provider.lock".into());
     }
     if api::module_commands(app, plan) {
         features.push_str(r#"", "commands"#);
-        return (features, format!("commands-{lock}"));
+        lock = format!("commands-{lock}");
+        if api::opens_browser(plan) {
+            features.push_str(r#"", "web-links"#);
+        }
     }
-    (features, lock.to_owned())
+    if api::live::receipt(app).is_some() {
+        features.push_str(r#"", "queries"#);
+        lock = format!("queries-{lock}");
+    }
+    (features, lock)
 }
 
 pub(super) fn link(

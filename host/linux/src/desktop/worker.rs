@@ -436,7 +436,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
-            #[cfg(feature = "reader")]
+            #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
             if host.take_close() {
                 let _ = frames.unbounded_send(Ok(Frame {

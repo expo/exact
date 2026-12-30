@@ -37,11 +37,11 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
-    ios_calls_requested, ios_entitlements, ios_remote_notification, mounts_routes,
-    refused_background_modes, requests_background_audio, requests_remote_notification,
-    signs_entitlements, AppleAccess, AppleAccessError, AppleProvider, LAUNCH, REMOTE_NOTIFICATION,
-    SPOTLIGHT,
+    alarm_countdown, apple_access, apple_provider, check_ios_background, icloud_container,
+    ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
+    mounts_routes, refused_background_modes, requests_background_audio,
+    requests_remote_notification, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
+    ALARMS, ALARM_PROVIDER, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};

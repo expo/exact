@@ -1,5 +1,5 @@
 use exact_core_plan::vocab::NodeType;
-use exact_linux_api::{decode, describe, encode};
+use exact_linux_api::{decode, describe, encode, Provider};
 use std::fs;
 
 fn frame(src: &str, sandbox: &str) -> exact_plan::Plan {
@@ -97,18 +97,22 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
 }
 
 #[test]
-fn seeded_an_action_opens_a_web_address_only_beside_a_frame() {
+fn an_action_that_opens_an_address_selects_the_window_with_commands() {
     let root = tempfile::tempdir().unwrap();
-    let plan = |view: &str| {
-        let app = "component App:\n  action help:\n    openURL(\"https://help.example/\")\n  view:\n    column:\n      button \"Help\" press=help";
-        contract::compile(&format!("{app}\n      {view}\n")).unwrap()
+    let provider = |view: &str, action: &str| {
+        let app = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    column:\n      button \"Help\" press=help");
+        let plan = contract::compile(&format!("{app}\n      {view}\n")).unwrap();
+        describe(root.path(), &plan, false).unwrap().provider(&plan)
     };
-    let frame = plan(r#"iframe "data:text/html,Hi" sandbox="""#);
-    describe(root.path(), &frame, false).map(drop).unwrap();
-    let none = describe(root.path(), &plan(r#"text "Hi""#), false);
-    let message = none.map(drop).unwrap_err();
-    for part in ["command.openURL", "with an `iframe`", "`href`"] {
-        assert!(message.contains(part), "{message}");
+    let (open, text) = (r#"openURL("https://help.example/")"#, r#"text "Hi""#);
+    let frame = r#"iframe "data:text/html,Hi" sandbox="""#;
+    for (view, action, expected) in [
+        (text, open, Provider::Commands),
+        // The presenter of a frame opens addresses as it is.
+        (frame, open, Provider::Plain),
+        (text, "asked = true", Provider::Plain),
+    ] {
+        assert_eq!(provider(view, action), expected, "{view} {action}");
     }
 }
 

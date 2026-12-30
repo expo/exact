@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -13,6 +14,7 @@ data class SpeechSynthesisState(val charIndex: Double, val charLength: Double, v
 data class SpeechSynthesisEnd(val error: String?, val utterance: String)
 data class SpeechSynthesisVoice(val voiceURI: String, val name: String, val lang: String,
     val quality: String, val localService: Boolean, val default: Boolean)
+internal typealias SpeechAudioSession = String
 data class SpeechUtteranceInfo(val id: String)
 
 fun main() {
@@ -60,6 +62,11 @@ fun main() {
     Handler.drain()
     val first = replies[replies.lastIndex - 1].getOrThrow().id
     check(voice.mode == TextToSpeech.QUEUE_ADD && voice.id == replies.last().getOrThrow().id)
+    val unsupported = suspend { speak(call(), "tea", "en", null, false, audioSession = "ambient") }
+    unsupported.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
+    Handler.drain()
+    val refusal = replies.removeAt(replies.lastIndex).exceptionOrNull()
+    check(refusal is ExactCallFailure && refusal.code == "invalidArgument")
     val events = voice.listener
     expect()
     events.onStart(first)

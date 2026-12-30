@@ -96,6 +96,7 @@ fn seeded_round_corners_are_smooth_over_any_picture() {
             let [b, g, r, a] = pixel(&frame, x, y);
             assert_eq!([b, g, r], [a; 3], "{x}, {y}");
             assert_eq!(pixel(&frame, 39 - x, y), [a; 4], "{x}, {y}");
+            assert_eq!(pixel(&frame, x, 39 - y), [a; 4], "{x}, {y}");
             assert_eq!(over(x, y, 255), 255, "{x}, {y}");
             let far = (x as f64 - 19.5).hypot(y as f64 - 19.5);
             assert!(a == 255 || far > 19.2, "{x}, {y} is inside with {a}");
@@ -155,15 +156,18 @@ fn seeded_round_corners_are_smooth_over_any_picture() {
     let blue = pixel(&side.frame(), 5, 0)[0];
     assert!((25..45).contains(&blue), "{blue}");
     // The left border ends at its corner, also where a wide right one leaves the row no ground.
+    // There the border covers each pixel once, so it stays half clear.
     let mut sides = open(&view(
-        r##"    box width=3 height=11 border-radius=16 border="2px solid #0000ff" border-top-width=3 border-right="8px solid #00ff00"
+        r##"    box width=3 height=11 border-radius=16 border="2px solid #0000ff80" border-top-width=3 border-right="8px solid #00ff0080"
 "##,
     ));
     let frame = sides.frame();
     assert_eq!(
         [pixel(&frame, 1, 8), pixel(&frame, 5, 3)],
-        [[255, 0, 0, 255], [0, 255, 0, 255]]
+        [[128, 0, 0, 128], [0, 128, 0, 128]]
     );
+    let most = frame.pixels.chunks(4).map(|p| p[3]).max();
+    assert_eq!(most, Some(128));
     // The white ground of a button does not show around its black border.
     let mut button = open(
         r#"component App
