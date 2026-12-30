@@ -58,6 +58,8 @@ To offer a direct APK on Android TV, set `host.android.television` to `{ "banner
 
 To receive [Wear OS data changes](https://developer.android.com/training/wearables/data/events) while the phone app is closed, set `host.android.wearableListenerService` to `{ "name": "com.example.charge.Watch", "path": "/sync" }`. Add `com.google.android.gms:play-services-wearable:19.0.0` to a linked module’s Android SDK. In that module, extend `dev.exact.wear.WearDataService` and override `onDataChanged`. Exact declares the service and checks that Google Play services sent each call. The path matches exactly. Leave the service out of both manifests.
 
+Set `host.android.carMessagingService` to `true` for the [built-in Android Auto messaging screen](https://developer.android.com/reference/androidx/car/app/messaging/MessagingServiceConstants). Exact generates the service and adds `notification` to the Android Auto descriptor. Your app handles replies and marks messages as read through its notification actions.
+
 To [let Android Auto browse audio](../../modules/AUTHORING.md#let-android-auto-browse-audio), set `host.android.mediaBrowserService` to `{ "name": "com.example.charge.Radio" }`. The class in a linked module extends `dev.exact.media.CatalogService`. The Kotlin compiler checks this during the build. It supplies a media session and the children of each catalog entry. Leave the service out of both manifests.
 
 To show screens on Android Auto, set `host.android.carAppService` to `{ "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1 }`. `name` is a Kotlin class in one of the app's modules that [draws the screens with the Car App Library](../../modules/AUTHORING.md#show-screens-on-android-auto). `category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Use `POI` for charging and parking. `minCarApiLevel` is the lowest [Car App API level](https://developer.android.com/training/cars/apps#car-api-level) that the screens need, from 1 to 8.
@@ -276,7 +278,7 @@ Build from source with `exact build ios --sdk simulator` or `exact build ios --s
 
 Use the [Next train declaration and component](#iphone-widgets) unchanged for the desktop and Notification Center. Run `exact check macos` and build from source with `exact build macos`. Exact generates the WidgetKit extension from Contract. The Mac offers `systemSmall`, `systemMedium`, `systemLarge` and `systemExtraLarge`. It skips a kind that has only accessory families. A `link` opens the app through the reserved `exact3` scheme.
 
-When `refresh` names a root value, the app saves changes while it runs, including changes to the rows of a choice. The default ad hoc build refuses widgets with saved values or rows because it cannot authorize their App Group. WidgetKit can keep showing the dated entries after the app quits. To share them, include a team-prefixed group such as `ABCDE12345.com.example.trains.widgets` in `host.macos.appGroups` and build with `--release --sign-identity <identity>` for that team. The extension gets only `<team>.<bundle-id>.widgets`. Without a team prefix, use `--release --unsigned` and profiles authorizing `group.<bundle-id>.widgets` for both bundles. Sign `Contents/Frameworks/ExactWidgetReload.dylib`, then the [extension and app](#your-own-widgetkit-extension).
+When `refresh` names a root value, the app saves changes while it runs, including changes to the rows of a choice. The default ad hoc build refuses widgets with saved values or rows because it cannot authorize their App Group. WidgetKit can keep showing the dated entries after the app quits. To share them, include a team-prefixed group such as `ABCDE12345.com.example.trains.widgets` in `host.macos.appGroups` and build with `--release --sign-identity <identity>` for that team. The extension gets only `<team>.<bundle-id>.widgets`. Without a team prefix, [pass two profiles](#your-own-widgetkit-extension) authorizing `group.<bundle-id>.widgets`, one for the app and one for the extension. If you use `--release --unsigned`, sign `Contents/Frameworks/ExactWidgetReload.dylib`, then the [extension and app](#your-own-widgetkit-extension).
 
 For a Mac widget that computes a new timeline while the app is closed, omit the root value and export the function named by `refresh` from `app.ts`. Both `now` and `date` are Unix milliseconds. For example, a train every ten minutes can use the same `NextTrain` component.
 
@@ -528,7 +530,9 @@ exact build ios --sdk device --profile direct \
   --provisioning-profile keyboard.mobileprovision
 ```
 
-Omit the widget profile for the keyboard alone. Exact uses the keyboard’s `CFBundleIdentifier` to select its profile and signs the copy with its application identifier, team identifier and `get-task-allow`. If the keyboard needs additional entitlements, run `exact build ios --sdk device --unsigned` and sign the extensions yourself before signing the app. Add `--release` for an unsigned release. Rebuild the app to ship changes to the keyboard or its dictionary.
+Omit the widget profile for the keyboard alone. Exact uses the keyboard’s `CFBundleIdentifier` to select its profile and signs the copy with its application identifier, team identifier, `get-task-allow` and any [App Groups selected for the keyboard](#share-files-between-ios-apps). If the keyboard needs other entitlements, run `exact build ios --sdk device --unsigned` and sign the extensions yourself before signing the app. Add `--release` for an unsigned release. Rebuild the app to ship changes to the keyboard or its dictionary.
+
+For an unsigned device build, read the keyboard’s entitlement dictionary from `signing_inputs.extensions["PlugIns/Keyboard.appex"]` in `product.json`. Use the path of the copy in the app. Fill in the team and App ID prefix from the keyboard’s profile before signing it.
 
 ### Your own WidgetKit extension
 
@@ -556,7 +560,17 @@ Exact compiles asset catalogs and copies plain resources to the extension root, 
 
 On macOS, set `host.macos.widgetBundle` to the source folder, for example `"Widgets"`. It replaces `widgets` on the Mac only. Put shared Swift types in that folder with the views. The product form above is specific to iOS. Use `host.macos.appGroups` for the groups shared by the app and extension. A link such as `.widgetURL(URL(string: "exact3:///books/dune"))` opens `/books/dune` even when the app has stopped. Leave the `exact3` scheme out of `protocol_handlers` and authentication callbacks. Build without a host pack. Development also uses a dedicated app.
 
-Run `exact build macos` without a host pack. For a group starting with `group.`, use `--release --unsigned` and embed a matching profile in each bundle. Sign `Contents/PlugIns/ExactWidgets.appex` first with its `Contents/Resources/ExactWidgets.entitlements`, then sign the app with the plist beside it.
+For a group starting with `group.`, enable the group for the Mac app and `<bundle-id>.widgets`. Set `IDENTITY` to the signing identity included in both profiles. For a direct release, pass the profiles in either order.
+
+```sh
+exact build macos --release --sign-identity "$IDENTITY" \
+  --provisioning-profile Shelf.provisionprofile \
+  --provisioning-profile Widgets.provisionprofile
+```
+
+Exact matches each profile by application identifier, embeds it in that bundle’s `Contents/embedded.provisionprofile` and signs and verifies the extension before the app.
+
+To sign externally, use `exact build macos --release --unsigned` and embed a matching profile in each bundle. Sign `Contents/PlugIns/ExactWidgets.appex` first with its `Contents/Resources/ExactWidgets.entitlements`, then sign the app with the plist beside it.
 
 Share data through an App Group. Shelf's [Swift module](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/Shelf.swift) writes a snapshot to the group's container, then asks WidgetKit to reload just the book widget.
 
@@ -982,7 +996,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording`, the latest-value stream `audioLevel` and all three video recording operations. For live samples on standalone iOS, macOS, Android and the web, see [`local/microphone`](../../modules/AUTHORING.md#hear-the-microphone). |
 | `net.dns-sd` | `@exact/local-network` | The `nearbyServices` stream. Write a grant for each service type, such as `net.dns-sd _example._tcp` |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
-| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS and macOS) and the `actions` stream (unavailable in Contract) |
+| `notifications.deliver` | `@exact/notifications` | `scheduleLocal`, `cancelLocal` (iOS, macOS, Android and Linux), `notificationSettings` (iOS, macOS and Android), `setAppBadge` and `clearAppBadge` (iOS, macOS, Linux and the web), `notificationshow` (iOS, macOS and the web), `notificationclick` (iOS, macOS, Android and the web) and the `actions` stream (unavailable in Contract) |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush`, the `pushEvents` stream (Android and the web) and the `silentPush` stream. Android requires `google-services.json` for both calls and for `pushEvents`. The web requires `config["@exact/notifications"]["web.vapidPublicKey"]` for both calls. |
 | `passkeys` | `@exact/passkeys` | `create`, `get`, `isSupported` and `getClientCapabilities` (iOS and macOS also need `config["@exact/passkeys"]["passkeys.rpId"]`) |
 | `photos.library` | `@exact/photos` | `queryLibrary` and `openPhoto`; picking photos (`pickMedia`) needs no grant |
@@ -1271,7 +1285,28 @@ Before you request profiles, run `exact check ios --sdk device --json` or `exact
 }
 ```
 
-The empty list means Exact requests no groups for the keyboard. A widget declared under `widgets` also gets the group that carries saved widget values. The report omits the countdown extension that `local/alarms` adds to device builds. That extension requests no App Groups.
+The keyboard can keep its dictionary in its own bundle. A widget declared under `widgets` also gets the group that carries saved widget values. The countdown extension of `local/alarms` appears under the app’s ID with the suffix `.widgets` and an empty group list.
+
+Both commands show `grants`, `entitlements` and `info_plist` under `result.bundle_requirements[<bundle ID>]`. The device plan leaves `$(AppIdentifierPrefix)` and `$(TeamIdentifier)` for the profile to fill in. The plist shows the planned entries. Packaging can add keys such as compiled icon names.
+
+To choose which extensions share a module’s group, give the group’s ID, module and extension bundle IDs together. For example, add these settings to the editor with the widget and keyboard above.
+
+```json
+{
+  "grants": ["group:group.example.editor/"],
+  "host": {
+    "ios": {
+      "appGroups": [{
+        "id": "group.example.editor",
+        "module": "local/group-storage",
+        "extensions": ["org.example.editor.widgets"]
+      }]
+    }
+  }
+}
+```
+
+Run `exact module install group-storage` and [call the module from the app](../../modules/AUTHORING.md#share-files-between-ios-apps). Its `module.contract` must say `requires group:group.example.editor/`. The app and widget now request the group. Change the one entry in `extensions` to `org.example.editor.keyboard` and run the commands again. Only the app and keyboard request the group. Use `[]` for the app alone. This selection shares the container without linking the module’s calls into the extension. For a compiled extension, supply a product built for that access and a profile that allows the group.
 
 To share files from Contract or TypeScript, add `"grants": ["group:group.org.example.shared/"]` and run `exact module install group-storage` in each app. The [installed provider](../../modules/AUTHORING.md#share-files-between-ios-apps) replaces each file atomically. Both apps read the last complete value.
 
@@ -1279,7 +1314,7 @@ On macOS, set `host.macos.appGroups`. The app requests `com.apple.security.appli
 
 - To use the same identifier as on iOS, keep `group.org.example.shared`. Each Mac app needs its own profile authorizing that group, even outside the Mac App Store. Run `exact build macos --release --profile direct --sign-identity "$IDENTITY" --provisioning-profile <path>`. Exact checks that the profile allows the group and includes the signing certificate, embeds the profile and signs the app. For direct distribution use a Developer ID provisioning profile and a Developer ID Application identity.
   - To sign an app that uses a `group.` identifier externally, run `exact build macos --release --unsigned`. Embed the profile in `Contents/embedded.provisionprofile` and sign the app with the emitted entitlement plist.
-  - An app that uses a `group.` identifier and sets `host.macos.widgetBundle` needs external signing, because the widget needs its own profile. See [Your own WidgetKit extension](#your-own-widgetkit-extension) for the signing order.
+  - If `host.macos.widgetBundle` shares the group, [pass a second profile](#your-own-widgetkit-extension) for `<bundle-id>.widgets`.
 - For Mac apps on one team without a profile, replace `ABC1234567` below with your Team ID. Outside the store, run `exact build macos --release --sign-identity "$IDENTITY"` with that team's Developer ID Application identity. The Mac verifies the prefix against the signature. An ad hoc signature has no team.
 
 ```json

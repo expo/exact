@@ -10425,7 +10425,7 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. Only iOS and macOS support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove notificationclick on …. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.
+Remove notificationclick on …. Use tapUrl on Linux. iOS, macOS, Android and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
@@ -11420,7 +11420,7 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-does not answer `…` yet: only the web hands a model to a running game
+`…` does not answer `…` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`.
 ```
 
 ### `mouse-detail-target`
@@ -11472,7 +11472,8 @@ This plan is for another platform. Rebuild it for ….
 ### `permission-target`
 
 ```text
-does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake
+For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package.
+`…` does not answer `requestPermission("accelerometer", …)`. Use the `platform` field of `exactPage()` to call it only on `"web"`, `"ios"` or `"android"`.
 ```
 
 ### `screenshot-target`

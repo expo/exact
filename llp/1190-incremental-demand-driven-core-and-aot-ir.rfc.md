@@ -368,8 +368,11 @@ holds at most 16 branch cursors on the stack
 When a binding runs twice in a turn, compare its reads with its latest
 staged reads. Equal reads need no subscription edits. During one render, up to 64 recent read
 sets can be shared across sites. The first cell and set size select a
-candidate. All cells must match before reuse. Each site contributes
-its reads to the set its caller is collecting.
+candidate. On a miss, check the site’s previous set, the preceding
+sibling and the corresponding child of a nearby row. All cells must
+match before sharing. Each site contributes its reads to the set its
+caller is collecting
+(`corresponding_descendants_share_only_equal_reads`).
 
 When the last live reader leaves a derive, retire its reverse subscriptions and memo. Release newly unreferenced ancestors in proportion to retired edges. Reattachment starts from current sources. No sweep over dormant derives is permitted. The uncached evaluator applies the same roots, guard order and phase images under LLP 1172.005 E16 and LLP 1172.013 Q5.
 
@@ -388,11 +391,12 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-In a keyed list among siblings, the prefix before the first changed key
-keeps its indices. Check each item, its reads and local writes as in an
-unchanged list. Replace the remaining rows together, including the last
-surviving row on a trim. Retire the old paths even if they emitted no
-rows. Replacing a third counter skips both earlier buttons and labels.
+In a keyed list among siblings, check the common prefix and any common
+suffix at unchanged indices against their items, reads and local writes.
+Replace the entire intervening span together so a move cannot cross a
+retained row. On a trim include the last surviving row in the replacement.
+Retire old paths even if they emitted no rows. Replacing the first or
+last of three counters skips the other two buttons and labels.
 Restoring the removed counter starts its count at zero
 (`keyed_siblings_retain_local_writes_across_insertions_and_key_changes`).
 
@@ -659,12 +663,14 @@ Keep the full field history and publish each remaining field, including
 the wrapper's item key, position, set size and role. Keep these mounts
 out of the memo for boxes without inline declarations.
 
-For each child of a fresh parent, a role can sit between two groups of
-scalar declarations. Prepare both groups at mount. The role writes
-scene metadata independently of layout, so publish it once after mounting
-and retain its place in the field history. Changing a later declaration
-must write only that property. A border or an unresolved scalar still
-leaves the whole group to the publisher
+For each child of a fresh parent, prepare scalar declarations across
+roles, host paint, image sources, labels, IDs and test IDs. These
+fields write scene metadata independently of layout. Children with
+matching declarations can share the inline block even when their
+metadata values differ. Publish each child’s own metadata once in
+source order and retain its place in the field history. Changing a later declaration must write only that
+property. A border or unresolved scalar still leaves the whole group
+to the publisher
 (`prepared_width_can_be_cleared_on_one_sibling`).
 
 On a keyed node, publish consecutive style and border bindings as one
@@ -1490,16 +1496,18 @@ Hello is built on each engine by one recipe as an arm64 macOS release example (d
 ### C9.2. Work that follows what a turn changed
 
 A region that reads a whole record or its sole field subscribes to the
-resource. An update to a second resource of that type leaves the first
-resource’s readers alone. For a wider record, a direct field read
-subscribes to that field of the type. A turn compares each field with
-its committed value. Changing the same field of another resource of that
-type can also wake the reader. A selectable window keeps whole-resource
-subscriptions when list selection is enabled so it can reconcile keys
-against the committed cells. The window reader index reserves field
-entries only when a resource has multiple fields.
-In the catalog fixture, changing the title runs one binding for either
-an eager or a virtual list. Changing availability reaches all three rows.
+record’s cell. Changing a second record of that type leaves the first
+record’s readers alone. For a wider resource record, a direct field
+read subscribes to that field of the type. A settled derive with its own
+record cell uses the same rule when the plan tracks resource fields.
+A turn compares each field with its committed value. Changing the same
+field of another record of that type can also wake the reader.
+A selectable window keeps whole-record subscriptions when list selection
+is enabled so it can reconcile keys against the committed cells. The
+window reader index reserves field entries only when a resource has
+multiple fields. In the catalog fixture, changing the title runs one
+binding for either an eager or a virtual list. With a derived catalog,
+the derive runs too. Changing availability reaches all three rows.
 
 For a resource with `keep`, the engine measures the first answer in full,
 even if it exceeds the 256 KiB entry limit. When the decoder names the rows
@@ -2143,6 +2151,12 @@ A resource over a list has the list element's answer signature. Each distinct li
 Admission accepts an opcode by the names its links carry (`Links::opcodes`). Where admission is dynamic, in tools and tests, they are the names generated from the evaluator’s handler table (`exact_core_eval::supports`); the check links independently of the handlers and does no parsing of the catalogue at open. A product names no opcode and links no table of names. Its bodies are selected from its own plan's instructions and each is matched by its whole wire bytes, so they are its admission of instructions: an instruction of another plan is in a body its links do not hold, refused as `evaluator.body-unlinked` (`cargo test -p exact-core-link a_product_admits_an_instruction_by_its_bodies_and_names_none`). The rule that counts a key, an opcode by the links' names and any other by its row, is one function that no call site copies.
 
 The evaluator has a step for each of the format's eleven binary operators, and the rule of each is the one the current engine's VM runs and the Lean reference states (`runner/src/machine.rs`, `semantics/Contract/Eval.lean`); the two agree on every operand. `Add`, `Sub`, `Mul` and `Div` are IEEE binary64 on two numbers. `Rem` is C's `fmod`: exact, with the dividend's sign, a finite dividend itself for an infinite divisor, and NaN for a zero divisor or an infinite dividend. `Lt`, `Le`, `Gt` and `Ge` take two numbers by IEEE order, where the zeros are equal and every test of a NaN is false, or two strings by UTF-16 code units, a proper prefix first (LLP 1088 D1). Any other pair of operands, a number with a string among them, is that instruction's type mismatch at its byte, and too few operands its stack underflow. None of the eleven charges the list or the call budget, and a result that is not finite is refused where a slot, a derive or an argument would hold it, not by the operator. The operator family holds `Sub`, `Rem`, `Lt`, `Le` and `Ge` to both references. Its wire bodies put each of the five on every ordered pair of 27 operands of every kind, alone and feeding a conditional, on too few operands, and on either side of each of the other six over triples of seven numbers: 27,880 bodies, each equal on the core's VM and the current engine's by value, with a number's bits, or by the whole trap. A NaN's bits are compared too, by the one-NaN rule stated below: the core's result is read as the core retains it, 2,759 of the bodies hold a NaN, and those whose NaN on the current engine has other bits than the core's one agree by the rule and are counted, 1,212 in a development build on x86-64 Linux and none in either profile on arm64 macOS, whose processor makes the one NaN; the count is the build's as much as the processor's, since the compiler orders the operands whose NaN the processor keeps (`cargo test -p exact-core-plan --test all traps::subtraction_remainder_and_ordering_match_the_runner_in_every_case`). A core that keeps another NaN is refused on all 2,759 (`a_core_that_keeps_another_nan_is_refused`). Each of the five on the step of each other binary operator is refused, 50 seeds (`an_operator_on_the_step_of_another_is_refused`). Its programs (`engine/core-difftest/tests/fixtures/operators.rs`) are one for every ordered pair of number operands from two drawn finite cells, the zeros, NaN and the infinities, with a drawn pair of strings whose UTF-16 order is not their code-point order, and two whose derive would hold a number that is not finite: 51 programs, each with 41 uses of the five at boot and seven in an action that runs twice around a turn its remainder by zero refuses. All 51 are equal to the Lean reference; against the current engine 49 are within a unit, the one text's height on the layout grid, and the two boots both engines refuse are joint refusals. A style guard can use ordered comparisons. A product links the steps of the five only if a body of its plan uses them, and the engine's Hello product links none. Nor does it link their names: a product's bodies are its admission of instructions, and `exact_core_eval::supports`, the table of every name (1,255 B on x86-64 Linux with the five), is linked only where admission is dynamic. Hello's link map read 1,805,761 B before the five and 1,805,844 B with their names in the table. Without the table it reads 1,803,550 B, and its executable 1,818,600 B from 1,820,832 B. Those are x86-64 Linux readings taken before lists were mounted; on arm64 macOS, with them, Hello's link map reads 1,337,490 B from 1,339,574 B, the evaluator's part of it 1,102 B from 2,774 B. The table before the five, with its constants and its unwind row, was 1,244 B of the first reading. The trap that carries a row slot's refused value adds 222 B to the last: an arm of the trap's printed form in each of its two copies, which every product that reports a trap links.
+
+When both operands are the same list or the same record, equality needs only
+one traversal for NaN, the only number unequal to itself. Comparing the bits
+of retained values needs no traversal in this case. The evaluator checks both
+rules for two NaNs and negative zero nested in an option, a record and a list
+(`cargo test -p exact-core-eval --test eval_parity concat_equality_and_order_keep_string_and_number_semantics`).
 
 The core holds one NaN, and in this it differs from the current engine by design. The current engine keeps the bits a NaN was computed with, and a host can read them: on x86-64 the remainder of zero by zero is the NaN with its sign set and `max` of that and zero the NaN with its sign clear, and the canonical bytes of the current engine's state carry whichever was computed wherever a number is retained without a finiteness check. Those places are a match's bound value, as a number, a list's element or a record's field; a row's item, as a number or a record's field; and a number property. A handler's capture is not retained (`cargo test -p exact-core-plan --test all nan_bits::`). The core's one NaN is quiet, with its sign clear and no payload (`exact_core::vm::action::ONE_NAN`). A number is made that one where it is retained or encoded, not at the step that computes it: in a region's subject, whose items and bound value its rows and arms retain, in a keyed row's evaluated field, which the row caches for the next render to compare with by the bits it holds, so a field that holds the one NaN is the cached field and stages no write (a turn that renders two such rows again staged four writes where two were its text's), and in a float column of a published revision. A list retains no other number a NaN can reach: a key that is not finite is refused before it is an identity, a windowed list's membership holds its region's subject, its measured sizes are the solvers' frames, its estimate and reach margin are literals admission holds finite, and a host's offset that is not finite is refused before it is an anchor. A subject read whole from a settled slot or derive holds no number that is not finite and is not read again. The reason is that a NaN's sign and payload are the processor's and the compiler's choice, no operation of the language reads them, and the Lean reference has one NaN. Were they retained, a core state's bytes would differ between targets and between builds, and a turn that changed only the sign its NaN was computed with would change an item and render its row. The comparison with the current engine compares a number's bits under one named rule, the one-NaN rule: the core's one NaN agrees with a NaN of the current engine whatever its bits. Each agreement by the rule is counted where the comparison uses it, as the operator family's counts above are, and a core that retains another NaN is a seed the family refuses. When measuring the size of a computed subject, the evaluator records whether it encounters a NaN. If it encounters none, its largest held measurement identifies one immutable collection that the retention scan can skip by allocation identity. The proof expires with the evaluation. The rule otherwise costs a scan of a computed subject's value at each evaluation, about twenty instructions for a number and as many again for each element of a list and each field of a record, which copies nothing unless it finds another NaN, and then makes again only that number and each list, record and option on the way to it, every value beside that way being the allocation it was; and one test of a float column's number as it is written. A resource's list is a computed subject, so the rows of a reply matched whole are scanned once after it is decoded, 86 instructions a row. A reply matched at the places its decoder named (C9.2) is not scanned, since the decoder admits no number that is not finite; whether any other resource read whole may stand unscanned as a settled slot does is open. A list that does hold another NaN keeps the saving for its other rows: with a row the plan makes after the reply's, holding a NaN computed with its sign set, a one-row reply compares 5 keys mounted whole, the changed row's and the made row's, and 8 windowed where the changed row is mounted, 2 where it is not, at 10, 100, 1,000 and 10,000 rows, where making every record again ran every key (10,004 and 10,007 at 10,000 rows). In a product with a region the scan and the rebuild are 1,336 B on arm64 macOS, 448 B of it for keeping what is beside a NaN. Hello has neither a region nor a float column and links none of it.
 

@@ -1040,7 +1040,7 @@ fn graphical_hosts_say_how_the_screen_is_turned() {
 }
 
 #[test]
-fn apple_collections_refuse_unlinked_screen_readers_by_name() {
+fn apple_collections_admit_screen_readers() {
     let plain = br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
     let account = include_bytes!("../../../contract/tests/fixtures/account/app.json");
     for (manifest, partition, resource) in [
@@ -1077,21 +1077,11 @@ collection notes: Note key id origin:
             for host in ["ios", "macos"] {
                 let files: Files = &[("app.contract", source.as_bytes()), ("app.json", manifest)];
                 let out = run(&format!("exact check {host}"), files).0;
-                if field == "width" {
-                    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-                } else {
-                    assert!(
-                        out.exit_code != 0
-                            && out.findings.iter().any(|f| f.message.contains(field)
-                                && f.message.contains(if field == "liquidGlassAvailable" {
-                                    "Remove"
-                                } else {
-                                    "width > height"
-                                })),
-                        "{host} {partition} {field}: {:?}",
-                        out.findings
-                    );
-                }
+                assert_eq!(
+                    out.exit_code, 0,
+                    "{host} {partition} {field}: {:?}",
+                    out.findings
+                );
             }
         }
     }

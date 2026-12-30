@@ -6,6 +6,11 @@ use exact_core_plan::{handles, BindingKey, Mounts};
 use exact_plan::{NodesRow, Plan};
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
+fn preview_sources() -> [PathBuf; 2] {
+    ["PreviewDisplay.swift", "PreviewFrame.swift"]
+        .map(|file| root().join("apple/preview").join(file))
+}
+
 mod macos_release;
 pub use macos_release::compile_macos_release;
 use macos_release::*;
@@ -1067,14 +1072,19 @@ pub(super) fn compile_and_link(
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
+    if ctx.own.config.uikit.push_wakes {
+        bridge +=
+            "bool exact_push_wake(void *, const uint8_t *, size_t, uint64_t *, uint64_t *);\n";
+        bridge += "bool exact_push_pending(void *, uint64_t, uint64_t);\n";
+        sources.push(root().join("modules/packages/notifications/swift/PushWake.swift"));
+    }
     if ctx.own.tools.is_some() {
         reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
         bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
     if ctx.resident.is_some_and(|recipe| recipe.preview) {
-        sources.push(root().join("apple/preview/PreviewDisplay.swift"));
-        sources.push(root().join("apple/preview/PreviewFrame.swift"));
+        sources.extend(preview_sources());
     }
     if ctx.resident.is_some() {
         bridge += &format!(
@@ -1089,8 +1099,7 @@ pub(super) fn compile_and_link(
         }
     }
     if ctx.own.packages.calls {
-        bridge.push_str(native_views::calls::HEADER);
-        bridge.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
+        bridge.push_str(&native_views::calls::ios_header(ctx.origin.is_some()));
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
@@ -1388,7 +1397,26 @@ pub(super) fn compile_and_link(
         let (swift, libraries): (Vec<_>, Vec<_>) = sources
             .into_iter()
             .partition(|p| p.extension().is_some_and(|ext| ext == "swift"));
-        let object = native_views::reuse::host_object(ctx.out, &args, &swift)?;
+        let compile = |files: &[PathBuf]| native_views::reuse::host_object(ctx.out, &args, files);
+        let object = if simulator
+            && matches!(
+                action,
+                BuildAction::ModuleHost(_, false) | BuildAction::ModulePreview(_)
+            ) {
+            let mut preview = swift.clone();
+            preview.extend(preview_sources());
+            preview.push(root().join("apple/preview/PreviewListener.swift"));
+            let object = compile(&preview)?;
+            if let BuildAction::ModuleHost(dir, _) = action {
+                fs::create_dir_all(dir)?;
+                fs::copy(object, dir.join(module_pack::PREVIEW_HOST))?;
+                compile(&swift)?
+            } else {
+                object
+            }
+        } else {
+            compile(&swift)?
+        };
         link.push(object.display().to_string());
         link.extend(libraries.iter().map(|p| p.display().to_string()));
         args = link;

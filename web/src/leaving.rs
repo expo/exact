@@ -115,6 +115,16 @@ pub(crate) fn wire(
     compares: bool,
     held: Held,
 ) -> Result<(), String> {
+    // A held removal detaches nothing during the walk, so the live children need no copy. A leaf
+    // update patches one element through a parent that lists only it, so the walk reads `children`
+    // and not the sibling links. A new parent has no keys to claim.
+    *dom = dom.replace(
+        &format!("{}gone.set(node,parent);", crate::control_emission::CLAIM_ROWS),
+        "const old=new Map;if(parent.firstElementChild){\
+         for(const row of rows)old.set(row.key,0);\
+         for(const node of parent.children){\
+         const key=node.dataset.k;if(old.get(key)===0)old.set(key,node);else gone.set(node,parent);}}",
+    );
     // With exits, the function that owns the live children has another name.
     let entry = if dom.contains("function patchContent(") {
         "patchContent("

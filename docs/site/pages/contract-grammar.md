@@ -457,7 +457,7 @@ The paint leaves the text, the caret, undo and the clipboard unchanged. Until yo
 
 On the web, the colours and lines need a browser with the [CSS Custom Highlight API](https://drafts.csswg.org/css-highlight-api-1/) and, in a field without `font-style` or `font-weight`, `createValueRange`. In any other browser the field shows its plain text and works as usual.
 
-Windows refuses `decorations`, and Android and Linux refuse them on a `text`. On Linux, an app with Rust queries, live activities or signed updates refuses them too. A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+Windows refuses `decorations`, and Android and Linux refuse them on a `text`. On Linux, an app with a Rust drawing, live activities or signed updates refuses them too. A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
 
 ### atoms
 
@@ -1209,13 +1209,13 @@ component Import:
 
 On iOS and macOS a computed list links the document picker. If a branch written directly in `accept` returns the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list or a reference such as `accept=kinds` uses only the document picker, even when `kinds` evaluates to `"image/*"`.
 
-On the web, Linux, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
+On the web, Linux, Windows, iOS and macOS, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
 
 The folder picker applies the `accept` list it opened with. No match gives an empty list. With more than 10,000 matches the `error` action receives `"too-many-files"` and the app gets none. On the web, your module's `pickFiles` [fills in `relativePath`](../../@main/web/DATA.md). A phone browser without folder support offers files instead.
 
-On Linux, iOS and macOS the host matches files by name and skips symbolic links and unreadable entries. Choosing the root folder `/` fails with `"copy-failed"`. Linux also skips names that are not UTF-8 and logs unreadable entries and names. The copies in one Linux window hold at most 512 MiB.
+On Linux, Windows, iOS and macOS the host matches files by name and skips symbolic links and unreadable entries. Choosing the root folder `/` or a whole Windows drive fails with `"copy-failed"`. Linux and Windows also skip names that are not valid Unicode, and log unreadable entries and names. The copies in one Linux or Windows window hold at most 512 MiB. Windows also [skips junctions and downloads cloud files](platforms/windows.md#choose-a-folder).
 
-On Android and Windows, use `multiple` to choose individual files.
+On Android, use `multiple` to choose individual files.
 
 On Windows, press the [file button](platforms/windows.md#what-windows-shows) to open the system dialog. It combines the extensions and media types in `accept` into one filter and also offers **All files**. The button shows the name or count of the files you chose. Closing the dialog without choosing a file runs only `cancel`.
 
@@ -1530,7 +1530,9 @@ On Android, use an HTTPS `.m3u8` master with up to eight renditions on the same 
 
 On Linux, use an https `.m3u8` address. The player reads the master once and starts at the largest `RESOLUTION` that fits the box in screen pixels, or at the smallest if none fits. Separate audio groups, encrypted streams and media on other servers work too. The size of the box affects the first choice only, and a metered connection keeps the ordinary start. [Play a video](platforms/linux.md#play-a-stream) on Linux lists what the app needs.
 
-In standalone iOS and macOS apps, the player also uses the inline picture size as a preferred limit during playback. Use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
+In standalone iOS and macOS apps, give each clip in a feed the same `-exact-video-start="best"` preference. The first clip starts with the sharpest rendition that fits. Later clips also use recent transfer rates from that session. For example, after a transfer at 4 Mbit/s, the player can start at 360p (0.9 Mbit/s) even in a box that fits 1080p (6 Mbit/s). A faster transfer can bring the next start back to 1080p. Clips prepared before the measurement keep their original choice.
+
+The Apple player also uses the inline picture size as a preferred limit during playback. Use this preference with a simple `.m3u8` playlist for an unencrypted recording. Before playback, the app reads the master and up to eight media playlists on the same server to check for encryption. That can add a round trip before the first frame. Files, live or protected streams, separate audio groups, and expensive or constrained connections keep the ordinary start. External playback uses the original URL.
 
 On the web, jumping in a long `video` or `audio` needs a server that [sends parts of a file](../../@main/web/REFERENCE.md#deployment). From one that always sends the whole file, Chrome starts again at 0:00.
 
@@ -2939,7 +2941,7 @@ On Android, only a file input opens while it has `display="none"`.
 | --- | --- | --- |
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
-| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. | Web, in an app that mounts a game |
+| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. | Web, iOS and Android in an app that mounts a game |
 | `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. | Web, in an app that mounts a game |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. iOS and macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |

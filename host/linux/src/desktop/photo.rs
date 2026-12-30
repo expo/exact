@@ -2,8 +2,8 @@
 use super::*;
 use exact_motion::{
     gesture::{
-        GestureCommitKind::PanRelease, GestureProgramEvent as Event, GestureRuntime,
-        PointerPhase as Phase, PointerSample,
+        GestureCommitKind::{PanRelease, Pinch},
+        GestureProgramEvent as Event, GestureRuntime, PointerPhase as Phase, PointerSample,
     },
     Change, Engine, Property as Slot, Value,
 };
@@ -179,6 +179,8 @@ impl Photo {
                     kind: exact_motion::gesture::GestureEventKind::Began,
                     ..
                 } => self.cancel_click(),
+                // No Linux app hears a pinch, and `photo-transform` reports the scale.
+                Event::Commit(c) if matches!(c.kind, Pinch(_)) => {}
                 Event::Commit(c) => {
                     // A pan alone leaves the element where the app puts it.
                     self.committed |= !matches!(c.kind, PanRelease { .. });

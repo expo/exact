@@ -16,6 +16,23 @@
       "on": "root",
       "raised": "activation",
       "slice": "local"
+    },
+    {
+      "args": [
+        "PushMessage"
+      ],
+      "budget": 25000,
+      "event": "pushmessage",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "hold": 1,
+      "on": "root",
+      "raised": "wake",
+      "slice": "wake"
     }
   ],
   "kind": "module-schema",
@@ -448,6 +465,16 @@
         }
       }
     },
+    "PushMessage": {
+      "data": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
     "PushSubscription": {
       "apnsEnvironment": {
         "optional": true,
@@ -653,6 +680,22 @@
         "linux": "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
         "windows": "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt."
       }
+    },
+    "wake": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.push"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_wake",
+      "targetRefusals": {
+        "android": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
+        "linux": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
+        "macos": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
+        "web": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes.",
+        "windows": "Remove pushmessage or build a standalone iOS app with one window to receive silent pushes."
+      }
     }
   },
   "streams": {
@@ -730,7 +773,7 @@
         "max_bytes": 4096
       },
       "name": "silentPush",
-      "slice": "push"
+      "slice": "wake"
     }
   },
   "targetRefusals": {

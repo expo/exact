@@ -6,7 +6,7 @@
 //! (`exact-stdlib`, `exact-num`, `exact-route`, `exact-motion`) or one of the sources
 //! both engines compile (`lists`, `strings`, `format`).
 use super::{format, lists, strings, Frame, Handler, Step, Trap, MAX_LISTS};
-use alloc::{borrow::ToOwned, string::String, vec::Vec};
+use alloc::{borrow::ToOwned, rc::Rc, string::String, vec::Vec};
 #[cfg(not(exact_core_no_std))]
 use exact_motion::math;
 use exact_plan::{strings::MAX_STRING, Opcode, Stdlib, Value};
@@ -220,9 +220,9 @@ impl Args<'_> {
     fn routing(&self) -> Result<&super::routes::Routes, Trap> {
         self.scope.routes().ok_or_else(|| self.mismatch())
     }
-    fn router(&self) -> Result<exact_route::Router, Trap> {
+    fn router(&self) -> Result<Rc<exact_route::Router>, Trap> {
         self.routing()?
-            .router(&self.values[0])
+            .router_rc(&self.values[0])
             .ok_or_else(|| self.mismatch())
     }
     fn top(&self) -> Result<Value, Trap> {
@@ -231,7 +231,9 @@ impl Args<'_> {
         Ok(self.routing()?.entry_value(entry))
     }
     fn keep_list(&mut self, items: Vec<Value>) -> Result<Value, Trap> {
-        let v = Value::list(items);
+        self.checked_list(Value::list(items))
+    }
+    fn checked_list(&mut self, v: Value) -> Result<Value, Trap> {
         self.fuel.sizes.check(&v, self.pc)?;
         Ok(v)
     }
@@ -266,7 +268,10 @@ impl Args<'_> {
         ) -> (exact_route::Router, Option<exact_route::Refusal>),
     ) -> Result<Value, Trap> {
         let routes = self.routing()?;
-        let (new, refusal) = change(&routes.table, self.router()?);
+        let router = routes
+            .router(&self.values[0])
+            .ok_or_else(|| self.mismatch())?;
+        let (new, refusal) = change(&routes.table, router);
         if let Some(refusal) = refusal {
             self.scope.refuse(intent, &refusal.message);
             return Ok(self.values[0].clone());
@@ -516,7 +521,7 @@ impl Args<'_> {
         Ok(Value::Number(math::pow(self.number(0)?, self.number(1)?)))
     }
     fn depth(&self) -> Result<Value, Trap> {
-        Ok(Value::Number(exact_route::depth(&self.router()?) as f64))
+        Ok(Value::Number(exact_route::depth(&*self.router()?) as f64))
     }
     fn params(&mut self) -> Result<Value, Trap> {
         let r = self.router()?;
@@ -579,6 +584,9 @@ impl Args<'_> {
         if let Value::List(xs) = &self.values[0] {
             let kept = lists::slice(xs, start, end);
             self.step(kept.len())?;
+            if kept.len() == xs.len() {
+                return self.checked_list(self.values[0].clone());
+            }
             self.keep_list(kept.to_vec())
         } else {
             let text = self.text(0)?;
@@ -612,7 +620,14 @@ impl Args<'_> {
         Ok(parsed.map_or(Value::NONE, |n| Value::some(Value::Number(n))))
     }
     fn concat(&mut self) -> Result<Value, Trap> {
-        self.step(self.items(0)?.len() + self.items(1)?.len())?;
+        let (left, right) = (self.items(0)?.len(), self.items(1)?.len());
+        self.step(left + right)?;
+        if right == 0 {
+            return self.checked_list(self.values[0].clone());
+        }
+        if left == 0 {
+            return self.checked_list(self.values[1].clone());
+        }
         self.keep_list(lists::concat(self.items(0)?, self.items(1)?))
     }
     fn at(&mut self) -> Result<Value, Trap> {
@@ -760,6 +775,9 @@ impl Args<'_> {
         let xs = self.items(0)?;
         let n = lists::flat_len(xs).ok_or_else(|| self.mismatch())?;
         self.step(xs.len().saturating_add(n))?;
+        if let [only] = self.items(0)? {
+            return self.checked_list(only.clone());
+        }
         self.keep_list(lists::flat_with_cap(self.items(0)?, n))
     }
     fn sum(&mut self) -> Result<Value, Trap> {
