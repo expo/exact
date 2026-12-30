@@ -1029,6 +1029,7 @@ pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_d
         "host.macos.collection" => exact_apple_tool::build::collection_declaration_range(map),
         "file_handlers"
         | "host.macos.workspace"
+        | "host.macos.workspace.saveButton"
         | "host.macos.workspace.rows"
         | "host.macos.manifest" => {
             let (_, bytes) = map.admitted_manifest()?;

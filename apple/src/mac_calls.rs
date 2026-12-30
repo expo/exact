@@ -239,7 +239,12 @@ enum Request {
     Discard(Wake),
 }
 
+#[cfg(exact_mac_save)]
+mod save;
+
 struct Worker {
+    #[cfg(exact_mac_save)]
+    save: Option<Box<save::Save>>,
     #[cfg(exact_app_secrets)]
     unlocks: exact_apple_keychain::Unlocks,
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -482,6 +487,8 @@ impl Worker {
             upload: None,
             #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
             download: None,
+            #[cfg(exact_mac_save)]
+            save: None,
             waiting: 0,
             #[cfg(exact_app_library)]
             libraries,
@@ -532,6 +539,12 @@ impl Worker {
         }
         #[cfg(exact_app_library)]
         answers.extend(self.libraries.answers());
+        #[cfg(exact_mac_save)]
+        if let Some(save) = &mut self.save {
+            for (cap, reply) in &answers {
+                save.answer(Interim::info(cap).ticket, reply);
+            }
+        }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         self.http
             .finish(answers.iter().map(|a| Interim::info(&a.0).ticket));
@@ -539,6 +552,12 @@ impl Worker {
         self.forget(answers.iter().map(|a| Interim::info(&a.0).ticket));
         #[cfg_attr(not(exact_app_library), allow(unused_mut))]
         let mut calls = next(self, answers)?;
+        #[cfg(exact_mac_save)]
+        if let Some(save) = &mut self.save {
+            for call in &calls {
+                save.issue(call, Interim::info(&call.capability).ticket);
+            }
+        }
         #[cfg(exact_app_library)]
         self.libraries.take(&mut calls);
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
@@ -1029,6 +1048,41 @@ pub unsafe extern "C" fn exact_mac_calls_idle(raw: *mut c_void) -> bool {
         }
         worker.idle()
     })
+}
+
+/// # Safety
+/// Main owns this idle worker and supplies the installed NUL-separated binding.
+#[cfg(exact_mac_save)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_begin_save(
+    raw: *mut c_void,
+    binding: *const u8,
+    count: usize,
+) -> bool {
+    let worker = &mut *raw.cast::<Worker>();
+    let Ok(names) = std::str::from_utf8(slice::from_raw_parts(binding, count)) else {
+        return false;
+    };
+    let Some(write) = names.splitn(3, '\0').nth(2) else {
+        return false;
+    };
+    if !worker.idle() || worker.save.is_some() {
+        return false;
+    }
+    worker.save = Some(Box::new(save::Save::Armed(write.into())));
+    true
+}
+
+/// # Safety
+/// Main owns the live worker whose review is finishing or being cancelled.
+#[cfg(exact_mac_save)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_calls_end_save(raw: *mut c_void) -> bool {
+    let worker = &mut *raw.cast::<Worker>();
+    matches!(
+        worker.save.take().as_deref(),
+        Some(save::Save::Finished(true))
+    )
 }
 
 /// An acknowledged discard is never queued behind a save already publishing.

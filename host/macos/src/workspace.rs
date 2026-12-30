@@ -13,6 +13,8 @@ pub struct WorkspaceConfig {
     pub dividers: Vec<String>,
     pub rows: String,
     pub unsaved_indicator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save_button: Option<String>,
     pub document_field: String,
     pub document_title: String,
 }
@@ -34,11 +36,35 @@ impl WorkspaceConfig {
             reject_if!(id.trim().is_empty() || id.contains(char::is_control) || !names.insert(id.as_str()) =>
                 "host.macos.workspace must reference distinct, nonempty testId values");
         }
+        if let Some(button) = &self.save_button {
+            reject_if!(self.unsaved_indicator.is_none() =>
+                "Set host.macos.workspace.unsavedIndicator beside saveButton to name the element shown while the draft is dirty.");
+            reject_if!(button.trim().is_empty() || button.contains(char::is_control) || names.contains(button.as_str()) =>
+                "Give host.macos.workspace.saveButton its own nonempty button testId.");
+        }
         Ok(names)
     }
 }
 
 impl MacosAppConfig {
+    pub(crate) fn workspace_save(
+        &self,
+        plan: &Plan,
+    ) -> Result<Option<String>, MacosAdmissionRefusal> {
+        let Some(w) = &self.workspace else {
+            return Ok(None);
+        };
+        let Some(button) = &w.save_button else {
+            return Ok(None);
+        };
+        let indicator = w.unsaved_indicator.as_deref().unwrap_or_default();
+        let [target, source] = exact_core_plan::workspace_save(plan, button, indicator).ok_or_else(|| {
+            let key = "host.macos.workspace.saveButton";
+            keyed(key, format!("{key} {button:?} requires a unique literal button testId. Give its press action one send to an app source and mount one unsavedIndicator {indicator:?} while dirty."))
+        })?;
+        Ok(Some([button, indicator, target, source].join("\0")))
+    }
+
     pub fn validate_workspace(&self, plan: &Plan) -> Result<(), String> {
         self.workspace_columns(plan)
             .map(drop)
@@ -71,6 +97,7 @@ impl MacosAppConfig {
             return Ok(Default::default());
         };
         let mut missing = w.validate().map_err(|e| keyed("host.macos.workspace", e))?;
+        self.workspace_save(plan)?;
         let at = |node, message| MacosAdmissionRefusal {
             sites: [exact_core_plan::AdmissionSite::Node(node)].into(),
             ..keyed("host.macos.workspace", message)

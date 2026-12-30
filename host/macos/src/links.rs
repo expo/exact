@@ -198,6 +198,21 @@ class MacMenuView: SceneSelectView {
     }
     let vectors = selected.vectors || selected.template_icons;
     updates::emit(&mut swift, delivery, ibex, framed, vectors);
+    if delivery && (selected.archive_plan.mac_table || selected.workspace_save.is_some()) {
+        swift.push_str("func deliverySessionRefusal(_ plan: Data) -> String? {\n");
+        if selected.workspace_save.is_some() {
+            header.push_str(
+                "bool exact_mac_save_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",
+            );
+            swift.push_str(r#"  let valid = withDecodedPlanBytes(plan) { bytes in
+    exact_mac_save_matches(bytes.baseAddress, bytes.count, macSaveBinding, macSaveBinding.count)
+  }
+  guard valid == true else { return "Keep the installed workspace Save button, write and unsaved indicator." }
+"#);
+        }
+        swift_sources!(swift; selected.archive_plan.mac_table => ["  return macTableRefusal(plan)\n}\n"]
+            else "  return nil\n}\n");
+    }
     if delivery && selected.archive_plan.mac_table {
         writeln!(
             swift,
@@ -209,7 +224,7 @@ class MacMenuView: SceneSelectView {
             "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t, bool, bool);\n",
         );
         swift.push_str(r#"
-func deliverySessionRefusal(_ plan: Data) -> String? {
+private func macTableRefusal(_ plan: Data) -> String? {
   guard let json = Bundle.main.object(forInfoDictionaryKey: "ExactWorkspace") as? String,
     let options = try? JSONDecoder().decode(MacWorkspace.Options.self, from: Data(json.utf8))
   else { return "Missing workspace settings" }

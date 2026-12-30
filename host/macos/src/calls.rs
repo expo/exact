@@ -272,6 +272,32 @@ void exact_mac_calls_close(void *);
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
 "#] else "@MainActor @inline(__always) func macLocalTurnsSettled(_ host: SessionView) -> Bool { macEditsSettled(host) }\n");
+    if let Some(binding) = &selected.workspace_save {
+        header.push_str("bool exact_mac_calls_begin_save(void *, const uint8_t *, size_t);\nbool exact_mac_calls_end_save(void *);\n");
+        writeln!(
+            swift,
+            "let macSaveBinding: [UInt8] = {:?}",
+            binding.as_bytes()
+        )
+        .unwrap();
+        swift.push_str(r#"let macSaveButton: String? = String(decoding: macSaveBinding.prefix { $0 != 0 }, as: UTF8.self)
+@MainActor func beginWorkspaceSave(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  return exact_mac_calls_begin_save(worker.raw, macSaveBinding, macSaveBinding.count)
+}
+@MainActor func endWorkspaceSave(_ host: SessionView) -> Bool {
+  guard let worker = host.callsStorage as? MacCalls else { return false }
+  return exact_mac_calls_end_save(worker.raw)
+}
+"#);
+    } else if selected.workspace {
+        swift.push_str(
+            r#"let macSaveButton: String? = nil
+@inline(__always) func beginWorkspaceSave(_ host: SessionView) -> Bool { false }
+@inline(__always) func endWorkspaceSave(_ host: SessionView) -> Bool { false }
+"#,
+        );
+    }
     let sources = &archive.mac_store_sources;
     if sources.iter().any(|s| s == "discardDraft") {
         header.push_str("void exact_mac_calls_discard(void *, void *, void (*)(void *, bool), void (*)(void *));\n");

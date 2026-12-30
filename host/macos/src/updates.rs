@@ -43,6 +43,12 @@ pub(crate) fn host_features(
         .chain(vectors)
         .chain(fonts.map(|table| delivery::font_table(&table)))
         .chain(routes)
+        .chain(
+            selected
+                .workspace_save
+                .as_deref()
+                .and_then(|binding| delivery::table_name("workspaceSave#", binding)),
+        )
         .chain(worlds.flatten())
         .collect()
 }
