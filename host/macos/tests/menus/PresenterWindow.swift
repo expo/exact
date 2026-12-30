@@ -103,5 +103,15 @@ extension ExactMacAppDelegate {
     precondition(offer())
     until("single context action") { text("count") == "2" }
     precondition(presenter.presentations == 6 && menus.activeContextMenu == nil)
+    // A page button offers its menu too. The offscreen dialog host would keep it a popover.
+    let dialogs = MacDialogHost(background: false)
+    dialogs.host = host
+    host.dialogHostStorage = dialogs
+    precondition(host.performAccessiblePress(find("pull")))
+    until("pull-down action") { text("count") == "3" }
+    // This presenter answers at once, so one event covers the opening and the close.
+    until("pull-down toggle") { text("pulled") == "closed " }
+    precondition(presenter.presentations == 7 && menus.activeContextMenu == nil)
+    precondition(dialogs.surfaceCount == 0 && !menus.hasMenuRequest)
   }
 }

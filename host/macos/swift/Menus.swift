@@ -339,7 +339,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private var editorOwnsKeys = true
   private var markdownOwnsKeys = true
   private var pageOwnsKeys = false
-  private(set) var activeContextMenu: NSMenu?
+  var activeContextMenu: NSMenu?
   var locatingOwner = false
   var lists = MacListMenus()
   var menuRequest: UInt64 = 0
@@ -854,8 +854,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
-  @MainActor func offerContextMenu(_ menu: NSMenu, in view: SessionView, at point: NSPoint) -> Bool
-  {
+  @MainActor func offerContextMenu(
+    _ menu: NSMenu, in view: SessionView, at point: NSPoint, closed: @escaping () -> Void = {}
+  ) -> Bool {
     presentMacMenu(
       view, menu, in: view, at: point, selected: nil,
       style: { item in
@@ -863,6 +864,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         return (link.destructive, link.checkable)
       }
     ) { [weak self, weak menu] item in
+      defer { closed() }
       guard let self, let menu, self.activeContextMenu === menu else { return }
       self.activeContextMenu = nil
       let request = self.menuRequest

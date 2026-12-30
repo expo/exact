@@ -101,7 +101,7 @@ pub(super) fn menu_popovers(plan: &Plan, placement: Placement) -> bool {
             .and_then(|b| b.direct_text(plan))
             .unwrap_or_default();
         if matches!(placement, Placement::Page) {
-            if !exact_core_plan::button(plan, &node) {
+            if !exact_core_plan::button(plan, &node) && !exact_core_plan::button_box(plan, &node) {
                 return false;
             }
         } else if status {

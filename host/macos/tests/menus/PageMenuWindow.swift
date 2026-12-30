@@ -1,21 +1,27 @@
-@MainActor private final class PageTracking { var menus: [NSMenu] = [] }
+@MainActor private final class PageTracking {
+  var menus: [NSMenu] = []
+  /// Runs while AppKit tracks the menu, which closes afterwards.
+  var choose: (NSMenu) -> Void = { _ in }
+}
 
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     let host = sessionView!
     let window = self.window!
-    func until(_ ready: () -> Bool) {
+    func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
       while !ready() {
-        precondition(Date() < deadline)
+        guard Date() < deadline else { fatalError("waiting for \(label)") }
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
     }
-    until { host.firstFrameTime != nil }
+    func find(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    func text(_ name: String) -> String? { host.snapshot?.text(find(name)) }
+    until("mount") { host.firstFrameTime != nil }
     window.becomeKey()
     let dialogs = host.dialogHostStorage as! MacDialogHost
-    let id = host.testIds.first { $0.value == "sort-button" }!.key
+    let id = find("sort-button")
     let button = host.views[id] as! SceneControlView
     let tracking = PageTracking()
     var menus: [NSMenu] { tracking.menus }
@@ -26,7 +32,7 @@ extension ExactMacAppDelegate {
         let menu = note.object as! NSMenu
         tracking.menus.append(menu)
         CFRunLoopPerformBlock(CFRunLoopGetMain(), RunLoop.Mode.eventTracking.rawValue as CFString) {
-          if tracking.menus.count == 1 { menu.performActionForItem(at: 1) }
+          tracking.choose(menu)
           menu.cancelTracking()
         }
       }
@@ -36,22 +42,31 @@ extension ExactMacAppDelegate {
       precondition(host.performAccessiblePress(id) && menus.isEmpty && dialogs.surfaceCount == 1)
       return
     }
-    window.sendEvent(
-      NSEvent.mouseEvent(
-        with: .leftMouseDown, location: button.convert(NSPoint(x: 5, y: 5), to: nil),
-        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-        windowNumber: window.windowNumber, context: nil,
-        eventNumber: 1, clickCount: 1, pressure: 1)!)
-    guard let menu = menus.first else {
-      fatalError("Expected menu, got \(dialogs.nativePopovers.popovers.count) native popovers")
+    /// Opens the menu of a button and returns it. No release follows the press.
+    func click(_ name: String, choose: @escaping (NSMenu) -> Void = { _ in }) -> NSMenu {
+      let view = host.views[find(name)]!
+      let count = menus.count
+      tracking.choose = choose
+      window.sendEvent(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown,
+          location: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil),
+          modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 1, pressure: 1)!)
+      guard menus.count == count + 1 else {
+        fatalError("\(name) opened \(dialogs.nativePopovers.popovers.count) popovers and no menu")
+      }
+      return menus.last!
     }
+    let menu = click("sort-button") { $0.performActionForItem(at: 1) }
     precondition(menu.items.map(\.title) == ["Name", "Date", "Size"])
     precondition(menu.items.map(\.state) == [.on, .off, .off])
-    until {
-      guard let scene = host.snapshot else { return false }
-      return scene.children(id).contains { scene.text($0) == "Sort by Date" }
-    }
+    until("the choice") { text("sorted") == "Date" }
+    until("the toggle events") { text("heard") == "closed>open open>closed " }
+
     precondition(window.makeFirstResponder(button))
+    tracking.choose = { _ in }
     func key(_ code: UInt16, _ text: String) {
       let event = NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: [],
@@ -67,16 +82,79 @@ extension ExactMacAppDelegate {
     for reopened in menus.dropFirst() {
       precondition(reopened.items.map(\.state) == [.off, .on, .off])
     }
-    func press(_ name: String) {
-      let target = host.testIds.first { $0.value == name }!.key
-      precondition(host.performAccessiblePress(target))
+
+    let options = click("options") { menu in
+      let more = menu.items.last!.submenu!
+      more.performActionForItem(at: 0)
     }
-    press("options")
-    let items = menus.last!.items
-    if #available(macOS 14, *) { precondition(items.first?.title == "Actions") }
-    precondition(items.first { $0.title == "Reset" }?.isEnabled == false)
-    precondition(items.last?.submenu?.items.map(\.title) == ["Size"])
+    if #available(macOS 14, *) { precondition(options.items.first?.title == "Actions") }
+    precondition(options.items.first { $0.title == "Reset" }?.isEnabled == false)
+    precondition(options.items.last?.submenu?.items.map(\.title) == ["Size"])
+    until("the submenu's choice") { text("sorted") == "Size" }
+
+    let styled = click("styled") { $0.items[0].submenu!.performActionForItem(at: 0) }
+    precondition(styled.items.map(\.title) == ["Inside"])
+    until("the nested submenu's choice") { text("sorted") == "Date" }
+    precondition(click("boxed").items.map(\.title) == ["Name"])
+
+    // A press brings an inactive window to the front.
+    let other = NSWindow(
+      contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    other.isReleasedWhenClosed = false
+    other.orderFront(nil)
+    window.resignKey()
+    func front() -> NSWindow? { NSApp.orderedWindows.first { $0 === window || $0 === other } }
+    precondition(front() === other)
+    _ = click("boxed")
+    precondition(front() === window, "the window stayed behind")
+    other.close()
+    window.becomeKey()
+
+    // Near the lower edge of the screen the menu stands above its button.
+    func place(_ name: String) -> (button: NSRect, menu: NSRect) {
+      let view = host.views[find(name)]!
+      let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
+      var shown = NSRect.zero
+      _ = click(name) { _ in
+        shown = NSApp.windows.first { $0.level == .popUpMenu && $0.isVisible }?.frame ?? .zero
+      }
+      return (rect, shown)
+    }
+    let screen = window.screen!.visibleFrame
+    window.setFrameOrigin(NSPoint(x: screen.minX + 40, y: screen.maxY - window.frame.height))
+    var at = place("sort-button")
+    precondition(abs(at.menu.maxY - at.button.minY) < 8, "\(at)")
+    window.setFrameOrigin(
+      NSPoint(x: screen.minX + 40, y: window.frame.minY - at.button.minY + screen.minY + 20))
+    at = place("sort-button")
+    precondition(at.menu.minY >= at.button.maxY, "\(at)")
+
+    // A submenu that cannot open, content that is no row, and an open popover.
+    let count = menus.count
+    func press(_ name: String) { precondition(host.performAccessiblePress(find(name))) }
+    press("blocked")
+    precondition(menus.count == count && dialogs.nativePopovers.popovers.count == 1)
+    dialogs.requestCloseTopmost()
+    precondition(window.makeFirstResponder(button))
     press("details")
-    precondition(menus.count == 4 && dialogs.nativePopovers.popovers.count == 1)
+    precondition(menus.count == count && dialogs.nativePopovers.popovers.count == 1)
+    key(125, "\u{F701}")
+    precondition(menus.count == count, "Down opened a menu behind a popover")
+    dialogs.requestCloseTopmost()
+
+    button.isHidden = true
+    press("sort-button")
+    precondition(menus.count == count, "a hidden button opened a menu")
+    dialogs.requestCloseTopmost()
+    button.isHidden = false
+
+    // The button can become disabled while its menu is open.
+    _ = click("options") { menu in
+      press("lock")
+      menu.items.last!.submenu!.performActionForItem(at: 0)
+    }
+    until("the lock") { (host.views[find("options")] as! SceneControlView).isDisabled }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    precondition(text("sorted") == "Date", "a disabled button's menu changed the page")
   }
 }

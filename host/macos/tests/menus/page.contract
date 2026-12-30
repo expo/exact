@@ -1,14 +1,20 @@
 component App:
   state sort = "Name"
+  state locked = false
+  state heard = ""
   action by(value: string):
     sort = value
+  action lock:
+    locked = true
+  action toggled(e: ToggleEvent):
+    heard = `${heard}${e.oldState}>${e.newState} `
   view:
     column padding=24 align-items="flex-start":
       button `Sort by ${sort}` popovertarget="sort" testId="sort-button"
-      column id="sort" popover="auto" role="menu":
+      column id="sort" popover="auto" role="menu" toggle=toggled:
         for s in ["Name", "Date", "Size"] key=s:
           button s role="menuitemradio" aria-checked=(sort == s) press=by(s)
-      button "Options" popovertarget="options" testId="options"
+      button "Options" popovertarget="options" disabled=locked testId="options"
       column id="options" popover="auto" role="menu":
         column role="group" aria-label="Actions":
           button "Reset" disabled=true press=by("Name")
@@ -19,3 +25,22 @@ component App:
       column id="details" popover="auto" role="menu":
         text "Keep this explanation"
         button "Reset" press=by("Name")
+      button "Styled" appearance="none" padding=6 popovertarget="styled" testId="styled"
+      column id="styled" popover="auto" role="menu":
+        button "Inside" popovertarget="inside"
+        column id="inside" popover="auto" role="menu":
+          button "Date" press=by("Date")
+      button popovertarget="boxed" testId="boxed":
+        row gap=8:
+          text "Boxed" testId="boxed-title"
+          text "2 rows"
+      column id="boxed" popover="auto" role="menu":
+        button "Name" press=by("Name")
+      button "Blocked" popovertarget="blocked" testId="blocked"
+      column id="blocked" popover="auto" role="menu":
+        button "Closed" popovertarget="closed"
+      column id="closed" popover="auto" role="menu" inert=true:
+        button "Name" press=by("Name")
+      button "Lock" press=lock testId="lock"
+      text sort testId="sorted"
+      text heard testId="heard"

@@ -71,7 +71,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 }
 "#);
     }
-    let presents = offers && (selected.context_menus || controls);
+    let presents = offers && (selected.context_menus || selected.opens_page_menus() || controls);
     swift_sources! { swift;
         offers && selected.archive_plan.images => [include_str!("../swift/ImageOriginal.swift")];
         !offers && selected.archive_plan.images => [r#"

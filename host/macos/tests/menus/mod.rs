@@ -1186,6 +1186,19 @@ fn message_submenu_links_require_a_placed_menu_opener() {
     }
     let page = include_str!("page.contract");
     assert!(links_for(page).contains("func beginPageMenu("));
+    // A styled button and one with children are boxes, not the platform's own button.
+    for button in [
+        r#"button "Sort" popovertarget="sort" appearance="none""#,
+        "button popovertarget=\"sort\":\n        row:\n          text \"Sort\"",
+    ] {
+        let source = format!(
+            "component App:\n  state picked = false\n  action pick:\n    picked = true\n  view:\n    column:\n      {button}\n      column id=\"sort\" popover=\"auto\" role=\"menu\":\n        button \"Name\" press=pick\n"
+        );
+        assert!(
+            links_for(&source).contains("func beginPageMenu("),
+            "{source}"
+        );
+    }
     for panel in [
         page.replace("role=\"menu\"", ""),
         page.replace("popover=\"auto\"", "popover=\"manual\""),

@@ -1,39 +1,56 @@
-// AppKit must receive the opening press before the mouse is released.
-@MainActor func beginPageMenu(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool {
-  let button: SceneControlView?
-  switch event.type {
-  case .leftMouseDown where !event.modifierFlags.contains(.control):
-    guard host.activePointerRoot(in: window) != nil else { return false }
-    button = host.contentHit(at: event.locationInWindow) as? SceneControlView
-  case .keyDown where event.keyCode == 125:
-    guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-    else { return false }
-    button = window.firstResponder as? SceneControlView
-  default: return false
-  }
-  guard let button, !button.isDisabled, let scene = host.snapshot,
-    pageMenu(host, scene, button.nodeId) != nil
+/// AppKit must receive the opening press before the mouse is released. `send` hands the press to
+/// the window, which comes to the front and marks the button as pressed if it takes the click.
+@MainActor func beginPageMenu(
+  _ host: SessionView, _ window: NSWindow, _ event: NSEvent, send: () -> Void
+) -> Bool {
+  let press = event.type == .leftMouseDown
+  guard press || (event.type == .keyDown && event.keyCode == 125),
+    event.modifierFlags.isDisjoint(with: press ? .control : [.command, .control, .option, .shift]),
+    event.belongs(to: window), host.activePointerRoot(in: window) != nil
   else { return false }
-  return host.performAccessiblePress(
-    button.nodeId, mouse: event.type == .leftMouseDown ? event : nil)
+  let start = press ? host.contentHit(at: event.locationInWindow) : window.firstResponder as? NSView
+  let pressable = sequence(first: start, next: { $0?.superview }).first {
+    ($0 as? SceneBoxView)?.isPressable == true
+  }
+  guard let button = pressable as? SceneControlView, press || button === start, !button.isDisabled,
+    let scene = host.snapshot, pageMenu(host, scene, button.nodeId) != nil
+  else { return false }
+  let id = button.nodeId
+  guard press else { return host.performAccessiblePress(id) }
+  guard button.acceptsPointerPress(at: event.locationInWindow) else { return false }
+  if !host.routePointer(event, from: window) {
+    send()
+  } else if !window.isKeyWindow {
+    window.makeKeyAndOrderFront(nil)
+  }
+  guard button.pressed else { return true }
+  // The menu takes the release, so the page's own contact ends here.
+  host.pointerInput.end(host)
+  _ = host.performAccessiblePress(id, mouse: event)
+  button.setPressed(false)
+  return true
 }
 
 @MainActor private func pageMenu(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UInt32? {
-  guard scene.node(id)?.kind == SceneKind.button.rawValue,
-    let root = macInvokedMenu(scene, id), let dialog: ExactSceneDialog = scene.row(root, .dialog),
-    dialog.kind == 3, dialog.closedby == 2, macDialogCanOpen(scene, root, false),
-    let button = host.views[id] as? SceneControlView, button.window === host.window,
+  guard let root = macInvokedMenu(scene, id), let button = host.views[id] as? SceneControlView,
+    button.window === host.window, !button.isHiddenOrHasHiddenAncestor,
     !button.visibleContentBounds.isEmpty,
-    !ProcessInfo.processInfo.arguments.contains("--exact-background"),
-    let dialogs = host.dialogHostStorage as? MacDialogHost, !dialogs.isOpenDialog(root),
-    fitsPageMenu(scene, root, [])
+    let dialogs = host.dialogHostStorage as? MacDialogHost, !dialogs.background,
+    !dialogs.isOpenDialog(root), fitsPageMenu(scene, root, owner: root, [])
   else { return nil }
   return root
 }
 
 // The context menu collector skips arbitrary content. A pull-down must preserve every visible row.
-private func fitsPageMenu(_ scene: Snapshot, _ root: UInt32, _ ancestors: Set<UInt32>) -> Bool {
+private func fitsPageMenu(
+  _ scene: Snapshot, _ root: UInt32, owner: UInt32, _ ancestors: Set<UInt32>
+) -> Bool {
   guard !ancestors.contains(root), !scene.displayNone(root) else { return false }
+  if root == owner {
+    guard let panel: ExactSceneDialog = scene.row(root, .dialog), panel.kind == 3,
+      panel.closedby == 2, macDialogCanOpen(scene, root, false)
+    else { return false }
+  }
   let path = ancestors.union([root])
   var rows = false
   var nested = Set<UInt32>()
@@ -56,7 +73,8 @@ private func fitsPageMenu(_ scene: Snapshot, _ root: UInt32, _ ancestors: Set<UI
       }
       if !group {
         guard node.kind == SceneKind.button.rawValue || node.kind == SceneKind.pressable.rawValue,
-          let part: ExactSceneDialogPart = scene.row(id, .dialogpart), part.part == 4
+          let part: ExactSceneDialogPart = scene.row(id, .dialogpart), part.part == 4,
+          part.owner == owner
         else { return false }
         var hasImage = false
         for child in scene.children(id) where !scene.displayNone(child) {
@@ -68,12 +86,7 @@ private func fitsPageMenu(_ scene: Snapshot, _ root: UInt32, _ ancestors: Set<UI
         }
       }
       if let sub = macSubmenu(scene, id), !path.contains(sub) {
-        if sub != id {
-          guard let panel: ExactSceneDialog = scene.row(sub, .dialog),
-            panel.kind == 3, panel.closedby == 2
-          else { return false }
-        }
-        guard fitsPageMenu(scene, sub, path) else { return false }
+        guard fitsPageMenu(scene, sub, owner: sub == id ? owner : sub, path) else { return false }
         nested.insert(sub)
       }
       rows = true
@@ -87,8 +100,8 @@ private func fitsPageMenu(_ scene: Snapshot, _ root: UInt32, _ ancestors: Set<UI
   -> Bool
 {
   guard pageMenu(host, scene, id) == root, let owner = scene.node(id),
-    let target = scene.node(root),
-    let menus = host.menuHostStorage as? MacMenuHost, let button = host.views[id],
+    let target = scene.node(root), let menus = host.menuHostStorage as? MacMenuHost,
+    let dialogs = host.dialogHostStorage as? MacDialogHost, let button = host.views[id],
     let window = button.window
   else { return false }
   host.pendingContextMenu = nil
@@ -97,13 +110,22 @@ private func fitsPageMenu(_ scene: Snapshot, _ root: UInt32, _ ancestors: Set<UI
   let request = menus.menuRequest
   menus.lists.onList = false
   menus.context = (id, owner.generation, root, target.generation, .zero)
-  defer { if menus.menuRequest == request { menus.context = nil } }
   let menu = menus.buildMenu(root, scene, request, [], page: true)
+  menu.delegate = menus
+  menus.activeContextMenu = menu
   let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
   let height = menu.size.height
   let below = rect.minY - 2
   let above = below - height < (window.screen?.visibleFrame.minY ?? 0)
-  menu.popUp(
-    positioning: nil, at: NSPoint(x: rect.minX, y: above ? rect.maxY + 2 + height : below), in: nil)
+  let corner = NSPoint(x: rect.minX, y: above ? rect.maxY + 2 + height : below)
+  let point = host.convert(window.convertPoint(fromScreen: corner), from: nil)
+  let opening = MacDialogOpening(node: root, generation: target.generation, kind: 3)
+  dialogs.notifyToggle(opening, open: true)
+  let closed = { [weak dialogs] in dialogs?.notifyToggle(opening, open: false) ?? () }
+  if !menus.offerContextMenu(menu, in: host, at: point, closed: closed) {
+    menu.popUp(positioning: nil, at: point, in: host)
+    if menus.menuRequest == request { menus.context = nil }
+    closed()
+  }
   return true
 }

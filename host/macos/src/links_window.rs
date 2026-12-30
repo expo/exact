@@ -768,7 +768,7 @@ struct MacPointerInput {
     }
 "#]);
     swift_sources!(swift; selected.app_region => ["    if startsRegionDrag(event) { return }\n"]);
-    let page = selected.page_menus && selected.dialogs && selected.native_hints;
+    let page = selected.opens_page_menus();
     let keys = replay_keys
         || selected.editor_keys
         || selected.shortcuts
@@ -782,7 +782,7 @@ struct MacPointerInput {
         optional(selected.shortcuts, "      if dispatchAppChord(host, event) { return }\n"),
         r#"      if host.shortcutInput.hold(event, host) { return }
     "#,
-        optional(page, "      if beginPageMenu(host, self, event) { return }\n"),
+        optional(page, "      if beginPageMenu(host, self, event, send: { super.sendEvent(event) }) { return }\n"),
         r#"      if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
     }

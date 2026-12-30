@@ -409,8 +409,8 @@ Swift entry points.
 
 ### Presenting a menu on macOS
 
-A loaded `ExactModule` can adopt `ExactMenuPresenter` to draw context menus
-and selection popups in its own window. The host calls
+A loaded `ExactModule` can adopt `ExactMenuPresenter` to draw context menus,
+the pull-down menus of page buttons and selection popups in its own window. The host calls
 `presentMenu(_:in:at:selected:style:finish:)` on the main actor. The anchor
 point is in the supplied view's coordinates. A selection popup also supplies
 its selected item. Use `style(item)` during the call to read the destructive
