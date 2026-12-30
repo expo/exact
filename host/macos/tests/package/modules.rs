@@ -962,3 +962,32 @@ component App:
         false,
     );
 }
+
+#[test]
+#[ignore = "resizes an action row in an AppKit window"]
+fn fit_actions_keeps_focus_and_changes_the_whole_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in exact_module_schema::local::install::files("fit-actions").unwrap() {
+        let file = app.join("modules/fit-actions").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../../modules/schema/src/local/install/fit-actions/row.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app,
+        &workspace_root().join("target/macos-fit-actions"),
+        "Actions",
+        include_str!("ActionsWindow.swift"),
+        false,
+    );
+}

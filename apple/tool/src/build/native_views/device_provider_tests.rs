@@ -1340,3 +1340,26 @@ import ExactAppIcon
     crate::run_swift_in(out, &args, out).unwrap();
     crate::run(out.join("test").to_str().unwrap(), &[]).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn fit_actions_builds_for_both_apple_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("fit-actions").unwrap() {
+        let file = app.join("modules/fit-actions").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"]}"#,
+    )
+    .unwrap();
+    fs::copy(
+        root().join("modules/schema/src/local/install/fit-actions/row.contract"),
+        app.join("app.contract"),
+    )
+    .unwrap();
+    compile_app(app);
+}

@@ -1197,6 +1197,29 @@ component App:
 
 If either button needs more than its half, the second button moves to the next line. Each button then grows to fill its line. Resizing keeps both buttons in place in the view tree, so there is only one copy of each action. A title wider than the whole row still needs more room.
 
+To keep the buttons side by side on standalone iOS and macOS, run `exact module install fit-actions` in the app directory. Give each action a distinct `id` and the same number of titles, in order of preference.
+
+```contract
+use { fit-actions, FitAction } from "local/fit-actions"
+
+component App:
+  state picked = ""
+  derive choices = [
+    FitAction(id="hard", titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus")),
+    FitAction(id="easy", titles=["Trop facile", "Trop\nfacile"], symbol=none),
+  ]
+  action choose(value: string):
+    picked = value
+  view:
+    column:
+      fit-actions items=choices activated=choose width="100%" min-height=1
+      text picked
+```
+
+The row divides its width equally after spacing the buttons 8 points apart. Set `spacing` to change that distance. The row tries the first titles together, including symbols and button insets. If any button needs more room, the whole row tries the next titles. The last set is the fallback, so keep it short enough for your narrowest pane. Use `\n` for an explicit line break.
+
+Widening the row restores the first set that fits. Each button keeps its focus and its first title as its accessible name. A press sends the action's `id` to `activated`.
+
 ## Pin a header or button to the window
 
 Use `position="fixed"` to keep a box in view while the page, or a `scroll` around it, moves. It works on the web and in Linux windows. The header takes no space in the page, so give `main` enough top padding to show the first line below it.

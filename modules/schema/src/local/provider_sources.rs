@@ -379,6 +379,9 @@ pub(super) fn add_sources(
                         target.as_str(),
                         target.as_str()
                     );
+                    if slug == "fit-actions" && schema.views.iter().any(|view| view.name == "fit-actions") {
+                        reason += ". The installed row works on iOS and macOS. Use ordinary buttons with fixed titles here.";
+                    }
                     if slug == "fit-caption" && schema.views.iter().any(|view| view.name == "fit-caption") {
                         reason += r#". For a fixed caption, use `text "24" aria-hidden=true` and keep the full name on the column."#;
                     }

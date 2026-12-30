@@ -1,0 +1,14 @@
+use { fit-actions, FitAction } from "local/fit-actions"
+
+component App:
+  state picked = ""
+  derive choices = [
+    FitAction(id="hard", titles=["Beaucoup trop difficile", "Trop\ndifficile"], symbol=some("minus")),
+    FitAction(id="easy", titles=["Trop facile", "Trop\nfacile"], symbol=none),
+  ]
+  action choose(value: string):
+    picked = value
+  view:
+    column:
+      fit-actions items=choices activated=choose width="100%" min-height=1
+      text picked testId="picked"
