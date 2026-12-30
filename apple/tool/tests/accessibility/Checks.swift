@@ -654,6 +654,13 @@ final class AccessibilityChecks {
       failures.append("unexpected picker or selection at step \(step)")
       return finish()
     }
+    guard let one = button("One"), let two = button("Two"),
+      let defaults = hitControl(one) as? UISegmentedControl, hitControl(two) === defaults,
+      defaults.numberOfSegments == 2
+    else {
+      failures.append("omitted and regular sizes should share a picker")
+      return finish()
+    }
     guard let short = button("Short"), hitControl(short) === short else {
       failures.append("mixed sizes need separate buttons")
       return finish()

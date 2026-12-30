@@ -375,7 +375,7 @@ impl Lowerer<'_> {
             self.swipe_items(*span, *instance),
         )?;
         let control_size =
-            self.apply_control_size(tag, native_button, children, &mut expanded, &mut class_len)?;
+            self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
@@ -1299,11 +1299,8 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            radio_group: self.radio_picker(expanded, &children, control_size.as_deref()),
             control_size,
-            radio_group: self.cx.ios_target
-                && menu_rows::literal(expanded, "role") == Some("radiogroup")
-                && menu_rows::literal(expanded, "appearance") != Some("none")
-                && menu_rows::literal(expanded, "aria-orientation") != Some("vertical"),
             group,
             children,
             tag,

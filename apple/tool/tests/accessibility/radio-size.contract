@@ -28,3 +28,6 @@ component App:
         for item in ["Day", "Night"] key=item:
           button role=(mode != "" ? "radio" : "button") aria-checked=(item == "Day") press=resize flex-grow=1 flex-basis=0:
             text item
+      row role="radiogroup" aria-label="Default":
+        button "One" role="radio" aria-checked=true press=resize flex-grow=1 flex-basis=0
+        button "Two" role="radio" aria-checked=false press=resize flex-grow=1 flex-basis=0 -exact-control-size="regular"

@@ -103,18 +103,29 @@ fn radio_minimum(size: &Attr, attrs: &[Attr]) -> Result<Option<Attr>, LowerError
             height(if tall { 48. } else { 0. })
         } else {
             needed = true;
+            let binding = (!matches!(arm, Expr::Ident(..)))
+                .then(|| std::mem::replace(arm, Expr::Ident("$radioSize".into(), span)));
             let tall = Expr::Binary(
                 BinOp::Or,
                 equals(arm, "large"),
                 equals(arm, "extra-large"),
                 span,
             );
-            Expr::Ternary(
+            let minimum = Expr::Ternary(
                 Box::new(tall),
                 Box::new(height(48.)),
                 Box::new(height(0.)),
                 span,
-            )
+            );
+            match binding {
+                Some(value) => Expr::Let {
+                    name: "$radioSize".into(),
+                    value: Box::new(value),
+                    body: Box::new(minimum),
+                    span,
+                },
+                None => minimum,
+            }
         };
         Ok(())
     })?;
@@ -132,6 +143,119 @@ fn radio_minimum(size: &Attr, attrs: &[Attr]) -> Result<Option<Attr>, LowerError
         span: size.span,
         written: crate::IMPLIED,
     }))
+}
+
+// Mirror the static checks in RadioSegments.buttons. UIKit checks the
+// mounted views, selection and final frames on each revision.
+fn plain_segment(a: &Attr) -> bool {
+    match a.name.as_str() {
+        "gap" | "column-gap" | "row-gap" => matches!(a.value, Expr::Number(0., _)),
+        "flex-wrap" => matches!(&a.value, Expr::Str(v, _) if v == "nowrap"),
+        "overflow" | "overflow-x" | "overflow-y" => {
+            matches!(&a.value, Expr::Str(v, _) if v == "visible")
+        }
+        "appearance" => !matches!(&a.value, Expr::Str(v, _) if v == "none"),
+        "box-shadow" | "clip-path" | "hover" | "contextmenu" | "keydown" | "keycapture" => false,
+        _ => !crate::tags::rows(a)
+            .into_iter()
+            .any(crate::fields::disables),
+    }
+}
+
+impl crate::Lowerer<'_> {
+    pub(crate) fn radio_picker(
+        &self,
+        attrs: &[Attr],
+        children: &[Node],
+        size: Option<&Attr>,
+    ) -> bool {
+        use crate::menu_rows::literal;
+        if !self.cx.ios_target
+            || literal(attrs, "role") != Some("radiogroup")
+            || literal(attrs, "aria-orientation") == Some("vertical")
+            || !attrs.iter().all(plain_segment)
+        {
+            return false;
+        }
+        let parent = size.or_else(|| inherited(&self.inherited_styles));
+        self.segment_count(children, parent, &mut None)
+            .is_some_and(|n| n >= 2)
+    }
+
+    // Count the most segments that can appear together. An unknown list
+    // length can supply two, but two alternatives never appear together.
+    fn segment_count(
+        &self,
+        nodes: &[Node],
+        parent: Option<&Attr>,
+        common: &mut Option<ControlSize>,
+    ) -> Option<usize> {
+        let mut count = 0;
+        for node in nodes {
+            count += match node {
+                Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                    ..
+                } if tag == "button" => {
+                    let class = self.class_rows(attrs).ok()?;
+                    let rows = || class.iter().flat_map(|(_, rows)| rows).chain(attrs);
+                    let role = rows().rfind(|a| a.name == "role")?;
+                    if matches!(&role.value, Expr::Str(v, _) if v != "radio")
+                        || !rows().all(plain_segment)
+                        || rows().any(|a| match a.name.as_str() {
+                            "buttonStyle"
+                            | "-exact-corner-style"
+                            | "accent-color"
+                            | "transform" => true,
+                            "opacity" => !matches!(a.value, Expr::Number(1., _)),
+                            "display" => matches!(&a.value, Expr::Str(v, _) if v == "none"),
+                            _ => false,
+                        })
+                        || crate::controls::face_counts(self, children, false).ok()? != [(1, 0)]
+                    {
+                        return None;
+                    }
+                    let size = rows().rfind(|a| sized(a)).or(parent);
+                    let known = match size.map(|a| &a.value) {
+                        None => Some(ControlSize::default()),
+                        Some(Expr::Str(name, _)) => word(name),
+                        _ => None,
+                    };
+                    if let Some(size) = known {
+                        if common
+                            .replace(size)
+                            .is_some_and(|previous| previous != size)
+                        {
+                            return None;
+                        }
+                    }
+                    1
+                }
+                Node::Each { list, body, .. } => {
+                    let n = match list {
+                        Expr::List(items, _) => items.len().min(2),
+                        _ => 2,
+                    };
+                    n * self.segment_count(body, parent, common)?.min(2)
+                }
+                Node::When { .. }
+                | Node::Match { .. }
+                | Node::MatchArms { .. }
+                | Node::Let { .. }
+                | Node::WithStyle { .. } => {
+                    let mut most = 0;
+                    for arm in node.child_lists() {
+                        most = most.max(self.segment_count(arm, parent, common)?);
+                    }
+                    most
+                }
+                _ => return None,
+            }
+        }
+        Some(count)
+    }
 }
 
 fn sized(a: &Attr) -> bool {
@@ -221,7 +345,6 @@ impl crate::Lowerer<'_> {
         &self,
         tag: &str,
         button: bool,
-        children: &[Node],
         attrs: &mut std::borrow::Cow<'_, [Attr]>,
         class_len: &mut usize,
     ) -> Result<Option<Box<Attr>>, LowerError> {
@@ -247,7 +370,6 @@ impl crate::Lowerer<'_> {
             {
                 if button
                     && self.in_radio_row
-                    && children.iter().all(crate::buttons::plain_caption)
                     && !attrs
                         .iter()
                         .any(|a| matches!(a.name.as_str(), "height" | "min-height"))
@@ -264,4 +386,26 @@ impl crate::Lowerer<'_> {
         }
         Ok(None)
     }
+}
+
+#[test]
+fn ios_radio_computes_the_size_once() {
+    let span = contract_syntax::Span::default();
+    let attr = |name: &str, value| Attr {
+        name: name.into(),
+        value,
+        span,
+        written: true,
+    };
+    let size = attr(SIZE, Expr::Call("size".into(), vec![], span));
+    let role = attr("role", Expr::Str("radio".into(), span));
+    let minimum = radio_minimum(&size, &[role]).unwrap().unwrap();
+    assert_eq!(
+        minimum
+            .value
+            .walk()
+            .filter(|e| matches!(e, Expr::Call(..)))
+            .count(),
+        1
+    );
 }
