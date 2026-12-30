@@ -16,6 +16,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
+/** Stands in for `Settings.kt`, which needs the whole host. */
+internal fun android.content.Context.flushSettings() = Unit
+
 object LibraryHttpTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
@@ -148,7 +151,27 @@ object LibraryHttpTest {
         verifyConcurrentLargeAndRelease()
         verifyNoRedirectAndWriteAtMostOnce()
         verifyTimeouts()
+        verifySettled()
         println("LibraryHttpTest passed")
+    }
+
+    private fun verifySettled() {
+        val seen = mutableListOf<String>()
+        val pool = SettledPool(
+            object : LibraryHttpPool {
+                override fun start(
+                    id: Long, head: ByteBuffer, body: ByteBuffer, timeoutKind: Int, timeoutMs: Long, writes: Boolean,
+                ) {
+                    seen += "start $id"
+                }
+                override fun cancel(id: Long) = Unit
+                override fun close() = Unit
+            },
+        ) { seen += "settings" }
+        val none = ByteBuffer.allocate(0)
+        pool.start(1, none, none, 0, 0, writes = false)
+        pool.start(2, none, none, 0, 0, writes = true)
+        check(seen == listOf("start 1", "settings", "start 2")) { "$seen" }
     }
 
     private fun verifyConcurrentLargeAndRelease() {

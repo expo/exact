@@ -2,11 +2,8 @@
 //! to square, half-lives too long for a power to see, targets near `f32::MAX`, and
 //! step blends whose counts an `f32` cannot tell apart.
 
-#[macro_use]
-mod common;
-
-use common::script::{Aim, Focus, Wall};
-use common::*;
+use crate::common::script::{Aim, Focus, Wall};
+use crate::common::*;
 use exact_game_camera::*;
 use exact_game_core::math::{Quat, Vec2, Vec3};
 use exact_game_core::*;

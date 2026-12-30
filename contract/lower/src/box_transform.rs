@@ -61,8 +61,7 @@ pub(crate) fn lower(
             message: format!("{}; here {clause}", crate::vocab::BOX_TRANSFORM_REFUSAL),
             span: transform.span,
         })?;
-        let moves = transitions(attrs, TransitionProperty::Transform)
-            || transitions(attrs, TransitionProperty::All);
+        let moves = transitions(attrs, TransitionProperty::All);
         lists.retain(|l| !l.0.is_empty());
         if moves && lists.iter().any(|l| !l.matches(&lists[0])) {
             return err(

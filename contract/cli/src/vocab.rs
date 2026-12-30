@@ -203,7 +203,7 @@ struct Event {
 /// `event_record` (one record a handler) does not say: the type checker's
 /// `payload` and `edits_text` rules.
 const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
-    ("PointerEvent", "hover", "on the web, macOS and Linux, `hover=act` can call `action act(inside: bool, event: PointerEvent)`"),
+    ("PointerEvent", "hover", "on the web, iOS, macOS, Android and Linux, `hover=act` can call `action act(inside: bool, event: PointerEvent)`"),
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
     ("TextRange", "selectionchange", "on the web, iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
@@ -294,6 +294,7 @@ fn entry(name: &str) -> Option<Entry> {
         "dial" | "setDial" => Some(DIALS.to_string()),
         "scheduleLocal"
         | "notificationSettings"
+        | "pushSubscription"
         | "cancelLocal"
         | "subscribePush"
         | "unsubscribePush"
@@ -706,8 +707,8 @@ const DIALS: &str = "`dial(\"hue\")` is the number of a dial that `app.forma` de
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
 const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on iOS, macOS, Android and Linux to open a local route on click. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS, macOS and Android, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
-    Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click. A routed web reminder needs service worker notifications. On iOS, macOS and the web, `notificationclick` on the root hears a tap without a route. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS, macOS and Android, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+    On iOS, macOS, Android and the web, `resource permission = notificationStatus() as shape NotificationStatus` reads permission without prompting. Ask from a press with `requestNotificationPermission()`. Grant `notifications.push` for `subscribePush()`, `unsubscribePush()` and the passive `resource current = pushSubscription() as shape PushSubscription?`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks. \
     On standalone iOS, macOS and the web, import `notificationshow` and `NotificationEvent` and write `column notificationshow=arrived` on the root component's outermost node. `action arrived(e: NotificationEvent)` runs when a reminder of this page appears while the page is visible, and reads `e.id`, `e.title`, `e.body` and `e.data`.";
@@ -848,7 +849,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux and Windows show the source as a plain field and ignore it. Android refuses Markdown fields (LLP 1045 D11).");
     }
     if name == "decorations" {
-        return Some("paint UTF-16 ranges in a `text` on the web or in a standalone iOS or macOS app. Count the displayed text after Markdown. Each span names a `decoration` declaration (color, background-color, text-decoration-line). These hosts and Android also draw spans in a plain `textarea` or a text `input` with `value` and an `input` handler. A `textarea` also takes `font-style` and `font-weight` (LLP 1245.000)");
+        return Some("paint UTF-16 ranges in a `text` on the web or in a standalone iOS or macOS app. Count the displayed text after Markdown. Each span names a `decoration` declaration (color, background-color, text-decoration-line). These hosts, Android and Linux also draw spans in a plain `textarea` or a text `input` with `value` and an `input` handler. A `textarea` also takes `font-style` and `font-weight` (LLP 1245.000)");
     }
     // `title` is every element's, HTML's tooltip; `head`'s is the document's.
     if tags::HEAD_FIELDS.contains(&name) && name != "title" {

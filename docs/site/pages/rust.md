@@ -129,6 +129,20 @@ target/debug/exact dev macos ../trips
 
 The window shows **Trips: 2, 22 km, fastest: Forest**. Select **Only long trips** to see **Trips: 1, 18 km**. Select **Add 12 km** with an empty field to see **Not saved: E_EMPTY**. When you save an edit of `app.rs`, the app restarts with the new code and stays on the same screen.
 
+To test the app, add this file and run `target/debug/exact test ../trips`. `exact test web ../trips` runs the same test in Chrome:
+
+```contract-test app.test.contract
+test "Adds a trip and refuses an empty name":
+  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
+  tap "save"
+  expect text "save-code" == "Not saved: E_EMPTY"
+  type "draft" "Coast"
+  tap "save"
+  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
+```
+
+A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answer a request from compiled app code](testing.md#answer-a-request-from-compiled-app-code).
+
 - The `export!` line names the functions as Contract does. It starts in the first column, once in the file.
 - Each function is an `async fn` of the struct that the line names. `addTrip` in Contract is `add_trip` in Rust.
 - `exact_types` has a Rust type for each type in your Contract. Exact writes this crate when it builds, so there is nothing to generate or import by hand.
@@ -234,7 +248,11 @@ impl App {
 - A reply has a `status`, `headers`, `header(name)` and `body`. A status such as 404 is a reply and not an error.
 - `reply.json()` uses the names and defaults of your Contract types. It skips fields that the type does not name. If a value does not fit, the error has the code `E_JSON` and says where, as in `at /items/1/title`.
 - A request to a server that `grants` does not list fails with the code `E_NETWORK`.
-- A request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes.
+- On a Mac, an iPhone and Android, plain HTTP reaches only the device itself and its local network, whatever you grant. Use HTTPS for any other server.
+- To reach one device on the local network, grant its address, as in `net.fetch http://[fd00::7]:1400`, and use the same address in the URL. On Android, a grant for plain HTTP must name the IP address, also for a server on the device itself: `127.0.0.1` and not `localhost`.
+- To reach any device on the local network, grant `net.fetch local-network`. The URL then needs a private or link-local IP address, or a name that ends in `.local`. This grant does not cover a server on the device itself. On Android, it also opens plain HTTP for the rest of the app, such as pictures and web views.
+- To send plain HTTP to another device from an iPhone, also write the reason that iOS shows the person in `host.ios.localNetworking`. On a Mac, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`.
+- On a Mac, an iPhone and Android, a request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes. On the web, Exact sets no time limit unless you write `timeout(duration)`.
 
 ### Do several things at once
 
@@ -259,7 +277,11 @@ All requests share the system's connections. A server with HTTP/2 answers any nu
 
 ### Allow web pages
 
-On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A reply that redirects is an error there.
+On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). Three more rules apply there:
+
+- A reply that redirects is an error. Request the final address.
+- A reply larger than 16 MiB is an error. Ask the server for the data in smaller parts.
+- The web refuses `net.fetch local-network` in an app with `app.rs`. List the origin of each server under `grants` instead.
 
 ## Report a failure
 
@@ -366,7 +388,7 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 | Mac, iPhone, Android, web | Yes |
 | Linux, Windows | Not yet. Use [Rust data requests](rust-data.md) or `app.ts` |
 | Apple Watch | No |
-| `exact test` | Not yet. Test your Rust code with `cargo test` in a crate of its own |
+| `exact test`, `exact test web` | Yes |
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 

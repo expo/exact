@@ -241,6 +241,7 @@ for f in "$host_dir"/*.kt; do
         "$has_clipboard:ExactClipboardWriterStub.kt" \
         "$has_hit_slop:geometry/HitSlop.kt" \
         "$has_keyframes:keyframes/Keyframes.kt" \
+        "$has_list_transitions:transforms/ListTransitions.kt" \
         "$has_box_lists:transforms/BoxLists.kt" \
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
@@ -270,6 +271,7 @@ for f in "$host_dir"/*.kt; do
         "$has_video_part:video/VideoPart.kt" \
         "$has_video_picture:video/VideoPicture.kt" \
         "$has_video_poster:video/VideoPoster.kt" \
+        "$has_video_start:video/VideoStart.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \

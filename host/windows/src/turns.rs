@@ -340,7 +340,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Close if !host.request_close()? => (),
         Input::Close => return Ok(false),
         #[cfg(feature = "surfaces")]
-        Input::Physical(..) | Input::BlurCanvas => (),
+        Input::Physical(..) | Input::Pointing(..) | Input::BlurCanvas => (),
         #[cfg(feature = "dialog-blur")]
         Input::EffectsChanged => (),
         Input::Expose | Input::Tick => (),

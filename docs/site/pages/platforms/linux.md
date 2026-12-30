@@ -97,6 +97,51 @@ Collections, canvas drawers, game trials and signed updates use separate runners
 
 An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
 
+## Play a video
+
+A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app. This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
+
+```contract
+component App:
+  state from = 0
+  state to = 2.5
+  state repeats = true
+  action idle:
+    from = 0
+    to = 2.5
+    repeats = true
+  action wave:
+    from = 2.5
+    to = 5
+    repeats = false
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=240 height=320
+      button "Wave" press=wave
+```
+
+[Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
+
+- Write `src` as a literal or a choice of literals below `assets/`. `exact build linux` copies the files beside `app`, so keep them together.
+- `exact check linux` refuses a web address, `controls`, `poster` and `playbackRate`. Put Play and Pause on buttons that change `paused`.
+- A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
+- An app with a collection, an account, native modules, live activities, signed updates, server regions or a game plays no video.
+
+The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
+
+```sh
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,videos,wayland-desktop --bins
+```
+
+Every app that you build with these presenters then needs the GStreamer libraries, and its `.deb` installs them. The `.deb` of an app with a video also installs what plays H.264 and VP9. `exact build linux --release --plan` does not run the presenters, so its `debian_depends` leaves out the libraries that only they link. The result of the build itself has the whole list. To run the app in another way, install these packages:
+
+```sh
+sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+```
+
+Without `gstreamer1.0-libav`, GStreamer can choose OpenH264, which leaves out the last frame of a part. `ended` then comes half a second late.
+
 ## Put an icon in the panel
 
 Write `-exact-menu="status"` on a button to show it as an icon in the desktop's panel instead of in the page:
@@ -239,9 +284,11 @@ component App:
     text letters
 ```
 
-Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address, and refuses other headers except on an event stream.
+Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address.
 
 The service must refuse a request without the header, allow no other site to send it through CORS, and check that `Host` is its own address. The header is no password: any program on the computer can send it.
+
+For a [page read](../contract.md#read-a-resource) over HTTPS or loopback HTTP, a `GET` can also send headers such as `header "Authorization" "Bearer {token}"`. Declare `token: string` on the source and pass the token when you call it. The window supplies `Accept` and follows no redirects. `exact check` refuses `{secret:…}` on an ordinary read and refuses these extra headers with `POST` and `PATCH`.
 
 ## Draw an app into your own program's picture
 

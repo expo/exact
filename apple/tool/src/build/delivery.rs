@@ -826,6 +826,7 @@ pub(super) struct AccountArchive<'a> {
     pub link_moves: bool,
     pub drag_results: bool,
     pub press_detail: bool,
+    pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
     pub context_events: bool,
@@ -883,6 +884,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.hover_pointer), "-hover-pointer"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
         (account.is_some_and(|a| a.context_events), "-context"),
@@ -965,6 +967,7 @@ fn archive_variant(
             "-scroll-clip",
         ),
         (account.is_some_and(|a| a.archive.hover_look), "-hover-look"),
+        (account.is_some_and(|a| a.archive.focus_look), "-focus-look"),
         (
             account.is_some_and(|a| a.archive.scroll_zoom),
             "-scroll-zoom",
@@ -1032,13 +1035,8 @@ fn archive_variant(
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
-        if let Some(sources) = actor {
-            args.extend([
-                "--config".into(),
-                format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
-                "--config".into(),
-                "env.EXACT_DATA_ACTOR.force=true".into(),
-            ]);
+        if !app.account_actor.is_empty() {
+            origin_product::account_actor(&app.account_actor, &mut args);
         }
         catalogue_flags(&mut flags, catalogue, app.account_images);
         flags.extend(cfgs([
@@ -1058,6 +1056,7 @@ fn archive_variant(
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
             (account.press_detail, "exact_press_detail"),
+            (account.hover_pointer, "exact_hover_pointer"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
             (account.context_events, "exact_context_events"),
@@ -1086,6 +1085,7 @@ fn archive_variant(
             (account.archive.image_fade, "exact_image_fade"),
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.hover_look, "exact_hover_look"),
+            (account.archive.focus_look, "exact_focus_look"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.button_subtitles, "exact_button_subtitles"),
@@ -1113,7 +1113,6 @@ fn archive_variant(
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
-            (!app.account_actor.is_empty(), "account-actor"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),

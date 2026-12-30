@@ -8,7 +8,7 @@
 //! machine's adapter; a check that needs one says it was not run where there
 //! is none.
 
-mod support;
+use crate::support;
 
 use exact_game_2d::{Atlas, Blend, Glyph, GlyphSet, GlyphSetId, Sprite, Sprites, Text};
 #[cfg(debug_assertions)]

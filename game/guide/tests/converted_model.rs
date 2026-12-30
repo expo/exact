@@ -2,7 +2,7 @@
 
 use exact_game_3d::{ModelAssets, Solids};
 use exact_game_asset::{Shelf, animation::AnimatedModel};
-use exact_game_glb::{Budget, Fault, LargePictures, catalogue, convert, digest};
+use exact_game_glb::{Budget, Fault, LargePictures, catalogue, convert};
 use exact_game_post::Post;
 use exact_game_render_core::Renderer;
 use exact_gpu_device::Frame;
@@ -30,8 +30,7 @@ fn preview(upload: &[u8], name: &str, mut submit: impl FnMut(Frame)) -> Result<R
     renderer.add(Post::builtins().lit());
 
     // The model asks for its record first, then for its pictures.
-    let pictures = model.pictures.into_iter().map(|picture| picture.record);
-    let records: Vec<_> = std::iter::once(model.model).chain(pictures).collect();
+    let records = model.records();
     let mut arrival = animation.assets().group("start", 1 << 20).unwrap();
     loop {
         let wanted: Vec<u64> = arrival.wanted().collect();
@@ -39,7 +38,7 @@ fn preview(upload: &[u8], name: &str, mut submit: impl FnMut(Frame)) -> Result<R
             break;
         }
         for id in wanted {
-            let record = records.iter().find(|r| digest(r) == id).unwrap();
+            let (_, record) = records.iter().find(|r| r.0 == id).unwrap();
             arrival.record(id, record.clone()).unwrap();
         }
     }

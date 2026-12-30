@@ -42,6 +42,14 @@ impl MacosDigest {
     }
 }
 
+fn stage_preview(dir: &Path, preview: &build::Preview) -> Result<(), String> {
+    let display = serde_json::to_vec(&preview.launch.display).map_err(|e| e.to_string())?;
+    fs::write(dir.join("preview.json"), display)
+        .and_then(|_| fs::write(dir.join("next.sites"), &preview.sites))
+        .and_then(|_| fs::rename(dir.join("next.sites"), dir.join("app.sites")))
+        .map_err(|e| e.to_string())
+}
+
 impl MacosRunner {
     pub(super) fn new(app: PathBuf) -> Self {
         let cache_dir = dev_cache(&app, "dev-macos");
@@ -121,10 +129,10 @@ impl MacosRunner {
             self.preview.as_deref(),
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
-        let (mut product, setup) = product?;
+        let (mut product, preview) = product?;
         let candidate = preview::prepare(
             &self.app,
-            setup.as_deref(),
+            preview.as_ref().and_then(|p| p.launch.setup()),
             self.store.as_ref(),
             reset,
             preview::Target::Mac {
@@ -140,6 +148,16 @@ impl MacosRunner {
             && built == self.running
         {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+            if let (Some(preview), Some(dir)) = (&preview, &self.listener) {
+                let open = fs::read(dir.path().join("preview.json")).ok();
+                stage_preview(dir.path(), preview)?;
+                // The host also has to read the new source positions after an edit to a comment.
+                ios::preview(dir.path(), &preview.launch.display).map_err(|e| e.to_string())?;
+                if open != fs::read(dir.path().join("preview.json")).ok() {
+                    eprintln!("exact dev (macOS): updated the open preview");
+                    return Ok(());
+                }
+            }
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
         }
@@ -167,7 +185,7 @@ impl MacosRunner {
         self.spawn_and_swap(
             product.bundle,
             product.executable,
-            candidate,
+            (candidate, preview.as_ref()),
             folder,
             next_gen,
             built,
@@ -250,7 +268,7 @@ impl MacosRunner {
             host,
             code: Some(new_code),
         });
-        Some(self.spawn_and_swap(bundle, executable, None, folder, next_gen, digest))
+        Some(self.spawn_and_swap(bundle, executable, (None, None), folder, next_gen, digest))
     }
 
     fn snapshot_code_state(&self) -> Option<MacosCodeState> {
@@ -295,7 +313,7 @@ impl MacosRunner {
         &mut self,
         bundle: PathBuf,
         executable: PathBuf,
-        candidate: Option<preview::Store>,
+        (candidate, preview): (Option<preview::Store>, Option<&build::Preview>),
         folder: Option<PathBuf>,
         next_gen: u64,
         built: Option<MacosDigest>,
@@ -307,7 +325,11 @@ impl MacosRunner {
         } else if let Some(folder) = folder {
             command.env(DATA_DIR, folder);
         }
-        let listener = make_listener(self.sharing.is_some()).map_err(|e| e.to_string())?;
+        let listener = make_listener(self.sharing.is_some() || preview.is_some())
+            .map_err(|e| e.to_string())?;
+        if let (Some(preview), Some(dir)) = (preview, &listener) {
+            stage_preview(dir.path(), preview)?;
+        }
         if let Some(socket) = listener_socket(&listener) {
             command.arg("--host-socket").arg(socket);
         }
