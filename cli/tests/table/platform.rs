@@ -276,31 +276,44 @@ fn a_check_gives_the_warnings_that_only_its_host_has() {
 }
 
 #[test]
-fn the_web_macos_and_linux_supply_the_keys_of_a_toolbar_and_a_grid() {
+fn toolbar_and_grid_keys_follow_the_host() {
     let id = "[lower-role-keys]";
     let names = "  state heard = \"\"\n  action hear(key: string):\n    heard = key\n";
     let toolbar = "row role=ROLE:\n  button \"Bold\"\n  button \"Italic\"\ntext heard";
     let grid =
         "column role=ROLE:\n  row role=\"row\":\n    button \"1\" role=\"gridcell\"\ntext heard";
+    let interactive = grid
+        .replace("ROLE", r#""grid""#)
+        .replace("row role", "row press=hear(\"row\") role");
+    let out = run_app("exact check ios", &app(names, &interactive));
+    assert!(
+        finding(&out, "host.ios.unpresented-role.row").is_some(),
+        "{:?}",
+        out.findings
+    );
     for (role, body) in [("toolbar", toolbar), ("grid", grid)] {
         let source = |value: &str| app(names, &body.replace("ROLE", value));
         let written = format!("\"{role}\"");
         for host in HOSTS {
             let out = run_app(&format!("exact check {host}"), &source(&written));
             let warned = finding(&out, id);
-            match host {
-                "web" | "macos" | "linux" => {
+            match (host, role) {
+                ("web" | "macos" | "linux", _) | ("ios", "grid") => {
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     assert!(warned.is_none(), "{host} {role}: {warned:?}");
                 }
-                // UIKit refuses the role itself.
-                "ios" => assert_eq!(out.exit_code, 1, "{role}: {:?}", out.findings),
+                // UIKit presents a toolbar only in a native bar.
+                ("ios", "toolbar") => assert_eq!(out.exit_code, 1, "{role}: {:?}", out.findings),
                 _ => {
                     // An app that built with a warning before still builds.
                     assert_eq!(out.exit_code, 0, "{host} {role}: {:?}", out.findings);
                     let message = &warned.expect(host).message;
-                    let named =
-                        format!("Only the web, macOS and Linux give `role={written}` one Tab stop");
+                    let hosts = if role == "grid" {
+                        "the web, macOS, Linux and iOS"
+                    } else {
+                        "the web, macOS and Linux"
+                    };
+                    let named = format!("Only {hosts} give `role={written}` one Tab stop");
                     assert!(message.contains(&named), "{message}");
                 }
             }

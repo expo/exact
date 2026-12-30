@@ -598,6 +598,22 @@ fn draw_wall(pass: &mut Pass<'_>, [near, far]: &[Batch; 2], distant: bool) {
 
 The renderer packs the whole list into 16-bit indices when its largest index is at most 65,535. In this example the distant list adds 12 bytes. The same ranges work with 32-bit indices.
 
+## Bake a model export
+
+The bake takes glTF triangle lists, strips and fans, with or without `indices`. The smallest primitive names only `POSITION`. Without `NORMAL`, each face gets a flat normal and each corner a vertex of its own, as [glTF 2.0 requires](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes-overview). Export `NORMAL` for smooth shading or to keep shared vertices.
+
+A refusal names the path to the field at fault:
+
+```text
+meshes[0].primitives[0].attributes.POSITION: missing; expected an index
+```
+
+To test an export before a game names it, pass its bytes to `gltf::bake`, or to `gltf::bake_at` with the game's tick rate if it has animations. The [example on `gltf::bake`](../asset-bake/src/gltf.rs) bakes a triangle that has only positions, then reads this refusal. Run it from the repository root:
+
+```sh
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-asset-bake --doc
+```
+
 ## Pack static meshes for delivery
 
 If a game embeds many rigid models, try packing each bake separately. Lantern Isle's crate has 1,008 vertices but only 15 distinct values on each position axis. The [runnable example](../asset-bake/tests/models/packing.rs) reduces its 42,600-byte bake to 10,132 bytes before compression. Run it from the repository root to compare every restored byte with the glTF bake.
@@ -841,7 +857,7 @@ The row count is for nodes and joints alone, as it is for `animated_models`. The
 
 Frames between two ticks mix their weights. Adding or removing the whole look is a cut. To ease in from the clip, start with `MorphWeights::default()`. The deltas are added before skinning, so colour, depth, sun shadows and look reports all show the moved face.
 
-Export the targets with `POSITION` and, for correct shading, `NORMAL`. `TANGENT` is ignored. The bake takes names from the mesh’s `extras.targetNames`. Without that list a target’s name is its number, starting at `"0"`. Dense and sparse accessors both work. The record keeps only the vertices each target moves, at 20 bytes for each vertex and target, so 52 targets that each move about 12% of a 15,000-vertex head take 1.9 MB.
+Export the targets with `POSITION` and, for correct shading, `NORMAL`. If the mesh has no normals, each target gets flat ones and its `NORMAL` is ignored. `TANGENT` is always ignored. The bake takes names from the mesh’s `extras.targetNames`. Without that list a target’s name is its number, starting at `"0"`. Dense and sparse accessors both work. The record keeps only the vertices each target moves, at 20 bytes for each vertex and target, so 52 targets that each move about 12% of a 15,000-vertex head take 1.9 MB.
 
 The bake refuses what it cannot keep:
 

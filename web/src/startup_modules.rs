@@ -75,7 +75,7 @@ fn asks_app(plan: &Plan, url: &str) -> bool {
         })
 }
 
-/// Adds the requests to each document whose script is a file, or whose inline script loads `app.rs`.
+/// Request the dependencies that a startup script would otherwise discover as it runs.
 pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut Files) {
     let mut starts: Vec<_> = crate::modules::host_address(plan)
         .map(fixed)
@@ -83,11 +83,13 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
         .collect();
     // A page that sleeps until its first input starts no motion before it.
     if !(plan.resources.is_empty() && crate::tx_lazy::can_wait_for_input(plan)) {
-        starts.extend(crate::motion::address(plan).map(|address| Module {
-            import: format!("import('{address}')"),
-            addresses: vec![address],
-            fetches: Vec::new(),
-        }));
+        starts.extend(
+            crate::motion::addresses(plan).map(|(address, engine)| Module {
+                import: format!("import('{address}')"),
+                addresses: vec![address],
+                fetches: vec![engine],
+            }),
+        );
     }
     let app = app_module(plan, files);
     if starts.is_empty() && app.is_none() {
@@ -102,32 +104,28 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             .into_iter()
             .filter_map(|path| std::str::from_utf8(files.get(path)?).ok())
             .collect();
-        let late = |module: &&Module| {
-            !html.contains(&module.import)
-                && scripts.iter().any(|script| script.contains(&module.import))
-        };
-        let mut addresses: Vec<&String> = starts
-            .iter()
-            .filter(late)
-            .flat_map(|module| &module.addresses)
-            .collect();
-        let mut fetches: Vec<&String> = Vec::new();
-        if let Some(app) = &app {
-            let asks = match plan.facts.route_options.client_shell {
+        let app = app
+            .as_ref()
+            .filter(|_| match plan.facts.route_options.client_shell {
                 // The one document opens at every address.
                 true => crate::routes::requests::samples(plan).all(|url| asks_app(plan, &url)),
                 false => asks_app(plan, url),
-            };
-            if asks {
-                if late(&app) {
-                    addresses.extend(&app.addresses);
-                    fetches.extend(&app.fetches);
-                } else if !app.fetches.is_empty() && html.contains(&app.import) {
-                    // An inline script already names the entry module, not the carrier or `.wasm`.
-                    addresses.extend(app.addresses.iter().skip(1));
-                    fetches.extend(&app.fetches);
+            });
+        let mut addresses: Vec<&String> = Vec::new();
+        let mut fetches: Vec<&String> = Vec::new();
+        for module in starts.iter().chain(app) {
+            if html.contains(&module.import) {
+                // An inline script names the entry, but the entry can still need a carrier and Wasm.
+                if module.fetches.is_empty() {
+                    continue;
                 }
+                addresses.extend(module.addresses.iter().skip(1));
+            } else if scripts.iter().any(|script| script.contains(&module.import)) {
+                addresses.extend(&module.addresses);
+            } else {
+                continue;
             }
+            fetches.extend(&module.fetches);
         }
         if addresses.is_empty() && fetches.is_empty() {
             continue;

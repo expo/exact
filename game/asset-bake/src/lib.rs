@@ -24,6 +24,7 @@ mod gltf_document;
 mod gltf_json;
 mod gltf_morph;
 mod gltf_motion;
+mod gltf_primitive;
 pub mod inflate;
 pub mod layout;
 pub mod model_picture;

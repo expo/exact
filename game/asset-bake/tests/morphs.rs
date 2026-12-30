@@ -59,6 +59,41 @@ fn dense_and_sparse_targets_move_vertices_as_by_hand() {
     }
 }
 
+/// Without normals each corner has a vertex of its own, and a target has flat
+/// normals of its own whatever its NORMAL says.
+#[test]
+fn targets_of_a_primitive_without_normals_get_flat_ones() {
+    let mut face = Face::small();
+    // A second triangle shares an edge, so the file's rows are not the vertices.
+    face.positions.push(Vec3::new(1.0, 1.0, 0.5));
+    face.normals.push(Vec3::Z);
+    face.wrist.push(1.0);
+    face.indices.extend([2, 1, 3]);
+    for target in &mut face.targets {
+        target.positions.push(Vec3::new(0.0, 0.5, -0.75));
+        target.normals.push(Vec3::ZERO);
+    }
+    let record = |face: &Face| {
+        let (json, bin) = models::split(&face.glb());
+        let bare = json.replacen(r#","NORMAL":1"#, "", 1);
+        assert_ne!(bare, json);
+        let baked = gltf::bake_at(&models::glb(&bare, bin), "face.glb", 1);
+        baked.unwrap().record
+    };
+    let morphed = record(&face);
+    let m = MorphModel::read(&morphed).unwrap();
+    assert_eq!(m.motion.geometry.counts()[0], 6);
+    for weights in [[0.0; 2], [1.0, 0.0], [0.0, 1.0]] {
+        let expected = record(&face.moved(&weights));
+        let expected = AnimatedModel::read(&expected).unwrap();
+        let expected = expected.geometry.vertices().as_chunks::<36>().0;
+        for (at, by_hand) in drawn(m, &weights).iter().zip(expected) {
+            assert!((at[0] - floats(by_hand)).length() < 1e-6, "{weights:?}");
+            assert!((at[1] - floats(&by_hand[12..])).length() < 1e-4);
+        }
+    }
+}
+
 #[test]
 fn names_and_defaults_come_from_the_file() {
     let read = |face: &Face, edit: fn(String) -> String| {

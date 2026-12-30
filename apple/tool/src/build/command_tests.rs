@@ -540,7 +540,7 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
 }
 
 #[test]
-fn a_focus_command_links_the_drain_only_for_a_canvas_or_box_with_keys() {
+fn a_focus_command_links_the_drain_for_named_controls_and_key_surfaces() {
     for (command, view, selected) in [
         (
             "focus(\"it\")",
@@ -554,6 +554,7 @@ fn a_focus_command_links_the_drain_only_for_a_canvas_or_box_with_keys() {
             false,
         ),
         ("focus(\"it\")", "view id=\"it\" keydown=hear", false),
+        ("focus(\"it\")", "button \"Done\" id=\"it\"", true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
