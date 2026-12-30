@@ -15,9 +15,9 @@ pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
 #[path = "derive_emit.rs"]
 mod emit;
-#[cfg(test)]
-pub(crate) use emit::emit_reachable_definitions;
-pub(crate) use emit::{emit_definitions, emit_reachable_definitions_checked, DeriveEntry};
+pub(crate) use emit::{
+    derive_id, emit_definitions, emit_reachable_definitions_checked, DeriveEntry,
+};
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 
 pub(crate) fn equality() -> &'static str {
@@ -640,7 +640,7 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
         return Ok(());
     }
     let mut retained = BTreeSet::new();
-    emit::collect_derive_ident_refs(js, &mut retained);
+    emit::collect_derive_ident_refs(js, &mut retained, None);
     let to_define: Vec<u32> = queued
         .drain(..)
         .filter(|id| retained.contains(id))

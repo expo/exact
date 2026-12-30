@@ -1127,9 +1127,8 @@ pub(crate) fn script(
     let mut definitions = String::new();
     plan.facts.append_actions(&mut definitions);
     if has_derives || !plan.derives.is_empty() {
-        let roots: &[&str] = if census.split_regions {
-            &[]
-        } else {
+        let derives = crate::derive::emit_reachable_definitions_checked(
+            plan,
             &[
                 &head,
                 &view,
@@ -1137,9 +1136,9 @@ pub(crate) fn script(
                 &js,
                 &boot_validation,
                 &definitions,
-            ]
-        };
-        let derives = crate::derive::emit_reachable_definitions_checked(plan, roots)?;
+            ],
+            census.split_regions,
+        )?;
         if has_derives {
             definitions.push_str(equality);
             definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
