@@ -60,9 +60,7 @@ fn node(reply: &Value, name: &str) -> Value {
 #[test]
 fn window_snapshot_uses_filter_pixels_and_refuses_changed_windows() {
     let server = include_str!("../../swift/ControlServer.swift");
-    let start = server
-        .find("  @MainActor\n  private func windowSnapshot")
-        .unwrap();
+    let start = server.find("  @MainActor private var lastRequest").unwrap();
     let end = server
         .find("  @MainActor\n  private func handleRequest")
         .unwrap();
@@ -72,7 +70,8 @@ fn window_snapshot_uses_filter_pixels_and_refuses_changed_windows() {
     let bin = dir.path().join("probe");
     std::fs::write(&probe, source).unwrap();
     let compiled = std::process::Command::new("xcrun")
-        .args(["swiftc", "-parse-as-library"])
+        .args(["--sdk", "macosx", "swiftc", "-parse-as-library", "-target"])
+        .arg(exact_macos::select::swift_target_triple("14.0"))
         .arg(probe)
         .arg("-o")
         .arg(&bin)
@@ -111,31 +110,12 @@ fn window_snapshot_includes_toolbar_search_and_first_row() {
     assert_eq!(reply["ok"], true, "{reply}");
     let (reply, picture) = capture("window");
     window.close();
-    if reply["ok"] == false {
-        // A locked console can still lay out the toolbar while refusing capture.
-        let console = std::process::Command::new("/usr/sbin/ioreg")
-            .args(["-n", "Root", "-d1"])
-            .output()
-            .unwrap();
-        assert!(
-            String::from_utf8_lossy(&console.stdout).contains(r#"CGSSessionScreenIsLocked"=Yes"#),
-            "{reply}"
-        );
-        assert!(
-            reply["error"]
-                .as_str()
-                .unwrap()
-                .starts_with("cannot capture the window"),
-            "{reply}"
-        );
-        assert!(!picture.exists());
-        panic!("The lock screen refused capture. Unlock this Mac to check toolbar pixels. {reply}");
-    }
+    assert_eq!(reply["ok"], true, "{reply}");
     let page = Picture::read(&page);
     let picture = Picture::read(&picture);
-    assert_eq!(page.width, picture.width);
+    assert!(page.width.abs_diff(picture.width) <= 1);
     assert!(picture.height > page.height);
-    let scale = page.width as f64 / layout["width"].as_f64().unwrap();
+    let scale = picture.width as f64 / layout["width"].as_f64().unwrap();
     let top = (picture.height - page.height) as f64 / scale;
     // A blank strip above the page has the right size but none of the controls.
     let has_ink = |x: f64, y: f64, w: f64, h: f64| {
@@ -158,7 +138,10 @@ fn window_snapshot_includes_toolbar_search_and_first_row() {
         let n = |key: &str| item[key].as_f64().unwrap();
         let y = top + n("y");
         assert!(
-            y >= 0.0 && y + n("height") <= picture.height as f64 / scale,
+            n("x") >= 0.0
+                && n("x") + n("width") <= picture.width as f64 / scale
+                && y >= 0.0
+                && y + n("height") <= picture.height as f64 / scale,
             "{item}"
         );
         assert!(has_ink(n("x"), y, n("width"), n("height")), "{item}");

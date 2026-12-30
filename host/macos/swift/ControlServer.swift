@@ -118,10 +118,18 @@ final class MacControlServer {
       let raw = try? JSONSerialization.jsonObject(
         with: requestBytes[..<end], options: .fragmentsAllowed)
       let parsed = raw as? Message ?? (raw as? String).map { [$0: true] }
-      Task { @MainActor [weak self] in
-        let reply = await self?.handleRequest(parsed) ?? Self.failure("host closed")
-        DispatchQueue.global(qos: .userInitiated).async {
-          Self.writeReplyAndClose(clientFd, reply: reply)
+      guard let self else {
+        return Self.writeReplyAndClose(clientFd, reply: Self.failure("host closed"))
+      }
+      DispatchQueue.main.async {
+        self.enqueue {
+          let reply = await self.handleRequest(parsed)
+          await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+              Self.writeReplyAndClose(clientFd, reply: reply)
+              done.resume()
+            }
+          }
         }
       }
     }
@@ -215,6 +223,16 @@ final class MacControlServer {
       }
     default:
       return Self.failure("action must be start or stop")
+    }
+  }
+
+  @MainActor private var lastRequest: Task<Void, Never>?
+
+  @MainActor
+  private func enqueue(_ request: @escaping @MainActor () async -> Void) {
+    lastRequest = Task { [lastRequest] in
+      await lastRequest?.value
+      await request()
     }
   }
 

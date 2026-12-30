@@ -2,6 +2,8 @@ import AppKit
 import ScreenCaptureKit
 
 final class SessionView: NSView {
+  var missing = false
+  var failCapture = false
   var resizeDuringCapture = false
   var pendingLayout = false
 
@@ -14,11 +16,11 @@ final class SessionView: NSView {
 func macImagesPending(_ host: SessionView) -> Bool { false }
 
 extension NSWindow {
-  var windowID: Int { windowNumber }
+  var windowID: CGWindowID { CGWindowID(windowNumber) }
 }
 
 @MainActor struct SCShareableContent {
-  let windows = NSApp.windows
+  let windows = NSApp.windows.filter { ($0.contentView as? SessionView)?.missing != true }
   static var currentProcess: Self { get async throws { Self() } }
   static func excludingDesktopWindows(_ exclude: Bool, onScreenWindowsOnly: Bool) async throws
     -> Self
@@ -40,6 +42,13 @@ enum SCScreenshotManager {
     let window = contentFilter.desktopIndependentWindow
     let host = window.contentView as! SessionView
     precondition(!host.pendingLayout, "layout still pending at capture")
+    precondition(!configuration.showsCursor)
+    precondition(configuration.ignoreShadowsSingleWindow)
+    if #available(macOS 14.2, *) { precondition(!configuration.includeChildWindows) }
+    if host.failCapture { throw CocoaError(.fileReadUnknown) }
+    await withCheckedContinuation { resume in
+      DispatchQueue.main.async { resume.resume() }
+    }
     if host.resizeDuringCapture { window.setContentSize(NSSize(width: 300, height: 200)) }
     return CGContext(
       data: nil, width: configuration.width, height: configuration.height,
@@ -49,7 +58,7 @@ enum SCScreenshotManager {
   }
 }
 
-@main struct Probe {
+@main final class Probe {
   typealias Message = [String: Any]
   static func failure(_ reason: String) -> Message { ["ok": false, "error": reason] }
 
@@ -69,11 +78,33 @@ enum SCScreenshotManager {
     window.orderFront(nil)
     host.needsLayout = true
     host.pendingLayout = true
-    let visible = await capture()
+    let server = Probe()
+    var answered = false
+    await withCheckedContinuation { done in
+      server.enqueue {
+        let visible = await server.windowSnapshot(host, to: url)
+        precondition(visible["ok"] as? Bool == true)
+        answered = true
+      }
+      server.enqueue {
+        precondition(answered, "second request ran before the capture answered")
+        done.resume()
+      }
+    }
     let data = try Data(contentsOf: url)
     let picture = NSBitmapImageRep(data: data)!
-    precondition(visible && data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+    precondition(data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
     precondition(picture.pixelsWide == 81 && picture.pixelsHigh == 1)
+    host.missing = true
+    let missing = await capture()
+    let afterMissing = try Data(contentsOf: url)
+    precondition(!missing && afterMissing == data)
+    host.missing = false
+    host.failCapture = true
+    let failed = await capture()
+    let afterFailure = try Data(contentsOf: url)
+    precondition(!failed && afterFailure == data)
+    host.failCapture = false
     host.resizeDuringCapture = true
     let resized = await capture()
     let retained = try Data(contentsOf: url)
