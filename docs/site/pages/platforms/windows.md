@@ -865,4 +865,4 @@ On the boxes, buttons and text that it draws, the uniform renderer shows these [
 - `:active` draws `background-color`. `exact check windows` refuses `opacity`, `scale`, `color`, `cursor` and `#name:` there.
 - In a Windows contrast theme, the system's colours replace the colours that these states set. Their `opacity` still applies.
 
-The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Windows does not [show games or a `Canvas`](index.md#not-there-yet) yet.
+The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Windows does not [show a game in an app](index.md#not-there-yet) yet.
