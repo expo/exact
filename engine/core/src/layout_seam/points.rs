@@ -230,13 +230,17 @@ impl PlatformText {
                 language: r.language,
             }
         }
-        let (mut inline, mut heap) = ([TextRunSpan::default(); 8], Vec::new());
-        let run_spans: &[TextRunSpan<'_>] = if runs.len() <= inline.len() {
+        let (mut inline, mut heap);
+        let run_spans: &[TextRunSpan<'_>] = if runs.is_empty() {
+            &[]
+        } else if runs.len() <= 8 {
+            inline = [TextRunSpan::default(); 8];
             for (i, (dst, r)) in inline.iter_mut().zip(runs).enumerate() {
                 *dst = span(r, &displayed, i);
             }
             &inline[..runs.len()]
         } else {
+            heap = Vec::new();
             heap.try_reserve_exact(runs.len())?;
             heap.extend(runs.iter().enumerate().map(|(i, r)| span(r, &displayed, i)));
             &heap

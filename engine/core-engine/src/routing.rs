@@ -1146,7 +1146,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// puts no native bar over them. Set it before the first revision: a change that leaves
     /// the bars alone keeps them as published.
     pub fn set_drawn_bars(&mut self, enabled: bool) {
-        self.view.sites.drawn_bars = enabled;
+        self.view.sites.set_drawn_bars(enabled);
     }
 
     fn tab_return(&self) -> Option<(u64, &str)> {

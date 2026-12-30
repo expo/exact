@@ -52,7 +52,7 @@ macro_rules! selection_flags {
             $($core:ident: $linked:literal $([$($core_need:ident),+])?
                 $(derived($archive:expr))? $(from $core_test:expr)?,)*
         }
-        swift($plan:ident, $config:ident, $release:ident, $views:ident, $modules:ident)
+        swift($plan:ident, $config:ident, $release:ident, $views:ident, $modules:ident, $panes:ident)
         deriving_from $base:ident {
             $($flag:ident: $enabled:literal $([$($need:ident),+])? $(=> $name:literal)?
                 $(derived($derived:expr))? $(from $predicate:expr)?,)*
@@ -138,6 +138,7 @@ macro_rules! selection_flags {
 
             fn from_plan(
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
+                $panes: bool,
             ) -> Self {
                 use EventKind::*;
                 let default_world = default_world($plan, $config);
@@ -246,6 +247,7 @@ selection_flags! {
         literal_colours: true from true,
         debug_info: false from release,
         appkit_host: true from true,
+        mac_custom_sidebar: true [shown] derived(base.custom_sidebar),
         mac_margins: true from selection::appkit::container_margins(plan),
         mac_reader: false,
         reader_fetch: false [shown] derived(!base.illustrations.is_empty()),
@@ -426,7 +428,7 @@ selection_flags! {
         timer_delays: true from selection::timer_delays(plan, config.any_expression),
         any_expression: false from config.any_expression,
     }
-    swift(plan, config, release, local_views, app_modules) deriving_from base {
+    swift(plan, config, release, local_views, app_modules, panes) deriving_from base {
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
             || has_style(plan, StyleId::WritingMode)
@@ -546,8 +548,10 @@ selection_flags! {
         date_time_picker: true from selection::native(plan, "DateTimeLocal"),
         tab_strips: true from selection::segments(plan, Role::Tablist, Role::Tab, AccessibilitySelected),
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
-        tab_sidebar: true from exact_core_link::plan_uses_native_tab_bar(plan)
-            && exact_core_link::plan_uses_sidebar_tabs(plan),
+        custom_sidebar: true [shown] from panes && exact_core_link::plan_uses_custom_sidebar(plan),
+        tab_sidebar: true from (panes && exact_core_link::plan_uses_custom_sidebar(plan))
+            || (exact_core_link::plan_uses_native_tab_bar(plan)
+                && exact_core_link::plan_uses_sidebar_tabs(plan)),
         tab_presentation: true [hint] derived(base.tab_sidebar && plan.resources.iter().any(|r| exact_core_plan::geometry_tab_presentation(plan, r))),
         sidebar_menus: true derived(base.tab_sidebar
             && (selection::tab_menus(plan) || selection::tab_contexts(plan))),
@@ -1127,7 +1131,9 @@ pub(crate) fn select_with_modules(
     session: Session,
     widget_values: bool,
 ) -> SelectedPlan {
-    let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
+    // The sessions of a collection and of an account have no owner that a pane could report to.
+    let panes = !matches!(session, Session::Origin | Session::Account);
+    let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules, panes);
     if s.fades {
         let (named, view) = exact_apple_tool::build::timelines(plan);
         s.timelines = named || view;
@@ -1168,12 +1174,15 @@ pub(crate) fn select_with_modules(
     s.alert_icon = s.dialogs && images && exact_core_plan::alert_icon(plan);
     s.alert_checkboxes = s.dialogs && s.form_controls && exact_core_plan::alert_checkboxes(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
-    s.native_chain |= s.auxiliary_areas;
+    let sidebar_width =
+        s.custom_sidebar && selection::reads_resource(plan, "exactViewport", &["width"]);
+    s.native_chain |= s.auxiliary_areas || sidebar_width;
     (s.window_content_insets, s.screen_insets) = if s.auxiliary_areas {
         (true, true)
     } else {
         selection::appkit_window_insets(plan)
     };
+    s.window_content_insets |= sidebar_width;
     if matches!(session, Session::Origin | Session::Account) {
         s.archive_plan.mac_margins = false;
         s.window_corners = false;
@@ -1263,7 +1272,7 @@ pub(crate) fn select_with_modules(
             || s.wordmark;
         s.header_search = s.field && controls.search;
     }
-    s.nav_chrome |= s.archive_plan.bar_placement;
+    s.nav_chrome |= s.archive_plan.bar_placement || s.custom_sidebar;
 
     s.captured =
         CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);

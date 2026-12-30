@@ -222,9 +222,9 @@ use window::{command_control, interactions, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
-    unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
+    sidebar, unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
     DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
-    READER, READER_REPAIR, TRAY, TRAY_REPAIR,
+    READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -877,7 +877,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
         let ignored = |id: &exact_plan::BindingsId| {
             let b = p.binding(*id);
-            surfaces::ignores(app, kind, &b) || videos::takes(p, &n, &b)
+            surfaces::ignores(app, kind, &b)
+                || videos::takes(p, &n, &b)
+                || exact_core_plan::presentation::optional_sidebar(p, &n, &b)
         };
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
@@ -1162,9 +1164,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 #[cfg(feature = "transfers")]
                 if presenter.transfers() && exact_core_plan::native_tables::transfer_property(prop)
                 {
-                    return Ok(());
-                }
-                if exact_core_plan::presentation::optional_sidebar(p, &b) {
                     return Ok(());
                 }
                 if prop == BackgroundMaterial {

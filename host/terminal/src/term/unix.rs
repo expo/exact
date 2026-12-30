@@ -215,72 +215,42 @@ impl Drop for RawGuard {
     }
 }
 
-/// Parse an `OSC 11` background color reply (`\x1b]11;rgb:RRRR/GGGG/BBBB(\x07|\x1b\\)`).
-/// Returns `(is_dark, start_byte, end_byte)` for the matched reply so surrounding early
-/// keypresses can be preserved intact.
-fn parse_osc11_dark(buf: &[u8]) -> Option<(bool, usize, usize)> {
-    let text = std::str::from_utf8(buf).ok()?;
-    let start = text.find("\x1b]11;rgb:")?;
-    let body_start = start + "\x1b]11;rgb:".len();
-    let rest = &text[body_start..];
-    let (end_rel, term_len) = if let Some(bel) = rest.find('\x07') {
-        (bel, 1)
-    } else {
-        let st = rest.find("\x1b\\")?;
-        (st, 2)
-    };
-    let parts: Vec<&str> = rest[..end_rel].split('/').collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let parse_chan = |s: &str| -> Option<f32> {
-        let val = u32::from_str_radix(s, 16).ok()?;
-        let max = (1u32 << (s.len().min(4) * 4)).saturating_sub(1).max(1);
-        Some(val as f32 / max as f32)
-    };
-    let r = parse_chan(parts[0])?;
-    let g = parse_chan(parts[1])?;
-    let b = parse_chan(parts[2])?;
-    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    Some((luma < 0.5, start, body_start + end_rel + term_len))
-}
-
-/// Best-effort `OSC 11` dark/light background probe with 100 ms timeout; preserves any
-/// early keystrokes typed during startup.
-fn detect_dark_background() -> (bool, Vec<u8>) {
+/// Ask the terminal for its background color and wait 100 ms for the answer. Returns all input
+/// that came meanwhile. A later answer comes with the other input.
+fn ask_background(input: &mut (impl Read + AsFd), decoder: &mut Decoder) -> Vec<TermInput> {
+    let mut events = Vec::new();
     let mut out = io::stdout().lock();
     if out.write_all(b"\x1b]11;?\x07").is_err() || out.flush().is_err() {
-        return (true, Vec::new());
+        return events;
     }
     drop(out);
 
-    let mut stdin = io::stdin();
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 256];
+    let mut chunk = [0u8; 4096];
     let deadline = Instant::now() + Duration::from_millis(100);
-    while Instant::now() < deadline {
+    while background(&events).is_none() && Instant::now() < deadline {
         let rem = deadline.saturating_duration_since(Instant::now());
         let ts = rustix::event::Timespec {
             tv_sec: rem.as_secs() as _,
             tv_nsec: rem.subsec_nanos() as _,
         };
-        let fd = stdin.as_fd();
+        let fd = input.as_fd();
         let mut fds = [PollFd::new(&fd, PollFlags::IN)];
         match poll(&mut fds, Some(&ts)) {
-            Ok(n) if n > 0 => match stdin.read(&mut chunk) {
+            Ok(n) if n > 0 => match input.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
-                Ok(k) => {
-                    buf.extend_from_slice(&chunk[..k]);
-                    if let Some((dark, start, end)) = parse_osc11_dark(&buf) {
-                        buf.drain(start..end);
-                        return (dark, buf);
-                    }
-                }
+                Ok(k) => events.extend(decoder.feed(&chunk[..k])),
             },
             _ => break,
         }
     }
-    (true, buf)
+    events
+}
+
+fn background(events: &[TermInput]) -> Option<bool> {
+    events.iter().find_map(|event| match event {
+        TermInput::Background { dark } => Some(*dark),
+        _ => None,
+    })
 }
 
 fn poll_fds(
@@ -386,16 +356,16 @@ pub fn run_interactive_with_driver<
     };
 
     let _guard = RawGuard::enter(host.mode, tty_input.as_ref())?;
-    let (is_dark, early_bytes) = if tty_input.is_some() {
-        (true, Vec::new())
-    } else {
-        detect_dark_background()
+    let mut decoder = Decoder::new();
+    let mut pending_early = match &mut tty_input {
+        Some(tty) => ask_background(tty, &mut decoder),
+        None => ask_background(&mut io::stdin(), &mut decoder),
     };
     host.set_capabilities(
         colors,
         image_protocol,
         (sz.cell_px_w, sz.cell_px_h),
-        is_dark,
+        background(&pending_early).unwrap_or(true),
     );
     host.sync_surface_layout();
     host.generation = host.generation.wrapping_add(1);
@@ -412,12 +382,6 @@ pub fn run_interactive_with_driver<
         sig_guard.register(signal_hook::consts::SIGUSR2, usr2.clone());
     }
 
-    let mut decoder = Decoder::new();
-    let mut pending_early = if early_bytes.is_empty() {
-        Vec::new()
-    } else {
-        decoder.feed(&early_bytes)
-    };
     let mut shown: Option<Grid> = None;
     let mut last_fullscreen: Option<(u64, u64, u64, usize, usize)> = None;
     let mut inline = (host.mode == Mode::Inline).then(|| Inline::new(host.image_protocol));
@@ -446,6 +410,10 @@ pub fn run_interactive_with_driver<
                 host.dark,
             );
             let _ = host.resize(next.cols, next.rows);
+            // A terminal can cut rows while its window is narrow, even if the size is now as before.
+            if let Some(writer) = inline.as_mut() {
+                writer.redraw();
+            }
             shown = None;
             last_fullscreen = None;
         }
@@ -647,6 +615,10 @@ pub fn run_interactive_with_driver<
                     if let Some(writer) = inline.as_mut() {
                         writer.answered(host, row);
                     }
+                    After::Continue
+                }
+                TermInput::Background { dark } => {
+                    host.set_dark(dark);
                     After::Continue
                 }
             };
