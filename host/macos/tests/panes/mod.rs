@@ -18,7 +18,7 @@ fn each_window_hides_its_own_pane() {
         let args = [
             "--exact-background",
             "--exact-probe",
-            "probe.json",
+            "layout.json",
             "--exact-settings-dir",
             directory,
         ];
@@ -29,6 +29,52 @@ fn each_window_hides_its_own_pane() {
         );
     }
     run_window(&home, "Panes", ["--relaunch"]);
+    check_split_failures(home.path());
+}
+
+fn check_split_failures(root: &Path) {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let probe = |directory: &str, save: bool, reason: &str| {
+        let args = [
+            "--exact-background",
+            "--exact-probe",
+            "probe.json",
+            "--exact-settings-dir",
+            directory,
+            "--exact-exit-after-probe",
+        ];
+        let result = launch_window(
+            root,
+            "Panes",
+            args.into_iter().chain(save.then_some("--save-width")),
+        );
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{directory}: {stderr}");
+        assert!(stderr.contains(reason), "{directory}: {stderr}");
+        assert!(
+            !root.join("probe.json").try_exists().unwrap(),
+            "{directory}"
+        );
+    };
+
+    fs::write(root.join("file"), "").unwrap();
+    probe("file", false, "choose a directory for --exact-settings-dir");
+
+    for directory in ["linked", "malformed", "locked"] {
+        fs::create_dir(root.join(directory)).unwrap();
+    }
+    for entry in fs::read_dir(root.join("second")).unwrap() {
+        let entry = entry.unwrap();
+        symlink(entry.path(), root.join("linked").join(entry.file_name())).unwrap();
+        fs::write(root.join("malformed").join(entry.file_name()), "invalid").unwrap();
+    }
+    for directory in ["linked", "malformed"] {
+        probe(directory, false, "could not read --exact-settings-dir");
+    }
+
+    fs::set_permissions(root.join("locked"), fs::Permissions::from_mode(0o500)).unwrap();
+    probe("locked", true, "could not save --exact-settings-dir");
 }
 
 #[test]

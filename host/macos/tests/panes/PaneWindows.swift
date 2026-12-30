@@ -4,6 +4,13 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView,
       let windows = windowRegistryStorage as? MacWindowRegistry
     else { fatalError("missing window") }
+    if CommandLine.arguments.contains("--exact-exit-after-probe") {
+      if CommandLine.arguments.contains("--save-width") {
+        MacSplitSetting(key: host.splitKey(1)! + ".width").value = 368
+      }
+      // Let the queued first frame publish the report or refuse it.
+      expect(false, "probe did not exit")
+    }
     let main = PaneChecks(window: window, host: host)
     let view = PaneMenu(window)
 
