@@ -25,3 +25,16 @@ and links their prebuilt `wasm32-unknown-unknown` plan libraries. The app’s
 Cargo manifests must resolve its own package metadata. The generated crate
 has no registry dependencies. Cargo reuses it under `.exact/web-bake` in
 the app or the caller’s `CARGO_TARGET_DIR`.
+
+## Resource queries in a trusted fixture
+
+The default `publisher` feature builds the command. A session that only
+evaluates a prebuilt module can depend on the library with
+`default-features = false`. This keeps the compiler and the publisher’s
+desktop delivery checks out of the session.
+
+`Module::resource_queries(&plan)` consumes an admitted module and returns a
+`DataSource` for the engine carrier. It answers only app sources used by that
+plan’s resources. Each call runs in a fresh instance and must pass replay.
+This does not select a provider for a shipping host, authorize a module from
+an upload, or supply drawers and app extensions.

@@ -894,10 +894,11 @@ fn a_shared_root_can_declare_one_document_fit() {
 fn test_hooks_keep_a_derive_that_only_the_fit_reads() {
     let source = r#"component App:
   state full = false
-  derive fit = full ? "cover" : "auto"
+  derive label = full ? "large" : "compact"
+  derive fit = label == "large" ? "cover" : "auto"
   view:
     column viewport-fit=fit:
-      text "Title"
+      text label
 "#;
     let manifest =
         r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"contain"}"#;
@@ -914,6 +915,7 @@ fn test_hooks_keep_a_derive_that_only_the_fit_reads() {
         let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
         assert!(html.contains("viewport-fit=contain"));
         assert_eq!(html.contains("cover"), kept, "{html}");
+        assert!(html.contains("compact"), "{html}");
     }
 }
 
