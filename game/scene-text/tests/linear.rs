@@ -7,9 +7,7 @@
 //! past its ceiling on a 256 KiB stack, its time printed; and each seed that
 //! restores the quadratic step is refused by a count.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_game_core::authoring::{describe, Column, Form, Member, Node, Role, Sort, Tool};
 use exact_game_core::data::fnv1a;
 #[cfg(debug_assertions)]
