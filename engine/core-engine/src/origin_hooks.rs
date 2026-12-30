@@ -410,8 +410,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let mut offset = travel;
         // Such a scroller starts at its right end, and a browser counts down from there.
-        let left =
-            core.is_scroller(id) && style.scrolls_left() && Self::scrolls_across(&style, &port);
+        let left = core.is_scroller(id)
+            && style.scrolls_left()
+            && style.report_across((port.horizontal_maximum, port.maximum));
         if left {
             offset[0] = port.horizontal_maximum - offset[0];
         }

@@ -224,6 +224,7 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
 func attachMacServices(_ window: ExactWindow, _ view: SessionView) {}
 func bindMacServicePaste(_ item: NSMenuItem, _ app: ExactMacAppDelegate) {}
 func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
+func prepareMacUniform() {}
 @MainActor func closeAuxiliarySessions(_ app: ExactMacAppDelegate) {}
 @MainActor func createMacExactApp(_ plan: Data) -> UnsafeMutableRawPointer? { nil }
 @MainActor func destroyMacExactApp(_ app: UnsafeMutableRawPointer) {}

@@ -33,6 +33,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
     }
     let pulse = include_str!("install/watch-pulse/Pulse.swift");
     Ok(match name {
+        "alarms" => {
+            let mut files = apple!("alarms", "ios");
+            files.push(("ios/AlarmAttributes.swift".into(), include_str!("install/alarms/AlarmAttributes.swift").into()));
+            files
+        }
         "audio" => vec![
             ("module.contract".into(), include_str!("install/audio/module.contract").into()),
             ("apple/Provider.swift".into(), include_str!("install/audio/Provider.swift").into()),
@@ -273,7 +278,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
+                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }
