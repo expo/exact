@@ -334,6 +334,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    // The app opened with this choice.
+    let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
     let mut serial = 0;
@@ -374,7 +376,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
-        let mut hours = None;
         let mut activated = false;
         let mut changed = false;
         #[cfg(feature = "commands")]

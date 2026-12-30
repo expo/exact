@@ -183,6 +183,7 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     #[cfg(feature = "activities")]
     if let Some(service) = host.activities.as_mut() {
         service.origin = origin;
+        service.hours = channels.seen.system.hours;
     }
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     host.lend_clock(Box::new(clock))?;

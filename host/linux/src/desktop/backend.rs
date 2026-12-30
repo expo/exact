@@ -83,7 +83,7 @@ pub(super) trait Backend {
     fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
     }
-    /// Tell the app which clock the person chose. A game and a drawing cannot read it.
+    /// Tell the app that the person chose another clock. Games and drawings ignore it.
     fn follow_hours(&mut self, _hours: Option<language::Hours>) -> Result<(), String> {
         Ok(())
     }

@@ -44,7 +44,12 @@ pub(in crate::desktop) fn at_a_desk(path: &str, check: impl FnOnce()) {
     alone(path, desk, check);
 }
 
-fn alone(path: &str, person: impl FnOnce(&mut std::process::Command), check: impl FnOnce()) {
+/// Run the test at `path` again in a process of its own that has the environment of `person`.
+pub(in crate::desktop) fn alone(
+    path: &str,
+    person: impl FnOnce(&mut std::process::Command),
+    check: impl FnOnce(),
+) {
     if std::env::var_os("EXACT_TEST_ABROAD").is_some() {
         return check();
     }
