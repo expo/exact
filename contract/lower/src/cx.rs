@@ -50,6 +50,9 @@ pub struct LowerOptions {
     pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
+    /// The page finds the element of each ID reference in the browser (`web_mounted_references`),
+    /// so a `dialog` can hold a shared body that has an `id`. Takes effect with `web_target`.
+    pub web_mounted_references: bool,
     /// The routes to check a named path against, if a path can open another one of them.
     pub reserved_routes: Option<exact_route::Table>,
     /// Declared package views for this compilation, keyed by tag.

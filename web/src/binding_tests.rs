@@ -42,10 +42,11 @@ fn covered_runtime(seed: &str) -> String {
 }
 
 #[test]
-fn a_list_count_does_not_retain_the_items() {
+fn a_count_does_not_retain_the_list_or_text() {
     let compiled = contract::compile(
         r#"component App:
   state tags: number[] = [1]
+  state query = "ink"
   derive count = tags.length
   derive empty = tags.isEmpty()
   derive head = first(tags) ?? 0
@@ -55,10 +56,17 @@ fn a_list_count_does_not_retain_the_items() {
   derive copies = [1].map(tag => tags).length
   derive many = tags.length > 1
   derive any = ids.length != 0
+  derive typed = query.length > 0
+  derive letters = query.length
+  derive raw = query
+  derive heading = query.toUpperCase()
+  derive width = heading.length
   action add:
     tags = tags.concat([2])
+    query = "pen"
   view:
     column:
+      text heading
       text `${count} ${empty} ${head} ${size} ${top} ${copies}`
       button "Add" press=add
 "#,
@@ -88,6 +96,10 @@ fn a_list_count_does_not_retain_the_items() {
     assert_eq!(read(&[6]), ["s0"]);
     assert_eq!(read(&[7]), ["s0?.length"]);
     assert_eq!(read(&[8]), ["d3('')?.length>0"]);
+    assert_eq!(read(&[9]), ["s1?.length>0"]);
+    assert_eq!(read(&[10, 9]), ["s1?.length"]);
+    assert_eq!(read(&[9, 11]), ["s1"]);
+    assert_eq!(read(&[13]), ["d12('')?.length"]);
 }
 
 #[test]

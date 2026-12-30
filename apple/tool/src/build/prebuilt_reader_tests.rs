@@ -476,6 +476,92 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
     assert_eq!(shared, every);
 }
 
+pub(super) fn split_header(detail: &str, body: &str) -> String {
+    let child = if detail == "empty=Decks" {
+        "Library"
+    } else {
+        "Decks"
+    };
+    let body = body.replace('\n', "\n      ");
+    format!(
+        r#"routes nav:
+  library "/" split Library width=240 minWidth=600 {detail}:
+    all "/all" {child}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  view:
+    text "Library"
+component Decks:
+  view:
+    column:
+      {body}
+"#
+    )
+}
+
+#[test]
+fn a_split_detail_alone_selects_its_native_title_and_controls() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let body = r#"header:
+  row:
+    image "assets/logo.png" alt=""
+    h2 "All Decks"
+  select aria-label="Mode":
+    option "One" value="one""#;
+    for (detail, page, grouped, projected) in [
+        ("default=all", body, false, true),
+        ("empty=Decks", body, false, true),
+        ("default=all", body, true, true),
+        ("empty=Decks", body, true, true),
+        (
+            "empty=Decks",
+            "column:\n  header:\n    h2 \"Nested\"",
+            false,
+            false,
+        ),
+    ] {
+        let mut fixture = split_header(detail, page);
+        if grouped {
+            fixture = fixture.replace(
+                r#"text "Library""#,
+                r#"column navigationScroll="decks":
+      list id="decks" listStyle="inset-grouped":
+        section:
+          link href="/all":
+            text "Library"
+            Count(value=3)"#,
+            );
+            fixture.insert_str(0, "use Count from \"exact:content\"\n");
+        }
+        fs::write(&source, fixture).unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(linked.links.contains("func toolbarPage("), projected);
+        for name in ["SidebarList", "SidebarCount"] {
+            assert!(
+                !linked.names.contains(&format!("apple/panes/{name}.swift")),
+                "{detail} {name}"
+            );
+        }
+        for file in [
+            "swift/Chrome",
+            "title/Wordmark",
+            "controls/BarSelect",
+            "panes/Inspector",
+        ] {
+            assert_eq!(
+                linked.names.contains(&format!("apple/{file}.swift")),
+                projected,
+                "{detail} {file}"
+            );
+        }
+    }
+}
+
 #[test]
 fn only_a_decorative_title_image_links_the_wordmark() {
     let app = tempfile::tempdir().unwrap();

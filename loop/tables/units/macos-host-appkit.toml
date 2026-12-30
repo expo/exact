@@ -21,6 +21,8 @@ paths = [
     "markdown",
     "modules/packages/clipboard",
     "modules/packages/dictionary",
+    "modules/schema/src/local/install/fit-actions",
+    "modules/schema/src/local/install/reading-text",
     "engine",
     "scene",
     "apps/apple-list/disclosure.contract",
