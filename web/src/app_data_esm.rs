@@ -1188,9 +1188,16 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         (String::new(), "", "settle(true,v)")
     };
+    let wasm = module.links_wasm();
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let release_inner = if wasm {
+        "m['exact:with']?m['exact:with']($ac.signal,()=>fn(...args)):fn(...args)"
+    } else {
+        call
+    };
     let call = crate::test_hooks::source_call(plan, "fnName", "args", call, live);
+    let release_call = crate::test_hooks::source_call(plan, "fnName", "args", release_inner, live);
     let id = request_id(plan);
     let counter = pick(!account, "$appSeq=0,");
     let retired = if account { "null" } else { id };
@@ -1231,7 +1238,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     } else {
         (
-            if module.client.is_some() {
+            if module.client.is_some() || wasm {
                 "false"
             } else if owned {
                 "$appMod&&$appMod[fnName]?.pure===true"
@@ -1279,11 +1286,25 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     } else {
         ("", "const args=row.args(),key=JSON.stringify(args);")
     };
+    let wasm_decl = pick(wasm, "const $appAborts=new Map();");
+    let wasm_retire = pick(
+        wasm,
+        "for(const [i,[seq,ac]]of $appAborts)if(hidden||!resources[i]?.pending||resources[i].seq!==seq){$appAborts.delete(i);ac.abort();}",
+    );
+    let wasm_start = pick(
+        wasm,
+        "const $ac=new AbortController();$appAborts.set(i,[seq,$ac]);",
+    );
+    let wasm_done = pick(
+        wasm,
+        "if($appAborts.get(i)?.[0]===seq)$appAborts.delete(i);",
+    );
+    let wasm_aborted = pick(wasm, "||$ac.signal.aborted");
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
          function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
-         let $appMod=null,$appModP=null,{counter}$appPending=[];\
+         let $appMod=null,$appModP=null,{counter}$appPending=[];{wasm_decl}\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\
            if(clear)$appPending=[];\
@@ -1313,11 +1334,11 @@ pub(crate) fn runtime(plan: &Plan) -> String {
            return esmChanged;\
          }}\
          function appEsmRelease(){{\
-           {retire}const jobs=$appPending;$appPending=[];{retire_stream}\
+           {retire}{wasm_retire}const jobs=$appPending;$appPending=[];{retire_stream}\
            {release}\
              if(!prom&&({stale}hidden||resources[i]?.seq!==seq))continue;\
-             const settle=(ok,val)=>{{\
-               const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
+             {wasm_start}const settle=(ok,val)=>{{\
+               {wasm_done}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
@@ -1332,8 +1353,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                }}\
              }};\
              (prom||$appLoad(fnName{owner}).then(m=>{{\
-               if({stale}hidden||resources[i]?.seq!==seq)return;\
-               const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return {call};\
+               if({stale}hidden||resources[i]?.seq!==seq{wasm_aborted})return;\
+               const fn=m[fnName];if(typeof fn!=='function')throw Error('missing export '+fnName);return {release_call};\
              }})).then(v=>{start},e=>settle(false,e));\
            }}\
          }}"
@@ -1377,13 +1398,25 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         }
         let exports = &plan.facts.app_module.exports;
         let packages = exports.iter().any(|name| plan.module_named(name).is_some());
-        if packages && runtime.contains("async function appMutationStart(") {
-            // A cancelled mutation aborts its package call.
-            runtime.patch(
-                "const call = module[appSource];",
-                "const run=module[appSource],\
-                 call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;",
-            )?;
+        let wasm = plan.facts.app_module.links_wasm();
+        if (packages || wasm) && runtime.contains("async function appMutationStart(") {
+            // A cancelled mutation aborts its package or compiled app call.
+            let patched = match (packages, wasm) {
+                (true, true) => {
+                    "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,sig):(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                }
+                (true, false) => {
+                    "const run=module[appSource],\
+                     call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;"
+                }
+                (false, true) => {
+                    "const run=module[appSource],sig=(entry.controller??=new AbortController()).signal,\
+                     call=(...a)=>module['exact:with']?module['exact:with'](sig,()=>run(...a)):run(...a);"
+                }
+                (false, false) => unreachable!(),
+            };
+            runtime.patch("const call = module[appSource];", patched)?;
         }
         if crate::resource::sources::app_records(plan)
             && runtime.contains("function appMutationReply(")

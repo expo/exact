@@ -153,7 +153,8 @@ fn what_the_player_does_runs_the_handlers_of_its_source() {
         assert!(kotlin.contains(&line), "{line}");
     }
     let ticks = PLAYER_TICKS.trailing_zeros();
-    assert!(kotlin.contains(&format!("const val TICKS = 1 shl {ticks}\n")));
+    let flags = include_str!("../app/src/main/java/exact/android/media/MediaSource.kt");
+    assert!(flags.contains(&format!("const val PLAYER_TICKS = 1 shl {ticks}\n")));
 }
 
 #[cfg(all(exact_native, exact_audio))]

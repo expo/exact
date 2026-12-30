@@ -3,9 +3,8 @@
 // by address on synchronous main-thread calls, and reclaimed via `FinalizationRegistry`.
 // All JS reads and UTF-8 encoding complete before any view over `memory.buffer` is taken.
 
-import { align8, inspectModule, reserve } from './carrier.mjs';
+import { align8, inspectModule, LIMIT_BYTES, reserve } from './carrier.mjs';
 
-const LIMIT_BYTES = 16 << 20;
 const UTF8_ENCODE = new TextEncoder();
 const UTF8_DECODE = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const DIRECT_ARG_SIZE = 16;
