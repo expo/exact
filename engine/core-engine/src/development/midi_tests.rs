@@ -392,6 +392,18 @@ fn a_step_without_a_sound_sends_its_note() {
     assert!(engine.sequence_hits().unwrap().is_empty());
 }
 
+/// The note at 480 is handed as its beat moves to 512.5, and it has sounded at the next edit.
+#[test]
+fn a_second_edit_repeats_no_handed_note() {
+    let (_dir, app) = compile(1., 0., "");
+    let mut engine = open(&app, &["alone", "toggle"]);
+    advance(&mut engine, 450.);
+    assert_eq!(press(&mut engine, "slower"), Verdict::Accepted);
+    advance(&mut engine, 50.);
+    assert_eq!(press(&mut engine, "softer"), Verdict::Accepted);
+    assert!(!engine.sent_midi("synth", &ON, Some(512.5)).unwrap());
+}
+
 /// A note that overlaps the next one on its key ends there, and only there.
 #[test]
 fn a_note_keeps_its_length_when_an_edit_moves_the_next_one() {

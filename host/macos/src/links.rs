@@ -216,7 +216,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         }
     }
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);
-    swift_sources!(swift; settings => [include_str!("../swift/ProbeSettings.swift")]
+    let splits = selected.archive_plan.pane_choice || !selected.route_dividers.is_empty();
+    swift_sources!(swift; splits => [include_str!("../swift/SplitStore.swift")];
+        splits && !settings => ["func exact_mac_prepare_probe_settings() { prepareSplitDirectory() }\n"]);
+    swift_sources!(swift; settings || splits => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
     swift_sources!(swift; selected.line_room => [include_str!("../../../apple/fonts/LineRoom.swift")];
         selected.line_room && selected.worker_engine => [include_str!("../../../apple/worker/LineRoom.swift")]);
@@ -1356,6 +1359,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
 
 fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.uniform;
+        "prepareMacUniform()" => "exact_uniform_prepare()";
         @MainActor "applyMacUniform(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
             "UniformPages.of(host)?.apply(revision, snapshot)";
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";

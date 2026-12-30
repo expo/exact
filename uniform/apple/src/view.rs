@@ -18,7 +18,11 @@ use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::CALayer;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+    thread::JoinHandle,
+};
 
 /// `QOS_CLASS_USER_INITIATED` of `<sys/qos.h>`, as the host's own decoder has: a person waits for
 /// the pictures of a page that opens.
@@ -181,8 +185,25 @@ fn looks(scene: &Snapshot) -> Vec<Look> {
     looks
 }
 
+/// The thread that [`View::prepare`] has started.
+static PREPARES: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
 impl View {
-    pub fn open(root: Retained<CALayer>) -> Result<Self, String> {
+    /// Makes the GPU's device and its pipelines on another thread and drops them, while the app starts. Metal
+    /// keeps what it takes long for, the process's connection to the GPU and the compiled shaders, so
+    /// [`Self::open`] is quick after that. It takes as long as before where this was not called.
+    pub fn prepare() {
+        let thread = std::thread::spawn(|| {
+            wanted_soon();
+            // What fails here fails in `open` too, which says why.
+            if let Ok(mut gpu) = Self::gpu() {
+                gpu.prepare_display();
+            }
+        });
+        *PREPARES.lock().unwrap() = Some(thread);
+    }
+
+    fn gpu() -> Result<Gpu, String> {
         let shader = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
         let shaders =
             exact_gpu_manifest::decode_metal_manifest(shader).map_err(|why| format!("{why:?}"))?;
@@ -197,7 +218,14 @@ impl View {
         let asked = Capabilities(has.0 & Capabilities::BASE_INSTANCE.0);
         let mut device = MetalDevice::new(asked)?;
         device.register_shaders(shaders)?;
-        let mut gpu = Gpu::open(device, used, asked);
+        Ok(Gpu::open(device, used, asked))
+    }
+
+    pub fn open(root: Retained<CALayer>) -> Result<Self, String> {
+        if let Some(thread) = PREPARES.lock().unwrap().take() {
+            let _ = thread.join();
+        }
+        let mut gpu = Self::gpu()?;
         let tiles = gpu.tiles();
         Ok(Self {
             gpu,
@@ -767,4 +795,13 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(view.gpu.lent.is_empty());
+}
+
+#[test]
+fn a_view_opens_after_the_gpu_was_readied_and_without_that() {
+    View::prepare();
+    for _ in 0..2 {
+        View::open(CALayer::new()).unwrap();
+        assert!(PREPARES.lock().unwrap().is_none());
+    }
 }

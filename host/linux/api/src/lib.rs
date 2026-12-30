@@ -194,13 +194,17 @@ pub enum Provider {
 mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
 pub(crate) use window::recolours;
-pub use window::{before_unload, desktop_links, keydown, reads_page, status_item, window_links};
+pub use window::{
+    before_unload, desktop_links, keydown, opens_browser, reads_page, status_item, window_links,
+    without_browser,
+};
 use window::{command_control, interactions, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY,
+    TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -466,6 +470,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if presenter::text_selection(p) && !sends {
         return Err(presenter::SELECTION_REFUSAL.into());
     }
+    let opens = cfg!(not(feature = "web-links")) || presenter.sends_pointers() || module_commands;
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
@@ -524,16 +529,20 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("a Linux local binding cannot open a network image".into());
     }
     surfaces::admit(app, p)?;
+    let window = |links| match opens {
+        true => links,
+        false => without_browser(p, links),
+    };
     let links = match &app.payload {
         #[cfg(feature = "signed-live")]
         Some(Payload::Live(_)) => delivery::live_links(),
         #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
         Some(Payload::ActivityQueries(_, r)) if r.live_drawing() => delivery::live_links(),
         #[cfg(feature = "account")]
-        Some(Payload::Account(_)) => account::links(p),
+        Some(Payload::Account(_)) => window(account::links(p)),
         #[cfg(feature = "providers")]
-        Some(Payload::Providers(_)) => providers::links(p),
-        _ => window_links(p),
+        Some(Payload::Providers(_)) => window(providers::links(p)),
+        _ => window(window_links(p)),
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {

@@ -1028,3 +1028,34 @@ fn hidden_percentage_rows_leave_no_gap() {
     settle(&mut s, id, 0.);
     assert_eq!(s.window_extent(id), Some(0.));
 }
+
+#[cfg(all(target_os = "linux", not(any(exact_host_appkit, exact_core_no_std))))]
+#[test]
+fn a_long_step_away_from_either_edge_covers_the_next_step() {
+    let mut s = boot(
+        r#"component App
+  view
+    list listStyle="none" virtualized=true estimated-item-height=5 height=100 width=120 testId="window"
+      for i in range(500) key=i
+        view height=5
+"#,
+    );
+    let id = s.target("window").unwrap();
+    for (start, direction) in [(0., 1.), (2400., -1.)] {
+        settle(&mut s, id, start);
+        let at = start + direction * 270.;
+        settle(&mut s, id, at);
+        let rows = mounted_rows(&s, id);
+        let next = at + direction * 270.;
+        let first = (next / 5.) as usize;
+        assert!((first..first + 20).all(|i| rows.contains(&i)), "{rows:?}");
+        assert_eq!(rows.len(), 94);
+        assert_eq!(
+            s.window_quiet_interval(id),
+            crate::lists::fixed_row_interval(start, at, 100., 2500., 5.)
+        );
+        assert!(s.move_quiet_window(id, at + direction * 204.));
+        settle(&mut s, id, next);
+        assert_eq!(mounted_rows(&s, id).len(), 104);
+    }
+}

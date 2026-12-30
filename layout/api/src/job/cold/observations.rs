@@ -126,6 +126,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let mut last_parent: Option<(NodeKey, Epoch)> = None;
         let mut gaps = Vec::new();
         let mut lack_height = Vec::new();
+        let mut unmatched = Vec::new();
         // A later run's record of a height takes the place of an earlier one's.
         #[cfg(debug_assertions)]
         let mut heights = crate::no_std_collections::HashMap::new();
@@ -240,8 +241,10 @@ impl<T: LayoutTree> Asking<'_, T> {
                 cache.store(rec.child_solver, CacheKind::Layout, rec.fragment);
             }
             let ineligible = rec.ineligible || matches!(measured, Some((_, None)));
-            if ineligible {
+            if rec.ineligible {
                 gaps.push(rec.parent);
+            } else if ineligible {
+                unmatched.push(rec.child);
             }
             let child_epoch = info.epoch;
             let reads = match ineligible {
@@ -303,6 +306,15 @@ impl<T: LayoutTree> Asking<'_, T> {
             if let Some(obs) = self.state.caches.observation_mut(&node) {
                 if obs.missed == Missed::Nothing {
                     obs.missed = Missed::Height;
+                }
+            }
+        }
+        // A later record of the same pass can have completed one. `Standing` outlives the next run of
+        // the turn, which `Unmatched` does not, and questions of a measuring frame rest on that.
+        for node in unmatched {
+            if let Some(obs) = self.state.caches.observation_mut(&node) {
+                if obs.missed == Missed::Asked {
+                    obs.missed = Missed::Unmatched;
                 }
             }
         }
