@@ -542,11 +542,12 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
     use crate::style::{ios_literal, metric_literal_colours};
     use exact_core_plan::paint::PaintValue::{Accent, AccentRole};
     use exact_core_plan::{guarded_forms, literal_value, Declaration, Declaration::Paint};
+    let _batch = crate::style::theme_batch::enter(p);
     let accent = |d: Declaration| {
         let tints = |d: &_| matches!(d, Paint(op) if matches!(op.value, Accent(_) | AccentRole(_)));
         d.in_modes().iter().any(tints)
     };
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         let field = b.style_id().and_then(|id| field(id.name()));
         if !matches!(field, Some(PaintField::Background | PaintField::Border(_))) {
             return false;
@@ -566,7 +567,7 @@ pub fn plan_paints_accent(p: &Plan) -> bool {
 /// decides, these are the tokens of the design and the names in the expression. A role that the
 /// design replaces or that follows the tint is no system colour.
 pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(
             b.style_id(),
             Some(
@@ -584,7 +585,7 @@ pub fn system_backgrounds(p: &Plan) -> std::collections::BTreeSet<u8> {
 
 /// The UIKit properties that a state-bound SVG fill or stroke can select.
 pub fn system_vector_paints(p: &Plan) -> std::collections::BTreeSet<u8> {
-    let bindings = p.bindings.iter().filter(|b| {
+    let bindings = p.bindings.unique_iter().filter(|b| {
         matches!(b.style_id(), Some(StyleId::Fill | StyleId::Stroke)) && b.direct_text(p).is_none()
     });
     system_colours(p, bindings, false)
