@@ -110,10 +110,14 @@ private class Crops : AutoCloseable {
 internal suspend fun cropImage(context: ExactModuleContext, image: String, crop: VisionBox): String =
     context.reader().read(context) {
         val app = context.active()
-        val crops = context.service(Crops::class.java) { Crops() }
+        val crops = try {
+            context.service(Crops::class.java) { Crops() }
+        } catch (_: IllegalStateException) {
+            throw CancellationException()
+        }
         val bitmap = context.withPicture(image) { fd, _ -> region(fd, crop) }
         try {
-            val path = "app:/tmp/picked/${UUID.randomUUID()}.png"
+            val path = "app:/tmp/picked/${android.os.Process.myPid()}-${UUID.randomUUID()}.png"
             val file = AppFiles.forApp(app.filesDir, app.cacheDir).target(path)?.toFile()
                 ?: throw ExactCallFailure("OperationError", "Could not create the crop.")
             try {

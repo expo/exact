@@ -55,9 +55,9 @@ component App:
         let offline = !(reads && crops);
         crate::native_views::stage_or_check(&android_plan(&app), &app, Some(&out), None, offline)
             .unwrap();
-        if reads {
+        if reads || crops {
             let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
-            assert!(manifest.contains("face.internal.FaceRegistrar"));
+            assert_eq!(manifest.contains("face.internal.FaceRegistrar"), reads);
             assert_eq!(manifest.contains("android.permission.INTERNET"), !offline);
             let source = std::fs::read_to_string(out.join("Picture.kt")).unwrap();
             assert!(source.contains(r#"listOf<String>("app:/data")"#));

@@ -123,20 +123,24 @@ internal suspend fun readFaces(app: android.content.Context) {
         val wall = read("wall.png")
         check(wall.width == 4096.0 && wall.height == 512.0 && wall.faces.isEmpty())
         val other = ExactModuleContext(app)
-        val cancelled = CompletableFuture<Boolean>()
-        val pending: suspend () -> Unit = { detectFaces(other, "app:/data/wall.png", null) }
-        pending.startCoroutine(object : Continuation<Unit> {
-            override val context = EmptyCoroutineContext
-            override fun resumeWith(result: Result<Unit>) {
-                cancelled.complete(result.exceptionOrNull() is CancellationException)
-            }
-        })
+        val cancelled = cancellation { detectFaces(other, "app:/data/wall.png", null) }
         other.retire()
         check(cancelled.get(30, TimeUnit.SECONDS))
         check(read("portrait.png", 1).faces.size == 1)
     } finally {
         context.retire()
     }
+}
+
+private fun cancellation(work: suspend () -> Unit): CompletableFuture<Boolean> {
+    val cancelled = CompletableFuture<Boolean>()
+    work.startCoroutine(object : Continuation<Unit> {
+        override val context = EmptyCoroutineContext
+        override fun resumeWith(result: Result<Unit>) {
+            cancelled.complete(result.exceptionOrNull() is CancellationException)
+        }
+    })
+    return cancelled
 }
 
 private suspend fun checkUpload(app: android.content.Context, context: ExactModuleContext, file: File, box: VisionBox) {
@@ -160,6 +164,8 @@ private suspend fun checkUpload(app: android.content.Context, context: ExactModu
     }
     val reply = invokeExact(context, "cropImage", args.finish(), { _, _, _, _ -> error("command") }) { _, _ -> error("stream") }
     val path = Arguments(reply).text()
+    // FilePicker sweeps entries without the current process prefix on the next pick.
+    check(saved(path).name.startsWith("${android.os.Process.myPid()}-"))
     val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
     server.use {
         val received = CompletableFuture.supplyAsync {
@@ -204,6 +210,24 @@ private suspend fun checkUpload(app: android.content.Context, context: ExactModu
             check(png.getPixel(x, y) == expected)
         }
     }
+    val portrait = saved(cropImage(context, "app:/data/portrait.png", box))
+    val original = BitmapFactory.decodeFile(File(file.parentFile, "portrait.png").path)
+    val crop = BitmapFactory.decodeFile(portrait.path)
+    check(crop.sameAs(Bitmap.createBitmap(original, box.x.toInt(), box.y.toInt(), crop.width, crop.height)))
+
+    val owner = ExactModuleContext(app)
+    val call = ExactModuleContext(app, session = owner)
+    val reader = call.service(PictureReader::class.java) { PictureReader() }
+    // Queue the crop behind this read so the session closes before the crop starts.
+    val pending = reader.read(call) {
+        cancellation { cropImage(call, image, box) }.also { owner.close() }
+    }
+    check(kotlin.coroutines.suspendCoroutine<Boolean> { reply ->
+        pending.whenComplete { value, error ->
+            reply.resumeWith(if (error == null) Result.success(value) else Result.failure(error))
+        }
+    })
+
     val clipped = saved(cropImage(context, image, VisionBox(-1.0, 510.5, 3.1, 10.0)))
     BitmapFactory.decodeFile(clipped.path).also { check(it.width == 3 && it.height == 2) }
     for (x in listOf(0.0, 512.0)) {
@@ -254,5 +278,6 @@ private suspend fun checkUpload(app: android.content.Context, context: ExactModu
         done.set(true)
     }
     check(peak.get(5, TimeUnit.SECONDS) < 4000 * 3000 * 4)
-    check(BitmapFactory.decodeFile(small.path).width == box.width.toInt())
+    val result = BitmapFactory.decodeFile(small.path)
+    check(result.width == box.width.toInt() && result.height == box.height.toInt())
 }
