@@ -10,7 +10,7 @@ function rows(p){
     });
 }
 function around(all,n){
-    const r=all.findIndex(row=>line(row).includes(n));
+    const r=all.findIndex(row=>row.some(cell=>cell.stops.includes(n)));
     if(r<0)return;
     const row=line(all[r]),c=row.indexOf(n);
     const {col,stops}=all[r].find(cell=>cell.stops.includes(n)),k=stops.indexOf(n);

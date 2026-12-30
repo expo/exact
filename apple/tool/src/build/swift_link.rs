@@ -575,6 +575,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.checkbox || hooks.switch_control, "controls/Toggle");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
+    sources.swift(hooks.switch_control, "controls/SwitchWidth");
     sources.swift(
         hooks.file_picker || hooks.date_picker.button() || hooks.color_well,
         "swift/PickerButton",
