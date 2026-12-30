@@ -138,8 +138,18 @@ enum SceneKernelFontVariantNumeric: UInt32 { case normal = 0, tabularnums = 1 }
 enum SceneKernelHyphens: UInt32 { case none, manual, auto }
 enum SceneKernelWhiteSpace: UInt32 { case normal = 0, prewrap = 1, nowrap = 2, preline = 3, pre = 4 }
 enum SceneKernelTextOverflow: UInt32 { case clip = 0, ellipsis = 1 }
-func textAlignment(_ raw: UInt32) -> NSTextAlignment { .natural }
-func textDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] { [:] }
+func textAlignment(_ raw: UInt32) -> NSTextAlignment {
+  switch raw {
+  case 0: return .left
+  case 1: return .center
+  case 2: return .right
+  default: return .natural
+  }
+}
+func textDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] {
+  precondition(raw < 4, "only the two decoration bits reach textDecoration")
+  return [:]
+}
 func clampBaseline(_ baseline: CGFloat, height: Float) -> Float {
   let b = Float(baseline)
   guard b.isFinite, height.isFinite, height > 0 else { return 0 }

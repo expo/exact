@@ -289,7 +289,7 @@ fn resident_links() -> exact_core_plan::Links {
         .with_clipboard_writer(true)
         .with_wakelock(true)
         .with_orientationlock(true);
-    links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_OBSERVER);
     links
 }
 
@@ -625,6 +625,13 @@ fn inspect(
         for node in refusal.nodes {
             let error = Failure::finding(&message, &["exact", "check", "ios"]);
             admission.push(error, located(AdmissionSite::Node(node), &message));
+        }
+    }
+    for refusal in exact_core_link::uikit_vertical_refusals(plan) {
+        let message = format!("{}. {}", refusal.message, refusal.repair);
+        for site in refusal.sites {
+            let detail = located(site, &message);
+            admission.push(detail.clone().into(), detail);
         }
     }
     let live_core = live && canvas.drawers.is_empty();

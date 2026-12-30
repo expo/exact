@@ -56,8 +56,18 @@ private struct MacGroupStop: Hashable {
 
     /// The controls that can take the place of one that is gone, nearest first.
     func near(_ stop: MacGroupStop) -> [MacGroupStop] {
-      guard let at = around(stop) else { return [] }
-      return at.after + at.before + at.down + at.up + stops
+      let members = stops
+      guard let focused = members.firstIndex(of: stop) else { return [] }
+      let cells = rows.enumerated().flatMap { row, line in
+        line.map { cell in
+          ExactFocusCell(
+            row: UInt32(row), count: UInt32(cell.stops.count),
+            left: cell.sides.lowerBound, right: cell.sides.upperBound)
+        }
+      }
+      var order = [Int](repeating: 0, count: members.count)
+      let count = exact_mac_recovery_order(cells, cells.count, focused, &order, members.count)
+      return order.prefix(count).map { members[$0] }
     }
   }
 

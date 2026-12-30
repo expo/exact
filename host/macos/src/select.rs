@@ -691,6 +691,7 @@ selection_flags! {
         height_transitions: true from presentation::uses_height_transition(plan),
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]) || exact_core_plan::hover_looks(plan),
         hover_record: true from plan.takes_event_record(Hover, 1),
+        hover_pointer: true => "macHoverPointer" from plan.handlers.iter().any(|h| plan.hover_pointer(h)),
         run_hover: true from selection::appkit::hovered_runs(plan),
         pointer: true [input],
         reorder: false,
@@ -718,6 +719,7 @@ selection_flags! {
             .any(|record| plan.optional_fields(record).any(|f| f == r#"getModifierState("CapsLock")"#)),
         press_pointer: true => "macPressPointer" from plan.optional_fields("MouseEvent").any(|f| f == "pointerType"),
         event_facts: true from plan.reads_event_facts()
+            || plan.handlers.iter().any(|h| plan.hover_pointer(h))
             || plan.optional_fields("PointerEvent").any(|name| !matches!(name, "isPrimary" | "characterRange")),
         pointer_movement: true => "macPointerMovement" from plan.optional_fields("PointerEvent")
             .any(|name| matches!(name, "movementX" | "movementY")),

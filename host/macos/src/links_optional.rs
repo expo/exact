@@ -385,6 +385,16 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
         include_str!("../swift/AccessSets.swift")
     ] else include_str!("../swift/NoAccessSets.swift"));
+    if selected.archive_plan.mac_key_groups {
+        header.push_str(
+            r#"typedef struct {
+    uint32_t row, count;
+    double left, right;
+} ExactFocusCell;
+size_t exact_mac_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
+"#,
+        );
+    }
     swift_sources!(swift; selected.archive_plan.mac_key_groups => [
         &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
         r#"/// The engine marks a toolbar with `aria-orientation="vertical"`.

@@ -121,12 +121,15 @@ the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls 
 **On a Pixel 10 Pro XL,** the same example as a program in the shell, three runs. A direct call from TypeScript cost 0.08 to 0.23 µs more than the function alone. A source answered in 26 to 283 µs, or
 130 to 670 µs at the 95th percentile, because the phone lets a waiting core sleep. With 1,000 calls at once it was 1.6 to 4.0 µs for each.
 
+**On an iPhone 18 Pro Max,** the same example as a release app, three runs. A direct call from TypeScript cost at most 0.03 µs more than the function alone. A source answered in 2.0 to 3.3 µs, or
+3.1 to 4.3 µs at the 95th percentile. With 1,000 calls at once it was 0.2 to 0.4 µs for each.
+
 **Swift, Kotlin and a browser,** on the same Mac with the same example. A source answered in 7.8 µs in Swift, and in 17 to 24 µs in Kotlin through JNI. A direct function in Kotlin cost 0.14 to 0.44 µs more than the function alone.
 In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct function returned in 0.3 µs.
 
 **Kotlin on the Pixel 10 Pro XL,** run by Android's own runtime, three runs. A direct function cost 0.3 to 0.6 µs more than the function alone. A source answered in 48 to 55 µs, or 170 to 410 µs at the 95th percentile.
 
-*Settled by:* step 1, which repeats this on an iPhone. It then sets the limit for a turn.
+*Settled by:* step 1, which still reads this on the oldest phones that Exact supports and then sets the limit for a turn.
 
 ### D2. Native, and a restart for an edit
 
@@ -146,9 +149,13 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
   So the development host contains no app code. It loads `AppCode.dylib` from its bundle as it starts, and an edit to `app.rs` replaces only that file. A release links the code and loads nothing.
 - **An edit on a Mac takes 0.8 s,** from the save of `app.rs` to a request from the new process, through `exact dev` (20 edits: 0.80 s at the median, 0.83 s at the 95th percentile). With a new program file for each edit it was 1.9 and 2.1 s.
 - **On the iOS Simulator an edit takes 1.0 s,** by the same measure and in the same way: the installed app gets a new `AppCode.dylib` and starts again at its page (20 edits on iOS 26.5: 0.99 s at the median, 1.13 s at the 95th percentile).
-  The Simulator of iOS 27.0 needed 1.9 s before the app ran its first line, so an edit took 2.7 and 3.0 s there. The first edit of `app.rs` after an edit of a screen installs the whole app and takes about 4 s.
+  On iOS 27.0 it took 1.7 s, and 1.9 s at the 95th percentile, with other builds running. An app that links QuickLook or PhotosUI took 1.4 s longer there, because the system then loads about 1,000 more libraries before the first line of the app.
+  So Exact opens these two when the app first shows a file or picks a photo.
+  The first edit of `app.rs` after an edit of a screen installs the whole app and takes about 4 s.
 - **On Android** `exact dev` writes the new file into the app's private storage with `run-as`, which only a debuggable app allows, so no other app can put code there. The app starts again and opens the page that it kept.
   On an emulator of Android 16 an edit took 1.1 s at the median of 20 and 1.3 s at the 95th percentile. With several builds running beside it, it took 1.8 and 2.8 s.
+  On a Pixel 10 Pro XL an edit takes 1.74 s at the median of 20, and none took more than 1.92 s. This adds two parts, because the phone was connected to another machine: 0.46 s from the save to the finished library on a Mac, and
+  1.28 s from there to the request of the new process, beside the phone.
   The new file is marked read-only before it is loaded, which
   [Android 17 requires](https://developer.android.com/about/versions/17/behavior-changes-17). Kotlin and Java are loaded as DEX files, which have had the same rule
   [since Android 14](https://developer.android.com/about/versions/14/behavior-changes-14).

@@ -37,6 +37,8 @@ use std::process::Command;
 #[path = "jvm/links.rs"]
 mod links;
 
+#[path = "jvm/account.rs"]
+mod account;
 #[path = "jvm/app_files.rs"]
 mod app_files;
 #[path = "jvm/app_http.rs"]
@@ -870,6 +872,7 @@ object PlainStubParityTest {
         "AppSchemeStubKt.class",
         "AtomsStubKt.class",
         "BorderPatternStubKt.class",
+        "BoxListsStubKt.class",
         "BoxShadowStubKt.class",
         "ButtonValueStubKt.class",
         "UniformStubKt.class",
@@ -980,6 +983,8 @@ object PlainStubParityTest {
     ] {
         fs::remove_file(android.join(file)).unwrap();
     }
+    assert!(!android.join("BoxListEntry.class").exists());
+    assert!(!android.join("RippleMatrices.class").exists());
     assert!(!android.join("MotionResults.class").exists());
     assert!(!android.join("TextureHolder.class").exists());
     assert!(!android.join("TextureHolderKt.class").exists());
@@ -996,6 +1001,7 @@ object PlainStubParityTest {
                 keyboard_callers.push(file.clone());
             }
             for name in [
+                "exact/android/BoxListsStubKt",
                 "motionTracks",
                 "readSceneCommands",
                 "applyFieldCommand",

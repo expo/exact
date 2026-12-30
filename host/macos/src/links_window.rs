@@ -687,7 +687,7 @@ func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
     ]
         else r#"struct MacHoverPath {}
 extension SessionView {
-  @inline(__always) func updateHover(_ hit: NSView?, _ point: NSPoint = .zero) {}
+  @inline(__always) func updateHover(_ hit: NSView?, _ point: NSPoint = .zero, _ event: NSEvent? = nil) {}
   @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
 }
 "#);
