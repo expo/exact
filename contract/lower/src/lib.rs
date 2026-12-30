@@ -290,6 +290,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
+    /// What the action being lowered holds in the plan so far.
+    held: contract_syntax::inline::calls::Cost,
     /// Whether a state can hold an event with fields that only some handlers fill.
     saves_events: std::cell::OnceCell<bool>,
     /// Boxed, since unoptimised code copies a lowerer on the stack.
@@ -557,6 +559,7 @@ fn lower_with_sites(
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
+        held: Default::default(),
         saves_events: Default::default(),
         sharing: sharing::Sharing::new(ex),
         root,

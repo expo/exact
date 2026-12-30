@@ -5,6 +5,50 @@
 use crate::check::DialValue;
 use crate::{Folding, Value};
 
+impl Value {
+    /// The value as JSON: its kind, its CSS, and the parts a tool would
+    /// otherwise parse out of that text.
+    pub fn resolved(&self, vocab: &crate::Vocab) -> serde_json::Value {
+        use crate::{fallback, Half, Length};
+        use serde_json::json;
+        let mut token = json!({"kind": self.kind().name(), "css": self.css()});
+        match self {
+            Value::Color(color) => {
+                token["fallback"] = json!(fallback(color, vocab));
+                // A host value has only its fallback: the host picks the color.
+                if let (Ok(light), Ok(dark)) = (color.side(false), color.side(true)) {
+                    let rgba = |h: &Half| {
+                        let wide = h.rendered();
+                        // An overflow's NaN is 0, as in the fallback.
+                        let [r, g, b] = wide.linear_srgb().map(|v| {
+                            exact_color::linear_to_srgb(if v > 0. { v.min(1.) } else { 0. })
+                        });
+                        [r, g, b, wide.alpha]
+                    };
+                    token["rgba"] = json!([rgba(&light), rgba(&dark)]);
+                }
+            }
+            Value::Shadow(layers) => {
+                token["fallback"] = json!(layers.css_with(|color| match fallback(color, vocab) {
+                    Some([light, dark]) if light != dark => format!("light-dark({light}, {dark})"),
+                    Some([light, _]) => light,
+                    None => color.css(),
+                }));
+            }
+            Value::Length(Length::Px(px)) => token["px"] = json!(px),
+            Value::Type(t) => {
+                token["font-size"] = json!(t.size.css());
+                token["line-height"] = json!(t.leading);
+                token["font-weight"] = json!(t.weight);
+                token["font-family"] = json!(t.family);
+                token["font-style"] = json!(t.style);
+            }
+            _ => {}
+        }
+        token
+    }
+}
+
 /// The IR's format number; a reader refuses another.
 pub const FORMAT: u32 = 1;
 

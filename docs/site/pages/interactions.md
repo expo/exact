@@ -71,7 +71,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them and starts with `autofocus`. On Android a [canvas or box that takes keys](#type-into-a-canvas) does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field and the [canvases and boxes that take keys](#type-into-a-canvas). There the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them and starts with `autofocus`. On Android a [canvas or box that takes keys](#type-into-a-canvas) does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). Set a smaller share if the app sends the text in upper case, normalized or through `foldAccents`.
 - At the `maxlength` limit, the web, iOS, Android, macOS, Linux, Windows and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. An input method can compose a longer reading. The limit applies when it commits the text. An action can still assign a longer value. Windows caps the limit at 1,048,576. If the app lowers the limit during composition on Windows and the result is too long, the field restores the original text and selection. On iOS, Android and macOS, `input type="email" multiple=true` counts the whole address list, including separators. On macOS a comma and a space separate the addresses, so each separator takes two units.
@@ -154,7 +154,9 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - The web, macOS, iOS and Android send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS, macOS and Android, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
-- Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run. A field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts. `exact check android` warns about each handler that never runs and lists every place that uses it.
+- Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run.
+- On Android, a focused button, link, checkbox or switch in a [toolbar, grid or tab list](controls.md#toolbars-and-grids) also sends its keys to an action on it or around it. In a grid it must be in a cell of a `role="row"`, and in a tab list it must have `role="tab"`. A control in a `radiogroup`, menu or dialog inside the group does not count. `exact check android` warns about each key handler that never runs and lists every place that uses it, and still warns for an action that only these controls reach.
+- On Android, a field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts.
 - Linux sends `keydown` from the focused element out to the page or the open dialog, and to the page or dialog when nothing has the focus. An action that takes only the key's name and calls neither `preventDefault()` nor `stopPropagation()` keeps the key from the elements around it. Shift, Control, Alt or Meta alone calls the action too, and `code` is always empty.
 - On Linux, `preventDefault()` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
 - `exact check linux` accepts `keyup` and `keycapture` too, but no window sends them. Use `keydown`, or `aria-keyshortcuts` on a button for a shortcut.
@@ -1787,7 +1789,8 @@ component Groceries:
 
 - Every host draws a virtualized list and sends `reachstart` and `reachend`.
 - On iOS, macOS, Android and the web, the rows on screen stay in place when keyed rows arrive or leave above them, also during a scroll. A reader at the very start sees new first rows instead. With `reachstart` the list has asked for those rows, so the reader stays there too. The [long list recipe](../../@main/contract/reference/docs/recipes/long-lists.md) pages in both directions.
-- On the web, on iOS, on Android and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS, both also work in `exact dev ios`, but an app that draws a canvas or uses a collection cannot open a list at its end. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
+- On Windows, the rows on screen also stay in place when keyed rows arrive or leave in front of them, in vertical and sideways virtualized lists. A list at its very start shows the new first rows, even when `reachstart` asked for them.
+- On the web, on iOS, on Android and in standalone macOS apps, `scroll-start="end"` opens a virtualized list at its last row. Add `scrollFollowEnd=true` to keep a reader who is at the end there as rows arrive, as in `list virtualized=true scroll-start="end" scrollFollowEnd=true height=400`. On iOS and macOS, both also work in an app that uses a collection or draws a canvas. On iOS, both also work in `exact dev ios`. A reader who scrolls away stays where they are until they return to the end. The [chat thread recipe](../../@main/contract/reference/docs/recipes/chat-thread.md) uses both.
 - Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
 - On the web, a list with either setting needs a limited height of its own, such as `height=400`, or `flex=1 min-height=0` in a parent with a height. The build refuses both settings on a list that grows with its page or that keeps every row mounted.
 - Linux and Windows refuse both settings on a virtualized list. On Linux, call `scrollIntoView` with the list's `id` and the last row's key in an action. Windows refuses that call too, so put the newest row first there.
@@ -2684,8 +2687,6 @@ component App:
 
 The offsets start just inside the row's border. The target is the row's ID, even over its label. A leave without a position gives zero for both offsets and both client coordinates. The [pointer fields](contract-grammar.md#pointer) describe what each host sends.
 
-On iOS, if a touch handler saves its event in state, read `e.target` directly in the hover action because `exact check ios` can reject a read through a local copy of `e`.
-
 On iPadOS, when an inline `text` wraps, the offsets start inside the border on the line under the pointer. Where the border stops at a line break, the next line starts at offset zero. Over a letter, `e.characterRange` counts from the start of the paragraph, even when the word has its own `press` action.
 
 On the web, iOS, macOS and Linux, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
@@ -2745,6 +2746,32 @@ To tell an interruption from a release, add `pointercancel`. The element then he
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
 On iOS, a button, box, range or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
+
+On iOS, read `e.target` on the press to remember which part of a card the finger touched. On the word “Drag” this gives `"handle"`. Once the card captures the drag, the target is `"card"`. Add the movement of the lift too, since the finger can move between the last frame and the lift.
+
+```contract
+component App:
+  state contact = ""
+  state x = 0
+  state y = 0
+  action start(e: PointerEvent):
+    contact = `${e.target} ${e.width} by ${e.height}`
+    x = 0
+    y = 0
+  action move(e: PointerEvent):
+    x = x + e.movementX
+    y = y + e.movementY
+  action cancel:
+    contact = "Cancelled"
+  view:
+    column:
+      box id="card" height=160 touch-action="none" pointerdown=start pointermove=move pointerup=move pointercancel=cancel:
+        box id="handle" height=60:
+          text "Drag"
+      text `${contact} moved ${x},${y}`
+```
+
+A long press on a box with `contextmenu=start` also reports the [target and contact size](contract-grammar.md#pointer). Both movements are zero when the menu opens. When a link opens its own menu in a separate modal window, the touch recognizer cannot observe that contact. The link reports 1 by 1 and Caps Lock is false.
 
 For handwriting on the web and iOS, bind the four handlers on the drawing pad.
 

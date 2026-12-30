@@ -251,7 +251,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.scroll_drag_end |= reloadable && !canvas && origin.is_none();
         owner.snap_changes |= reloadable && !canvas && origin.is_none();
         owner.scroll_drag_start |= owner.scroll_drag_end;
-        owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
+        owner.element_scroll |= reloadable && origin.is_none();
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
         hooks.viewport = is_resident
@@ -449,7 +449,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
             || own.config.uniform
-            || selection::uikit_native_hints(&plan, origin.is_none() || account)
+            || selection::native_hints(&plan)
             || markdown
             || reloadable
             || hooks.needs_native_hints(&plan)
@@ -867,9 +867,6 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             if hooks.resizable_split() || hooks.hides_panes() {
                 selected.emit_split_width(&mut header, &mut registry);
             }
-            if placement {
-                list_placement::emit(selected, companion, &mut header, &mut registry);
-            }
         }
         sources.swift(
             flags.authored_inert && !hooks.accessibility,
@@ -901,6 +898,14 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 hooks.state_only_scene,
             );
             host.bind(prefix, &mut header, &mut registry);
+        }
+        if placement {
+            let (publisher, prefix) = match (origin_prefix, captured_inputs) {
+                (Some(origin), _) => (origin, origin),
+                (_, Some(inputs)) => (CapturedInputs::publisher(companion), inputs.prefix()),
+                _ => ("exact_session_", "exact_session_"),
+            };
+            list_placement::emit(publisher, prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
             dialogs.prefix = origin_prefix.unwrap_or(dialogs.prefix);

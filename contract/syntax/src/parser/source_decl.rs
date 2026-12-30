@@ -80,7 +80,7 @@ impl Parser<'_> {
         loop {
             match self.peek_kind().clone() {
                 TokenKind::Str(s) => words.push(SourceWord::Quoted(s)),
-                TokenKind::Ident(w) => words.push(SourceWord::Bare(w)),
+                TokenKind::Ident(w) => words.push(SourceWord::Bare(w.into_owned())),
                 TokenKind::Number(_) => {
                     let spelling = self.number_spelling(self.peek().span).to_owned();
                     words.push(SourceWord::Number(spelling));

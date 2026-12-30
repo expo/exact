@@ -77,6 +77,9 @@ internal object WidgetNative {
         plan: ByteArray, props: String?, choices: String?, width: Float, height: Float, font: Float,
         unixMs: Double, offset: Double, paper: WidgetText,
     ): Array<String>
+
+    /** The text to save for `entries`. Throws when they do not fit the widget. */
+    @JvmStatic external fun save(plan: ByteArray, entries: String): String
 }
 
 /** One box of the settled frame, as `android/widget/src/lib.rs` writes it. */
@@ -203,6 +206,8 @@ internal class WidgetViews(
     fun show(manager: AppWidgetManager, ids: IntArray) {
         val saved = read { widgetFile(context, "$kind.values").run { if (exists()) readText() else "" } }
         val entries = widgetEntries(saved.orEmpty())
+        if (saved.orEmpty().lines().count(String::isNotEmpty) != entries.size)
+            warn(IOException("$kind.values holds text that Exact did not write"))
         val plan = plan()
         val due = entries.lastOrNull { it.date <= now }
         next = entries.firstOrNull { it.date > now }?.date ?: next
@@ -240,7 +245,9 @@ internal class WidgetViews(
         null
     }
 
-    private fun warn(error: Exception) = Log.w("Exact", "widget $kind: ${error.message}")
+    /** Every size of every placed widget can have the same fault. */
+    private fun warn(error: Exception) { if (said.add(error.message)) Log.w("Exact", "widget $kind: ${error.message}") }
+    private val said = HashSet<String?>()
 
     @Suppress("DEPRECATION") // The typed getter needs API 33.
     private fun sizes(options: Bundle): List<SizeF> {

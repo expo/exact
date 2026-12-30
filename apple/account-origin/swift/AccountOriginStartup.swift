@@ -129,6 +129,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     shown.session = session
     pictures?(shown)
     attachRangeReader(shown, session)
+    enableListPlacement(session)
     shown.font = bodyFont
     view.addSubview(shown)
     followPage(self, shown)

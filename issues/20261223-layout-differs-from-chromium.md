@@ -235,11 +235,22 @@ does not align blocks with `justify-self`, and where it differs from both the li
   In the grid's own width, columns are still computed in binary32. A unit lost there goes to an automatic column beside
   them, which is 1/64 px wider than in either browser. An image in such a column whose height is three times its width
   was 3/64 px higher than in both.
+- An item as wide as the exact share of its column can hold it, by the last bit of a product in binary32. That is as
+  in Chromium. Firefox differs in some: with an item of 120px in the second of `0.7fr 1.2fr` in 190px the first column
+  is 70px wide here and in Chromium, and 49px in Firefox.
+- So does a square as wide as its column. With `1.1fr 1.1fr 1.1fr` in 236.109375px and a square in the second column,
+  the first is 78.6875px wide here and in Chromium, and 78.7px in Firefox, where the columns are equal.
+- By calculation, not from a page: in a grid wider than about 27,700px, an item as wide as the exact share of its
+  column can hold it in the general solver and not on the fast path. The two compare it with sums that are 1/64 px apart.
 - Between columns of `minmax(0, 1fr)` that each hold an item, Chromium loses a unit of 1/64 px. An item of 14 units
   across three of them gets a grid of 13 there, and of 14 here. With 65 units it is 64 there and 65 here.
 - Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
   `repeat(200, auto)` rows under items of 20px and 21px a grid is 21.38px high here, and 21px in both browsers.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
+- In a space of no given size, a `0fr` track sizes a `1fr` beside it by its base size (CSS Grid 2 §12.7), as in
+  Chromium. Firefox leaves it out.
+- A box with a ratio in a row that becomes higher than the box: the columns are sized again with the width that
+  follows from the row, as in Chromium. Firefox keeps the first columns.
 - Open, not intended: a grid of `min-height: 100%` in a row that grows in a column and is not stretched
   across it takes its width from the ratio of a box in it.
 
@@ -460,21 +471,20 @@ Here Exact follows Chromium and not the specification. This is not settled.
 
 - A box that is narrower than the caption around it stands at the caption's start. Chromium centers it,
   and Firefox does not.
-- A table with a ratio and a maximum height below the height of its rows, in a wrapping column, takes its width
-  from its rows: with `aspect-ratio: 3; max-height: 20px` and rows of 60px it is 180px wide in a column 100px
-  wide. In Chromium and Firefox it is as wide as the column. With `align-items: flex-start` all three differ:
-  Chromium takes the width from the maximum height, 60px, and Firefox from the content.
-- A table that its row stretches to its maximum height has its caption within that height: with
-  `max-height: 40px` and a caption 10px high it is 40px high in a row 100px high, and 50px in Chromium and Firefox.
 - In a column, a table with a ratio and a caption is as high as the ratio gives and the caption, as in a block:
   at 300px wide with `aspect-ratio: 4` and a caption 10px high it is 85px high, in Firefox too. Chromium counts the
   caption in the ratio's height, 75px. Where the table is not stretched, its width follows from that whole height
   here: with `aspect-ratio: 1/2`, a cell 46px wide and that caption it is 51 by 102px. Chromium has 46 by 92px and
   Firefox 46 by 102px.
 - Open: the height of a table's content goes through its ratio into its width, although §4.4 carries over only a
-  definite least height. In a grid with `width: min-content`, a table with `width: max-content; min-width:
-  fit-content; max-width: 50px; aspect-ratio: 2/1` around two words is 52px wide here, 50px in Firefox and 96px
-  in Chromium. With other widths Chromium is at 52px too.
+  definite least height. In a column with `align-items: flex-start`, a table with `min-width: min-content;
+  max-width: 50px; aspect-ratio: 2/1` around two words is 52 by 26px here, 50 by 26px in Firefox and 50 by 25px in
+  Chromium.
+- In a column, a table with a ratio, a maximum width and a cell over several rows gives other rows the height that
+  the cell lacks, although Chromium and Firefox both leave them alone. With `aspect-ratio: 2; max-width: 50px`, a
+  row 20px high, and in a second `tbody` a cell 12px high over two empty rows, the first row is 29px high here. The
+  browsers have different reasons: the table is 25px high in Chromium, which has no height to share out, and Firefox
+  counts the cell first (LLP 1186.000 S12.3 has both rules). The table is 38px high in Firefox and here.
 
 ## Out of an app's reach
 
