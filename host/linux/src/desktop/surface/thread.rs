@@ -74,8 +74,13 @@ struct State {
     said: usize,
 }
 
+#[cfg(feature = "app-surfaces")]
+pub type OpenFile = Arc<dyn Fn(&str) -> Option<std::fs::File> + Send + Sync>;
+
 /// What the window and the surface's thread pass each other.
 pub struct Inbox {
+    #[cfg(feature = "app-surfaces")]
+    pub open_file: Option<OpenFile>,
     origin: std::time::Instant,
     state: Mutex<State>,
     changed: Condvar,
@@ -102,6 +107,8 @@ struct Turn {
 impl Default for Inbox {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "app-surfaces")]
+            open_file: None,
             origin: std::time::Instant::now(),
             state: Mutex::default(),
             changed: Condvar::new(),

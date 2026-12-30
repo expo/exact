@@ -77,8 +77,13 @@ pub struct Link {
     /// Tells the host that a message waits.
     tell: Arc<dyn Fn() + Send + Sync>,
 }
+#[cfg(any(windows, test))]
+type Open = dyn Fn(&str) -> Result<std::fs::File, Refusal> + Send + Sync;
+
 #[derive(Default)]
 struct Passed {
+    #[cfg(any(windows, test))]
+    open: Option<Arc<Open>>,
     #[cfg(feature = "capture")]
     captures: Vec<Capture>,
     #[cfg(feature = "capture")]
@@ -102,6 +107,22 @@ impl Link {
     pub fn new(tell: Arc<dyn Fn() + Send + Sync>) -> Self {
         let passed = Arc::default();
         Self { passed, tell }
+    }
+    #[cfg(any(windows, test))]
+    pub fn set_file_opener(
+        &self,
+        open: impl Fn(&str) -> Result<std::fs::File, Refusal> + Send + Sync + 'static,
+    ) {
+        self.passed().open = Some(Arc::new(open));
+    }
+    #[cfg(any(windows, test))]
+    pub(crate) fn open_granted_file(&self, name: &str) -> Result<std::fs::File, Refusal> {
+        let open = self
+            .passed()
+            .open
+            .clone()
+            .ok_or("Open app files in a mounted Windows canvas.")?;
+        open(name)
     }
     fn passed(&self) -> MutexGuard<'_, Passed> {
         self.passed.lock().unwrap_or_else(PoisonError::into_inner)

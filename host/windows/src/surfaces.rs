@@ -82,8 +82,11 @@ impl Live {
         args: Vec<u8>,
         pans: u32,
         wake: Wake,
+        open_file: Option<thread::OpenFile>,
     ) -> (Self, Out) {
-        let inbox = Arc::new(Inbox::default());
+        let mut inbox = Inbox::default();
+        inbox.open_file = open_file;
+        let inbox = Arc::new(inbox);
         inbox.push(Pass::Args(args.clone()));
         let (send, replies) = mpsc::channel();
         let out = Out {
@@ -132,7 +135,13 @@ impl Live {
     }
 }
 
+#[cfg(feature = "outside")]
+fn reader((folder, grants): (std::path::PathBuf, String)) -> thread::OpenFile {
+    Arc::new(move |name| exact_fs::open_granted_file(&folder, &grants, name).ok())
+}
+
 pub(super) struct Canvases {
+    open_file: Option<thread::OpenFile>,
     library: Option<Arc<std::fs::File>>,
     minimized: bool,
     live: Vec<Live>,
@@ -140,9 +149,16 @@ pub(super) struct Canvases {
 }
 
 impl Canvases {
-    pub fn new(wake: Wake, library: Option<Arc<std::fs::File>>) -> Self {
+    pub fn new(wake: Wake, calls: &impl Sources) -> Self {
         Self {
-            library,
+            library: calls.surface_library(),
+            #[cfg(feature = "outside")]
+            open_file: calls
+                .preview_files()
+                .filter(|(_, grants)| !grants.is_empty())
+                .map(reader),
+            #[cfg(not(feature = "outside"))]
+            open_file: None,
             minimized: false,
             live: Vec::new(),
             wake,
@@ -235,8 +251,15 @@ impl Canvases {
                     .surface_engine()
                     .surface_pans(node, generation)
                     .unwrap_or(0);
-                let (live, out) =
-                    Live::mount(node, generation, name, args, pans, self.wake.clone());
+                let (live, out) = Live::mount(
+                    node,
+                    generation,
+                    name,
+                    args,
+                    pans,
+                    self.wake.clone(),
+                    self.open_file.clone(),
+                );
                 let file = std::env::current_exe()
                     .map_err(|e| e.to_string())?
                     .with_file_name("surface.dll");
@@ -480,6 +503,51 @@ mod tests {
     use super::*;
     use crate::Display;
 
+    #[cfg(feature = "outside")]
+    #[test]
+    fn captured_pixels_are_read_only_and_scoped_to_the_grant() {
+        use std::io::{BufReader, Write};
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("modules/screen-capture");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("display.png");
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::*;
+            options
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+        }
+        let mut still = options.create_new(true).write(true).open(&path).unwrap();
+        let mut png = png::Encoder::new(&mut still, 2, 1);
+        png.set_color(png::ColorType::Rgb);
+        let pixels = [255, 0, 0, 0, 0, 255];
+        png.write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+        let name = "app:/data/modules/screen-capture/display.png";
+        let open = reader((
+            root.path().into(),
+            "fs.read app:/data/modules/screen-capture".into(),
+        ));
+        let other = reader((root.path().into(), "fs.read app:/data/other".into()));
+        assert!(other(name).is_none());
+        assert!(open("app:/data/modules/screen-capture/../screen-capture/display.png").is_none());
+        let mut file = open(name).unwrap();
+        assert!(file.write_all(b"x").is_err());
+        let mut decoder = png::Decoder::new(BufReader::new(file)).read_info().unwrap();
+        let mut row = [0; 6];
+        decoder.next_frame(&mut row).unwrap();
+        assert_eq!(row, pixels);
+        drop(decoder);
+        drop(still);
+        #[cfg(windows)]
+        assert!(open(name).is_none());
+    }
+
     fn mount(source: &str) -> (Display, Vec<Out>) {
         let plan = contract::compile(source).unwrap();
         let mut page = Display::boot(plan, (100, 100), 96).unwrap();
@@ -496,7 +564,8 @@ mod tests {
                 .surface_engine()
                 .surface_pans(node, generation)
                 .unwrap_or(0);
-            let (live, out) = Live::mount(node, generation, name, args, pans, Arc::new(|| {}));
+            let (live, out) =
+                Live::mount(node, generation, name, args, pans, Arc::new(|| {}), None);
             page.view.surfaces.live.push(live);
             outputs.push(out);
         }

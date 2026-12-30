@@ -294,6 +294,12 @@ canvas has its own thread and device. In both the software and Direct3D paths th
 its latest picture in document order, clipped as an image. The program of an app without these
 canvases links neither the worker nor the library.
 
+On the Windows frame thread, `Cx::open_granted_file` takes an `app:/data/` address.
+The window opens the file under the app’s data folder with the same `fs.read` grants
+as the file viewer. The Windows V2 open entry gives the drawer a callback that transfers
+one read-only handle per successful call. A capture stays on disk until the module and
+all readers close their handles (LLP 1271.008 D10).
+
 A press focuses the canvas. Windows accepts `inputmode="text"` and `inputmode="none"` on a
 surface. Neither hint opens a software keyboard. The drawer hears physical keys, including Tab.
 Ctrl+Tab and Ctrl+Shift+Tab leave the canvas in either direction. A failed canvas takes no input or focus.

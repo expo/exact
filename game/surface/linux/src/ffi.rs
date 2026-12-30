@@ -52,6 +52,9 @@ pub struct Host {
     pub context: *mut c_void,
     /// Asks for a frame, from any thread.
     pub signal: extern "C" fn(*mut c_void),
+    /// Transfers one owned read handle, or null on refusal.
+    #[cfg(windows)]
+    pub open_file: extern "C" fn(*mut c_void, *const u8, usize) -> *mut c_void,
     /// Gives the context back once no thread of the app can call `signal`.
     pub release: extern "C" fn(*mut c_void),
 }
@@ -125,11 +128,26 @@ fn utf8(bytes: &[u8]) -> Result<&str, String> {
 pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host) -> *mut Session {
     // SAFETY: The caller keeps the name readable.
     let name = unsafe { bytes(name, len) };
+    #[cfg(windows)]
+    let host = Arc::new(host);
+    #[cfg(windows)]
+    let files = host.clone();
     let signal = Arc::new(move || {
         let host = &host;
         (host.signal)(host.context)
     });
-    let opened = guard(|| Canvas::open(rows, utf8(name)?, signal));
+    let link = Link::new(signal.clone());
+    #[cfg(windows)]
+    link.set_file_opener(move |name| {
+        use std::os::windows::io::FromRawHandle;
+        let handle = (files.open_file)(files.context, name.as_ptr(), name.len());
+        if handle.is_null() {
+            return Err(format!("Cannot open {name:?}. Check the app's fs.read grant and that the file still exists.").into());
+        }
+        // SAFETY: The host transferred a fresh read handle to this call.
+        Ok(unsafe { std::fs::File::from_raw_handle(handle) })
+    });
+    let opened = guard(|| Canvas::open_link(rows, utf8(name)?, link, signal));
     let (canvas, error) = match opened {
         Ok(canvas) => (Some(canvas), None),
         Err(why) => (None, Some(why)),
