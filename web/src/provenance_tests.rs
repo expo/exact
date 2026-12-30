@@ -278,6 +278,32 @@ fn disabled_style_selection_reads_the_current_app_source() {
     assert!(html.contains(r#"reads:["book"]"#));
 }
 
+/// Each derive reads the one before it twice, so the text of the last one in full holds the first
+/// 32,768 times.
+#[test]
+fn a_style_selection_calls_the_derives_that_it_reads() {
+    let mut source =
+        String::from("component App:\n  state count = 1\n  derive d0 = count + count\n");
+    for i in 1..16 {
+        source += &format!("  derive d{i} = d{0} + d{0}\n", i - 1);
+    }
+    source += r#"  action more:
+    count = count + 1
+  view:
+    button "More" appearance="none" press=more disabled=(d15 > 100):
+      :disabled:
+        opacity=0.5
+"#;
+    let (_temp, request) = fixture(&source);
+    let result = build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let selection = html.split("'data-selection':").nth(1).unwrap();
+    let selection = &selection[..selection.find("}})").unwrap()];
+    assert!(selection.len() < 1_000, "{}", selection.len());
+    assert!(selection.contains(r#"reads:["count"]"#), "{selection}");
+}
+
 #[test]
 fn consulted_inputs_skip_absent_watches_and_refuse_outside_app() {
     let temp = tempfile::tempdir().unwrap();
