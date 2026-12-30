@@ -103,6 +103,46 @@ component Decks:
 }
 
 #[test]
+fn a_placeholder_mounts_and_leaves_without_a_route_change() {
+    let source = r#"routes nav:
+  home "/" split width=320:
+    item "/item/:id"
+component App:
+  state ready = false
+  action toggle:
+    ready = !ready
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          button "Toggle" press=toggle testId="toggle"
+          if ready:
+            column navigationSplit="placeholder" testId="nothing":
+              text "Nothing Selected"
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.engine.open("/").unwrap();
+    h.engine.resize(Viewport {
+        width: 1024.,
+        height: 768.,
+        font: 16.,
+    });
+    h.apply(&Op::Present);
+    assert_eq!(h.scene.entries().len(), 1);
+    h.apply(&Op::Press("toggle"));
+    h.apply(&Op::Present);
+    let placeholder = h.node("nothing");
+    let entries = h.scene.entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].0.column, 1);
+    assert_eq!(entries[1].0.node, placeholder);
+    assert_eq!(columns(&mut h), [320, 704]);
+    h.apply(&Op::Press("toggle"));
+    assert_eq!(columns(&mut h), [1024]);
+    assert_eq!(h.scene.entries().len(), 1);
+}
+
+#[test]
 fn the_selected_list_owns_its_mounted_placeholder() {
     let source = r#"routes nav:
   tab start "/" split First width=320:

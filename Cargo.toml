@@ -177,6 +177,8 @@ members = [
     "scene",
     "scene/images",
     "secrets",
+    "services/authority",
+    "services/http",
     "session",
     "session/api",
     "session/web",

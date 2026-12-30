@@ -908,6 +908,7 @@ impl List {
                     || (old_start == removed
                         && removed <= self.prefix.len() - self.staged_pop_front));
             if grows || trims {
+                self.placement.steps_back = 0;
                 let front = old_start != 0 || new_start != 0;
                 if trims || body_changed || front {
                     self.remember_rows(&index, self.offset);
@@ -1032,6 +1033,7 @@ impl List {
             visits += kept.len() as u64;
             items.extend(kept.map(|i| self.row(i).clone()));
         }
+        self.placement.steps_back = 0;
         self.remember_rows(&index, self.offset);
         let summary = index
             .replace_key_strs(items.iter().map(|r| r.identity.as_str()), anchor.as_mut())

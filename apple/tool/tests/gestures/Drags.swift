@@ -1146,7 +1146,9 @@ final class Observe: XCTestCase {
     }
     let tap = swipe(b)
     XCTAssertTrue(app.staticTexts["Archived [-]"].exists)
-    XCTAssertLessThan(b.frame.minX, closed - 60)
+    let revealed = NSPredicate { _, _ in b.frame.minX < closed - 60 }
+    let arrival = XCTNSPredicateExpectation(predicate: revealed, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 5), .completed, app.debugDescription)
     // Only the symbol has the button tint on the trailing half of the row.
     let shot = XCUIScreen.main.screenshot()
     let y = b.frame.midY
@@ -1167,6 +1169,17 @@ final class Observe: XCTestCase {
       archive.tap()
       XCTAssertTrue(app.staticTexts["Archived [\(keys)]"].waitForExistence(timeout: 4))
     }
+    app.buttons["Clear"].tap()
+    b.press(forDuration: 1)
+    let delete = app.buttons["Delete"].firstMatch
+    XCTAssertTrue(delete.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    delete.tap()
+    let alert = app.alerts["Delete B?"]
+    XCTAssertTrue(alert.waitForExistence(timeout: 4))
+    XCTAssertEqual(app.alerts.count, 1)
+    alert.buttons["Cancel"].tap()
+    XCTAssertTrue(alert.waitForNonExistence(timeout: 4))
+    XCTAssertTrue(b.exists)
     app.buttons["Lock"].tap()
     let d = app.staticTexts["D"]
     _ = swipe(d)

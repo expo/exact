@@ -17,32 +17,21 @@ component App:
   view:
     text `${summary.total} ${total}`
 "#;
-    let app_rs = r#"use exact_app::{Answering, App, Error, Rows, Table, Value};
+    let app_rs = r#"use exact_app::{Error, Rows, Table};
 use exact_types::{Order, Summary};
-use std::rc::Rc;
 
+#[derive(Default)]
 struct Orders;
 exact_app::export!(Orders: sumScreen; best, boom, checkBool);
 
-impl App for Orders {
-    fn open(_: bool) -> Self { Orders }
-    fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move {
-            match (source.as_str(), &args[..]) {
-                ("sumScreen", [Value::Number(min_price)]) => {
-                    let table = tables.first().ok_or_else(|| Error::code("E_TABLE", "missing"))?;
-                    let sum = table.rows::<Order, _>(|rows| {
-                        rows.iter()
-                            .filter(|r| r.active() && r.price() >= *min_price)
-                            .map(|r| r.price() * r.quantity())
-                            .sum::<f64>()
-                    })?;
-                    Ok(Value::Number(sum))
-                }
-                _ => Err(Error::code("E_ARGUMENTS", source)),
-            }
-        })
+impl Orders {
+    async fn sum_screen(&self, orders: Table<Order>, min_price: f64) -> Result<f64, Error> {
+        Ok(orders.rows(|rows| {
+            rows.iter()
+                .filter(|r| r.active() && r.price() >= min_price)
+                .map(|r| r.price() * r.quantity())
+                .sum::<f64>()
+        }))
     }
 }
 
@@ -248,14 +237,13 @@ component App:
   view:
     text `${n}`
 "#;
-    let rs_no_direct = r#"use exact_app::{Answering, App, Error, Table, Value};
-use std::rc::Rc;
+    let rs_no_direct = r#"use exact_app::Error;
+#[derive(Default)]
 struct S;
 exact_app::export!(S: other);
-impl App for S {
-    fn open(_: bool) -> Self { S }
-    fn call(self: Rc<Self>, s: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        Box::pin(async move { Err(Error::code("E", s)) })
+impl S {
+    async fn other(&self) -> Result<(), Error> {
+        Ok(())
     }
 }
 "#;
@@ -536,17 +524,15 @@ component App:
   view:
     text `${total}`
 "#;
-    let rs6 = r#"use exact_app::{Answering, App, Error, Rows, Table, Value};
+    let rs6 = r#"use exact_app::{Error, Rows};
 use exact_types::Order;
-use std::rc::Rc;
 
+#[derive(Default)]
 struct Orders;
 exact_app::export!(Orders: desktopOnly; best);
-impl App for Orders {
-    fn open(_: bool) -> Self { Orders }
-    fn call(self: Rc<Self>, source: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
-        let source = source.to_owned();
-        Box::pin(async move { Err(Error::code("E_ARGUMENTS", source)) })
+impl Orders {
+    async fn desktop_only(&self) -> Result<String, Error> {
+        Ok(String::new())
     }
 }
 fn best(orders: Rows<'_, Order>) -> f64 {
