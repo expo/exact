@@ -183,8 +183,15 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              }\n\
              func rowRasterPendingAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> RowRasterPendingAsset? {\n\
              \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
-             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
-             \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
+             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n",
+        );
+        // A flat tile cannot follow the safe area or keep the live photo under a bar.
+        out.when(
+            hooks.image_edges,
+            "  guard (style?.extend ?? 0) == 0 else { return nil }\n",
+        );
+        out.push_str(
+            "  guard (style?.tint ?? 0) == 0 else { return nil }\n\
              \x20 let fit = style?.fit ?? 0\n\
              \x20 guard fit <= 3 else { return nil }\n\
              \x20 guard rect.width > 0, rect.height > 0 else { return nil }\n\

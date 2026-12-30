@@ -224,3 +224,45 @@ fn a_page_zoom_is_one_factor_above_zero() {
         );
     }
 }
+
+#[test]
+fn scaled_font_sizes_require_an_apple_host_and_a_positive_base() {
+    use contract::compile_path_ported_for_target;
+    let files = crate::diagnostics::App::new("scaled-font");
+    let source = |value: &str| {
+        format!("component App:\n  state small = false\n  view:\n    text \"Station\" font-size={value}\n")
+    };
+    for value in [
+        r#""-exact-scaled(20px, -exact-title2)""#,
+        r#"(small ? "-Exact-Scaled(16.5px, -exact-title-2)" : "14px")"#,
+    ] {
+        let path = files.write("app.contract", &source(value));
+        for target in ["ios", "macos"] {
+            let result = compile_path_ported_for_target(&path, target);
+            assert!(result.is_ok(), "{target}: {:?}", result.err());
+        }
+        let error = contract::compile_terminal(&source(value)).err().unwrap();
+        assert!(error.message.contains("-exact-scaled") && error.message.contains("Omit"));
+        for target in ["web", "linux", "windows", "android"] {
+            let errors = compile_path_ported_for_target(&path, target).err().unwrap();
+            assert!(
+                errors.iter().any(|e| e.message.contains("-exact-scaled")
+                    && e.message.contains("font-size=20")
+                    && e.span.line == 4),
+                "{target}: {errors:?}"
+            );
+        }
+    }
+    for args in [
+        "0px, -exact-body",
+        "-1px, -exact-body",
+        "1em, -exact-title1",
+        "20, -exact-body",
+        "20px, unknown",
+        "20px",
+        "1px, -exact-body, 2px",
+    ] {
+        let page = source(&format!(r#""-exact-scaled({args})""#));
+        assert!(contract::compile(&page).is_err(), "{args}");
+    }
+}
