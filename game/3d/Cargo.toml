@@ -32,6 +32,7 @@ exact-gpu-device.workspace = true
 [dev-dependencies]
 exact-game-2d.workspace = true
 exact-game-post.workspace = true
+exact-game-session.workspace = true
 exact-gpu-wgpu.workspace = true
 pollster.workspace = true
 

@@ -400,7 +400,7 @@ fn the_first_window_adopts_the_windowless_session_once() {
     let mount = &APP[APP
         .find("  @inline(__always) final func mountSessions")
         .unwrap()..APP.find("  /// Called at each layout").unwrap()];
-    let defaults = &APP[APP.find("private func deferIntentURL<").unwrap()
+    let defaults = &APP[APP.find("private func adoptPendingSession<").unwrap()
         ..APP
             .find("@inline(__always)\nprivate func ownsScene(")
             .unwrap()];

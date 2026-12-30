@@ -131,6 +131,14 @@ pub enum WindowPlacement {
     Separate,
 }
 
+/// Only an explicit discard can remove a visit that still has edits after a save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepartureAnswer {
+    KeepEditing,
+    Discard,
+    Saved,
+}
+
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
 /// Never stored in `scene/tables/scene.json` so whole-snapshot replay cannot double-fire it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

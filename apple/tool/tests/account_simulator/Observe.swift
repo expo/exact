@@ -72,9 +72,15 @@ final class Observe: XCTestCase {
         // https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
         let asked = prompt.waitForExistence(timeout: 20)
-        if asked { prompt.tap() }
-        print("ACCOUNT PROMPT \(asked ? "continued" : "absent")")
-        done = asked || rest != "required"
+        if asked {
+          // SpringBoard can expose Continue before the alert accepts a tap.
+          prompt.tap()
+          if !prompt.waitForNonExistence(timeout: 3) { prompt.tap() }
+          done = prompt.waitForNonExistence(timeout: Observe.bound)
+        } else {
+          done = rest != "required"
+        }
+        if done { print("ACCOUNT PROMPT \(asked ? "continued" : "absent")") }
       case "see": print("ACCOUNT SEEN \(rest) \(Observe.json(Observe.labels(app)))")
       case "ink":
         let (name, button) = Observe.split(rest, at: "=")
