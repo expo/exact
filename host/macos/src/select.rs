@@ -78,6 +78,7 @@ macro_rules! selection_flags {
             pub reader_scrolls: Vec<usize>,
             pub launch: Vec<String>,
             pub tooltip_delays: [Option<u16>; 2],
+            pub(crate) default_world: String,
             pub(crate) world_selector: String,
             pub(crate) embedded_session: bool,
             pub captured: Option<CapturedInputs>,
@@ -134,6 +135,7 @@ macro_rules! selection_flags {
                 $plan: &Plan, $config: &MacosAppConfig, $release: bool, $views: bool, $modules: bool,
             ) -> Self {
                 use EventKind::*;
+                let default_world = default_world($plan, $config);
                 let $base = Self {
                     archive_plan: CoreArchivePlan {
                         $($($core: $core_test,)?)*
@@ -151,7 +153,8 @@ macro_rules! selection_flags {
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
-                    world_selector: exact_apple_tool::build::world_surface_selector($plan, crate::links::updates::DEFAULT_WORLD),
+                    world_selector: exact_apple_tool::build::world_surface_selector($plan, default_world),
+                    default_world: default_world.to_owned(),
                     ..Self::default()
                 };
                 Self {
@@ -395,6 +398,7 @@ selection_flags! {
         motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
+        url_results: true [input] derived(base.url_queries || base.url_replies),
         share_results: true [input] from exact_core_plan::share_results_required(plan),
         share_files: true [standard_library] from selection::share_files_required(plan, "macos"),
         share_html: true from selection::share_html_required(plan),
@@ -622,9 +626,12 @@ selection_flags! {
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.archive_plan.canvas_capture || base.reveal || base.share || base.open_url
+            || base.url_queries || base.url_replies
             || base.archive_plan.mac_show_file || base.archive_plan.show_picker || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
+        url_queries: true from exact_core_plan::calls_command(plan, "canOpenURL"),
+        url_replies: true from url_replies(plan),
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
@@ -936,6 +943,10 @@ pub(crate) fn embeds_routes(plan: &Plan) -> bool {
         })
 }
 
+pub(crate) fn url_replies(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 2)
+}
+
 pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
     exact_core_plan::calls_command(plan, exact_core_plan::PAGE_ZOOM_COMMAND)
 }
@@ -1131,6 +1142,17 @@ fn paragraph_menus(plan: &Plan) -> bool {
                             .any(|b| b.is_prop(PropId::ContextPopover))
                 }))
     })
+}
+
+/// The world of a `canvas` that names none. An app lists this name for its updates, so a plan
+/// whose canvases all name a world keeps one name whatever `app.json` declares.
+fn default_world<'a>(plan: &Plan, config: &'a MacosAppConfig) -> &'a str {
+    let unnamed =
+        |n: exact_plan::NodesRow| n.node_type == NodeType::Canvas as u8 && n.surface.is_none();
+    let world = config.default_world.as_deref();
+    world
+        .filter(|_| plan.nodes.iter().any(unnamed))
+        .unwrap_or("world")
 }
 
 fn has_style(plan: &Plan, id: StyleId) -> bool {

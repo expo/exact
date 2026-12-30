@@ -90,6 +90,9 @@ pub(in super::super) fn exercise_list_fixture(
         manifest["packages"] = serde_json::json!(["@exact/clipboard"]);
         manifest["grants"] = serde_json::json!(["clipboard.write"]);
     }
+    if case == "OpenURL" {
+        manifest["open_url"] = serde_json::json!({"schemes":["reader"]});
+    }
     if case == "Share" {
         manifest["grants"] = serde_json::json!(["fs.read app:/data"]);
     }

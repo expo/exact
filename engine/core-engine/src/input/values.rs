@@ -1,14 +1,26 @@
 //! The event that a field action sends, and the values that go with it.
 use super::*;
 
-pub(crate) fn mouse_hover(bounds: Option<[f32; 4]>) -> [Value; 2] {
-    let mut record: Vec<_> = bounds
-        .unwrap_or_default()
-        .into_iter()
-        .map(|v| Value::Number(v.into()))
-        .collect();
-    record.push(Value::str("mouse"));
-    [Value::Bool(bounds.is_some()), Value::record(record)]
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    /// Whether the mouse is over an element, and the record that its `hover` action takes.
+    pub(crate) fn hover_args(
+        &self,
+        _node: u32,
+        bounds: Option<[f32; 4]>,
+        _crossing: Option<&exact_engine_api::Crossing>,
+    ) -> [Value; 2] {
+        let over = Value::Bool(bounds.is_some());
+        #[cfg(feature = "contact-input")]
+        if let Some(record) = self.crossing_record(_node, _crossing) {
+            return [over, record];
+        }
+        let bounds = bounds.unwrap_or_default().into_iter();
+        let mut record: Vec<_> = bounds.map(|v| Value::Number(v.into())).collect();
+        record.push(Value::str("mouse"));
+        [over, Value::record(record)]
+    }
 }
 
 /// The Contract record `MarkdownSelection`. A host without pills has no selected atom.
@@ -27,7 +39,7 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
     use exact_engine_api::FieldAction::*;
     match action {
         Focus(_) => EventKind::Focus,
-        Hover(_) => EventKind::Hover,
+        Hover(..) => EventKind::Hover,
         #[cfg(feature = "contact-input")]
         Contact(contact) => match contact.edge {
             exact_engine_api::ContactEdge::Down => EventKind::Pointerdown,

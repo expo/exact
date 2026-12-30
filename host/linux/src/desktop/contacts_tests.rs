@@ -833,6 +833,95 @@ fn seeded_a_dialog_and_a_fixed_child_tell_of_a_press_in_a_real_window() {
     in_window(name, contract::compile(LIFTED).unwrap(), use_lifted());
 }
 
+const CROSSED: &str = r#"component App:
+  state log = ""
+  action over(id: string, inside: bool, e: PointerEvent):
+    log = `${log}${id}:${inside ? "in" : "out"} ${e.target} ${round(e.offsetX)},${round(e.offsetY)} ${round(e.clientX)},${round(e.clientY)} ${e.button} ${e.buttons} ${e.pressure} ${e.shiftKey} ${e.movementX},${e.movementY}; `
+  action pointer(inside: bool, e: PointerEvent):
+    log = `${log}${inside ? "in" : "out"} pointer ${e.width}; `
+  action measure(inside: bool, e: HoverEvent):
+    log = `${log}${inside ? "in" : "out"} box ${e.width}; `
+  action flag(inside: bool):
+    log = `${log}${inside ? "in" : "out"}; `
+  action down(e: PointerEvent):
+    log = `${log}down ${round(e.offsetX)},${round(e.offsetY)}; `
+  action word(inside: bool, e: PointerEvent):
+    log = `${log}${inside ? "in" : "out"} ${e.target} ${round(e.clientX)}; `
+  view:
+    column width=400 height=400:
+      box id="pad" width=200 height=60 box-sizing="border-box" border-width=4 border-style="solid" border-color="black" hover=over("pad") pointerdown=down:
+        box width=100 height=20 hover=over("child"):
+          text "Pad"
+      Pad(hear=pointer)
+      Pad(hear=measure)
+      Pad(hear=flag)
+      text height=30:
+        text "Read "
+        text "carefully" id="word" hover=word
+      text `Log ${log}.`
+
+component Pad(hear: action):
+  state size = 120
+  view:
+    box width=size height=30 hover=hear
+"#;
+
+async fn use_crossed() {
+    let hand = Hand::opened("Pad").await;
+    let mut log = String::new();
+    at(&hand, 0., [300., 50.], &["keydown", "shift"]).await;
+    // The box without an ID names the one around it. The offsets start inside the border.
+    at(&hand, 0., [50., 15.], &[]).await;
+    log += "pad:in pad 46,11 50,15 -1 0 0 true 0,0; child:in pad 46,11 50,15 -1 0 0 true 0,0; ";
+    logs(&hand, &log).await;
+    hand.run(&["keyup", "shift"]).await;
+    at(&hand, 0., [150., 50.], &[]).await;
+    log += "child:out pad 146,46 150,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    at(&hand, 0., [150., 50.], &["mousedown", "1"]).await;
+    log += "down 146,46; ";
+    logs(&hand, &log).await;
+    // GTK tells of a crossing only once the button is up.
+    at(&hand, 0., [300., 50.], &["mouseup", "1"]).await;
+    log += "pad:out pad 296,46 300,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    // Each action of one component gets the record that it takes.
+    for (top, inside, outside) in [
+        (60., "in pointer 1; ", "out pointer 1; "),
+        (90., "in box 120; ", "out box 0; "),
+        (120., "in; ", "out; "),
+    ] {
+        at(&hand, top, [50., 15.], &[]).await;
+        log += inside;
+        logs(&hand, &log).await;
+        at(&hand, top, [300., 15.], &[]).await;
+        log += outside;
+        logs(&hand, &log).await;
+    }
+    // A part of a paragraph.
+    at(&hand, 150., [60., 15.], &[]).await;
+    log += "in word 60; ";
+    logs(&hand, &log).await;
+    at(&hand, 150., [300., 15.], &[]).await;
+    log += "out word 300; ";
+    logs(&hand, &log).await;
+    // A mouse outside the window has no place there, so it has its last one in the box.
+    at(&hand, 0., [10., 50.], &[]).await;
+    log += "pad:in pad 6,46 10,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    hand.run(&["mousemove", "999", "799"]).await;
+    log += "pad:out pad 6,46 10,50 -1 0 0 false 0,0; ";
+    logs(&hand, &log).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_hover_action_reads_the_pointer_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_hover_action_reads_the_pointer_in_a_real_window";
+    in_window(name, contract::compile(CROSSED).unwrap(), use_crossed());
+}
+
 const DATE: f32 = 240.;
 
 const CONTROLS: &str = r#"component App:

@@ -554,7 +554,7 @@ component App:
     extra.types[port.0 as usize].fields.len = 2;
     assert!(refused(&extra).contains("exactGeometry"));
     let mixed = source.replace("scroll: Port?", "scroll: Port?, available: bool");
-    assert!(refused(&plan(&mixed)).contains("exactGeometry"));
+    assert!(refused(&plan(&mixed)).contains("only `scroll.visibleKeys`"));
 }
 
 #[test]

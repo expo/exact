@@ -274,7 +274,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
 impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
     /// Boot an admitted terminal plan seeded with [`TerminalCarry`] before derives and
-    /// initial resource questions run (LLP 1211.003 D3).
+    /// initial resource questions run (LLP 1211.003 D3). The initializers of states that are not
+    /// carried read `host_facts`.
+    #[allow(clippy::too_many_arguments)]
     pub fn boot_terminal_with_carry(
         &self,
         id: impl Into<exact_core::layout_seam::SessionInputs>,
@@ -282,6 +284,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         location: &str,
         now_ms: f64,
         split_geom: exact_core_eval::routes::ViewportGeometry,
+        host_facts: Option<exact_core_data::host_facts::HostFacts>,
         carry: &TerminalCarry,
     ) -> Result<(Session<DATA, SELECT>, Vec<Option<Value>>, CarryReport), String> {
         let mut seed = CarrySeed {
@@ -297,7 +300,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             now_ms,
             None,
             split_geom,
-            None,
+            host_facts,
             None,
             Some(&mut seed),
         )?;
