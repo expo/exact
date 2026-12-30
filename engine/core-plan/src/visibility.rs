@@ -17,6 +17,13 @@ pub fn declaration(b: &BindingsRow) -> bool {
 }
 
 impl crate::Links {
+    pub fn projects_visibility(&self) -> bool {
+        #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+        return self.columns.is_some_and(|c| c.project_visibility);
+        #[cfg(all(exact_core_product, not(exact_canvas_visibility)))]
+        false
+    }
+
     /// Whether each node carries the `visibility` that it declares.
     pub fn carries_visibility(&self) -> bool {
         self.columns.is_some_and(crate::ColumnLink::visibility)
@@ -150,6 +157,48 @@ pub fn passive_hidden_text(p: &Plan, n: &NodesRow) -> bool {
 }
 
 impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
+    /// A hidden box becomes an empty scene box. A platform surface that owns
+    /// content outside the box must stay mounted under its own presenter's rules.
+    pub fn apple_visibility(&self) -> impl Fn(NodesId) -> bool + use<'_, 'p, SELECT> {
+        let p = self.plan;
+        let ancestors =
+            |node: &NodesRow| self.ancestors_until(node.parent, node.arm, None, |_, _, _| false);
+        let outside = |n: &NodesRow| {
+            !crate::sites::button(p, n)
+                && !matches!(
+                    NodeType::from_wire(n.node_type),
+                    Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::Image)
+                )
+                || node_bindings(p, n).any(|b| {
+                    b.is_prop(PropId::Popover)
+                        || b.is_prop(PropId::NavigationKey)
+                        || b.is_prop(PropId::SemanticTag)
+                            && matches!(b.direct_text(p), Some("header" | "dialog"))
+                })
+        };
+        let blocked = LazyCell::new(move || {
+            let mut blocked = vec![false; p.nodes.len()];
+            for (i, n) in p.nodes.iter().enumerate().filter(|(_, n)| outside(n)) {
+                blocked[i] = true;
+                for id in ancestors(&n) {
+                    blocked[id.0 as usize] = true;
+                }
+            }
+            blocked
+        });
+        move |id| {
+            let node = p.node(id);
+            !blocked[id.0 as usize]
+                && self.independent(&node)
+                && ancestors(&node).into_iter().all(|parent| {
+                    let n = p.node(parent);
+                    !crate::sites::button(p, &n)
+                        && n.node_type != NodeType::Pressable as u8
+                        && crate::sites::literal_text(p, &n, PropId::SemanticTag) != Some("header")
+                })
+        }
+    }
+
     /// A native caption or paragraph may draw its descendants as a single string.
     /// `leaf` answers whether an element holds nothing.
     pub fn hidden_content<'a>(

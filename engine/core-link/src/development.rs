@@ -118,6 +118,11 @@ pub const fn apple_development(mac: bool, images: bool) -> Links {
         (false, true) => (PICTURES, &const { read::<false, IMAGE_ROWS>(PICTURES) }),
     };
     Links {
+        columns: Some(if mac {
+            &const { crate::STATUS_COLUMNS.with_apple_visibility() }
+        } else {
+            &const { PLAIN.columns.unwrap().with_apple_visibility() }
+        }),
         native: Some(if mac {
             &super::NativeTables::APPKIT_WINDOW
         } else {

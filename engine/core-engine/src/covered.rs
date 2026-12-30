@@ -226,6 +226,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if SELECT & exact_core_plan::CARRIED == 0 {
             return false;
         }
+        if self.view.sites.projects_visibility() && publication::visibility::hidden(reader, slot) {
+            return true;
+        }
         let inert = PropId::Inert as u16;
         let mut cur = Some(slot);
         while let Some(id) = cur {
@@ -607,6 +610,9 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
 
     fn row(&mut self, row: &TextNode, created: bool) -> Option<()> {
         let sites = &self.view.sites;
+        if sites.projects_visibility() && publication::visibility::changed(self.core, row.id) {
+            return None;
+        }
         let (kind, site) = sites.site(self.core, row.id)?;
         let p = &row.properties;
         if publication::navigates(row) || self.row_error(row, site) {
@@ -657,9 +663,13 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             self.preserved = Preserved::Outside(node);
         }
         if site.node_type == NodeType::Control as u8 {
-            let (current, _) =
-                publication::Sites::<SELECT>::kind(&sites.plan, site, Some(row), sites.hidden_text)
-                    .ok()?;
+            let (current, _) = publication::Sites::<SELECT>::kind(
+                &sites.plan,
+                site,
+                Some(row),
+                sites.hidden_text(),
+            )
+            .ok()?;
             if current as u32 != published.kind {
                 return None;
             }

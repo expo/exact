@@ -162,6 +162,7 @@ pub const fn ios_target() -> Links {
         ..product_styles::<IMAGE_ROWS>(*BASE.styles.unwrap())
     };
     Links {
+        columns: Some(&const { BASE.columns.unwrap().with_apple_visibility() }),
         native: Some(&NativeTables::UIKIT_WINDOW),
         styles: Some(&STYLES),
         ..BASE

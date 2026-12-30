@@ -26,6 +26,13 @@ enum Bars {
     DrawnWithSidebar,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Visibility {
+    None,
+    Passive,
+    Projected,
+}
+
 pub(crate) struct Sites<const SELECT: u32> {
     // Authored rows never grow. A boxed slice saves the word that `concentric` needs.
     pub(super) authored: Box<[(Kind, Site)]>,
@@ -43,7 +50,7 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) presentation: exact_core_plan::presentation::Policies,
     pub roots: Vec<SlotId>,
     pub(super) root_font: bool,
-    pub(crate) hidden_text: bool,
+    visibility: Visibility,
     pub stacking: bool,
     #[cfg(exact_fixed_boxes)]
     pub(super) fixed: bool,
@@ -164,6 +171,14 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
     }
 
+    pub(crate) fn hidden_text(&self) -> bool {
+        self.visibility == Visibility::Passive
+    }
+
+    pub(crate) fn projects_visibility(&self) -> bool {
+        SELECT & exact_core_plan::HIDDEN_TEXT != 0 && self.visibility == Visibility::Projected
+    }
+
     // A press can arrive before the host sees the next frame. Read the live row.
     pub(crate) fn canvas_hidden(&self, row: &TextNode) -> bool {
         self.columns.is_some_and(|c| {
@@ -187,8 +202,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
             && exact_core_plan::visibility::selected(_uses);
-        // A node that carries its `visibility` keeps its kind while hidden.
-        let hidden_text = hidden_text && !links.carries_visibility();
+        let visibility = if !hidden_text {
+            Visibility::None
+        } else if !links.carries_visibility() {
+            Visibility::Passive
+        } else if links.projects_visibility() {
+            Visibility::Projected
+        } else {
+            Visibility::None
+        };
+        let hidden_text = visibility == Visibility::Passive;
         let order = if links.mounts_scene() {
             exact_core_plan::mount_order(plan, links.regions)
         } else {
@@ -248,7 +271,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .map(|resolve| resolve(plan, links.styles.map(|s| s.parse)))
                 .unwrap_or_default(),
             authored: authored.into_boxed_slice(),
-            hidden_text,
+            visibility,
             roots,
             root_font: SELECT & exact_core_plan::ROOT_FONT != 0
                 && exact_core_plan::sets_root_font(_uses),

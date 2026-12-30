@@ -1402,3 +1402,15 @@ fn keyboard_recovery_does_not_post_to_voiceover() {
         assert!(!source.contains("AccessibilityNotification"));
     }
 }
+
+#[test]
+#[ignore = "checks the accessibility tree and taps the same point twice in a release app"]
+fn bound_visibility_keeps_space_and_passes_presses_through() -> Result<()> {
+    observe_controls(
+        "bound-visibility",
+        "apple/tool/tests/accessibility/visibility.contract",
+        false,
+        include_str!("accessibility/BoundVisibility.swift"),
+        "BoundVisibility",
+    )
+}

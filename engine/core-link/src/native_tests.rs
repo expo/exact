@@ -1339,3 +1339,45 @@ component App:
     }
     assert!(admitted.is_empty(), "admitted {admitted:?}");
 }
+
+#[test]
+fn apple_visibility_selects_only_hosts_that_can_empty_the_whole_box() {
+    for (element, projects) in [
+        (r#"text "Measure" visibility="hidden""#, Some(false)),
+        (
+            r#"text "Label" visibility=(open ? "visible" : "hidden")"#,
+            Some(true),
+        ),
+        (
+            r#"button "Go" visibility=(open ? "visible" : "hidden")"#,
+            Some(true),
+        ),
+        (
+            r#"column visibility="hidden":
+      input aria-label="Name""#,
+            None,
+        ),
+        (
+            r#"text:
+      text "Run" visibility=(open ? "visible" : "hidden")"#,
+            None,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state open = true\n  view:\n    {element}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let result = emit(&plan, false, false, true, false);
+            if let Some(expected) = projects {
+                assert_eq!(
+                    result.unwrap().contains("with_apple_visibility"),
+                    expected,
+                    "{element}"
+                );
+            } else {
+                assert!(result.unwrap_err().contains("visibility"), "{element}");
+            }
+        }
+    }
+}

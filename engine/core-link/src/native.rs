@@ -784,6 +784,12 @@ pub(super) fn admit_product(
             .calculations
             .extend(crate::appkit::uikit_vertical_refusals(plan));
     }
+    if !collection
+        && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && super::canvas_visibility(plan)
+    {
+        links.columns = Some(&const { super::DYNAMIC.columns.unwrap().with_apple_visibility() });
+    }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;
     if with_images {

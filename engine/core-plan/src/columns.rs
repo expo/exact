@@ -52,6 +52,9 @@ pub struct ColumnLink {
     /// Every node carries the `visibility` that it declares.
     #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
     pub visibility: bool,
+    /// Publish hidden nodes as empty boxes while keeping independently visible children.
+    #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+    pub project_visibility: bool,
 }
 
 impl ColumnLink {
@@ -101,6 +104,8 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     authored: false,
     #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
     visibility: false,
+    #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+    project_visibility: false,
     kind: if cfg!(exact_confirm_leave)
         || support::FIELD_PAINT
         || support::INLINE_ATOMS
@@ -563,6 +568,14 @@ impl ColumnLink {
                 }
                 result
             },
+            ..self.with_visibility()
+        }
+    }
+
+    pub const fn with_apple_visibility(self) -> Self {
+        Self {
+            #[cfg(any(not(exact_core_product), exact_canvas_visibility))]
+            project_visibility: true,
             ..self.with_visibility()
         }
     }

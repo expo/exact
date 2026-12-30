@@ -58,12 +58,9 @@ const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
 #[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
 const LINKS: exact_core_plan::Links = {
     let mac = cfg!(exact_host_appkit);
-    let mut links = exact_core_link::apple_window(mac, cfg!(exact_canvas_images))
+    let links = exact_core_link::apple_window(mac, cfg!(exact_canvas_images))
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(exact_wakelock));
-    if mac {
-        links.columns = Some(exact_core_link::STATUS_COLUMNS);
-    }
     // The full text engine attaches its shaper to a driver of its own.
     #[cfg(feature = "tier2-text")]
     let links = exact_core_plan::Links {

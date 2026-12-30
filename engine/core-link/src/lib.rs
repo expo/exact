@@ -362,7 +362,11 @@ fn link_product<const EMIT: bool>(
     }
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
-    let visible = android && exact_core_plan::visibility::selected(used) && canvas_visibility(p);
+    let visible = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+    ) && exact_core_plan::visibility::selected(used)
+        && canvas_visibility(p);
     let session = visible
         || reach == Reach::Expressions
         || exact_core_plan::needs_session(p, used, base_links.opcodes);
@@ -820,7 +824,11 @@ fn link_product<const EMIT: bool>(
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
         own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
         if visible {
-            own.push_str(".with_canvas_visibility()");
+            own.push_str(if android {
+                ".with_canvas_visibility()"
+            } else {
+                ".with_apple_visibility()"
+            });
         }
         own = match placed {
             true => format!("Some(&const {{ {own}.with_status_items() }})"),
