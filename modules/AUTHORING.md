@@ -1743,6 +1743,10 @@ component App:
   `activated`. On the web, Enter and Space do too. A drag selects text and
   sends nothing. On iOS and macOS, a double tap or double click selects
   a word. Selecting text or dismissing a selection sends no action.
+  With VoiceOver, focus the sentence and choose a span from Actions.
+  Each action gives the span’s text and its position among all spans.
+  For 東京に東京 with a span on each 東 and 京, choose 京 4 to send the
+  second 京’s ID to `activated`.
 
 Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
