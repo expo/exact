@@ -382,7 +382,8 @@ impl Renderer {
 
     /// Whether the host must submit another [`Self::upload`] before drawing.
     /// Immutable images and geometry over 2 MiB in total share a 2 MiB budget
-    /// per upload. Smaller sets go with the first frame.
+    /// per upload. Smaller sets go with the first frame, and geometry written
+    /// after it goes with the next one.
     pub fn uploading_images(&self) -> bool {
         self.gpu
             .images

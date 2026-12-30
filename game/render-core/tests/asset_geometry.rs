@@ -463,6 +463,36 @@ fn bounded_widening_replaces_even_a_finished_list_before_draw() {
 }
 
 #[test]
+fn bounded_writes_after_resources_are_made_stop_at_the_first_draw() {
+    // Four-byte indices of this list pass the bound and two-byte ones fit.
+    let mut scene = Scene::new(65_537, vec![1; 700_000]);
+    let id = scene.geometry();
+    scene.renderer.write_indices(id, 0, &[1]);
+    let made = scene.renderer.upload();
+    assert!(!scene.renderer.writing());
+    let (narrow, _) = allocation(&made, BufferUsage::INDEX);
+
+    scene.renderer.write_indices(id, 1, &[65_536]);
+    let mut offset = 0;
+    let mut wide = None;
+    while scene.renderer.uploading_images() {
+        let frame = scene.renderer.upload();
+        assert!(frame.bytes.len() <= LIMIT);
+        let wide = *wide.get_or_insert_with(|| allocation(&frame, BufferUsage::INDEX).0);
+        assert_eq!(writes(&frame, wide), [(offset, frame.bytes.as_slice())]);
+        offset += frame.bytes.len() as u64;
+    }
+    assert_ne!(wide, Some(narrow));
+    assert_eq!(offset, 2_800_000);
+
+    // Play may rewrite any amount each tick, so later writes never hold a draw.
+    scene.frame(1);
+    scene.renderer.write_indices(id, 0, &vec![2; 700_000]);
+    assert!(!scene.renderer.uploading_images());
+    assert_eq!(scene.frame(1).bytes.len() / LIMIT, 1);
+}
+
+#[test]
 #[should_panic(expected = "Renderer::upload")]
 fn seeded_draw_partway_through_bounded_geometry_is_refused() {
     let mut scene = Scene::new(300_000, vec![0, 1, 2]);

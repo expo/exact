@@ -142,9 +142,12 @@ impl Gpu {
             return;
         }
         let (mut images, mut geometry) = (0usize, 0usize);
-        for slot in &mut slots[self.made.len()..] {
-            for image in &slot.registered.textures {
-                images = images.saturating_add(image.len());
+        let first = self.first_staged();
+        for (n, slot) in slots.iter_mut().enumerate().skip(first) {
+            if n >= self.made.len() {
+                for image in &slot.registered.textures {
+                    images = images.saturating_add(image.len());
+                }
             }
             for mesh in &mut slot.registered.geometry {
                 geometry = geometry.saturating_add(mesh.vertices.pending_bytes());
@@ -167,7 +170,7 @@ impl Gpu {
         let at = self.images.get_or_insert_with(|| {
             Box::new(Cursor {
                 slot: self.made.len(),
-                mesh_slot: self.made.len(),
+                mesh_slot: first,
                 ..Default::default()
             })
         });
@@ -175,9 +178,20 @@ impl Gpu {
         at.stage_geometry |= stage_geometry;
     }
 
+    /// The first producer whose geometry the bound covers. Until something is
+    /// drawn that is every producer, made or not. A later write goes with the
+    /// next draw, so a game that rewrites large meshes each tick keeps drawing.
+    fn first_staged(&self) -> usize {
+        if self.targets.is_empty() {
+            0
+        } else {
+            self.made.len()
+        }
+    }
+
     /// A write may widen a list even after its last chunk was submitted.
     pub(crate) fn geometry_changed(&mut self, slots: &mut [Slot], slot: usize) {
-        if slot < self.made.len() {
+        if slot < self.first_staged() {
             return;
         }
         if let Some(at) = self.images.as_mut().filter(|at| at.stage_geometry) {
