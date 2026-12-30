@@ -89,6 +89,10 @@ impl SwiftHooks {
             "accent/CaretColour",
         );
         let textarea = self.field && enabled(selection::textarea);
+        config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
+        if config.editor_find {
+            sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
+        }
         self.field_decorations = config.field_decorations;
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
@@ -204,6 +208,41 @@ fn inline_search_links_cancel_only_for_a_handler_or_reload() {
                 .any(|path| path.ends_with("InlineSearch.swift")),
             expected
         );
+    }
+}
+
+#[test]
+fn editor_find_links_only_for_the_opt_in_or_reload() {
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("-exact-find=false", false, false),
+        ("-exact-find=true", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    textarea aria-label=\"Note\" {attribute}\n"
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("TextAreaFind.swift"));
+        assert_eq!(config.editor_find, expected);
+        assert_eq!(linked(&sources), expected);
+        let escape = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("FindEscape.swift"));
+        assert_eq!(escape(&sources), expected);
+        if !reloadable {
+            let host = crate::build::native_session::Host::default()
+                .field()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .command_drain()
+                .emit(&plan)
+                .unwrap();
+            assert_eq!(linked(&host.required_sources), expected);
+            assert!(!escape(&host.required_sources));
+            assert_eq!(host.required_cfgs.contains(&"exact_editor_find"), expected);
+        }
     }
 }
 

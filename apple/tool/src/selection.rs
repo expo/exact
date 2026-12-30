@@ -433,22 +433,32 @@ pub fn pad_buttons(plan: &Plan) -> bool {
     exact_core_plan::names_shortcut(plan, exact_stdlib::shortcut::names_gamepad)
 }
 
-/// Whether a button can name Command-Z, with or without Shift. A computed value can name it later.
+pub(crate) fn find_button(plan: &Plan) -> bool {
+    command_button(plan, "f", false)
+}
+
 pub(crate) fn undo_button(plan: &Plan) -> bool {
-    let undoes = |chord: &str| {
+    command_button(plan, "z", true)
+}
+
+/// A computed shortcut can name a system command after launch.
+fn command_button(plan: &Plan, letter: &str, allow_shift: bool) -> bool {
+    let matches = |chord: &str| {
         let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
         let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
         parts.split_last().is_some_and(|(key, held)| {
-            key == "z"
+            key == letter
                 && held.iter().any(command)
-                && held.iter().all(|p| command(p) || p == "shift")
+                && held
+                    .iter()
+                    .all(|p| command(p) || allow_shift && p == "shift")
         })
     };
     plan.nodes.iter().any(|node| {
         node_bindings(plan, &node).any(|b| {
             b.is_prop(PropId::AccessibilityKeyShortcuts)
                 && literal_string(plan, b.expr)
-                    .is_none_or(|keys| keys.split_whitespace().any(undoes))
+                    .is_none_or(|keys| keys.split_whitespace().any(matches))
         })
     })
 }
