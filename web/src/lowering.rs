@@ -778,16 +778,12 @@ fn lower_at(
                 .cloned()
                 .ok_or("unbound action parameter")?,
             Opcode::LoadDerive => {
-                if plan
-                    .component_defs
-                    .iter()
-                    .any(|def| id >= def.props.start && id < def.props.start + def.props.len)
-                {
-                    return Err("component prop derive is dynamic".into());
-                }
                 if let Some(value) = ctx.memo.get(&(id, depth)) {
                     frame.stack.push(Rc::new(value.clone()?));
                     continue;
+                }
+                if plan.component_prop(id).is_some() {
+                    return Err("component prop derive is dynamic".into());
                 }
                 let derive = &plan.derives[id as usize];
                 let body =
