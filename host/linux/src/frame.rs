@@ -847,7 +847,7 @@ impl Frame {
         let invalid = w == 0 || h == 0 || w.checked_mul(h) != Some(src.pixels.len());
         let alpha = layer.0;
         #[cfg(feature = "smooth-pictures")]
-        let (mask, clip, draw) = {
+        let (mask, clip, circular, draw) = {
             let background = layer.1;
             // A cover image can extend past its circular box.
             // Crop to that box, but keep sampling relative to the full picture.
@@ -903,7 +903,7 @@ impl Frame {
                     blend(pixel, faded(rgba, alpha));
                 }
             };
-            (mask, clip, draw)
+            (mask, clip, circular, draw)
         };
         if invalid {
             return;
@@ -922,7 +922,19 @@ impl Frame {
         self.rows(mask, clip.within(dest), |x, y, row| {
             let src_y = (y - dest.y) as usize * h / dest.h as usize;
             let samples = &src.pixels[src_y * w..][..w];
-            for (dx, pixel) in ((x - dest.x) as usize..).zip(row) {
+            let start = (x - dest.x) as usize;
+            #[cfg(feature = "smooth-pictures")]
+            if w == width && alpha == 255 && !circular {
+                let span = &samples[start..][..row.len()];
+                // An opaque span needs only a change of channel order.
+                if span.iter().fold(u32::MAX, |all, pixel| all & pixel) & 255 == 255 {
+                    for (pixel, rgba) in row.iter_mut().zip(span) {
+                        *pixel = opaque(*rgba);
+                    }
+                    return;
+                }
+            }
+            for (dx, pixel) in (start..).zip(row) {
                 let src_x = if w == width { dx } else { dx * w / width };
                 #[cfg(feature = "smooth-pictures")]
                 draw(pixel, samples[src_x], dx, (y - dest.y) as usize);
