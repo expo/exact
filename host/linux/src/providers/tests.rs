@@ -1113,15 +1113,16 @@ component App:
 }
 
 #[test]
-fn a_windows_image_copy_reaches_the_package_worker() {
-    struct Copy(mpsc::Sender<String>);
+fn a_windows_image_copy_reports_the_worker_result() {
+    struct Copy;
     impl Service for Copy {
         fn invoke(&mut self, _: &Context, name: &str, args: &Fields) -> Result<Json, String> {
             assert_eq!(name, "writeImage");
-            self.0
-                .send(args["source"].as_str().unwrap().into())
-                .unwrap();
-            Ok(Json::Null)
+            match args["source"].as_str().unwrap() {
+                "assets/badge.png" => Ok(Json::Null),
+                "app:/data/bad.png" => Err("INVALID_IMAGE".into()),
+                path => panic!("unexpected picture {path}"),
+            }
         }
     }
     let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
@@ -1134,10 +1135,9 @@ fn a_windows_image_copy_reaches_the_package_worker() {
     let schema =
         local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
             .unwrap();
-    let (send, received) = mpsc::channel();
     let package = Package {
         schema,
-        open: Box::new(move || Box::new(Copy(send))),
+        open: Box::new(|| Box::new(Copy)),
     };
     let mut grants = SessionGrants::default();
     grants.allow_capability("clipboard.write");
@@ -1145,14 +1145,22 @@ fn a_windows_image_copy_reaches_the_package_worker() {
         Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
     services.foreground.set(true);
     let source = services.gate.exports.keys().next().unwrap().clone();
-    let path = "assets/badge.png";
-    let args = Value::record(vec![Value::str(path)]);
-    services.call(
-        &source,
-        &[args],
-        Answer::to(1, Arc::new(Mailbox::default())),
-    );
-    assert_eq!(received.recv_timeout(LIMIT).unwrap(), path);
+    let mail = Arc::new(Mailbox::default());
+    let (tx, rx) = mpsc::channel();
+    mail.wake_with(Box::new(move || {
+        let _ = tx.send(());
+    }));
+    let mut copy = |key, path: &str| {
+        let args = Value::record(vec![Value::str(path)]);
+        services.call(&source, &[args], Answer::to(key, mail.clone()));
+        rx.recv_timeout(LIMIT).unwrap();
+        let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+            panic!()
+        };
+        result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+    };
+    assert!(copy(1, "app:/data/bad.png").is_err());
+    assert_eq!(copy(2, "assets/badge.png").unwrap(), Value::Unit);
 }
 
 #[test]
