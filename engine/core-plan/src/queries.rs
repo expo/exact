@@ -195,9 +195,17 @@ pub fn hears_paste(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
 
 /// Whether a handler reads the HTML of a paste. The compiler leaves the field out otherwise.
 pub fn paste_html_required(plan: &Plan) -> bool {
+    clipboard_field(plan, "html")
+}
+
+pub fn paste_items_required(plan: &Plan) -> bool {
+    clipboard_field(plan, "items")
+}
+
+fn clipboard_field(plan: &Plan, field: &str) -> bool {
     plan.types.iter().any(|t| {
         plan.str(t.name) == "ClipboardEvent"
-            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == "html")
+            && (t.fields.iter()).any(|f| plan.str(plan.field(f).name) == field)
     })
 }
 
