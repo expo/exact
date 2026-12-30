@@ -193,6 +193,7 @@ pub fn files(app: &Path, work: &Path, target: &str) -> Vec<PathBuf> {
         target,
         crate_type: CrateType::StaticLib,
         env: &[],
+        plans: None,
     };
     package
         .built(false)
@@ -304,6 +305,11 @@ pub fn build(
             (format!("AR_{lower}"), text(ar)?),
         ];
     }
+    let plans = if lang == Language::Rust {
+        Some(contract::app_code_plans(app, None, Some("android"))?)
+    } else {
+        None
+    };
     let env: Vec<_> = tools.iter().map(|(k, v)| (&k[..], &v[..])).collect();
     let built = Package {
         app,
@@ -312,6 +318,7 @@ pub fn build(
         target,
         crate_type: CrateType::StaticLib,
         env: &env,
+        plans: plans.as_ref(),
     }
     .build_with_lock(release, &lock)?;
     let archive = built.library;

@@ -1336,7 +1336,7 @@ impl Turn<'_> {
 
     /// Bound declarations are validated and journaled in order. Only the
     /// resulting cascade can be observed by the following field or child.
-    pub(crate) fn with_style_run(
+    pub fn with_style_run(
         &mut self,
         id: SlotId,
         peer: Option<SlotId>,

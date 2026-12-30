@@ -1,4 +1,11 @@
-use crate::{abi, http::Reply, table::bytes, Answering, App, Error, Table, Value};
+use crate::{
+    __private::{Answering, App},
+    abi,
+    http::Reply,
+    table::{bytes, RawTable},
+    value::Value,
+    Error,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{any::Any, sync::Condvar, thread::JoinHandle};
 use std::{
@@ -162,6 +169,7 @@ pub(crate) struct Runtime {
     work: RefCell<VecDeque<Work>>,
     /// The tables to keep, which Exact takes only in the turn that brought them.
     keeps: RefCell<Vec<u64>>,
+    after_failure: Cell<bool>,
     reopen: Cell<bool>,
     turn: Cell<u64>,
     call: Cell<u64>,
@@ -174,6 +182,9 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
+    pub fn after_failure(&self) -> bool {
+        self.after_failure.get()
+    }
     /// Names this turn. A thread can outlive one opening of the library, and so can what it stored.
     pub fn turn(&self) -> (u64, u64) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -376,6 +387,7 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
         shared: Arc::new(shared),
         work: RefCell::default(),
         keeps: RefCell::default(),
+        after_failure: Cell::default(),
         reopen: Cell::default(),
         turn: Cell::default(),
         call: Cell::default(),
@@ -579,7 +591,10 @@ impl<A: App> Open<A> {
         let mut next = || fields.next();
         let kind = u8::try_from(next()?.whole()?).ok()?;
         match kind {
-            abi::event::OPENED => self.app = Some(Rc::new(A::open(next()? == Value::Bool(true)))),
+            abi::event::OPENED => {
+                runtime.after_failure.set(next()? == Value::Bool(true));
+                self.app = Some(Rc::new(A::default()));
+            }
             abi::event::CALL => {
                 let (id, source) = (next()?.whole()?, next()?);
                 let (Value::List(args), Value::List(places)) = (next()?, next()?) else {
@@ -587,7 +602,7 @@ impl<A: App> Open<A> {
                 };
                 let table = |place: &Value| {
                     let view = views.get(place.whole()? as usize)?;
-                    Some(Table {
+                    Some(RawTable {
                         turn: runtime.turn(),
                         handle: view.handle,
                         bytes: view.bytes,

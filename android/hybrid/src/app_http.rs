@@ -12,13 +12,15 @@ use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
 use exact_core_engine::Capability;
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
-use exact_js_ibex::capsec_carriers::{
-    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
-};
 #[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::download::Read as ReadDownload;
 #[cfg(feature = "ibex-carrier")]
 use exact_js_ibex::upload::Read as ReadUpload;
+#[cfg(feature = "ibex-carrier")]
+use exact_js_ibex::JsHttpTransport;
+use exact_service_http::{
+    CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
+};
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -87,14 +89,6 @@ impl HttpTransport for NoRequests {
         Err("requests need the app's worker".into())
     }
 
-    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
-        FILE_BODIES
-    }
-
-    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
-        FILE_REPLIES
-    }
-
     fn send_hop(
         &self,
         _: &HttpRequest,
@@ -104,6 +98,17 @@ impl HttpTransport for NoRequests {
         Err(CarrierError::Transport(
             "requests need the app's worker".into(),
         ))
+    }
+}
+
+#[cfg(all(feature = "ibex-carrier", exact_local_calls))]
+impl JsHttpTransport for NoRequests {
+    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
+        FILE_BODIES
+    }
+
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
     }
 }
 
@@ -160,30 +165,20 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
         Ok(found.map(|address| address.ip()).collect())
     }
 
-    #[cfg(feature = "ibex-carrier")]
-    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
-        FILE_BODIES
-    }
-
     #[cfg(all(exact_app_upload, feature = "ibex-carrier"))]
-    fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
+    fn open_file(&self, path: &str) -> Result<exact_service_http::upload::AppFile, String> {
         upload::open(&self.client, path)
-    }
-
-    #[cfg(feature = "ibex-carrier")]
-    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
-        FILE_REPLIES
     }
 
     #[cfg(exact_app_download)]
     fn stage_file(
         &self,
         path: &str,
-    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
+    ) -> Result<Box<dyn exact_service_http::download::StagedFile>, String> {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
         let folder = (self.client)(Step::Data, 0, &[]).ok_or("the app has no folder")?;
         let folder = std::path::Path::new(OsStr::from_bytes(&folder));
-        exact_js_ibex::download::stage(folder, path)
+        exact_service_http::download::stage(folder, path)
     }
 
     fn send_hop(
@@ -250,6 +245,17 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
                 _hop: hop,
             }),
         })
+    }
+}
+
+#[cfg(feature = "ibex-carrier")]
+impl<T: Send + Sync + 'static> JsHttpTransport for Sender<T> {
+    fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
+        FILE_BODIES
+    }
+
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
     }
 }
 
