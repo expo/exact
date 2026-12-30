@@ -1368,7 +1368,7 @@ component App:
         let label = sensor.name
         text label
         text `${label} ${sensor.reading}`
-        text `Unit ${suffix}`
+        text `Unit ${suffix}/${suffix}`
 "#,
     )
     .unwrap();
@@ -1414,7 +1414,8 @@ for (const [row,want] of [[['Roof',1],'1,2,kg1'],[['Roof',2],'1,3,kg1'],[['Door'
   if (got!==want) throw Error(got+' expected '+want);
 }}
 s1="lb";
-if(read([['Door',2]]).join()!=="4,5,lb2") throw Error("stale unit");"#,
+// The direct reading runs again. The forwarded label still hits its cache.
+if(read([['Door',2]]).join()!=="4,6,lb2") throw Error("stale label, reading or unit");"#,
         cache_runtime(&plan, false, false, false, false),
         census.view_functions.take(),
         reads.join(",")

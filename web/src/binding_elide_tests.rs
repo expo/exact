@@ -261,6 +261,49 @@ component App:
     assert_eq!(elides(&scope, true), [false; 7]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, false]
+        [true, true, true, true, false, true, true]
     );
+}
+
+#[test]
+fn scalar_work_can_use_one_eager_derive_without_another_cache() {
+    let src = r#"component App:
+  state count = 1
+  state names = ["Moon"]
+  derive selected = count == 1
+  derive next = count == 1 ? 2 : count
+  derive saved = names
+  derive inverse = 1 / count
+  derive fixed = 8
+  view:
+    column:
+      text `${!selected}`
+      text `${next + 2}`
+      text `${count == next}`
+      text `${selected ? 1 : 0}`
+      text `${next + next}`
+      text `${saved == names}`
+      text `${inverse + 1}`
+      text `${count + fixed}`
+"#;
+    let compiled = contract::compile(src).unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let decisions = |scope: &Scope, development| {
+        plan.bindings
+            .iter()
+            .filter(|b| b.kind == exact_plan::BindingKind::Prop)
+            .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        decisions(&scope, false),
+        [true, true, true, false, false, false, false, false]
+    );
+    assert_eq!(decisions(&scope, true), [false; 8]);
+    scope.visit = Some("visit");
+    assert_eq!(decisions(&scope, false), [false; 8]);
 }

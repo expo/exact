@@ -403,13 +403,14 @@ test('inbox load reuses descriptions across a filter only while their source and
       const restored = await evaluate(`(() => {
         const rows = descriptions();
         const changed = list => list.flatMap((row,i) => row === initial[i] ? [] : [i]);
+        const removed = rows => Array.from(rows.values()).filter(row => !row.isConnected).length;
         const extra = rows.slice();
         extra[5] = {...extra[5]};
         previous.click();
         survivor.click();
         return {
           changed:changed(rows), seeded:changed(extra),
-          unused:outgoing.size, seededUnused:copied.size, live:slots().size, current:text('current'),
+          held:removed(outgoing), seededHeld:removed(copied), live:slots().size, current:text('current'),
           colors:[0,2].map(i=>node('row-'+i).style.backgroundColor),
           heights:[2,3].map(i=>node('row-'+i).offsetHeight),
           fresh:!previous.isConnected && previous !== node('pick-5') && !survivor.isConnected,
@@ -424,9 +425,10 @@ test('inbox load reuses descriptions across a filter only while their source and
         node('pick-5').click();
         return {stale, first:descriptions()[0].attrs['data-testid'], current:text('current')};
       })()`);
+      const kept = Array.from({length:size}, (_,i)=>i).filter(i=>String(i).includes('22')).length;
       expect(restored).toEqual({
         changed:[0,2,3], seeded:[0,2,3,5], current:'2', heights:[64,32],
-        unused:0, seededUnused:size, live:size,
+        held:0, seededHeld:size-kept, live:size,
         colors:['rgb(255, 255, 255)','rgb(199, 227, 252)'], fresh:true, focused:true
       });
       const count = Array.from({length:size}, (_,i)=>i).filter(i=>String(i).includes('2')).length;

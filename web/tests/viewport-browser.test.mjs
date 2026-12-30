@@ -260,6 +260,7 @@ async function leafAcceptance(seed=s=>s){
   expect(await e('document.body.viewportDoor.verdict')).toBe('Accepted');
   expect(await e(`document.querySelector('[data-testid=label]').textContent`)).toBe('After');
   expect(await e(`Array.from(document.querySelectorAll('[data-testid=retained]'),n=>n.textContent)`)).toEqual(Array(size).fill('After'));
+  expect(await e(`[...document.querySelectorAll('[data-testid=retained]')].some(n=>n._door)`)).toBe(false);
   expect(await e(`foreign.isConnected&&foreign.compareDocumentPosition(firstRow)===Node.DOCUMENT_POSITION_FOLLOWING&&firstRow===document.querySelector('[data-testid=retained]')`)).toBe(true);
   const before=await e('({...primitiveWork})'),scans=await e('document.body.turnWork?.domScans');
   await send('Emulation.setDeviceMetricsOverride',{width:480,height:600,deviceScaleFactor:1,mobile:false});await frames(e);

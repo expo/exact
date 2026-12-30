@@ -568,7 +568,11 @@ pub(crate) fn script(
         head.replace_range(write_span, "");
     }
     let runtime = if cold {
-        include_str!("region-turn.js").to_owned()
+        crate::routes::select_template(
+            include_str!("region-turn.js"),
+            "batch",
+            !plan.mutations.is_empty(),
+        )
     } else {
         let mut template = host::page_request_template(
             plan,
@@ -981,6 +985,9 @@ pub(crate) fn script(
         }
         js.push_str(&selection);
         dom = crate::resource::range_rows::dom(dom)?;
+    } else if viewport_lists && row_hooks.mount.is_empty() {
+        // Scroll mounts use the same guard to register passive elements once.
+        dom.patch("if(!node._door){node._door=", "if(row.press){node._door??=")?;
     }
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
     if unbound && !census.list_windows.enabled() {

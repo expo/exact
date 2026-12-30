@@ -1236,6 +1236,10 @@ component App:
         let compiled = contract::compile(&source).unwrap();
         let helper = super::apply_write(&crate::plan::Plan::new(&compiled), false);
         assert_eq!(
+            helper.contains("writes[i]"),
+            cancel.starts_with("saved") || on_failed.starts_with("saved")
+        );
+        assert_eq!(
             helper.contains("ended.add"),
             refreshes,
             "{sent}, {on_failed}, {cancel}"

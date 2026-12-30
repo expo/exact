@@ -505,7 +505,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
+    let inputs = crate::derive::binding_inputs(plan, code, scope, !census.development)?;
     // A cache hit would evaluate the entire value to check its only input.
     if matches!(inputs.values.as_slice(), [input] if input == &value) {
         return Ok(ValueBinding::plain(value));
@@ -1263,6 +1263,7 @@ pub(crate) fn cache_runtime(
         &[
             ("prior", facts.range_prior.get()),
             ("kept-site", facts.kept_site.get()),
+            ("wide-pair", crate::viewport_list::compare_groups(plan)),
             ("shaped", shaped),
             (
                 "frame",

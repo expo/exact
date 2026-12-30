@@ -340,6 +340,7 @@ pub(super) fn page_request_template(
         "finite-args" => numeric && crate::resource::guarded(plan, None),
         "forced" => development || delivery && !bare,
         "draft" => draft,
+        "batch" => !plan.mutations.is_empty(),
         "decode-scalar" => decodes(&plan.facts.scalar_decoder),
         "decode-array" => decodes(&plan.facts.array_decoder),
         "resources" => !bare,
@@ -405,6 +406,7 @@ pub(super) fn page_request_template(
 fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
     let choices = [
         "instances",
+        "batch",
         "hydrate",
         "trace",
         "finite-args",
@@ -439,7 +441,7 @@ fn whole_template(source: &str, writes: bool) -> String {
     request_template(source, |choice| match choice {
         "draft" | "hydrate" | "live" | "instances" | "owners" | "keys" | "replies" | "handlers"
         | "preparation" => false,
-        "mixed" | "scheduled" | "writes" => writes,
+        "batch" | "mixed" | "scheduled" | "writes" => writes,
         _ => true,
     })
 }
