@@ -367,7 +367,7 @@ fn seeded_sources(
         "GrowingTextArea.swift",
         "laidOutHeight = nil",
         "if !$active { laidOutHeight = nil }",
-        "recycled editor kept its measured height",
+        "recycled composer kept an invalid offset",
     );
     seed(
         "queued-line",
