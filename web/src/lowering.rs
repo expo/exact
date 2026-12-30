@@ -782,6 +782,9 @@ fn lower_at(
                     frame.stack.push(Rc::new(value.clone()?));
                     continue;
                 }
+                if plan.component_prop(id).is_some() {
+                    return Err("component prop derive is dynamic".into());
+                }
                 let derive = &plan.derives[id as usize];
                 let body =
                     lower_at(plan, derive.body, args, depth + 1, ctx).inspect_err(|why| {

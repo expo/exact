@@ -108,24 +108,3 @@ extension ForegroundContinuableIntent {
     }
   }
 }
-
-@MainActor private func saveWidgetValues<T>(_: T, immediately: Bool) {}
-
-@MainActor private func finishWindowlessTurn(_ host: SessionView) {
-  #if CLOCK && !RESIDENT
-    host.wake.rearm(host)
-  #endif
-  saveWidgetValues(host, immediately: true)
-}
-
-#if CLOCK && !RESIDENT
-  func finishWindowlessWake(_ host: SessionView) -> Bool {
-    MainActor.assumeIsolated {
-      guard (UIApplication.shared.delegate as? AppDelegate)?.pendingSession === host else {
-        return false
-      }
-      finishWindowlessTurn(host)
-      return true
-    }
-  }
-#endif

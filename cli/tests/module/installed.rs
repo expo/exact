@@ -324,6 +324,41 @@ fn install_metro_map_with_a_live_route_only_on_web() {
 }
 
 #[test]
+fn install_fit_actions_on_apple_and_offer_plain_buttons_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.actions","name":"Actions"}}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "fit-actions"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/schema/src/local/install/fit-actions/row.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        } else {
+            assert_ne!(out.exit_code, 0);
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("local/fit-actions")
+                        && d.message.contains("ordinary buttons")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn install_readings_and_name_the_plain_text_on_unsupported_hosts() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
