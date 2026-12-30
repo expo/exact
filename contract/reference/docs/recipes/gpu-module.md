@@ -391,10 +391,10 @@ there, and pass a boolean that picks one.
 
 | `Input` | What it says |
 |---|---|
-| `Pointer(p)` | A finger or the mouse: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
-| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android fills `w.modifiers`. |
+| `Pointer(p)` | A finger, the mouse or a pen: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button`, `p.modifiers` and `p.kind`. The mouse also sends `Hover` while no button is down, and `Leave`. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, `w.momentum` marks a scroll that runs out by itself on a Mac, and `w.modifiers` has the keys held with it. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
-| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android fills `k.key` and `k.modifiers`. |
+| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. `k.key` is its text or its name, and `k.modifiers` the keys held with it. |
 | `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
@@ -429,8 +429,33 @@ Input::Key(key) if key.down => match key.text() {
 },
 ```
 
-On iOS, macOS, Linux, Windows and the web `k.key` is empty, no modifier is set and `k.text()`
-gives nothing. Read `k.code` there.
+An accent key arrives as `Dead`, and the next character has the accent, such as `é`. A character
+that AltGr chose, or Option on a Mac in a browser, has `alt` unset, so it is not taken for a
+shortcut.
+
+On iOS and macOS `k.key` is empty, no modifier is set on a key or a wheel, and `k.text()` gives
+nothing. Read `k.code` there.
+
+`w.modifiers` tells a zoom from a scroll. Shift turns a wheel with steps sideways, so that turn is
+in `w.delta[0]`:
+
+```rust
+Input::Wheel(wheel) if wheel.modifiers.control => self.zoom(wheel.delta[1]),
+Input::Wheel(wheel) => self.scroll(wheel.delta),
+```
+
+In a browser a wheel with Control arrives as `Pinch`, because a trackpad's pinch looks the same
+there. Handle both to zoom everywhere.
+
+`p.kind` lets the mouse select text where a finger scrolls:
+
+```rust
+Input::Pointer(p) if p.kind == Some(PointerKind::Mouse) => self.select(p),
+Input::Pointer(p) => self.pan(p),
+```
+
+Linux, Windows and the web tell `Mouse`, `Touch` and `Pen` apart. On Android, iOS and macOS
+`p.kind` is `None`.
 
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
