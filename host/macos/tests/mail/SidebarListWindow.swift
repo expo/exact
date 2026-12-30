@@ -73,6 +73,18 @@ extension ExactMacAppDelegate {
     let list = view("decks") as! SceneScrollView
     until("the split") { list.frame.width == 260 }
 
+    func checkEditor() {
+      check(window.makeFirstResponder(list.flippedDoc), "focus the sidebar")
+      press("compose")
+      until("editor") { view("done") != nil }
+      check(selects(2), "selection under the editor")
+      press("done")
+      until("dismiss editor") { view("done") == nil && host.routeSheets.front == nil }
+      check(selects(2), "editor lost the selected deck")
+      down()
+      until("Down from cards") { selects(3) }
+    }
+
     // The look of a source list.
     let backing = effects(host, .sidebar)
     check(backing.count == 1 && backing[0].frame.width == 260, "the material of the column")
@@ -83,10 +95,17 @@ extension ExactMacAppDelegate {
       column.setFrameSize(NSSize(width: size.width, height: size.height + delta))
       check(backing[0].frame == column.bounds, "material \(backing[0].frame) in \(column.bounds)")
     }
-    check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
     let frame = row(0).convert(row(0).bounds, to: list)
     check(frame.height == 32 && frame.minX == 10 && frame.width == 240, "a row at \(frame)")
     check(view("chevron-0") == nil, "a disclosure in a sidebar")
+
+    if expectsWorker {
+      until("direct cards URL") { view("cards-page") != nil }
+      check(selects(2), "no selection on direct open")
+      checkEditor()
+    } else {
+      check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
+    }
 
     // Clicks and window activation both affect the selected row.
     click(row(2))
@@ -126,6 +145,13 @@ extension ExactMacAppDelegate {
     check(row(2).isAccessibilitySelected(), "a push changed the selected deck")
     press("return")
     until("back to the deck") { view("return") == nil && selects(2) }
+
+    press("cards")
+    until("cards URL") { view("cards-page") != nil }
+    check(selects(2), "cards lost the selected deck")
+    checkEditor()
+    up()
+    until("original destination") { selects(2) && view("card") != nil }
 
     // External links have their own stops even if only the URLs changed.
     let compose = view("compose")!

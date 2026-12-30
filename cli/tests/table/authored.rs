@@ -525,6 +525,48 @@ fn preview_locates_only_the_refused_literal_link_properties() {
     }
 }
 
+/// JSON has a finding for each place, and a terminal the message once with every place.
+#[test]
+fn a_warning_with_several_places_is_printed_once() {
+    let mut source = "style Card:\n  width=\"100%\"\n  padding=16\nstyle Bar:\n  gap=8\ncomponent App:\n  view:\n    column:\n".to_string();
+    for i in 0..30 {
+        source += &format!(
+            "      view class=Card:\n        text \"{i}\"\n      view class=Bar:\n        text \"{i}\"\n"
+        );
+    }
+    let (check, _) = run("exact check", &[("app.contract", source.as_bytes())]);
+    let text = exact_cli::render::envelope(&check);
+    for (id, style, first) in [
+        (
+            "[lower-width-padding]",
+            "This comes from `style Card`, line 2",
+            9,
+        ),
+        (
+            "[lower-flex-on-block]",
+            "This comes from `style Bar`, line 5",
+            11,
+        ),
+    ] {
+        let said = check
+            .findings
+            .iter()
+            .filter(|d| d.actual.as_deref() == Some(id));
+        let lines: Vec<_> = said.map(|d| d.range.as_ref().unwrap().line).collect();
+        let wanted: Vec<_> = (0..30).map(|i| first + 4 * i).collect();
+        assert_eq!(lines, wanted, "{id}");
+        assert_eq!(text.matches(style).count(), 1, "{text}");
+        for line in lines {
+            assert_eq!(
+                text.matches(&format!("app.contract:{line}:7")).count(),
+                1,
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(check.findings.len(), 60);
+}
+
 #[test]
 fn check_prints_each_compiler_diagnostic_once_with_its_fix() {
     for source in [

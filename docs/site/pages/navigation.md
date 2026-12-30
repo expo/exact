@@ -779,11 +779,12 @@ On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. 
 routes nav:
   library "/" split Library width=240 minWidth=600 empty=NoDeck:
     deck "/deck/:name" Deck
+    cards "/deck/:name/cards" ?q: string = "" Cards
     compose "/compose" modal Compose
 
 component App:
   action follow(url: string):
-    nav = top(nav).name == "deck" && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
+    nav = (top(nav).name == "deck" || top(nav).name == "cards") && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
   view:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
       outlet
@@ -797,8 +798,8 @@ component Library:
         section:
           header:
             text "Decks"
-          link "Birds" href="/deck/birds"
-          link "Trees" href="/deck/trees"
+          link "Birds" id="deck-birds" href="/deck/birds"
+          link "Trees" id="deck-trees" href="/deck/trees"
         section:
           button "New Deck" press=compose
 
@@ -808,7 +809,14 @@ component NoDeck:
 
 component Deck(name: string):
   view:
-    text name
+    column:
+      text name
+      link "Cards" href=path("cards", name, q="owl")
+
+component Cards(name: string, q: string):
+  view:
+    column navigationSource=`deck-${name}`:
+      text `Cards in ${name} matching ${q}`
 
 component Compose:
   action done:
@@ -818,7 +826,9 @@ component Compose:
 ```
 
 - Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
-- A row is selected when its `href` is the whole address of the first page in the next column. If two rows link there, or none does, no row is selected. A sheet or a page pushed by the detail leaves the selection and scroll position in place.
+- By default, the sidebar selects the one link whose `href` matches the whole address of the first page in the next column. Two matches or no matches leave the list unselected.
+- To keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a local link in this list, the whole address decides.
+- A sheet or a page pushed by the detail leaves the selection and scroll position in place.
 - `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
