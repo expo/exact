@@ -99,6 +99,7 @@ final class ShareTests: XCTestCase {
     copy.tap()
     let completed = app.staticTexts["completed"]
     guard waitUntil({ completed.exists || refused.exists }) else { return app.debugDescription }
+    if id == "replace" && app.buttons[id].exists { return "kept its button" }
     return completed.exists ? "completed" : "refused"
   }
 
