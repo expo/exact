@@ -16,9 +16,9 @@ protocol Recorder: Sendable {
   @available(macOS 14.2, *)
   func start(_ pid: pid_t) async throws
   @available(macOS 14.2, *)
-  func open(_ pid: pid_t) async throws
+  func open(_ pid: pid_t) async throws -> UUID
   func read() async -> ProcessAudioRead
-  func close() async throws -> Bool
+  func close(_ opening: UUID?) async throws -> Bool
   func abandon() async
   func stop() async throws -> Take
   func destroy() async
@@ -54,8 +54,12 @@ final class SystemAudioModule: ExactModule {
     guard #available(macOS 14.2, *) else {
       throw refusal("Process audio needs macOS 14.2 or later.")
     }
-    try await recorder.open(process(args.pid))
+    let opening = try await recorder.open(process(args.pid))
     if case .closed = state { throw CancellationError() }
+    if Task.isCancelled {
+      _ = try? await recorder.close(opening)
+      throw CancellationError()
+    }
     return true
   }
 
@@ -70,7 +74,7 @@ final class SystemAudioModule: ExactModule {
     context: CallContext, args: LocalSystemAudio_CloseProcessAudioArgs
   ) async throws -> Bool {
     try checkLive()
-    return try await recorder.close()
+    return try await recorder.close(nil)
   }
 
   func startProcessRecording(
@@ -263,6 +267,7 @@ private actor ProcessRecorder: Recorder {
     teardown = tap.disconnect()
     consumers?.setFile(nil)
     consumers?.setMeter(nil)
+    meter?.publish()
     consumers = nil
   }
 
@@ -286,21 +291,23 @@ private actor ProcessRecorder: Recorder {
   }
 
   @available(macOS 14.2, *)
-  func open(_ pid: pid_t) throws {
+  func open(_ pid: pid_t) throws -> UUID {
     guard meter == nil else { throw ModuleCallError.busy(resource: "meter") }
+    let opening = Meter()
     try join(pid) { sink in
       let flags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsBigEndian
       guard sink.format.mFormatID == kAudioFormatLinearPCM,
         sink.format.mFormatFlags & flags == kAudioFormatFlagIsFloat | kAudioFormatFlagsNativeEndian,
         sink.format.mBitsPerChannel == 32
       else { throw refusal("Meter needs Float32 audio.") }
-      meter = Meter()
-      sink.setMeter(meter)
+      meter = opening
+      sink.setMeter(opening)
     }
     if Task.isCancelled {
-      _ = try? close()
+      _ = try? close(opening.id)
       throw CancellationError()
     }
+    return opening.id
   }
 
   func read() -> ProcessAudioRead {
@@ -308,8 +315,8 @@ private actor ProcessRecorder: Recorder {
     return ProcessAudioRead(peak: meter.take(), state: consumers == nil ? "process-exited" : "live")
   }
 
-  func close() throws -> Bool {
-    guard meter != nil else { return false }
+  func close(_ opening: UUID?) throws -> Bool {
+    guard let current = meter, opening == nil || current.id == opening else { return false }
     meter = nil
     consumers?.setMeter(nil)
     if output == nil {
@@ -363,12 +370,15 @@ private final class Consumers: @unchecked Sendable {
 }
 
 private final class Meter {
+  let id = UUID()
   private let lock = NSLock()
   private var peak: Float = 0
+  // Only the callback touches pending until the meter is detached.
+  private var pending: Float = 0
 
   func append(_ input: UnsafePointer<AudioBufferList>) {
     let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
-    var value: Float = 0
+    var value = pending
     for buffer in list {
       guard let data = buffer.mData else { continue }
       let samples = data.assumingMemoryBound(to: Float.self)
@@ -376,8 +386,14 @@ private final class Meter {
         value = max(value, abs(samples[i]))
       }
     }
+    pending = value
+    publish()
+  }
+
+  func publish() {
     guard lock.try() else { return }
-    peak = max(peak, value)
+    peak = max(peak, pending)
+    pending = 0
     lock.unlock()
   }
 

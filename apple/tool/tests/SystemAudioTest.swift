@@ -52,9 +52,16 @@ import AVFoundation
   var resume: CheckedContinuation<Void, Never>?
   var stops = 0
   var closed = false
-  func open(_ pid: pid_t) async throws { fatalError() }
+  fileprivate let tap = TestTap()
+  fileprivate lazy var track = ProcessRecorder(tap: tap)
+  @available(macOS 14.2, *)
+  func open(_ pid: pid_t) async throws -> UUID {
+    let opening = try await track.open(pid)
+    withUnsafeCurrentTask { $0?.cancel() }
+    return opening
+  }
   func read() async -> ProcessAudioRead { fatalError() }
-  func close() async throws -> Bool { fatalError() }
+  func close(_ opening: UUID?) async throws -> Bool { try await track.close(opening) }
   func abandon() async { closed = true }
   var status = noErr
   func start(_ pid: pid_t) async throws {
@@ -107,6 +114,17 @@ struct LocalSystemAudio_StopProcessRecordingArgs {}
 enum ModuleCallError: Error {
   case busy(resource: String)
   case declaredRefusal(reason: String)
+}
+
+extension Consumers {
+  func appendDuringRead(_ input: UnsafePointer<AudioBufferList>) {
+    let current = meter.withLockUnchecked { $0! }
+    current.whileReading { append(input) }
+  }
+}
+
+extension Meter {
+  func whileReading(_ body: () -> Void) { lock.withLock(body) }
 }
 
 @main struct CheckRecording {
@@ -261,6 +279,28 @@ enum ModuleCallError: Error {
   }
 
   @MainActor @available(macOS 14.2, *)
+  static func cancelAfterOpen() async throws {
+    let module = SystemAudioModule()
+    let capture = Capture()
+    module.recorder = capture
+    let pid = getppid()
+    try await capture.track.start(pid)
+    let opening = Task {
+      try await module.openProcessAudio(context: .init(), args: .init(pid: Double(pid)))
+    }
+    guard case .failure(is CancellationError) = await opening.result else {
+      fatalError("Returned success after cancellation")
+    }
+    let next = try await capture.track.open(pid)
+    let stale = try await capture.track.close(UUID())
+    let closed = try await capture.track.close(next)
+    precondition(!stale && closed)
+    precondition(!capture.closed && capture.tap.starts == 1 && capture.tap.stops == 0)
+    await capture.track.abandon()
+    precondition(capture.tap.stops == 1)
+  }
+
+  @MainActor @available(macOS 14.2, *)
   static func sharing() async throws {
     for first in ["meter", "file", "exit"] {
       let module = SystemAudioModule()
@@ -307,8 +347,9 @@ enum ModuleCallError: Error {
       buffer.frameLength = 64
       for i in 0..<64 {
         buffer.floatChannelData![0][i] = 0
-        buffer.floatChannelData![1][i] = -0.75
+        buffer.floatChannelData![1][i] = 0.25
       }
+      buffer.floatChannelData![1][0] = -0.75
       buffer.floatChannelData![0][0] = .infinity
       buffer.floatChannelData![0][1] = .nan
       tap.sink!.append(buffer.audioBufferList)
@@ -321,28 +362,37 @@ enum ModuleCallError: Error {
         precondition(tap.stops == 0)
         tap.sink!.append(buffer.audioBufferList)
       } else if first == "exit" {
+        tap.sink!.appendDuringRead(buffer.audioBufferList)
         try pipe.fileHandleForWriting.close()
-        let deadline = ContinuousClock.now + .seconds(10)
-        while try await read().state != "process-exited" {
-          precondition(ContinuousClock.now < deadline)
-          await Task.yield()
-        }
-        precondition(tap.stops == 1)
+        await wait { tap.stops == 1 }
+        let final = try await read()
+        precondition(final.state == "process-exited" && final.peak == 0.75)
         tap.sink!.append(buffer.audioBufferList)
       }
       let save = Task { try await module.stopProcessRecording(context: .init(), args: .init()) }
       await wait { module.sheet != nil }
       if first == "file" {
         precondition(tap.stops == 0)
-        tap.sink!.append(buffer.audioBufferList)
-        let next = try await read()
-        precondition(next.peak == 0.75)
-      }
-      if first == "file" {
+        for duringRead in [false, true] {
+          buffer.floatChannelData![1][0] = -0.75
+          if duringRead {
+            tap.sink!.appendDuringRead(buffer.audioBufferList)
+          } else {
+            tap.sink!.append(buffer.audioBufferList)
+          }
+          buffer.floatChannelData![1][0] = 0.25
+          tap.sink!.append(buffer.audioBufferList)
+          let next = try await read()
+          precondition(next.peak == 0.75, "Lost the louder buffer")
+          let reset = try await read()
+          precondition(reset.peak == 0)
+        }
         try await expectReleaseError(close)
       } else {
         try await close()
       }
+      let closed = try await read()
+      precondition(closed.state == "closed" && closed.peak == 0, "Read from a closed meter")
       precondition(tap.stops == 1)
       let url = FileManager.default.temporaryDirectory.appendingPathComponent(
         UUID().uuidString + ".caf")
@@ -355,7 +405,7 @@ enum ModuleCallError: Error {
         try await expectReleaseError { _ = try await save.value }
       }
       let file = try AVAudioFile(forReading: url)
-      precondition(file.length == (first == "meter" ? 128 : 64))
+      precondition(file.length == (first == "file" ? 64 : 128))
       module.destroy()
     }
   }
@@ -373,7 +423,7 @@ enum ModuleCallError: Error {
       change(&tap.format)
       let recorder = ProcessRecorder(tap: tap)
       do {
-        try await recorder.open(getppid())
+        _ = try await recorder.open(getppid())
         fatalError("Metered samples that are not native Float32")
       } catch ModuleCallError.declaredRefusal {}
       precondition(tap.stops == 1)
@@ -382,6 +432,7 @@ enum ModuleCallError: Error {
 
   static func main() async throws {
     guard #available(macOS 14.2, *) else { return }
+    try await cancelAfterOpen()
     try await lifecycle()
     try await duringSetup()
     try await sharing()

@@ -252,9 +252,11 @@ call fails or the user declines.
   audio. Capture includes all its windows. Other hosts cannot use this module.
   From a button, call `openProcessAudio(pid=meetingPID)` to monitor the level.
   Call `readProcessAudio()` for the largest absolute sample on either channel
-  since the previous read (`peak`, with 1 at full scale) and `state`. A live
-  track can read zero during silence or before the first buffer arrives.
-  Call `closeProcessAudio()` to stop monitoring. Reads then report `closed`.
+  since the previous read (`peak`, with 1 at full scale) and `state`. If a
+  buffer arrives during a read, its peak carries over to the next buffer
+  or the final reading when the process exits. A live track can read zero
+  during silence or before the first buffer arrives. Call `closeProcessAudio()`
+  to stop monitoring. Reads then report `closed` with a peak of zero.
 
   A Record button calls `startProcessRecording(pid=meetingPID)`. Monitoring
   and recording can start in either order and must use the same PID.
