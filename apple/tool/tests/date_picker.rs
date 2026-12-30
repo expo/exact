@@ -506,8 +506,11 @@ fn file_picker_reports_a_swipe_and_an_empty_album() {
     count = count + 1
   action picked(files: Picked[]):
     status = `${files.length} files`
+  action show:
+    showFile("app:/data/plan.pdf")
   view:
     column padding=60 gap=14:
+      button "Plan" press=show
       input type="file" accept=(photos ? "image/*" : ".zip") cancel=cancel aria-label="Pictures"
       input type="file" webkitdirectory=true accept="image/*" change=picked aria-label="Album"
       text `Cancelled ${count}`
@@ -577,11 +580,27 @@ fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     use exact_apple_tool::simulator::{simctl, Simulator};
     let dir = tempfile::tempdir().unwrap();
     let id = format!("org.exact.{name}");
-    let config = serde_json::json!({ "app": { "id": id, "name": "Pickers" } });
+    let grants = contract.contains("showFile").then_some("fs.read app:/data");
+    let config = serde_json::json!({
+        "app": { "id": id, "name": "Pickers" },
+        "grants": Vec::from_iter(grants),
+    });
     fs::write(dir.path().join("app.json"), config.to_string()).unwrap();
     let source = dir.path().join("app.contract");
     fs::write(&source, contract).unwrap();
     let product = build::build_simulator_app(name, &source).unwrap();
+    // iOS 27 opens about 1,000 more libraries for each of these before the first line of an app.
+    let linked = Command::new("otool")
+        .arg("-L")
+        .arg(&product.executable)
+        .output()
+        .unwrap();
+    let linked = String::from_utf8(linked.stdout).unwrap();
+    assert!(linked.contains("UIKit.framework"), "{linked}");
+    assert!(
+        !linked.contains("PhotosUI") && !linked.contains("QuickLook"),
+        "{linked}"
+    );
     // Files opens the app's Documents folder when the app shares it.
     let shares_files = matches!(test, "testShowPicker" | "testFilePicker");
     if shares_files {

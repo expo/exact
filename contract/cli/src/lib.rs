@@ -180,7 +180,7 @@ pub use map::{
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
     contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
     ComponentLocations, Declaration, DevelopmentLocation, DevelopmentTable, SourceMap,
-    SurfaceCalls,
+    SurfaceCalls, WRITING_MODE_REPAIR,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;

@@ -437,7 +437,10 @@ pub(super) fn style_entries<const EMIT: bool>(
             continue;
         }
         let drawn = id == StyleId::Transform
-            && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+            && matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+            )
             && box_lists.contains(&index)
             || matches!(id, StyleId::Cursor | StyleId::FontSmoothing)
                 && host == AdmissionHost::AppKit;

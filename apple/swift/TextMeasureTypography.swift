@@ -1,6 +1,11 @@
 import CoreText
 import UIKit
 
+@inline(__always) private func usesColumns<T>(_: T) -> Bool { false }
+@inline(__always) private func measureColumns<T>(
+  _: T, _: NSAttributedString, _: CTFont, _: CGFloat?, _: Float
+) -> ExactSceneMetrics { ExactSceneMetrics() }
+
 // NSString.size includes optical tracking for tabular figures. Exclude
 // spaces because SF Pro Display kerns ". " and ", " at 20 pt and above.
 private final class AsciiGlyphTable {
@@ -53,7 +58,9 @@ final class TextMeasurementResources {
         height = nil
       }
     #endif
-    let textOnly = runs.count == 1 && !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes)
+    let vertical = usesColumns(p)
+    let textOnly =
+      !vertical && runs.count == 1 && !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes)
     if height == nil, runs.count == 1 {
       let run = runs[0]
       if textOnly,
@@ -75,7 +82,7 @@ final class TextMeasurementResources {
       return Float(ceil(value * scale) / scale)
     }
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
-    let rtl = p.direction == SceneKernelDirection.rtl.rawValue
+    let rtl = p.direction & 3 == SceneKernelDirection.rtl.rawValue
     let minimum = width == 0 && width.sign == .minus
     let simple =
       textOnly && runs[0].style.spacing == 0 && !rtl
@@ -149,6 +156,9 @@ final class TextMeasurementResources {
       return placeRooms(paragraphText(content, p.whitespace))
     }
     var paragraph = buildParagraph()
+    if vertical {
+      return measureColumns(p, paragraph, resolveFont(p.strut) as CTFont, authored, width)
+    }
     if height == nil {
       if runs.count > 1, let line = normalLineHeight(paragraph, resolveFont(p.strut)) {
         (height, baseline) = (line, 0)
