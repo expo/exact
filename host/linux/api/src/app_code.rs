@@ -89,8 +89,37 @@ pub fn describe_script(
     Ok(app)
 }
 
+/// Describes a Linux document-store app (`host.linux.store`) whose remaining sources are answered
+/// by compiled app code, optionally split with `app.ts`.
+#[cfg(feature = "documents")]
+pub fn describe_documents(
+    root: &Path,
+    plan: &Plan,
+    dev: bool,
+    code: AppCode,
+    binding: documents::Binding,
+    module: Vec<u8>,
+) -> Result<App, Refusals> {
+    let app = describe_with_app_code(
+        root,
+        plan,
+        dev,
+        Some(Payload::Documents(Box::new(binding), module)),
+        Some(code),
+    )?;
+    #[cfg(feature = "script")]
+    if let (Some(Payload::Documents(binding, module)), Some(code)) = (&app.payload, &app.app_code) {
+        if !module.is_empty() {
+            let mut native = binding.sources.clone();
+            native.extend(code.sources.iter().cloned());
+            verify_script(plan, module, &native)?;
+        }
+    }
+    Ok(app)
+}
+
 #[cfg(feature = "script")]
-fn verify_script(plan: &Plan, module: &[u8], native: &[String]) -> Result<(), String> {
+pub(super) fn verify_script(plan: &Plan, module: &[u8], native: &[String]) -> Result<(), String> {
     #[cfg(feature = "script-app-code")]
     {
         exact_js_ibex::IbexAppCarrier::verify_sending_with_direct(plan, module, native, false)
@@ -123,6 +152,37 @@ pub(super) fn validate(app: &App, p: &Plan) -> Result<(), String> {
             "Linux compiled app code requires a window with supported application calls".into(),
         );
     }
+    #[cfg(feature = "documents")]
+    if let Some(Payload::Documents(binding, module)) = &app.payload {
+        binding.validate(p)?;
+        if let Some(overlap) = code
+            .sources
+            .iter()
+            .find(|name| binding.sources.iter().any(|s| s == *name))
+        {
+            return Err(format!(
+                "Compiled app code and host.linux.store both answer `{overlap}`"
+            ));
+        }
+        if !module.is_empty() {
+            #[cfg(feature = "script")]
+            {
+                let mut native = binding.sources.clone();
+                native.extend(code.sources.iter().cloned());
+                return verify_script(p, module, &native);
+            }
+            #[cfg(not(feature = "script"))]
+            return Err("Linux document app code with app.ts requires the script feature".into());
+        }
+        if let Some(missing) = exact_core_plan::app_source_names(p).find(|name| {
+            !binding.sources.iter().any(|s| s == name) && !code.sources.iter().any(|s| s == name)
+        }) {
+            return Err(format!(
+                "Linux compiled app code package does not list declared source `{missing}`"
+            ));
+        }
+        return Ok(());
+    }
     #[cfg(feature = "script")]
     if let Some(Payload::Script(module)) = &app.payload {
         return verify_script(p, module, &code.sources);
@@ -146,6 +206,46 @@ pub fn decode_window<const MOTION: bool>(
     if !header.protocol.starts_with(&presenter.protocol()) || header.app.app_code.is_none() {
         return Err("Wrong Linux presenter for compiled app code".into());
     }
+    Ok((validate_header::<MOTION, true>(header, &plan)?, plan))
+}
+
+#[cfg(feature = "documents")]
+fn split_payload(payload: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let (length, body) = payload
+        .split_first_chunk::<8>()
+        .ok_or("Missing app call plan")?;
+    let length =
+        usize::try_from(u64::from_le_bytes(*length)).map_err(|_| "Invalid app call length")?;
+    body.split_at_checked(length)
+        .ok_or_else(|| "Truncated app call plan".into())
+}
+
+/// Decodes a Linux document-store package with compiled app code (and optional `app.ts`).
+#[cfg(feature = "documents")]
+pub fn decode_documents_window<const MOTION: bool>(
+    bytes: &[u8],
+    presenter: Provider,
+    http: bool,
+) -> Result<(App, Plan), String> {
+    let (mut header, payload) = unpack(bytes)?;
+    if !header.protocol.starts_with(&presenter.protocol())
+        || MOTION != matches!(presenter, Provider::MotionWindow(_))
+        || header.app.app_code.is_none()
+    {
+        return Err("Wrong Linux document presenter for compiled app code".into());
+    }
+    let end = payload
+        .iter()
+        .position(|&b| b == b'\n')
+        .ok_or("Missing document binding")?;
+    let binding: Box<documents::Binding> = serde_json::from_slice(&payload[..end])
+        .map_err(|e| format!("Invalid document binding: {e}"))?;
+    let (plan_bytes, module) = split_payload(&payload[end + 1..])?;
+    let plan = Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?;
+    if !http && header.app.app_code.as_ref().is_some_and(|c| c.http) {
+        return Err("Wrong Linux document presenter for outbound HTTP".into());
+    }
+    header.app.payload = Some(Payload::Documents(binding, module.to_owned()));
     Ok((validate_header::<MOTION, true>(header, &plan)?, plan))
 }
 

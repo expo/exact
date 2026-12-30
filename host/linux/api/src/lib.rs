@@ -8,7 +8,7 @@ pub mod app_code;
 mod artwork;
 #[cfg(feature = "facts")]
 pub mod delivery;
-#[cfg(feature = "script")]
+#[cfg(feature = "documents")]
 pub mod documents;
 mod format;
 mod frames;
@@ -130,7 +130,7 @@ pub enum Payload {
     Queries(live::Receipt),
     #[cfg(feature = "script")]
     Script(Vec<u8>),
-    #[cfg(feature = "script")]
+    #[cfg(feature = "documents")]
     Documents(Box<documents::Binding>, Vec<u8>),
     #[cfg(feature = "script")]
     DeviceScript(Vec<u8>, Vec<u8>),
@@ -180,7 +180,7 @@ pub enum Provider {
     ScriptAppCode,
     #[cfg(all(feature = "script", feature = "app-code"))]
     ScriptAppCodeHttp,
-    #[cfg(feature = "script")]
+    #[cfg(feature = "documents")]
     Documents,
     Regions,
     Plain,
@@ -275,14 +275,17 @@ fn describe_build(
         documents = frames::documents(plan, root)?;
     }
     let json = manifest(root)?;
-    #[cfg(feature = "script")]
+    #[cfg(feature = "documents")]
     {
         let expected = match &payload {
             Some(Payload::Documents(binding, _)) => Some(binding.as_ref()),
             _ => None,
         };
         if documents::declared(root, plan, &json)?.as_ref() != expected {
-            return Err("Use the Linux document presenter for host.linux.store with app.ts".into());
+            return Err(
+                "Use the Linux document presenter for host.linux.store with app code or app.ts"
+                    .into(),
+            );
         }
     }
     let app = json.get("app").unwrap_or(&json);
@@ -523,7 +526,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             #[cfg(feature = "wall-clock")]
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
-            Provider::Script | Provider::Documents => {}
+            Provider::Script => {}
+            #[cfg(feature = "documents")]
+            Provider::Documents => {}
             #[cfg(feature = "app-code")]
             Provider::AppCode => {}
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -1347,6 +1352,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             || !app.vectors.is_empty()
         {
             return Err("use only local controls in an activity app".into());
+        }
+        #[cfg(feature = "app-code")]
+        if let Some(code) = &app.app_code {
+            if let Some(missing) = exact_core_plan::app_source_names(p)
+                .find(|name| !code.sources.iter().any(|s| s == name))
+            {
+                return Err(format!(
+                    "Linux compiled app code package does not list declared source `{missing}`"
+                )
+                .into());
+            }
         }
         return Ok(());
     }

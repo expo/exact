@@ -91,11 +91,6 @@ pub fn check_desktop(
             "An app with {file} takes no signed updates yet. Remove host.linux.updates from app.json."
         ));
     }
-    if host == Host::Linux && manifest.pointer("/host/linux/store").is_some() {
-        return Err(format!(
-            "Use {file} without a Linux document store. Remove host.linux.store from app.json."
-        ));
-    }
     if manifest
         .pointer("/rust/module/package")
         .and_then(|v| v.as_str())
@@ -116,13 +111,37 @@ pub fn check_desktop(
     }
 
     grants(manifest)?;
-    let exported = check_sources(app, language, plan_sources)?;
-    let owned: Vec<String> = plan_sources
+    let store_sources: Vec<String> = if host == Host::Linux {
+        manifest
+            .pointer("/host/linux/store/sources")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let app_plan_sources: Vec<String> = plan_sources
+        .iter()
+        .filter(|name| !store_sources.iter().any(|s| s == *name))
+        .cloned()
+        .collect();
+    let exported = check_sources(app, language, &app_plan_sources)?;
+    if let Some(overlap) = exported
+        .iter()
+        .find(|name| store_sources.iter().any(|s| s == *name))
+    {
+        return Err(format!(
+            "{file} and host.linux.store both answer `{overlap}`. Remove it from {file}."
+        ));
+    }
+    let owned: Vec<String> = app_plan_sources
         .iter()
         .filter(|name| exported.iter().any(|e| e == *name))
         .cloned()
         .collect();
-    let script_sources: Vec<String> = plan_sources
+    let script_sources: Vec<String> = app_plan_sources
         .iter()
         .filter(|name| !owned.iter().any(|o| o == *name))
         .cloned()
@@ -132,7 +151,7 @@ pub fn check_desktop(
         return Err(format!("Export `{missing}` from {file} or add app.ts."));
     }
     let direct = language == Language::Rust && uses_direct(app);
-    let used = !owned.is_empty() || (!plan_sources.is_empty() && direct);
+    let used = !owned.is_empty() || (!app_plan_sources.is_empty() && direct);
     let sends_http = sends(manifest);
     let sends_plain_http = plain_http(manifest)? != exact_grants::PlainHttp::NONE;
     Ok(Some(DesktopAppCode {

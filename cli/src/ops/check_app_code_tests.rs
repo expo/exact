@@ -554,21 +554,7 @@ fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations
         std::fs::remove_file(root.join("app.c")).unwrap();
     }
 
-    // Linux document store and host.linux.updates refused naming app.rs.
-    write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"host":{"linux":{"store":{"adapter":"fieldbook","version":1,"sources":["greeting"]}}}}"#,
-    );
-    let store = run(&["check", "linux"]);
-    assert_eq!(store.result["ok"], false);
-    assert!(
-        store
-            .findings
-            .iter()
-            .any(|f| f.message.contains("app.rs") && f.message.contains("host.linux.store")),
-        "{:?}",
-        store.findings
-    );
+    // Linux signed updates (`host.linux.updates`) stay refused naming app.rs.
     write(
         "app.json",
         r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"host":{"linux":{"updates":{"mode":"live","slots":{}}}}}"#,
@@ -584,6 +570,281 @@ fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations
         updates.findings
     );
     write("app.json", app_json);
+
+    // Lifted Exact-owned refusals (LLP 1279): copyText, native modules, reminders, uniform
+    // renderer, iframe, event_streams, live activities, Linux drawings, and Linux document store.
+    // 1. copyText on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["clipboard.write"]}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  resource g = greeting() as shape string\n  action copy:\n    copyText(g)\n  view:\n    column:\n      text g\n      button \"Copy\" press=copy\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} copyText: {:?}",
+            out.findings
+        );
+    }
+
+    // 2. Native module (`local/meter`) on both Linux and Windows.
+    std::fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+    std::fs::create_dir_all(root.join("modules/meter/windows")).unwrap();
+    write(
+        "modules/meter/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    write("modules/meter/linux/lib.rs", "// boundary double\n");
+    write("modules/meter/windows/lib.rs", "// boundary double\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"packages":["local/meter"]}"#,
+    );
+    write(
+        "app.contract",
+        "use read from \"local/meter\"\ncomponent App:\n  resource g = greeting() as shape string\n  mutation r as shape string\n  action go:\n    send r = read()\n  view:\n    column:\n      text g\n      button \"Read\" press=go\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} native module: {:?}",
+            out.findings
+        );
+    }
+
+    // 3. Uniform renderer on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"renderer":"uniform"}"#,
+    );
+    write("app.contract", contract);
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(out.result["ok"], true, "{host} uniform: {:?}", out.findings);
+    }
+
+    // 4. Reminders (`@exact/notifications`) on Linux.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#,
+    );
+    write(
+        "app.contract",
+        "use cancelLocal from \"@exact/notifications\"\ncomponent App:\n  resource g = greeting() as shape string\n  action clear:\n    cancelLocal(id=\"one\")\n  view:\n    column:\n      text g\n      button \"Clear\" press=clear\n",
+    );
+    let rem = run(&["check", "linux"]);
+    assert_eq!(
+        rem.result["ok"], true,
+        "linux reminders: {:?}",
+        rem.findings
+    );
+
+    // 5. `iframe` on both Linux and Windows.
+    std::fs::create_dir_all(root.join("deck")).unwrap();
+    write("deck/index.html", "<!doctype html><p>hi</p>");
+    write("app.json", app_json);
+    write(
+        "app.contract",
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    column:\n      text g\n      iframe src=\"/deck/index.html\" sandbox=\"\" width=\"100%\" height=120\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(out.result["ok"], true, "{host} iframe: {:?}", out.findings);
+    }
+
+    // 6. `event_streams` (SSE) on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"event_streams":{"updates":{"on_event":"record"}}}"#,
+    );
+    write(
+        "app.contract",
+        "source feed() -> string:\n  url \"https://api.example.test/events\"\ncomponent App:\n  state seen = 0\n  resource g = greeting() as shape string\n  resource updates = feed() as shape string else empty()\n  action record:\n    seen = seen + 1\n  view:\n    column:\n      text g\n      text `${seen}`\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} event_streams: {:?}",
+            out.findings
+        );
+    }
+
+    // 6b. `event_streams` (WebSocket) on both Linux and Windows.
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.websocket wss://api.example.test"],"event_streams":{"updates":{"on_event":"record"}}}"#,
+    );
+    write(
+        "app.contract",
+        "source feed() -> string:\n  url \"wss://api.example.test/ws\"\ncomponent App:\n  state seen = 0\n  resource g = greeting() as shape string\n  resource updates = feed() as shape string else empty()\n  action record:\n    seen = seen + 1\n  view:\n    column:\n      text g\n      text `${seen}`\n",
+    );
+    for host in ["linux", "windows"] {
+        let out = run(&["check", host]);
+        assert_eq!(
+            out.result["ok"], true,
+            "{host} websocket event_streams: {:?}",
+            out.findings
+        );
+    }
+
+    // 6c. Single-file Windows portable build (`--out Notes.exe`) requires `--release` and compiles
+    // cleanly into a Cargo-staged portable package without refusing app.rs.
+    write("app.json", app_json);
+    write("app.contract", contract);
+    let non_release_exe = root.join("Notes.exe");
+    let debug_portable = run(&[
+        "build",
+        "windows",
+        "--out",
+        non_release_exe.to_str().unwrap(),
+    ]);
+    assert_ne!(debug_portable.exit_code, 0, "{:?}", debug_portable.findings);
+    assert!(
+        debug_portable
+            .findings
+            .iter()
+            .any(|f| f.message.contains("--release")),
+        "{:?}",
+        debug_portable.findings
+    );
+    let portable_pkg = crate::ops::windows::compile_with(root, false, false, true).unwrap();
+    assert!(portable_pkg.app.app_code.is_some());
+    assert!(
+        portable_pkg.is_cargo_built(),
+        "portable app.rs Windows build must route through the Cargo-built provider"
+    );
+
+    // 7. Live activities on Linux.
+    let rest_component = r#"component Rest
+  props
+    set: string
+  view
+    view slot="lockScreen"
+      text set
+    view slot="compactLeading"
+      text set
+    view slot="compactTrailing"
+      text set
+    view slot="minimal"
+      text set
+    view slot="expanded"
+      view slot="leading"
+        text set
+      view slot="trailing"
+        text set
+      view slot="center"
+        text set
+      view slot="bottom"
+        text set
+"#;
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"live_activities":[{"kind":"rest","component":"Rest","state":"NextProps","preview":{"set":"Set 1"}}]}"#,
+    );
+    write(
+        "app.contract",
+        &format!(
+            r#"type NextProps = {{ set: string }}
+type Started = {{ id: string }}
+
+component App:
+  resource g = greeting() as shape string
+  mutation started as shape Started
+  action begin:
+    send started = startActivity("rest", NextProps(set="Set 1"))
+  view:
+    column:
+      text g
+      button "Start" press=begin
+{rest_component}"#
+        ),
+    );
+    let act = run(&["check", "linux"]);
+    assert_eq!(
+        act.result["ok"], true,
+        "linux live activities: {:?}",
+        act.findings
+    );
+
+    // 8. Linux drawing (`host.linux.drawing`) without `rust.module.package`.
+    std::fs::create_dir_all(root.join("data/src")).unwrap();
+    write("data/src/lib.rs", "pub struct MapDrawing;\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"live_activities":[{"kind":"rest","component":"Rest","state":"NextProps","preview":{"set":"Set 1"}}],"host":{"linux":{"drawing":{"drawers":["map"],"source":"MapDrawing"}}}}"#,
+    );
+    write(
+        "app.contract",
+        &format!(
+            r#"type NextProps = {{ set: string }}
+type Started = {{ id: string }}
+
+component App:
+  resource g = greeting() as shape string
+  mutation started as shape Started
+  action begin:
+    send started = startActivity("rest", NextProps(set="Set 1"))
+  view:
+    column:
+      text g
+      canvas surface=map width=120 height=80
+      button "Start" press=begin
+{rest_component}"#
+        ),
+    );
+    let draw = run(&["check", "linux"]);
+    assert_eq!(
+        draw.result["ok"], true,
+        "linux drawing: {:?}",
+        draw.findings
+    );
+
+    // 9. Linux document store (`host.linux.store` with fieldbook adapter) + standalone app.rs
+    // (answering `writingStats` with zero `app.ts`).
+    let fieldbook_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/fieldbook");
+    let store_dir = tempfile::tempdir().unwrap();
+    for file in ["store.rs", "app.json", "app.contract"] {
+        std::fs::copy(fieldbook_root.join(file), store_dir.path().join(file)).unwrap();
+    }
+    std::fs::write(
+        store_dir.path().join("app.rs"),
+        r#"use exact_app::Error;
+use exact_types::WritingStats;
+
+#[derive(Default)]
+struct FieldbookApp;
+
+exact_app::export!(FieldbookApp: writingStats);
+
+impl FieldbookApp {
+    async fn writing_stats(&self, text: String) -> Result<WritingStats, Error> {
+        let words = text.split_whitespace().count() as f64;
+        Ok(WritingStats {
+            words,
+            minutes: (words / 200.0).ceil(),
+            characters: text.chars().count() as f64,
+        })
+    }
+}
+"#,
+    )
+    .unwrap();
+    let store_check = crate::run(&["check".into(), "linux".into()], store_dir.path());
+    assert_eq!(
+        store_check.result["ok"], true,
+        "linux host.linux.store: {:?}",
+        store_check.findings
+    );
+
+    // Restore plain contract & app.json for the remaining app.c / app.swift / app.kt checks.
+    write("app.json", app_json);
+    write("app.contract", contract);
 
     // Standalone app.c passes on both Linux and Windows; app.swift and app.kt are refused with
     // one actionable sentence each.

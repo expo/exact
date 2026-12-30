@@ -389,8 +389,8 @@ Some features do not work with `app.rs` yet, and `exact check` names the one tha
 
 - collections, signed updates, `dataActor`, and a crate in `rust.module.package`
 - on an iPhone, also `background_tasks`, a canvas that Rust draws, and a prebuilt host pack
-- on Linux, also `host.linux.store`, native modules, `copyText`, the uniform renderer, local reminders, live activities and Linux drawings
-- on Windows, also single-file portable `--out` executables, `iframe` and `event_streams`
 - on the web, a page that is rendered when you build it
+
+On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 
 `exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.

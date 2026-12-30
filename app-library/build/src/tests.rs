@@ -532,11 +532,27 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
         );
     }
 
-    let store = serde_json::json!({"host":{"linux":{"store":{"path":"a"}}}});
-    let store_err = check_desktop(app, Host::Linux, &store, &sources, false).unwrap_err();
+    // Linux document store (`host.linux.store`) is admitted when store and app.rs own disjoint
+    // sources, and refused when both claim the same source.
+    let store = serde_json::json!({
+        "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["listNotes"] } } }
+    });
+    let split_sources = vec!["listNotes".to_owned(), "notes".to_owned()];
+    let store_ok = check_desktop(app, Host::Linux, &store, &split_sources, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(store_ok.owned, vec!["notes".to_owned()]);
+    assert!(store_ok.script_sources.is_empty());
+
+    let overlap_store = serde_json::json!({
+        "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["notes"] } } }
+    });
+    let overlap_err = check_desktop(app, Host::Linux, &overlap_store, &sources, false).unwrap_err();
     assert!(
-        store_err.contains("app.rs") && store_err.contains("host.linux.store"),
-        "{store_err}"
+        overlap_err.contains("app.rs")
+            && overlap_err.contains("host.linux.store")
+            && overlap_err.contains("notes"),
+        "{overlap_err}"
     );
 
     let updates = serde_json::json!({"host":{"linux":{"updates":{"url":"https://a.test"}}}});

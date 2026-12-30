@@ -151,7 +151,7 @@ fn collection(
     }
     let clipboard = api::providers::clipboard(plan.plan());
     if reminders || clipboard && !account {
-        let app = providers::window(map, plan.plan(), dev, release, Some(bytes))?;
+        let app = providers::window(map, plan.plan(), dev, release, Some(bytes), None)?;
         return Ok((app, plan.plan().clone()));
     }
     let script = root.join("app.ts").exists();
@@ -340,23 +340,21 @@ fn described(
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan, false)?;
+    let used_code = app_code.as_ref().filter(|c| c.used);
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
-        if let Some(code) = &app_code {
-            return Err(
-                format!("Use {} without local reminders on Linux.", code.file_name()).into(),
-            );
-        }
         providers::check_settings(plan, drawing.is_some())?;
         return Ok((
-            providers::window(map, plan, dev, release.is_some(), None)?,
+            providers::window(map, plan, dev, release.is_some(), None, used_code)?,
             None,
         ));
     }
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
     if let Some(drawing) = drawing {
-        if let Some(code) = &app_code {
-            return Err(format!("Use {} without Linux drawings.", code.file_name()).into());
+        if let Some(code) = used_code {
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let app = drawing.prepare_app_code(root, plan, meta, release)?;
+            return Ok((app, None));
         }
         let name = package
             .as_deref()
@@ -365,10 +363,10 @@ fn described(
         return Ok((app, None));
     }
     if api::services::sends(plan) {
-        if let Some(code) = &app_code {
-            return Err(
-                format!("Use {} without live activities on Linux.", code.file_name()).into(),
-            );
+        if let Some(code) = used_code {
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let app = api::activity::product_with_app_code(root, plan, dev, meta, release)?;
+            return Ok((app, None));
         }
         if let Some(name) = &package {
             live::selection(root, name)?;
@@ -387,18 +385,39 @@ fn described(
             .any(|v| plan.str(v.package).starts_with("local/"))
         || providers::uniform(root)?
     {
-        if let Some(code) = &app_code {
-            return Err(format!(
-                "Use {} without native modules, copyText, or the uniform renderer on Linux.",
-                code.file_name()
-            )
-            .into());
-        }
-        let app = providers::describe(map, plan, dev, release.is_some(), package.as_deref())?;
+        let app = providers::describe(
+            map,
+            plan,
+            dev,
+            release.is_some(),
+            package.as_deref(),
+            used_code,
+        )?;
         return Ok((app, None));
     }
-    if let Some(code) = app_code.filter(|c| c.used) {
+    if let Some(code) = used_code {
         let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+        if let Some(store) = api::documents::read(root, plan)? {
+            let bytes = if code.script_sources.is_empty() {
+                Vec::new()
+            } else {
+                let mut native = store.sources.clone();
+                native.extend(code.owned.iter().cloned());
+                let direct = stage::direct_surface(root, code.uses_direct)?;
+                compile_script_with_direct(
+                    calls::compile_with_direct,
+                    map,
+                    plan,
+                    &native,
+                    direct.as_ref(),
+                    release.is_some(),
+                )?
+            };
+            return Ok((
+                api::app_code::describe_documents(root, plan, dev, meta, store, bytes)?,
+                None,
+            ));
+        }
         if code.script_sources.is_empty() {
             return Ok((api::app_code::describe(root, plan, dev, meta)?, None));
         }
@@ -609,7 +628,14 @@ fn stamp(
     let updates = updates.as_mut();
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
-    let linked = drawing || provider == api::Provider::Providers;
+    let app_code_linked = app.app_code.is_some()
+        && !drawing
+        && provider != api::Provider::Providers
+        && (matches!(
+            provider.base(),
+            api::Provider::Activities | api::Provider::Documents
+        ) || !parts(app, plan).is_empty());
+    let linked = drawing || provider == api::Provider::Providers || app_code_linked;
     let signed = updates.is_some();
     let host = if signed && !drawing {
         Some(probe_runner(
@@ -656,10 +682,14 @@ fn stamp(
                     .map(|(updates, (version, _))| (updates, version));
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
                     .map(|others| read = others)
+            } else if app_code_linked {
+                providers::link_app_code_host(root, app, plan, release.is_some(), dir.path())
+                    .map(|others| read.extend(others))
             } else {
                 let bound = seal(app)?;
                 let app = bound.as_ref().unwrap_or(app);
                 providers::link(root, app, plan, release.is_some(), dir.path())
+                    .map(|others| read.extend(others))
             }
             .map_err(std::io::Error::other)?;
             return Ok(dir);
@@ -813,7 +843,10 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         let origin = plan.str(request.origin);
         origin.starts_with("https://") || origin.starts_with("wss://")
     });
-    if app.provider(plan).app_http() || secure_source {
+    if app.provider(plan).app_http()
+        || secure_source
+        || app.app_code.as_ref().is_some_and(|code| code.http)
+    {
         packages.push("ca-certificates");
     }
     if app.app_code.as_ref().is_some_and(|code| code.http) {
@@ -901,7 +934,7 @@ fn debian(
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
-    if api::live::receipt(app).is_some() {
+    if api::live::receipt(app).is_some() && app.app_code.is_none() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
     }
     if app.surfaces.is_some() {

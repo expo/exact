@@ -294,7 +294,7 @@ pub enum MotionWindow {
     Script,
     #[cfg(feature = "script")]
     ScriptHttp,
-    #[cfg(feature = "script")]
+    #[cfg(feature = "documents")]
     Documents,
 }
 
@@ -338,7 +338,7 @@ impl MotionWindow {
                 "script-http-motion-v1",
                 "exact-linux-script-http-motion",
             ),
-            #[cfg(feature = "script")]
+            #[cfg(feature = "documents")]
             Self::Documents => (
                 Provider::Documents,
                 "documents-motion-v4",
@@ -450,7 +450,9 @@ impl Provider {
     pub(super) fn before_unload(self) -> bool {
         match self.base() {
             #[cfg(feature = "script")]
-            Self::Script | Self::Documents => true,
+            Self::Script => true,
+            #[cfg(feature = "documents")]
+            Self::Documents => true,
             #[cfg(feature = "app-code")]
             Self::AppCode => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -566,7 +568,9 @@ impl Provider {
         match self.base() {
             Self::Commands => true,
             #[cfg(feature = "script")]
-            Self::Script | Self::Documents => true,
+            Self::Script => true,
+            #[cfg(feature = "documents")]
+            Self::Documents => true,
             #[cfg(feature = "app-code")]
             Self::AppCode => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -582,7 +586,9 @@ impl Provider {
             #[cfg(feature = "wall-clock")]
             _ if self == Self::TimedCommands => true,
             #[cfg(feature = "script")]
-            Self::Script | Self::Documents => true,
+            Self::Script => true,
+            #[cfg(feature = "documents")]
+            Self::Documents => true,
             #[cfg(feature = "app-code")]
             Self::AppCode => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -667,7 +673,7 @@ impl Provider {
             Self::ScriptAppCode => "script-app-code-v1",
             #[cfg(all(feature = "script", feature = "app-code"))]
             Self::ScriptAppCodeHttp => "script-app-code-http-v1",
-            #[cfg(feature = "script")]
+            #[cfg(feature = "documents")]
             Self::Documents => "documents-v5",
             Self::Motion => "motion-v3",
             Self::MotionWindow(window) => window.identity().1,
@@ -740,7 +746,7 @@ impl Provider {
             Self::ScriptAppCode => "exact-linux-script-app-code",
             #[cfg(all(feature = "script", feature = "app-code"))]
             Self::ScriptAppCodeHttp => "exact-linux-script-app-code-http",
-            #[cfg(feature = "script")]
+            #[cfg(feature = "documents")]
             Self::Documents => "exact-linux-documents",
             Self::Motion => "exact-linux-motion",
             Self::MotionWindow(window) => window.identity().2,
@@ -819,7 +825,7 @@ impl App {
                 let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
                 return window.presenter(motion, transfer);
             }
-            #[cfg(feature = "script")]
+            #[cfg(feature = "documents")]
             Some(Payload::Documents(..)) => {
                 return MotionWindow::Documents.presenter(interactions(plan, false).motion)
             }

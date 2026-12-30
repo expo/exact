@@ -29,6 +29,9 @@ pub(super) fn refuse_grants(root: &Path) -> Result<(), String> {
 
 /// Name the app's lock and grants in the receipt of its worker.
 pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
+    if app.app_code.is_some() {
+        return Ok(());
+    }
     if let Some(receipt) = api::live::receipt(app) {
         let lock = lock(&selection(root, &receipt.package)?)?;
         let plain = matches!(&app.payload, Some(api::Payload::Queries(_)))
@@ -43,6 +46,9 @@ pub(super) fn pin(root: &Path, app: &mut api::App) -> Result<(), String> {
 
 /// Refuse a worker whose lock changed after the receipt named it.
 pub(super) fn check_lock(root: &Path, app: &api::App) -> Result<(), String> {
+    if app.app_code.is_some() {
+        return Ok(());
+    }
     let Some(receipt) = api::live::receipt(app) else {
         return Ok(());
     };
@@ -53,6 +59,9 @@ pub(super) fn check_lock(root: &Path, app: &api::App) -> Result<(), String> {
 }
 
 pub(super) fn build(root: &Path, app: &api::App, release: bool) -> Result<Option<PathBuf>, String> {
+    if app.app_code.is_some() {
+        return Ok(None);
+    }
     let Some(receipt) = api::live::receipt(app) else {
         return Ok(None);
     };

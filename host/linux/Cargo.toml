@@ -286,11 +286,11 @@ swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
-app-code = ["dep:exact-library-session", "dep:sha2"]
+app-code = ["dep:exact-library-session", "dep:sha2", "exact-linux-api?/app-code"]
 # Outbound HTTP for compiled app code under `net.fetch` grants, without a JavaScript engine.
 app-code-http = ["app-code", "exact-library-session/http", "dep:exact-service-http"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
-app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct"]
+app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct", "exact-linux-api?/script-app-code"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
 app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
@@ -299,7 +299,8 @@ desktop-app-code = ["commands", "app-code", "exact-linux-api/app-code"]
 desktop-app-code-http = ["desktop-app-code", "app-code-http"]
 desktop-script-app-code = ["desktop-app-code", "script", "app-code-direct", "exact-linux-api/script-app-code"]
 desktop-script-app-code-http = ["desktop-script-app-code", "script-http", "app-code-http"]
-documents = ["script", "dep:sha2"]
+documents-host = ["commands", "dep:sha2", "exact-linux-api/documents"]
+documents = ["script", "documents-host"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]

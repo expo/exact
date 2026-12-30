@@ -100,7 +100,7 @@ pub struct Standard {
     pub modules: Option<exact_windows::modules::Services>,
     #[cfg(feature = "queries")]
     queries: Option<Box<modules::Provider>>,
-    #[cfg(feature = "web")]
+    #[cfg(feature = "web-only")]
     pub web: Option<std::sync::Arc<exact_windows::frames::Web>>,
 }
 
@@ -218,7 +218,7 @@ impl Calls for Standard {
         ().call(source, args, answer);
     }
 
-    #[cfg(feature = "streams")]
+    #[cfg(feature = "streams-only")]
     fn event_streams(&self) -> Option<exact_windows::Streams> {
         Some(exact_windows::streams(&self.app.as_ref()?.streams))
     }
@@ -323,7 +323,7 @@ impl Sources for Standard {
         self.fonts.as_ref()
     }
 
-    #[cfg(feature = "web")]
+    #[cfg(feature = "web-only")]
     fn web(&self) -> Option<&std::sync::Arc<exact_windows::frames::Web>> {
         self.web.as_ref()
     }
@@ -387,6 +387,7 @@ fn load(
     runner: Runner,
     _request: Request,
     embedded: Option<&[u8]>,
+    _embedded_app_code: Option<&[u8]>,
     named: Option<PathBuf>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
@@ -399,7 +400,14 @@ fn load(
             let dir = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(PathBuf::from));
-            return check_linked_for(bytes, runner, _request, dir.as_deref(), link);
+            return check_linked_for(
+                bytes,
+                runner,
+                _request,
+                dir.as_deref(),
+                _embedded_app_code,
+                link,
+            );
         }
         #[cfg(not(feature = "app-code"))]
         return check_linked(bytes, runner, link);
@@ -410,7 +418,7 @@ fn load(
     #[cfg(feature = "app-code")]
     {
         let dir = path.parent().map(PathBuf::from);
-        check_linked_for(&bytes, runner, _request, dir.as_deref(), link)
+        check_linked_for(&bytes, runner, _request, dir.as_deref(), None, link)
     }
     #[cfg(not(feature = "app-code"))]
     check_linked(&bytes, runner, link)
@@ -425,9 +433,14 @@ fn portable_load_uses_only_the_embedded_package() {
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
     let read = |named| {
-        load(runner, Request::Verify, Some(&bytes), named, |_, _, _| {
-            Ok(())
-        })
+        load(
+            runner,
+            Request::Verify,
+            Some(&bytes),
+            None,
+            named,
+            |_, _, _| Ok(()),
+        )
     };
     assert_eq!(read(None).unwrap().0.id, app.id);
     assert!(read(Some("other.exact".into()))
@@ -436,13 +449,58 @@ fn portable_load_uses_only_the_embedded_package() {
         .contains("Omit the package path"));
 }
 
+#[cfg(feature = "app-code")]
+#[test]
+fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
+    use exact_windows_api::{admit, describe, encode, AppCode, Art};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.portable","name":"Portable"}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile(
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+    )
+    .unwrap();
+    let dll = dir.path().join(exact_windows_api::APP_CODE_FILE);
+    std::fs::write(&dll, b"fake-dll-bytes").unwrap();
+    let mut app = describe(dir.path(), false).unwrap();
+    let mut code = AppCode::new(false, vec!["greeting".into()]);
+    code.seal(&dll).unwrap();
+    app.app_code = Some(code);
+    let runner = admit(&plan, &app).unwrap();
+    let bytes = encode(&app, &plan, &Art::default()).unwrap();
+
+    load(
+        runner,
+        Request::Verify,
+        Some(&bytes),
+        Some(b"fake-dll-bytes"),
+        None,
+        |_, _, _| Ok(()),
+    )
+    .unwrap();
+    let bad = load(
+        runner,
+        Request::Verify,
+        Some(&bytes),
+        Some(b"tampered-bytes"),
+        None,
+        |_, _, _| Ok(()),
+    )
+    .err()
+    .unwrap();
+    assert!(bad.contains("damaged"), "{bad}");
+}
+
 /// As [`check`], for a program that adds its own parts to the page.
 pub fn check_linked(
     bytes: &[u8],
     runner: Runner,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
-    check_linked_for(bytes, runner, Request::Open, None, link)
+    check_linked_for(bytes, runner, Request::Open, None, None, link)
 }
 
 fn check_linked_for(
@@ -450,6 +508,7 @@ fn check_linked_for(
     runner: Runner,
     _request: Request,
     _package_dir: Option<&std::path::Path>,
+    _embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
@@ -461,7 +520,10 @@ fn check_linked_for(
     let script = app.script && exact_core_plan::has_app_sources(&plan);
     // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
     #[cfg(all(feature = "modules", feature = "script"))]
-    let joined = script && app.providers.is_some() && !exact_windows_api::sends(&app.module);
+    let joined = script
+        && !_has_app_code
+        && app.providers.is_some()
+        && !exact_windows_api::sends(&app.module);
     #[cfg(all(not(feature = "modules"), feature = "script"))]
     let joined = false;
     let mut page = Standard {
@@ -498,15 +560,26 @@ fn check_linked_for(
         modules: None,
         #[cfg(feature = "queries")]
         queries: None,
-        #[cfg(feature = "web")]
+        #[cfg(feature = "web-only")]
         web: Some(web(&app, _art.documents)?),
     };
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
-        let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
-        let lib_path = dir.join(exact_windows_api::APP_CODE_FILE);
-        code.check(&lib_path)?;
+        let digest = code.digest_bytes()?;
+        if let Some(dll_bytes) = _embedded_app_code {
+            use sha2::Digest;
+            if sha2::Sha256::digest(dll_bytes)[..] != digest {
+                return Err(format!(
+                    "{} is damaged. Replace the executable.",
+                    exact_windows_api::APP_CODE_FILE
+                ));
+            }
+        }
         if _request == Request::Verify {
+            if _embedded_app_code.is_none() {
+                let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
+                code.check(&dir.join(exact_windows_api::APP_CODE_FILE))?;
+            }
             #[cfg(feature = "script-app-code")]
             if app.script && exact_core_plan::has_app_sources(&plan) {
                 exact_windows::Script::<std::sync::Arc<exact_windows::AppFiles>>::verify_sending_with_direct(
@@ -516,12 +589,30 @@ fn check_linked_for(
                 )?;
             }
         } else {
-            let mut app_code = exact_windows::AppCode::open_file(
-                &lib_path,
-                Some(code.digest_bytes()?),
-                &plan,
-                code.http,
-            )?;
+            let lib_path = if let Some(dll_bytes) = _embedded_app_code {
+                #[cfg(feature = "portable")]
+                {
+                    let (path, held) = modules::embedded_library(
+                        exact_windows_api::APP_CODE_FILE,
+                        digest,
+                        dll_bytes,
+                    )?;
+                    std::mem::forget(held);
+                    path
+                }
+                #[cfg(not(feature = "portable"))]
+                {
+                    let _ = dll_bytes;
+                    return Err("Embedded app code requires a portable Windows build.".into());
+                }
+            } else {
+                let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
+                let path = dir.join(exact_windows_api::APP_CODE_FILE);
+                code.check(&path)?;
+                path
+            };
+            let mut app_code =
+                exact_windows::AppCode::open_file(&lib_path, Some(digest), &plan, code.http)?;
             if _request == Request::Dev && plan.router.is_some() {
                 app_code = app_code.with_dev_nav(folder(&app).ok());
             }
@@ -556,7 +647,7 @@ fn check_linked_for(
 }
 
 /// The app's documents, and where WebView2 keeps its files.
-#[cfg(feature = "web")]
+#[cfg(feature = "web-only")]
 fn web(
     app: &App,
     documents: std::collections::BTreeMap<u32, Vec<u8>>,
@@ -574,19 +665,20 @@ fn web(
 
 /// The program's entry. On another system it can only explain itself.
 pub fn main(runner: Runner) {
-    start(runner, None, |_, _, _, _| Ok(()));
+    start(runner, None, None, |_, _, _, _| Ok(()));
 }
 
 fn start(
     runner: Runner,
     embedded: Option<&[u8]>,
+    embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) {
     #[cfg(windows)]
-    window::main(runner, embedded, link);
+    window::main(runner, embedded, embedded_app_code, link);
     #[cfg(not(windows))]
     {
-        let _ = (embedded, link);
+        let _ = (embedded, embedded_app_code, link);
         eprintln!("run {} on Windows", runner.program());
         std::process::exit(1);
     }

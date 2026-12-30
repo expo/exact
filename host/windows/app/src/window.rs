@@ -64,6 +64,7 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
 fn run(
     runner: Runner,
     embedded: Option<&[u8]>,
+    embedded_app_code: Option<&[u8]>,
     (request, package): Asked,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -73,9 +74,14 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(runner, request, embedded, package, |app, plan, page| {
-        link(request, app, plan, page)
-    })?;
+    let (app, plan, _page) = load(
+        runner,
+        request,
+        embedded,
+        embedded_app_code,
+        package,
+        |app, plan, page| link(request, app, plan, page),
+    )?;
     let dev = request == Request::Dev;
     match (request, runner) {
         (Request::Verify, _) => Ok(()),
@@ -101,11 +107,14 @@ fn run(
 pub fn main(
     runner: Runner,
     embedded: Option<&[u8]>,
+    embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) {
     let request = request(std::env::args_os().skip(1));
     let person = request == Ok((Request::Open, None));
-    if let Err(error) = request.and_then(|asked| run(runner, embedded, asked, link)) {
+    if let Err(error) =
+        request.and_then(|asked| run(runner, embedded, embedded_app_code, asked, link))
+    {
         eprintln!("{error}");
         if person {
             alert("This app could not start", &error);

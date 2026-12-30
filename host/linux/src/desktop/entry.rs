@@ -270,7 +270,9 @@ pub(super) fn package_for<const MOTION: bool>(
             p if p.base() == api::Provider::Origin => {
                 check_surfaces(&super::origin::decode(&bytes, p)?.0)?
             }
-            #[cfg(feature = "activities")]
+            #[cfg(all(feature = "activities", feature = "app-code"))]
+            api::Provider::Activities => return Ok(Some((Package(bytes), false, entry))),
+            #[cfg(all(feature = "activities", not(feature = "app-code")))]
             api::Provider::Activities => api::activity::decode(&bytes).map(drop)?,
             #[cfg(feature = "activity-queries")]
             api::Provider::ActivityQueries => {
@@ -283,6 +285,10 @@ pub(super) fn package_for<const MOTION: bool>(
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
             api::Provider::TimedQueries => queries()?,
+            #[cfg(all(feature = "documents-host", feature = "app-code"))]
+            p if p.base() == api::Provider::Documents => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
             #[cfg(feature = "script")]
             p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
                 let (app, _) = api::script::decode_window::<MOTION>(&bytes, p)?;

@@ -9,12 +9,14 @@ pub use app_code::run as run_app_code;
 pub use app_code::run_script as run_script_app_code;
 mod details;
 mod disclosure;
-#[cfg(feature = "documents")]
+#[cfg(feature = "documents-host")]
 mod documents;
 #[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
+#[cfg(all(feature = "documents-host", feature = "app-code"))]
+pub use documents::run_app_code as run_documents_app_code;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
 #[cfg(feature = "activities")]

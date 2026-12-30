@@ -40,6 +40,17 @@ impl Linked {
         describe_inner(root, plan, dev, Some(Payload::Providers(self)))
     }
 
+    #[cfg(feature = "app-code")]
+    pub fn describe_with_app_code(
+        self,
+        root: &Path,
+        plan: &Plan,
+        dev: bool,
+        app_code: Option<app_code::AppCode>,
+    ) -> Result<App, Refusals> {
+        describe_with_app_code(root, plan, dev, Some(Payload::Providers(self)), app_code)
+    }
+
     pub fn envelope(&self) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
         self.collection
             .as_deref()
@@ -232,6 +243,37 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         if !exact_core_plan::has_app_sources(plan) {
             return Err("Linux live Rust expects declared resource queries".into());
         }
+    }
+    #[cfg(feature = "app-code")]
+    if let Some(code) = &app.app_code {
+        if data.collection.is_some() || data.has_queries() {
+            return Err(
+                "Use compiled app code without collections or rust.module.package on Linux.".into(),
+            );
+        }
+        if let Some(module) = &data.module {
+            #[cfg(not(feature = "script"))]
+            {
+                let _ = module;
+                return Err("Use a Linux provider linked with app.ts.".into());
+            }
+            #[cfg(feature = "script")]
+            {
+                if app.images.remote() || !plan.fetches.is_empty() {
+                    return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
+                }
+                app_code::verify_script(plan, module, &code.sources)?;
+                return Ok(());
+            }
+        }
+        if let Some(missing) = exact_core_plan::app_source_names(plan)
+            .find(|name| !code.sources.iter().any(|s| s == name))
+        {
+            return Err(format!(
+                "Linux compiled app code package does not list declared source `{missing}`"
+            ));
+        }
+        return network(app, plan);
     }
     if data.collection.is_some() || data.module.is_some() {
         if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {

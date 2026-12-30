@@ -369,14 +369,23 @@ with Cargo and the MSVC toolchain (`cl.exe`, `lib.exe`, `link.exe`)
 into `exact_app_code.dll`, pinned by SHA-256 in `app.exact` and loaded
 beside the executable.
 
-Standalone `app.rs` and `app.c` use `exact-windows-app-code`, which
-needs no `clang-cl` and links no JavaScript engine. An app with both
-`app.rs` and `app.ts` uses `exact-windows-script-app-code` and supports
-synchronous direct functions (`exact:app`, `exact:table`). Outbound HTTP
-follows `net.fetch` grants in `app.json` through the shared host sender.
-Single-file portable `--out Foo.exe` builds, signed updates, collections,
-`dataActor`, `rust.module.package`, `iframe`, `event_streams`, `app.swift`
-and `app.kt` are refused naming the compiled file.
+Standalone `app.rs` and `app.c` use `exact-windows-app-code` (or
+`exact-windows-app-code-http` when `app.json` grants `net.fetch`),
+which needs no `clang-cl` and links no JavaScript engine. An app with
+both `app.rs` and `app.ts` uses `exact-windows-script-app-code` (or
+`exact-windows-script-app-code-http`) and supports synchronous direct
+functions (`exact:app`, `exact:table`). Outbound HTTP uses Windows'
+asynchronous WinHTTP client (HTTP/2 and HTTP/3, system certificates and
+Windows proxy settings), linked only when `net.fetch` is granted.
+Single-file portable `--release --out Foo.exe` builds embed
+`exact_app_code.dll` alongside `app.exact` and unpack it through the
+locked cache on launch; apps combining compiled code with portable
+packaging, `iframe`, `event_streams` (SSE or WebSocket), native modules,
+`copyText`, `surfaces` or the uniform renderer compile a tailored
+`exact-windows-provider` with pure MSVC and no JavaScript engine when
+`app.ts` is absent. Signed updates, collections, `dataActor`,
+`rust.module.package`, `app.swift` and `app.kt` are refused naming the
+compiled file.
 
 ## Play local audio and video
 

@@ -108,7 +108,7 @@ fn verify_runner(
 /// in addition.
 pub(super) fn setup() -> Result<Option<String>, String> {
     general(|runner| probe(runner, false))?;
-    Ok(providers::cargo(api::Runner::Standard).err())
+    Ok(providers::cargo(api::Runner::Standard, false).err())
 }
 
 fn general(probe: impl Fn(api::Runner) -> Result<PathBuf, String>) -> Result<(), String> {
@@ -188,24 +188,8 @@ pub(super) fn check(
         Err(reason) => Some(reason.clone()),
         _ => None,
     };
-    let has_modules = matches!(modules, Ok(Some(_)));
     let mut refusals = match api::admit(plan, &app) {
-        Ok(runner) => {
-            let runner_refusal = app_code
-                .as_ref()
-                .filter(|c| c.used && !has_modules)
-                .filter(|_| {
-                    matches!(
-                        runner,
-                        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
-                    )
-                })
-                .map(|c| {
-                    format!(
-                        "Use {} without iframe or event_streams on Windows.",
-                        c.file_name()
-                    )
-                });
+        Ok(_) => {
             let script = app.script && exact_core_plan::has_app_sources(plan);
             let native = app_code
                 .as_ref()
@@ -216,9 +200,9 @@ pub(super) fn check(
                 let direct = stage::direct_surface(root, direct_flag)?;
                 functions(map, plan, native, direct.as_ref(), false).map(|bytes| app.module = bytes)
             });
-            let errors = runner_refusal
+            let errors = script
+                .and_then(Result::err)
                 .into_iter()
-                .chain(script.and_then(Result::err))
                 .chain(app.check_id(plan).err())
                 .chain(surfaces(map, plan).err());
             errors.map(api::Refusal::from).collect()
@@ -256,7 +240,7 @@ impl Package {
     /// What builds the program: Cargo for native modules, or else the program itself.
     fn tool(&self, release: bool) -> Result<PathBuf, String> {
         match self.modules {
-            Some(_) => providers::cargo(self.runner),
+            Some(_) => providers::cargo(self.runner, self.app.script),
             None => probe(self.runner, release),
         }
     }
@@ -274,6 +258,30 @@ impl Package {
             return Ok((tool, SurfaceBuild::default()));
         };
         let output = dir.join(self.program());
+        let (embedded_bytes, embedded_dll) = if portable {
+            if let Some(deferred) = &self.app_code_encode {
+                let (plan, art, _) = deferred.as_ref();
+                let dll = dir.join(api::APP_CODE_FILE);
+                stage::build_app_code(
+                    root,
+                    &root.join("target/exact-windows/app-code"),
+                    exact_library_build::Host::Windows,
+                    plan,
+                    release,
+                    &dll,
+                )?;
+                let mut sealed = self.app.clone();
+                if let Some(code) = &mut sealed.app_code {
+                    code.seal(&dll)?;
+                }
+                let bytes = api::encode(&sealed, plan, art)?;
+                (Some(bytes), Some(dll))
+            } else {
+                (Some(self.bytes.clone()), None)
+            }
+        } else {
+            (None, None)
+        };
         let surface = providers::link(
             root,
             (stage, plan, self.surfaces.as_ref()),
@@ -281,7 +289,9 @@ impl Package {
                 &self.app,
                 self.runner,
                 self.testing,
-                portable.then_some(&self.bytes),
+                embedded_bytes
+                    .as_deref()
+                    .map(|bytes| (bytes, embedded_dll.as_deref())),
             ),
             release,
             &tool,
@@ -293,6 +303,11 @@ impl Package {
     fn program(&self) -> String {
         format!("{}{}", self.app.file_name(), std::env::consts::EXE_SUFFIX)
     }
+
+    #[cfg(test)]
+    pub(super) fn is_cargo_built(&self) -> bool {
+        self.modules.is_some()
+    }
 }
 
 pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
@@ -300,6 +315,15 @@ pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
 }
 
 fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String> {
+    compile_with(root, dev, testing, false)
+}
+
+pub(super) fn compile_with(
+    root: &Path,
+    dev: bool,
+    testing: bool,
+    portable: bool,
+) -> Result<Package, String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
@@ -339,21 +363,8 @@ fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String>
         surfaces(map, &full)?;
         api::Art::collect(root, &full).map_err(listed)?;
     }
-    let modules = providers::stage(root, &plan, &mut app, testing)?;
+    let modules = providers::stage(root, &plan, &mut app, testing, portable)?;
     let runner = api::admit(&plan, &app).map_err(listed)?;
-    if let Some(code) = app_code.as_ref().filter(|c| c.used) {
-        if modules.is_none()
-            && matches!(
-                runner,
-                api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
-            )
-        {
-            return Err(format!(
-                "Use {} without iframe or event_streams on Windows.",
-                code.file_name()
-            ));
-        }
-    }
     if app.script && exact_core_plan::has_app_sources(&plan) {
         let native = app_code
             .as_ref()
@@ -725,7 +736,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
             Err(e) => return Err(format!("{}: {e}", output.display())),
         }
     }
-    let package = compile(&request.cwd, false)?;
+    let package = compile_with(&request.cwd, false, false, portable)?;
     let (mode, runner) = match (&package.modules, &package.app.app_code) {
         (Some(_), _) => ("local-cargo", providers::PROGRAM.into()),
         (None, Some(_)) => ("local-cargo", package.runner.program()),
@@ -742,16 +753,8 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "symbol_archive": null,
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
-    if portable {
-        if let Some(deferred) = &package.app_code_encode {
-            let file = deferred.2;
-            return Err(format!(
-                "An app with {file} ships {file}'s DLL beside the executable; choose a folder for --out instead of a single .exe."
-            ));
-        }
-        if !release || package.modules.is_none() {
-            return Err("A single .exe needs --release and an app compiled with Cargo (a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
-        }
+    if portable && (!release || package.modules.is_none()) {
+        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
     }
     let name = package.app.file_name();
     let bundle = output.join(&name);

@@ -520,6 +520,8 @@ struct Gate {
 type Present = Box<dyn Fn(Notice) -> bool + Send>;
 
 pub struct Services {
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    app_code: Option<crate::app_code::AppCode>,
     #[cfg(feature = "script-worker")]
     script: Option<script::Script>,
     #[cfg(all(feature = "queries", feature = "providers"))]
@@ -542,10 +544,34 @@ impl Services {
         self.gate.exports.contains_key(source)
     }
 
+    /// Answer compiled app-code sources (`app.rs` / `app.c`) beside linked packages.
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    pub fn run_app_code(&mut self, app_code: crate::app_code::AppCode) {
+        self.app_code = Some(app_code);
+    }
+
     /// Answer the plan's other sources with app.ts, which can call the linked packages.
     #[cfg(feature = "script-worker")]
     pub fn run_script(&mut self, plan: &Plan, module: Vec<u8>) -> Result<(), String> {
         let script = script::Script::open(plan.clone(), module, self.gate.clone())?;
+        self.script = Some(script);
+        Ok(())
+    }
+
+    /// Answer app.ts sources beside compiled `app.rs` (including direct functions) and packages.
+    #[cfg(all(target_os = "linux", feature = "app-code-direct"))]
+    pub fn run_script_with_libraries(
+        &mut self,
+        plan: &Plan,
+        module: Vec<u8>,
+        libraries: Vec<exact_library_session::Library>,
+    ) -> Result<(), String> {
+        let script = script::Script::open_with_libraries(
+            plan.clone(),
+            module,
+            self.gate.clone(),
+            libraries,
+        )?;
         self.script = Some(script);
         Ok(())
     }
@@ -745,6 +771,8 @@ impl Services {
         }));
         let foreground = Arc::<Foreground>::default();
         Ok(Self {
+            #[cfg(all(target_os = "linux", feature = "app-code"))]
+            app_code: None,
             #[cfg(feature = "script-worker")]
             script: None,
             #[cfg(all(feature = "queries", feature = "providers"))]
@@ -922,6 +950,10 @@ impl Calls for Services {
     }
 
     fn cancel(&mut self, key: u64) {
+        #[cfg(all(target_os = "linux", feature = "app-code"))]
+        if let Some(app_code) = &mut self.app_code {
+            app_code.cancel(key);
+        }
         #[cfg(feature = "script-worker")]
         if let Some(script) = &self.script {
             script.cancel(key);
@@ -931,6 +963,26 @@ impl Calls for Services {
             queries.cancel(key);
         }
         self.gate.cancel(key);
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn call_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {
+        if let Some(app_code) = &mut self.app_code {
+            return app_code.call_bytes(source, args, answer);
+        }
+        Some(answer)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn poll(&mut self) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.poll();
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn dev_nav_dir(&self) -> Option<&Path> {
+        self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {

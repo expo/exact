@@ -39,7 +39,9 @@ pub(super) fn admit(app: &App, presenter: Provider) -> Result<(), String> {
     let reads = match presenter.base() {
         Reads | Sends | ReadsCommands | SendsCommands => true,
         #[cfg(feature = "script")]
-        Script | Documents => true,
+        Script => true,
+        #[cfg(feature = "documents")]
+        Documents => true,
         #[cfg(feature = "app-code")]
         AppCode => true,
         #[cfg(all(feature = "script", feature = "app-code"))]
