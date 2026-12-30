@@ -457,7 +457,7 @@ component App:
 }
 
 #[test]
-fn seeded_visible_element_inside_a_hidden_one_is_refused_with_its_repair() {
+fn seeded_visible_element_inside_a_hidden_scroller_is_refused_with_its_repair() {
     let source = r##"keyframes blink:
   from visibility="hidden"
 
@@ -484,27 +484,67 @@ component Part:
     let outer = |style: &str| source.replace("OUTER", style);
     let bound =
         outer(r#"visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms""#);
-    let hides = "Linux hides everything inside an element that is not visible";
     for hidden in [
         &bound,
         &outer("visibility=\"hidden\""),
         &outer("animation=\"blink 1s\""),
+        &outer("-exact-exit-animation=\"blink 1s\""),
     ] {
-        let why = admit(&hidden.replace("INNER", "visible")).unwrap_err();
-        assert!(why.contains(hides) && why.contains("\"unset\""), "{why}");
-        let source = hidden.replace("INNER", "unset");
-        let plan = contract::compile(&source).unwrap();
-        assert_eq!(admit(&source).unwrap().provider(&plan), Provider::Motion);
+        for inner in ["visible", "unset"] {
+            let source = hidden.replace("INNER", inner);
+            let plan = contract::compile(&source).unwrap();
+            assert_eq!(admit(&source).unwrap().provider(&plan), Provider::Motion);
+        }
+        // A scroller hides all of its content.
+        let inside = hidden.replace(
+            "        Part(open=open)",
+            "        scroll height=40:\n          Part(open=open)",
+        );
+        let why = admit(&inside.replace("INNER", "visible")).unwrap_err();
+        assert!(
+            why.contains("only where plain boxes are around it"),
+            "{why}"
+        );
+        assert!(why.contains("\"unset\""), "{why}");
+        admit(&inside.replace("INNER", "unset")).unwrap();
     }
     let beside = outer("visibility=\"visible\"").replace("INNER", "visible");
     admit(&beside).unwrap();
-    let leaves = outer("-exact-exit-animation=\"blink 1s\"").replace("INNER", "visible");
-    assert!(admit(&leaves).unwrap_err().contains(hides));
-    // These keyframes only hide, so nothing in the hidden box is `visible`.
+    // These keyframes only hide.
     let blinks = bound
         .replace("spin 1s", "blink 1s")
         .replace("INNER", "unset");
     admit(&blinks).unwrap();
+}
+
+/// Only a scroller between a visible element and the hidden box around it counts, at each use of a
+/// shared component.
+#[test]
+fn a_scroller_beside_the_hidden_box_leaves_a_shared_element_visible() {
+    let admits = |uses: [&str; 2]| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+{}{}
+component Part:
+  view:
+    row visibility="visible":
+      text "Save"
+"#,
+            uses[0], uses[1]
+        );
+        assert_eq!(contract::compile(&source).unwrap().component_uses.len(), 2);
+        admit(&source)
+    };
+    let hidden = "      column visibility=\"hidden\":\n        Part()\n";
+    let beside = "      scroll height=40:\n        column:\n          Part()\n";
+    let inside = "      column visibility=\"hidden\":\n        scroll height=40:\n          column:\n            Part()\n";
+    for [one, other] in [[0, 1], [1, 0]] {
+        let order = |uses: [&'static str; 2]| [uses[one], uses[other]];
+        admits(order([hidden, beside])).unwrap();
+        assert!(admits(order([hidden, inside])).is_err());
+    }
 }
 
 #[test]
@@ -551,31 +591,6 @@ fn seeded_elements_that_never_hide_refuse_visibility_by_name() {
             "A popover takes no visibility on Linux",
         ),
         (
-            r#"
-      scroll height=100:
-        column position="sticky" top=0 height=20 LOOK:
-          text "Top"
-"#,
-            "A sticky box takes no visibility on Linux",
-        ),
-        (
-            r#"
-      list id="rows" virtualized=true reorderdrop=move height=100 estimated-item-height=44:
-        for n in rows key=n:
-          row height=44 LOOK:
-            box reorderFor="rows" width=44 height=44 touch-action="none" aria-label="Move"
-            text n
-"#,
-            "A row that a drag reorders takes no visibility on Linux",
-        ),
-        (
-            r##"
-      svg width=20 height=20 viewBox="0 0 20 20" LOOK:
-        rect width=20 height=20 fill="#ff0000"
-"##,
-            "An svg or a shape inside one takes no visibility on Linux",
-        ),
-        (
             r##"
       svg width=20 height=20 viewBox="0 0 20 20":
         rect width=20 height=20 fill="#ff0000" LOOK
@@ -589,13 +604,6 @@ fn seeded_elements_that_never_hide_refuse_visibility_by_name() {
         text "this" LOOK
 "#,
             "Text inside a paragraph takes no visibility on Linux",
-        ),
-        (
-            r#"
-      column width=200 height=60 gesture="swipe(both, knee=40)" swipeleft=act swiperight=act LOOK:
-        text "Swipe"
-"#,
-            "Linux does not support the style `visibility`",
         ),
     ];
     for (view, expected) in kinds {

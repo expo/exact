@@ -64,6 +64,8 @@ pub(super) struct Pictures<'a> {
     pub lines: Option<&'a HashMap<u32, lines::Row>>,
     /// Whether an element of the app has an `intersect` action.
     pub observed: bool,
+    /// Whether an element of the app can show inside a hidden one.
+    pub nests: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
@@ -147,6 +149,7 @@ pub(super) fn project<const MOTION: bool>(
         registry,
         lines,
         observed,
+        nests,
         mut drawings,
         mut photos,
         images,
@@ -328,6 +331,8 @@ pub(super) fn project<const MOTION: bool>(
         let root = companion.menu_root(node);
         // The window lifts an open dialog out of the boxes around it.
         let card = top.filter(|_| in_dialog);
+        // An svg and a box with a gesture play nothing else.
+        let visible = (meta.motion.as_ref().filter(|_| MOTION)).and_then(|m| m.visible);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
             meta.motion.take().filter(|m| m.plays())
         } else {
@@ -715,9 +720,12 @@ pub(super) fn project<const MOTION: bool>(
             parts.line_inks = line_inks;
         }
         let spills = (MOTION || hovers || fades) && !clips;
-        // A box that has lost its last child still holds that child's exit, and one with `hover`
-        // tells of the pointer over a fixed box in it.
-        if rect.is_empty() && !(group && (fades || meta.has_hover || spills && kind == Kind::Box)) {
+        // A box that has lost its last child still holds that child's exit, one with `hover` tells
+        // of the pointer over a fixed box in it, and what the window puts elsewhere still inherits
+        // from a box without an area.
+        let heads = nests && (visible.is_some() || motion.is_some());
+        let kept = fades || heads || meta.has_hover || spills && kind == Kind::Box;
+        if rect.is_empty() && !(group && kept) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -803,6 +811,19 @@ pub(super) fn project<const MOTION: bool>(
         let style = scene
             .row::<exact_scene::TextStyle>(style_node)
             .map(|(r, _)| *r);
+        // `visibility` comes from the element around it, also where the window puts a fixed box
+        // elsewhere. In an app that nests nothing, the boxes hide with the widget that holds them.
+        let within = (MOTION && !root && nests).then(|| {
+            let around = std::iter::successors(scene.parent(node), |&id| scene.parent(id));
+            let mut around = around.take_while(|&id| Some(id) != card && !companion.menu_root(id));
+            let has = |id: &u32| {
+                let motion = companion.node(*id).and_then(|m| m.motion.as_ref());
+                motion.is_some_and(|m| m.plays())
+            };
+            let id = around.find(has)?;
+            Some((id, scene.item(id)?.node.generation))
+        });
+        let within = within.flatten();
         let menu = layers::Command::read(host, node);
         let resolved = root || meta.popover.is_none() || menu.is_some();
         // A draggable link can lift even without a router.
@@ -912,8 +933,10 @@ pub(super) fn project<const MOTION: bool>(
                     unread.get_or_insert(why);
                     None
                 }
-                None => None,
-            },
+                None => (visible.is_some() || within.is_some())
+                    .then(|| Box::new(motion::Motion::still(visible))),
+            }
+            .map(|motion| motion.inside(within, nests)),
             hover: native::hover::Hover::read(
                 scene,
                 companion,
