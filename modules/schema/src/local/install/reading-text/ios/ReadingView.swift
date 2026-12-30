@@ -50,6 +50,13 @@ final class ReadingView: UIView, UIGestureRecognizerDelegate {
     if let id = sentence?.span(at: tap.location(in: self)) { try? sentence?.emitActivated(id) }
   }
 
+  func setSingleLine(_ enabled: Bool) {
+    text.isSelectable = !enabled
+    text.textContainer.maximumNumberOfLines = enabled ? 1 : 0
+    isUserInteractionEnabled = !enabled
+    accessibilityElementsHidden = enabled
+  }
+
   func clearSelection() { text.selectedTextRange = nil }
 
   func inset(_ room: CGFloat) {

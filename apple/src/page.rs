@@ -16,12 +16,25 @@ pub unsafe extern "C" fn exact_session_window_visibility(
     hidden: bool,
 ) -> i32 {
     let session = &mut *raw.cast::<Session>();
+    #[cfg(all(exact_sounds, not(exact_core_product)))]
+    let stop = {
+        let stop = crate::sounds::stop_sequence(hidden);
+        // Hiding a sequence clears its wake before the player takes the cancellations.
+        let needs_drain = stop && session.sounds.next_sequence_wake().is_some();
+        session.sounds.set_sequence_hidden(stop);
+        needs_drain
+    };
+    #[cfg(not(all(exact_sounds, not(exact_core_product))))]
+    let stop = false;
     let result = session.engine().and_then(|loaded| {
         (loaded.engine.set_window_visibility(focused, hidden))
             .map(|changed| changed && loaded.engine.is_open())
             .map_err(|_| "window visibility refused".into())
     });
-    finish(session, result)
+    match finish(session, result) {
+        0 => stop.into(),
+        settled => settled,
+    }
 }
 
 /// # Safety
