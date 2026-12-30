@@ -323,7 +323,7 @@ pub(crate) fn inline_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
 /// Select the guard reader for calls in closed style choices. A filter
 /// can also read the result of a call made by one of its inputs.
 pub fn guard_calls(p: &Plan) -> u32 {
-    if p.bindings.iter().any(|b| needs_guard_calls(p, &b)) {
+    if p.bindings.unique_iter().any(|b| needs_guard_calls(p, &b)) {
         GUARD_CALLS
     } else {
         0
@@ -415,7 +415,7 @@ fn dynamic_style(
 /// complete a unit begun in the variable part of a concatenation.
 /// An empty unit matches every text suffix. Only numeric results rule it out.
 pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
-    use exact_plan::{Opcode::*, SlotsId, StrId, TypeKind};
+    use exact_plan::{Opcode::*, SlotsId, Stdlib, StrId, TypeKind};
     let code = plan.code_at(binding.expr);
     let mut reader = exact_plan::bytes::Reader::new(&code);
     let mut possible = true;
@@ -436,6 +436,12 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
             Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
             LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,
             LoadDerive => plan.type_(plan.derives[arg as usize].ty).kind != TypeKind::Number,
+            Call => !matches!(
+                Stdlib::from_wire(arg as u8),
+                Option::Some(
+                    Stdlib::Floor | Stdlib::Ceil | Stdlib::Round | Stdlib::Min | Stdlib::Max
+                )
+            ),
             Concat => !fixed_suffix,
             DropLocal => possible,
             _ => true,
@@ -457,7 +463,7 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
 
 pub(crate) use exact_num::css_f64 as parse_css_number_open;
 
-fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
+pub(crate) fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
     let (number, unit) = token.split_at_checked(token.len().checked_sub(expected.len())?)?;
     unit.eq_ignore_ascii_case(expected).then_some(number)
 }
@@ -1063,18 +1069,6 @@ impl<F: Fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>> BoundStyle for D
                             .map(Declaration::Set)
                     })
                 })
-                .or_else(|| {
-                    #[cfg(exact_android_canvas)]
-                    if self.binding.is_style(crate::vocab::StyleId::TextColor)
-                        && value.as_str().is_some()
-                        && write.turn.read(write.site).is_none()
-                    {
-                        return Some(Declaration::Invalid(
-                            "invalid color value, using inherited ink".into(),
-                        ));
-                    }
-                    None
-                })
                 .ok_or(CoreFault::MalformedStyle)?
         };
         // A host links the room between lines for a plan that names it. A word that the plan
@@ -1133,7 +1127,7 @@ impl Alternatives {
             Value::Number(n) => self.numbers.get(&n.to_bits()),
             v => v.as_str().and_then(|s| self.strings.get(s)),
         }
-        .ok_or(CoreFault::InvalidPlan)
+        .ok_or(CoreFault::MalformedStyle)
     }
 }
 

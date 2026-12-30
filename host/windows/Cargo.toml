@@ -61,8 +61,21 @@ bench = false
 path = "koma/main.rs"
 required-features = ["koma"]
 
+[[test]]
+name = "app_code"
+required-features = ["app-code-direct-http"]
+
 [features]
+# Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without HTTP or a JS engine.
+app-code = ["display/app-code"]
+# Pooled WinHTTP outbound HTTP for compiled app code under `net.fetch` grants, without a JS engine.
+app-code-http = ["app-code", "display/app-code-http"]
+# Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
+app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
+app-code-direct-http = ["app-code-direct", "app-code-http"]
+authored-tests = ["semantics", "display/surface-rest", "dep:serde_json"]
 surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
+canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 shell = [
     "display/clear-ground",
@@ -157,6 +170,8 @@ modules = [
 own-pictures = ["artwork", "dep:exact-fs"]
 # Boxes with a `scale` (LLP 1271.005 D5).
 scales = ["display/poses"]
+# Transitions, and the actions that wait for their end.
+motion = ["scales", "appearance", "dep:exact-schema", "display/motion-ends", "windows-sys/Win32_Graphics_Dwm"]
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.
@@ -168,6 +183,7 @@ dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Pow
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
+login-item = ["tray"]
 resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
 tray = ["artwork", "forms", "outside", "resident", "display/status-item", "windows-sys/Win32_Globalization"]
@@ -246,6 +262,8 @@ player = [
     "windows/Foundation",
 ]
 clipboard-write = ["windows/Win32_System_DataExchange", "windows/Win32_System_Memory", "windows/Win32_System_Ole"]
+clipboard-rgba = ["modules", "clipboard-write", "dep:png", "windows/Win32_Graphics_Gdi"]
+clipboard-read-image = ["modules", "own-pictures", "clipboard-write", "exact-linux-api/photos", "exact-linux-api/pasted", "dep:exact-pkg-clipboard", "dep:serde_json", "image/bmp", "image/png"]
 clipboard-image = ["modules", "own-pictures", "clipboard-write", "exact-linux-api/photos", "windows/Win32_Graphics_Gdi"]
 clipboard-paste = ["clipboard-write"]
 text-drag = [
@@ -272,8 +290,13 @@ text-export = [
 ]
 range-text = ["fields", "display/range-text"]
 slider = ["display/slider"]
-# Checkboxes, switches, sliders, selects and progress bars (LLP 1271.002 D5).
-controls = ["semantics", "slider", "toggles"]
+# Painted controls and their system menus and dialogs (LLP 1271.002 D5), and the keys of
+# toolbars and grids (D9).
+controls = [
+    "semantics", "slider", "toggles", "file-picker", "display/focus-groups",
+    "dep:tempfile", "dep:exact-schema", "dep:getrandom",
+    "windows/Win32_Storage_FileSystem", "windows-sys/Win32_System_Registry",
+]
 toggles = ["display/toggles"]
 reorder-steps = ["display/reorder-steps"]
 before-unload = ["exact-core-plan/before-unload"]
@@ -338,6 +361,9 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
+tempfile = { version = "3", optional = true }
+png = { version = "0.18", optional = true }
 exact-core = { path = "../../engine/core", optional = true }
 exact-core-engine = { path = "../../engine/core-engine", optional = true }
 exact-core-layout = { path = "../../engine/core-layout", optional = true }
@@ -372,7 +398,6 @@ base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
 exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
-tempfile = { version = "3", optional = true }
 webview2-com = { version = "0.39.1", optional = true }
 exact-uniform-windows = { path = "../../uniform/windows", optional = true }
 exact-windows-password = { path = "password", optional = true }
@@ -400,12 +425,17 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+exact-gpu-surface = { path = "../../gpu/surface", features = ["test-files"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
+exact-js-ts-build = { path = "../../js/ts-build" }
+exact-library-build = { path = "../../app-library/build" }
+exact-toolchain-api = { path = "../../toolchain/api" }
 exact-schema = { path = "../../kernel/schema" }
 png = "0.18"
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 contract = { path = "../../contract/cli" }
+serde_json = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]

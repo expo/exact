@@ -250,24 +250,35 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
         r#"component App:
   state name = "item"
   state first = true
+  state names: string[] = []
+  action choose:
+    name = (names.at(0) ?? (name + "!")).trim()
   action pick:
     name = first ? name + "!" : (name + "?").trim()
   view:
-    button press=pick:
-      text name
+    column:
+      button "Choose" press=choose
+      button press=pick:
+        text name
 "#,
     )
     .unwrap();
     let plan = Plan::new(&compiled);
     let mut scope = Scope::default();
     scope.turns = true;
-    let pick = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    let [choose, pick] =
+        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    assert!(choose.contains("??$concat("), "{choose}");
     assert_eq!(pick.matches("var ").count(), 1, "{pick}");
     crate::tests::run_js(&format!(
         r#"for (const s1 of [true, false]) {{
     const s0 = " item", trace = [];
     const $concat = (a,b) => {{ trace.push(b); return a+b; }};
     const write = (id, value) => trace.push(value);
+    const s2 = s1 ? [""] : [];
+    {choose}
+    if (JSON.stringify(trace) !== JSON.stringify(s1 ? [""] : ["!", "item!"])) throw Error(trace);
+    trace.length = 0;
     {pick}
     if (trace.join() !== (s1 ? "!, item!" : "?,item?")) throw Error(trace);
 }}"#
@@ -316,4 +327,50 @@ for (const s2 of [true, false]) for (const s3 of [true, false]) {{
     if (JSON.stringify(writes) !== JSON.stringify(expected)) throw Error(writes);
 }}"#
     ));
+}
+
+#[test]
+fn record_projection_copies_only_the_result_fields() {
+    let fields = |n: usize, value: &dyn Fn(usize) -> String| {
+        (0..n).map(value).collect::<Vec<_>>().join(", ")
+    };
+    let ty = |n| fields(n, &|i| format!("f{i}: number"));
+    let values = fields(25, &|i| format!("f{i}={i}"));
+    // The result has one field less than its source.
+    for (changed, copy) in [(true, "$ru(s1,24,0,"), (false, "s1.slice(0,24)")] {
+        let source = format!(
+            "type Wide = {{ {} }}
+type Narrow = {{ {} }}
+component App:
+  state other = Wide({values})
+  state w = Wide({values})
+  derive a = Narrow({})
+  view:
+    text `${{a.f2}} ${{other.f1}}`
+",
+            ty(25),
+            ty(24),
+            fields(24, &|i| match i {
+                0 if changed => "f0=other.f0".into(),
+                2 if changed => "f2=99".into(),
+                _ => format!("f{i}=w.f{i}"),
+            })
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let scope = Scope {
+            shares_fns: true,
+            ..Scope::default()
+        };
+        let js = crate::expr::lower(&plan, plan.derives[0].body, &scope).unwrap();
+        assert!(js.starts_with(copy), "{js}");
+        assert_eq!(Helper::RecordUpdate.needed(&plan), changed);
+        let helper = Helper::RecordUpdate.source();
+        let (first, third) = if changed { (42, 99) } else { (0, 2) };
+        crate::tests::run_js(&format!(
+            "{helper}
+const s0=[42],s1=Object.freeze(Array.from({{length:25}},(_,i)=>i)),result={js};
+if(result.length!==24 || result.some((v,i)=>v!==(i===0?{first}:i===2?{third}:i))) throw Error(result);"
+        ));
+    }
 }

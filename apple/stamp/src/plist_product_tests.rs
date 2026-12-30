@@ -11,6 +11,7 @@ fn product_name_derives_safe_xcode_product_names() {
     assert_eq!(product_name("Assets"), "Assets App");
     assert_eq!(product_name("A\u{00DF}ets"), "A\u{00DF}ets App");
     assert_eq!(product_name("info.plist"), "info.plist App");
+    assert_eq!(product_name("exactphone.json"), "exactphone.json App");
     assert_eq!(product_name("Info.pli\u{017F}t"), "Info.pli\u{017F}t App");
     assert_eq!(product_name("Framewor\u{212A}s"), "Framewor\u{212A}s App");
     assert_eq!(
@@ -190,6 +191,30 @@ fn seeded_manifest_checks_device_families_and_local_network_text() {
     assert!(bad.message.contains("host.ios.deviceFamily"));
     let bad = ios_options(json!({"localNetworking": "Bad\u{1}"})).unwrap_err();
     assert!(bad.message.contains("host.ios.localNetworking") && bad.message.contains("U+0001"));
+}
+
+#[test]
+fn web_content_exemption_leaves_other_connections_protected() {
+    use serde_json::json;
+
+    let render =
+        |ats| render_info_plist(&ios_options(json!({"appTransportSecurity": ats})).unwrap());
+    for ats in [
+        json!({}),
+        json!({"allowsArbitraryLoadsInWebContent": false}),
+    ] {
+        assert!(!render(ats).contains("NSAppTransportSecurity"));
+    }
+    let web = render(json!({"allowsArbitraryLoadsInWebContent": true}));
+    assert!(web.contains(concat!(
+        "<key>NSAppTransportSecurity</key><dict>",
+        "<key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>"
+    )));
+    let all = render(json!({
+        "allowsArbitraryLoads": true, "allowsArbitraryLoadsInWebContent": true
+    }));
+    assert!(all.contains("<key>NSAllowsArbitraryLoads</key><true/></dict>"));
+    assert!(!all.contains("NSAllowsArbitraryLoadsInWebContent"));
 }
 
 #[test]

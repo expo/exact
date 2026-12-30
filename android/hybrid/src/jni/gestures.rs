@@ -157,6 +157,11 @@ session_jni!(Java_exact_android_Native_gestureSampleTransform(
     let set: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *const JDouble) =
         std::mem::transmute(env_fn(env, FN_SET_DOUBLE_ARRAY_REGION));
     set(env, out9, 0, 9, vals.as_ptr());
+    #[cfg(any(exact_list_transitions, all(exact_box_transforms, exact_android_keyframes)))]
+    if node_id >= 1 << 32 {
+        let matrix = session.sample_list(node_id as u64).unwrap_or([f64::NAN; 6]);
+        set(env, out9, 9, 6, matrix.as_ptr());
+    }
     u8::from(active)
 });
 
@@ -452,6 +457,26 @@ session_jni!(Java_exact_android_Native_gestureSetBoxStyle(
         [p1, p2, p3, p4],
         now,
     ) as JBoolean
+});
+
+#[cfg(exact_list_transitions)]
+session_jni!(Java_exact_android_ListNative_observe(
+    env, session: &mut HybridGestureSession,
+    node: JLong,
+    text: JString,
+    curve: JInt,
+    duration: JDouble,
+    delay: JDouble,
+    p1: JDouble,
+    p2: JDouble,
+    p3: JDouble,
+    p4: JDouble,
+    now: JDouble,
+) -> JBoolean, fallback(0), reject(text.is_null()) {
+    let timing = crate::gestures::android_transition(exact_motion::TransitionProperty::Transform,
+        curve, duration, delay, [p1,p2,p3,p4]);
+    if curve != -1 && timing.is_none() { return 0; }
+    session.set_list(node as u64, read_jstring(env, text), timing, now) as JBoolean
 });
 
 #[cfg(exact_android_keyframes)]

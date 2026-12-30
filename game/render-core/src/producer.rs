@@ -20,7 +20,7 @@ use exact_game_core::ViewId;
 use exact_gpu_device::{Cull, Format, SamplerDesc, VertexFormat};
 pub use registrar::Registrar;
 use std::borrow::Cow;
-pub use sync::{Changes, Draw, OrderedChange, Records};
+pub use sync::{Changes, Draw, OrderedChange, PreparedMesh, Records};
 pub(crate) use sync::{PoseRead, RestartCursor, RestartRead, WorldRestart};
 
 pub(crate) fn variant_index(
@@ -172,6 +172,10 @@ pub enum Blend {
     Alpha,
     /// Adds source colour times source alpha, preserving destination alpha.
     Add,
+    /// Multiplies the destination by a source colour that its shader multiplied
+    /// by its alpha, and by one where the source is transparent. Destination
+    /// alpha is preserved.
+    Multiply,
 }
 
 /// What a pipeline's shader samples of an earlier pass's texture.

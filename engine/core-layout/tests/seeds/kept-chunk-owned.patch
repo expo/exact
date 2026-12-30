@@ -2,12 +2,12 @@
 # expect: fragments of no job are left
 --- a/layout/api/src/child_list.rs
 +++ b/layout/api/src/child_list.rs
-@@ -194,7 +194,7 @@ impl ChildList {
+@@ -436,7 +436,7 @@
          if Rc::strong_count(chunk) != 1 {
              let copy = Rc::new((**chunk).clone());
              arena.own(&copy);
--            arena.disown(std::mem::replace(chunk, copy));
+-            arena.disown(core::mem::replace(chunk, copy));
 +            *chunk = copy;
          }
          let chunk = Rc::get_mut(chunk).expect("a list written alone");
-         let old = std::mem::replace(&mut chunk.values[idx % CHUNK_SIZE], item);
+         let old = core::mem::replace(&mut chunk.values[idx % CHUNK_SIZE], item);

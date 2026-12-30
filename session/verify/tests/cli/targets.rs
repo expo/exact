@@ -42,7 +42,6 @@ fn a_target_selects_the_files_that_open_edit_and_verify_use() {
     write("link.contract", &format!("use Gone from \"./gone.contract\"\n{shared}"));
     write("link.ios.contract", &link("Phone", 5));
     write("link.macos.contract", &link("Desktop", 9));
-    let sources = ["link.ios.contract", "link.macos.contract"].map(read);
     let refused = |words: &[&str], reason: &str| {
         let envelope = run_any(&app.0, words);
         assert_eq!(envelope["findings"][0]["id"], "session.refused", "{envelope}");
@@ -94,10 +93,10 @@ fn a_target_selects_the_files_that_open_edit_and_verify_use() {
             let edited = run_any(&app.0, words);
             assert_eq!(edited["exit_code"], 0, "{edited}");
         }
-        // An edit that would not compile either is refused for its file first.
-        let words = ["set-style", "clear", "--property", "padding", "--value=-5"];
-        let elsewhere = run_any(&app.0, &words);
-        assert_eq!(elsewhere["findings"][0]["id"], "session.no-target", "{elsewhere}");
+        let clear = ["set-style", "clear", "--property", "padding", "--value"];
+        let edited = run_any(&app.0, &[&clear[..], &[&value]].concat());
+        assert_eq!(edited["result"]["place"]["file"], file, "{edited}");
+        assert_eq!(read(file), link(name, padding + 10));
         assert!(read("app.contract").contains(&format!("padding={value} ")));
         assert!(read("app.forma").contains(&ink));
         assert_eq!(shown(), opened);
@@ -115,7 +114,9 @@ fn a_target_selects_the_files_that_open_edit_and_verify_use() {
         assert!(!shown().contains(name));
         assert_eq!(run_any(&app.0, &["close"])["exit_code"], 0);
     }
-    assert_eq!(["link.ios.contract", "link.macos.contract"].map(read), sources);
+    // No session wrote the file of another platform.
+    assert_eq!(read("link.ios.contract"), link("Phone", 15));
+    assert_eq!(read("link.macos.contract"), link("Desktop", 19));
 
     for words in [
         &["open", "web", "/", "--target=ios"][..],

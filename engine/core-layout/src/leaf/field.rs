@@ -1,26 +1,31 @@
-//! The height of a field and a text area that AppKit draws with its border.
+//! AppKit control measurements and field borders.
 use super::*;
 
 impl CoreLeaf {
-    pub(super) fn set_field_padding(&mut self, style: &ComputedStyle) {
-        #[cfg(not(exact_core_no_std))]
-        if matches!(self.kind, LayoutKind::Field | LayoutKind::Select) {
-            let size = style.button_configuration()[1];
-            if size != 0 && (self.kind == LayoutKind::Select || !style.text.font()) {
-                if let Some([x, y, font]) = self.measurer.borrow().control_metrics(self.kind, size)
-                {
-                    if !style.text.font() {
-                        self.font = self.font.resized(font, style.text.start);
-                    }
-                    self.extras.get_or_insert_with(Default::default).control_fit = Some([x, y]);
-                }
-            }
-        }
+    pub(super) fn set_control_metrics(&mut self, style: &ComputedStyle) {
         let padding = field_padding(self.kind, style);
         if padding != [0; 2] {
             self.extras
                 .get_or_insert_with(Default::default)
                 .field_padding = padding;
+        }
+        #[cfg(not(exact_core_no_std))]
+        {
+            let text = matches!(self.kind, LayoutKind::Field | LayoutKind::Select);
+            let toggle = matches!(self.kind, LayoutKind::Switch | LayoutKind::Checkbox);
+            if !text && !toggle {
+                return;
+            }
+            let size = style.button_configuration()[1];
+            if size != 0 && (self.kind != LayoutKind::Field || !style.text.font()) {
+                if let Some([x, y, font]) = self.measurer.borrow().control_metrics(self.kind, size)
+                {
+                    if text && !style.text.font() {
+                        self.font = self.font.resized(font, style.text.start);
+                    }
+                    self.extras.get_or_insert_with(Default::default).control_fit = Some([x, y]);
+                }
+            }
         }
     }
 

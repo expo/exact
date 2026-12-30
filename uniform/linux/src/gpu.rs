@@ -276,7 +276,7 @@ impl Gpu {
             commands: vec![],
             bytes: vec![],
         };
-        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT);
+        Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT, false);
         gpu.give(frame, Targets::default());
         Ok(gpu)
     }

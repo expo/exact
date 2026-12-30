@@ -790,6 +790,171 @@ fn a_rounded_share_of_a_minimum_height_leaves_its_rest_to_automatic_rows() {
     }
 }
 
+/// The shares round once for the content and again in the height that this gives the grid, or that
+/// a flex container does. The boxes are Chromium's.
+#[test]
+fn shares_of_the_grids_own_height_round_again() {
+    use GridTrackSize::{Auto, Fr, MinContent};
+    let filled = |least: LengthValue, height| {
+        let mut item = style(Display::Block);
+        item.min_size[1] = least;
+        let mut inner = style(Display::Block);
+        inner.size[1] = px(height);
+        node(item, vec![node(inner, vec![])])
+    };
+    let mut grid = style(Display::Grid);
+    grid.grid.rows = vec![Fr(1.3)];
+    assert_boxes(
+        node(grid.clone(), vec![filled(px(5.), 11.)]),
+        &[
+            [0., 0., 320., 10.984375],
+            [0., 0., 320., 10.96875],
+            [0., 0., 320., 11.],
+        ],
+    );
+    // Only the automatic row gets what is left, and not the one as high as its content.
+    grid.grid.rows = vec![Auto, MinContent, Fr(7.)];
+    grid.min_size[1] = px(150.);
+    assert_boxes(
+        node(grid, vec![filled(LengthValue::Auto, 25.015625)]),
+        &[
+            [0., 0., 320., 150.],
+            [0., 0., 320., 25.03125],
+            [0., 0., 320., 25.015625],
+        ],
+    );
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(60.))];
+    grid.grid_container.auto_tracks[1] = vec![Fr(1.1)];
+    let empty = || node(style(Display::Block), vec![]);
+    let grid = node(grid, vec![filled(LengthValue::Auto, 61.), empty(), empty()]);
+    assert_boxes(
+        node(style(Display::Flex), vec![grid]),
+        &[
+            [0., 0., 320., 183.],
+            [0., 0., 60., 183.],
+            [0., 0., 60., 61.],
+            [0., 0., 60., 61.],
+            [0., 61., 60., 60.984375],
+            [0., 121.984375, 60., 61.],
+        ],
+    );
+}
+
+/// The ratio takes the item's width from rows that are sized again in the height the first shares
+/// gave the grid: another part of a layout unit goes to each, or three equal rows lose one. The
+/// boxes are Chromium's.
+#[test]
+fn a_ratio_reads_shares_that_round_again_in_a_column() {
+    use GridTrackSize::{Auto, Fr};
+    let page = |height, rows, gap, items| {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.size[1] = px(height);
+        let mut grid = style(Display::Grid);
+        (grid.grid.columns, grid.grid.rows) = (vec![Auto, Auto], rows);
+        grid.gap = [px(gap); 2];
+        node(column, vec![node(grid, items)])
+    };
+    let item = |over, ratio: Option<f32>, height: Option<f32>| {
+        let mut item = style(Display::Block);
+        item.grid_item.placement[1] = [GridLine::Span(over), GridLine::Auto];
+        item.aspect_ratio = ratio.map(|r| AspectRatio::new(r, 1.));
+        let mut inner = style(Display::Block);
+        inner.size[1] = height.map_or(LengthValue::Auto, px);
+        node(
+            item,
+            height.map(|_| node(inner, vec![])).into_iter().collect(),
+        )
+    };
+    let mut clipped = item(1, Some(3.), None);
+    clipped.0.overflow = [Overflow::Hidden; 2];
+    assert_boxes(
+        page(200., vec![Fr(8.), Fr(2.)], 0., vec![clipped]),
+        &[
+            [0., 0., 320., 200.],
+            [0., 0., 320., 66.65625],
+            [0., 0., 239.96875, 79.984375],
+        ],
+    );
+    assert_boxes(
+        page(200., vec![Fr(2.); 3], 0., vec![item(2, Some(3.), None)]),
+        &[
+            [0., 0., 320., 200.],
+            [0., 0., 320., 79.984375],
+            [0., 0., 239.96875, 79.984375],
+        ],
+    );
+    let items = vec![
+        item(2, Some(2.), None),
+        item(1, None, None),
+        item(2, None, Some(83.140625)),
+    ];
+    assert_boxes(
+        page(77.703125, vec![Fr(2.); 3], 4., items),
+        &[
+            [0., 0., 320., 77.703125],
+            [0., 0., 320., 126.703125],
+            [0., 0., 241.125, 120.5625],
+            [245.125, 0., 74.875, 39.5625],
+            [245.125, 43.5625, 74.875, 83.125],
+            [0., 0., 74.875, 83.140625],
+        ],
+    );
+}
+
+/// A track of factor 0 that is as large as its content sets the size of `1fr`, as one of factor 1
+/// does. An item over two of them gives them nothing. The boxes are Chromium's. Firefox lets the
+/// clipped content of `minmax(0px, 0fr)`, and that of the item over two, size a `1fr` beside them.
+#[test]
+fn content_in_a_track_of_factor_0_sizes_the_other_flexible_tracks() {
+    use GridTrackSize::{Fr, Length, MinMax};
+    let none = || MinMax(Box::new((Length(px(0.)), Fr(0.))));
+    let content = |over| {
+        let mut item = style(Display::Block);
+        item.grid_item.placement[1] = [GridLine::Span(over), GridLine::Auto];
+        let mut inner = style(Display::Block);
+        inner.size = [px(40.); 2];
+        node(item, vec![node(inner, vec![])])
+    };
+    for (rows, over, height, item) in [
+        (vec![Fr(0.), Fr(1.)], 1, 80., 40.),
+        (vec![Fr(0.), Fr(0.5)], 1, 60., 40.),
+        (vec![Fr(0.), Fr(0.), Fr(2.)], 1, 120., 40.),
+        (vec![none(), Fr(1.)], 1, 0., 0.),
+        (vec![Fr(0.), Fr(1.)], 2, 40., 40.),
+        (vec![Fr(0.), Fr(0.), Fr(1.)], 2, 0., 0.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.grid.rows = rows;
+        assert_boxes(
+            node(grid, vec![content(over)]),
+            &[
+                [0., 0., 320., height],
+                [0., 0., 320., item],
+                [0., 0., 40., 40.],
+            ],
+        );
+    }
+    for (columns, width, item) in [
+        (vec![Fr(0.), Fr(1.)], 80., 40.),
+        (vec![Fr(0.), Fr(0.5)], 60., 40.),
+        (vec![none(), Fr(1.)], 0., 0.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.grid.columns = columns;
+        assert_boxes(
+            node(style(Display::Flex), vec![node(grid, vec![content(1)])]),
+            &[
+                [0., 0., 320., 40.],
+                [0., 0., width, 40.],
+                [0., 0., item, 40.],
+                [0., 0., 40., 40.],
+            ],
+        );
+    }
+}
+
 /// An item over two rows clips its 100px. A `min-content` or `max-content` row takes all that the
 /// other row's 10px leave of them. Two automatic rows share them. As in Chromium and Firefox.
 #[test]
@@ -866,4 +1031,63 @@ fn a_square_over_several_rows_makes_them_as_high_as_itself() {
         [0., 0., 160., 70.],
     ];
     assert_boxes(node(grid, vec![node(square, vec![]), clipped]), &boxes);
+}
+
+/// A grid of a width with gaps of 5, whose columns of at least 20 repeat between others.
+fn repeating(
+    width: f32,
+    [before, after]: [&[GridTrackSize]; 2],
+    fit: bool,
+    items: &[BoxStyle],
+) -> Node {
+    let mut root = grid(GridPacking::Sparse, items);
+    root.0.size[0] = px(width);
+    root.0.gap[0] = px(5.);
+    root.0.grid.columns = [before, after].concat();
+    root.0.grid_container.auto_repeat[0] = Some(GridAutoRepeat {
+        at: before.len(),
+        tracks: vec![at_least_20()],
+        fit,
+    });
+    root
+}
+
+fn at_least_20() -> GridTrackSize {
+    let least = GridTrackSize::Length(px(20.));
+    GridTrackSize::MinMax(Box::new((least, GridTrackSize::Fr(1.))))
+}
+
+/// `auto-fill` gives a grid the columns that fit, as if they were written out, and `-1` is the line
+/// after the last.
+#[test]
+fn a_repeat_of_columns_that_fills_the_grid_costs_what_the_columns_do() {
+    let given = |width| vec![GridTrackSize::Length(px(width))];
+    let items = [column(-2), span(1), span(2), column(1), span(1)];
+    // Three of 20 and the gaps between them take 70, and four 95.
+    for (width, count) in [(94., 3), (95., 4), (300., 12)] {
+        for (beside, [before, after]) in [(0., [vec![], vec![]]), (25., [given(10.), given(5.)])] {
+            let filled = repeating(width + beside, [&before, &after], false, &items);
+            let mut written = repeating(width + beside, [&[], &[]], false, &items);
+            written.0.grid_container.auto_repeat[0] = None;
+            written.0.grid.columns = [before, vec![at_least_20(); count], after].concat();
+            assert!(takes_fast_path(&filled, &written), "{width}");
+            assert_eq!(places(&solve(&filled, 1)), places(&solve(&written, 1)));
+        }
+    }
+}
+
+/// `auto-fit` leaves no width for a column without an item. A column that the grid adds is as wide as
+/// its items, and there can be more columns than the fast path counts.
+#[test]
+fn both_solvers_give_repeated_columns_the_same_boxes() {
+    let first_row = item([GridLine::Auto; 2], [GridLine::Line(1), GridLine::Auto]);
+    let added = [vec![span(1)], vec![first_row; 4]].concat();
+    for (width, fit, items) in [
+        (94., true, &[column(-2)][..]),
+        (94., false, &added[..]),
+        (7_500., false, &[column(-2)]),
+    ] {
+        let root = repeating(width, [&[], &[]], fit, items);
+        takes_fast_path(&root, &root);
+    }
 }

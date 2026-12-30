@@ -87,16 +87,49 @@ fn instructions_at(
     code: &[u8],
     pc: usize,
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + '_ {
-    let mut r = Reader::at(code, pc);
-    let mut failed = false;
-    core::iter::from_fn(move || {
-        if failed || r.is_empty() {
+    Instructions { code, pc }
+}
+
+struct Instructions<B> {
+    code: B,
+    pc: usize,
+}
+
+impl<B: AsRef<[u8]>> Iterator for Instructions<B> {
+    type Item = Result<Instruction, DecodeError>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let code = self.code.as_ref();
+        if self.pc >= code.len() {
             return None;
         }
-        let next = decode(&mut r);
-        failed = next.is_err();
-        Some(next)
-    })
+        let mut reader = Reader::at(code, self.pc);
+        let step = decode(&mut reader);
+        self.pc = if step.is_ok() {
+            reader.position()
+        } else {
+            code.len()
+        };
+        Some(step)
+    }
+
+    // Count instruction boundaries without decoding the operands. The final
+    // item still counts if it is unknown (zero width) or runs past the end.
+    #[inline]
+    fn count(mut self) -> usize {
+        let code = self.code.as_ref();
+        let mut n = 0;
+        while let Some(&byte) = code.get(self.pc) {
+            n += 1;
+            let width = Opcode::WIDTHS[byte as usize];
+            if width == 0 {
+                break;
+            }
+            self.pc += usize::from(width);
+        }
+        n
+    }
 }
 
 /// The single 32-bit operand of a load followed immediately by a return.
@@ -143,19 +176,7 @@ pub fn returns_value(code: &[u8], next: usize) -> Option<bool> {
 pub fn instructions_of<'a>(
     code: crate::CodeSlice<'a>,
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    let mut pos = 0usize;
-    let mut failed = false;
-    core::iter::from_fn(move || {
-        let slice = code.as_slice();
-        if failed || pos >= slice.len() {
-            return None;
-        }
-        let mut r = Reader::at(slice, pos);
-        let next = decode(&mut r);
-        pos = r.position();
-        failed = next.is_err();
-        Some(next)
-    })
+    Instructions { code, pc: 0 }
 }
 
 /// At the start of a filter callback, recognize `slot.includes(local)` followed
@@ -532,7 +553,16 @@ pub fn js_number(n: f64) -> String {
 /// Finite `f64` as a parenthesized-when-negative JavaScript number literal,
 /// keeping a leading `-` apart from any preceding unary or binary operator.
 pub fn js_number_literal(n: f64) -> Option<String> {
-    n.is_finite().then(|| js_number_expr(n))
+    if !n.is_finite() {
+        return None;
+    }
+    if n == f64::MAX {
+        return Some("Number.MAX_VALUE".into());
+    }
+    if n == -f64::MAX {
+        return Some("(-Number.MAX_VALUE)".into());
+    }
+    Some(js_number_expr(n))
 }
 
 /// Any `f64` (including `NaN`, `Infinity`, and `-Infinity`) as a JavaScript
@@ -551,6 +581,22 @@ mod tests {
     use super::*;
     use crate::asm::Asm;
     use crate::builder::PlanBuilder;
+
+    #[test]
+    fn counting_skips_operands_and_stops_at_the_same_error_as_decoding() {
+        let mut body = [Opcode::Unit as u8; 16];
+        for byte in 0..=u8::MAX {
+            body[1] = byte;
+            for end in 1..=body.len() {
+                let code = &body[..end];
+                let decoded = instructions(code).fold(0, |n, _| n + 1);
+                assert_eq!(instructions(code).count(), decoded);
+                let mut owned = instructions_of(crate::CodeSlice::borrowed(code));
+                owned.next().unwrap().unwrap();
+                assert_eq!(owned.count(), decoded - 1);
+            }
+        }
+    }
 
     #[test]
     fn checking_a_missing_input_preserves_the_callback_stack_and_pending_branches() {
@@ -1049,6 +1095,14 @@ mod tests {
         assert_eq!(js_number_literal(-3.5).as_deref(), Some("(-3.5)"));
         assert_eq!(js_number_literal(42.0).as_deref(), Some("42"));
         assert_eq!(js_number_literal(-1e300).as_deref(), Some("(-1e+300)"));
+        assert_eq!(
+            js_number_literal(f64::MAX).as_deref(),
+            Some("Number.MAX_VALUE")
+        );
+        assert_eq!(
+            js_number_literal(-f64::MAX).as_deref(),
+            Some("(-Number.MAX_VALUE)")
+        );
         assert_eq!(js_number_literal(f64::NAN), None);
         assert_eq!(js_number(-f64::NAN), "NaN");
         assert_eq!(js_number_expr(f64::NAN), "NaN");

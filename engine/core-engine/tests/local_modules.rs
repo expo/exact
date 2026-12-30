@@ -456,6 +456,45 @@ component Meter(name: string, prefix: string):
     }
 }
 
+#[test]
+fn a_view_event_reads_the_layout_when_an_earlier_listener_does_not() {
+    for earlier in ["message=raw", "cleared=clear"] {
+        let source = r#"use Sample, meter-view from "local/meter"
+component App:
+  state status = "ready"
+  action raw(text: string):
+    status = text
+  action clear:
+    status = "cleared"
+  action accept(item: Sample):
+    status = `${item.code} ${frame("sample").width}`
+  view:
+    column:
+      column id="sample" width=70 height=20
+      meter-view(testId="meter", status=status, EARLIER, changed=accept, width=100, height=50)
+"#;
+        let (_, mut engine, mut scene) = boot_with_source(&source.replace("EARLIER", earlier));
+        let node = find(&mut engine, "meter");
+        let generation = scene.item(node).unwrap().node.generation;
+        assert_eq!(
+            engine.post(Event::Native {
+                target: Target::new(scene.header.revision, node, generation),
+                kind: NativeEvent::Message,
+                request: 0,
+                value: r#"{"exact:event":"changed","args":[{"code":"width"}]}"#.into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        let (_, props) = scene.row::<NativeViewData>(node).unwrap();
+        assert!(
+            props.contains(r#""status":"width 70""#),
+            "{earlier}: {props}"
+        );
+    }
+}
+
 /// The hostless `release emit` step meets the same rule (LLP 1172.025.000 §1.8).
 #[test]
 fn a_message_from_an_earlier_mount_is_dropped_after_the_view_returns() {
@@ -1208,7 +1247,7 @@ component App:
     let readers = [0, 1].map(|i| calls[i].capability);
     let [cap, other] = readers;
     let positions =
-        |session: &exact_core_plan::Session| [0, 1].map(|i| session.next_module_sequence(i));
+        |session: &exact_core_plan::Session| readers.map(|cap| session.next_sample(cap));
     assert!(session
         .publish_shared_value(&readers, Value::Bool(false), None)
         .is_err());

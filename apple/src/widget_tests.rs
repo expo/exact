@@ -213,8 +213,9 @@ fn standalone_refresh_uses_the_declared_source_and_only_the_supplied_clock() {
 
 #[test]
 fn signed_standalone_refresh_reads_only_declared_secrets_and_cannot_change_them() {
-    use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
     use exact_js_ibex::capsec_secrets::SecretStore;
+    use exact_js_ibex::JsHttpTransport;
+    use exact_service_http::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
     use std::net::IpAddr;
     use std::sync::Arc;
 
@@ -259,6 +260,7 @@ fn signed_standalone_refresh_reads_only_declared_secrets_and_cannot_change_them(
             })
         }
     }
+    impl JsHttpTransport for Server {}
 
     let source = r#"import { read, write, remove } from "exact:secrets";
 import { fetch } from "exact:http";

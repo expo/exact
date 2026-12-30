@@ -247,6 +247,58 @@ fn type_from_host_and_clock_to_work_on_core_engine() {
     assert_eq!(engine.now_ms(), 12.);
 }
 
+#[cfg(debug_assertions)]
+fn row_reads(engine: &CoreEngine) -> u64 {
+    let core = engine.session.as_ref().unwrap().core();
+    core.counters().reader_row_reads
+}
+
+#[test]
+fn keyed_actions_reuse_frames_only_while_the_same_names_win() {
+    use crate::failure_tests::{Host, Op};
+    let plan = compile(
+        r#"component App:
+  state width = 0
+  state covered = false
+  action cover:
+    covered = true
+  action read:
+    width = frame("item").width
+  view:
+    column:
+      for i in [1, 2] key=i:
+        column:
+          column id="item" inert=(covered && i == 2) width=(20*i) height=10
+          button "Measure" press=read testId=`read-${i}`
+      button "Outside" press=read testId="outside"
+"#,
+    );
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let read = |h: &mut Host, button, width, _next| {
+        assert_eq!(h.apply(&Op::Press(button)), "(Queued, Accepted)");
+        assert_eq!(h.engine.slot_by_name("width"), Some(&Value::Number(width)));
+        #[cfg(debug_assertions)]
+        {
+            let node = h.node(_next);
+            let e = &mut h.engine;
+            let session = e.session.as_ref().unwrap();
+            let slot = e.view.numbers.resolve(&session.reader(), node).unwrap();
+            let before = row_reads(e);
+            e.sync_input_frames(Some(slot));
+            assert_eq!(row_reads(e), before, "unchanged frames");
+        }
+    };
+    read(&mut h, "read-1", 20., "read-1");
+    read(&mut h, "read-2", 40., "read-2");
+    h.engine.act_by_name("cover", &[]).unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    read(&mut h, "read-1", 20., "read-2");
+    read(&mut h, "read-2", 20., "read-1");
+    read(&mut h, "outside", 40., "outside");
+}
+
 #[test]
 fn timers_read_published_frames_and_live_scroll_offsets() {
     use crate::failure_tests::{Host, Op};
@@ -268,6 +320,8 @@ fn timers_read_published_frames_and_live_scroll_offsets() {
     scroll height=80 testId="port"
       column height=(tall ? 50 : 20)
       column id="item" height=200
+      for i in range(64) key=i
+        text `Item ${i}`
 "#,
     );
     let mut h = Host::new(&plan);
@@ -279,24 +333,24 @@ fn timers_read_published_frames_and_live_scroll_offsets() {
         assert_eq!(e.slot_by_name("width"), Some(&Value::Number(width)));
     };
     #[cfg(debug_assertions)]
-    let reads = |e: &CoreEngine| {
-        let core = e.session.as_ref().unwrap().core();
-        core.counters().reader_row_reads
-    };
-    #[cfg(debug_assertions)]
-    let before = reads(&h.engine);
+    let before = row_reads(&h.engine);
     assert_eq!(
         h.engine.drive_due_with_live(1., None, None),
         (Verdict::Accepted, false)
     );
     #[cfg(debug_assertions)]
-    assert_eq!(reads(&h.engine), before, "no firing");
+    assert_eq!(row_reads(&h.engine), before, "no firing");
     read(&mut h.engine, 20., 320.);
     #[cfg(debug_assertions)]
-    let before = reads(&h.engine);
+    assert!(
+        row_reads(&h.engine) - before < 20,
+        "measuring one box read unrelated rows"
+    );
+    #[cfg(debug_assertions)]
+    let before = row_reads(&h.engine);
     read(&mut h.engine, 20., 320.);
     #[cfg(debug_assertions)]
-    assert_eq!(reads(&h.engine), before, "unchanged frames");
+    assert_eq!(row_reads(&h.engine), before, "unchanged frames");
 
     let node = h.node("port");
     assert_eq!(
@@ -384,4 +438,55 @@ component App
 
     h.engine.act_by_name("lock", &[]).unwrap();
     assert_eq!(check(&h.engine), (false, 2));
+}
+
+#[test]
+fn an_unrelated_input_does_not_project_layout() {
+    let plan = contract::compile_at_tier(
+        r#"component App:
+  state width = 60
+  state seen = 0
+  action grow():
+    width = width + 10
+  action inspect():
+    seen = frame("sample").width
+  view:
+    column:
+      column id="sample" width=width height=20
+      Tools(id="one", bump=grow, check=inspect)
+      Tools(id="two", bump=grow, check=inspect)
+      text (`Width ${seen}`)
+component Tools(id: string, bump: action(), check: action()):
+  action read():
+    check()
+  view:
+    column:
+      button "Grow" testId=(id + "grow") press=bump
+      button "Inspect" testId=(id + "inspect") press=read
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    assert!(!plan.component_use_frames.is_empty());
+    let mut engine = CoreEngine::new(&plan, 1, host()).unwrap();
+    engine.open("/").unwrap();
+    for id in ["grow", "inspect"] {
+        let h = engine.take_revision().unwrap().unwrap().header;
+        let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        let Answered::Node(Some(node)) = engine
+            .sync(Question::Find {
+                test_id: format!("one{id}"),
+            })
+            .unwrap()
+        else {
+            panic!("missing {id}")
+        };
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        if id == "grow" {
+            assert!(engine.view.frame_epoch.is_none());
+        }
+    }
+    assert_eq!(engine.slot_by_name("seen"), Some(&Value::Number(70.)));
 }

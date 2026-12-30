@@ -1,6 +1,8 @@
 //! Field hints are compared with independently configured UIKit controls.
 #[path = "fields/completed.rs"]
 mod completed;
+#[path = "fields/formats.rs"]
+mod formats;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "fields/xctest.rs"]
@@ -538,6 +540,21 @@ fn decorations_follow_live_edits_and_assignments() -> Result<()> {
       header:
         input type="search" value=line input=editLine aria-label="Find" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="mention", start=3, end=line.length)])"#,
     );
+    let source = source.replace(
+        "  view:",
+        r#"  derive shown = "The quick brown fox"
+  derive found = TextDecorationSpan(name="tag", start=4, end=9)
+  derive paint = TextDecorations(value=shown, spans=step == 0 ? [found] : [])
+  view:"#,
+    );
+    let source = format!(
+        r#"{source}
+      column user-select="text" testId="group":
+        text shown decorations=paint testId="plain"
+      text "The **qui**ck brown fox" markup="markdown" text-transform="uppercase" decorations=paint testId="styled"
+      text "The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
+"#
+    );
     let result = run_checks("field-decorations", "decorations", &source, &[])?;
     assert_eq!(result["steps"], 19);
     Ok(())
@@ -654,6 +671,12 @@ fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
 fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
     let source = include_str!("fields/measured.contract");
     run_checks("measured", "measured", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "formats a Markdown field on the iOS simulator"]
+fn seeded_format_waits_for_a_composition_and_logs_each_refusal() -> Result<()> {
+    run_checks("formats", "formats", &formats::app(), &[]).map(drop)
 }
 
 #[test]

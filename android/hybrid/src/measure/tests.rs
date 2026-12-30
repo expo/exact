@@ -694,6 +694,11 @@ fn an_area_rounds_each_line_without_reusing_a_label_height() {
         .keys()
         .map(|key| key.max_lines)
         .collect();
-    assert_eq!(limits, [0, i32::MAX as u32].into());
-    assert!(!limits.contains(&line_limit(WhiteSpace::Normal as u32, u32::MAX)));
+    if FIELD_SIZING {
+        assert_eq!(limits, [0, EDITOR].into());
+        assert!(!limits.contains(&line_limit(WhiteSpace::Normal as u32, u32::MAX)));
+    } else {
+        // Without the area's own rounding, a field shares the label's measurement.
+        assert_eq!(limits, [0].into());
+    }
 }

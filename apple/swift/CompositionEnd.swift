@@ -58,6 +58,13 @@ extension SessionView {
 }
 
 extension SessionView {
+  func announcedComposition(_ input: TextInputView, _ generation: UInt32) -> Bool {
+    guard let mark = objc_getAssociatedObject(input, MarkedRange.key) as? MarkedRange else {
+      return false
+    }
+    return mark.heard && mark.generation == generation
+  }
+
   func forgetMarkedRange(_ input: TextInputView) {
     objc_setAssociatedObject(input, MarkedRange.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     // A reused view must not start with the text of its former field.

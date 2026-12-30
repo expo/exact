@@ -81,6 +81,29 @@ component App:
     assert_eq!(plan.route_guard_resources(&plan.route_guards[0]), [0]);
 }
 #[test]
+fn a_route_request_keeps_its_input_when_an_unread_page_leaves() {
+    let source = r#"type Page = { onLine: bool }
+routes nav:
+  home "/" Home
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      outlet
+component Home:
+  state word = "hello"
+  resource echo = upper(word) as shape string
+  view:
+    text echo
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    assert_eq!(plan.visit_inputs[0].resource.0, 1);
+    omit_unread_viewport(&mut plan);
+    assert_eq!(plan.resources.len(), 1);
+    assert_eq!(plan.visit_inputs[0].resource.0, 0);
+    plan.redecode().unwrap();
+}
+#[test]
 fn only_a_guard_over_a_request_remembers_the_calls_of_a_sign_out() {
     let publish = |declaration: &str, guard: &str| {
         let source = format!(

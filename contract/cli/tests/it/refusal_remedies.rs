@@ -466,7 +466,7 @@ fn a_misspelled_enum_member_is_named_with_the_member_it_meant() {
 
 #[test]
 fn an_absent_callback_does_not_create_a_call_to_a_question_mark() {
-    let app = crate::diagnostics::App::new("missing-callback");
+    let app = crate::diagnostics::App::new();
     for (args, expected) in [
         ("", "syntax-missing-prop"),
         ("callback=42", "type-action-prop-shape"),
@@ -619,7 +619,7 @@ fn a_shape_a_refusal_writes_out_passes_the_check_that_asked_for_it() {
 
 #[test]
 fn a_declaration_a_refusal_writes_out_has_a_free_name() {
-    let app = crate::diagnostics::App::new("free-names");
+    let app = crate::diagnostics::App::new();
     app.write("lib.contract", "type Address = { street: string }\n");
     for taken in [
         "type Hit = { a: number }",
@@ -641,7 +641,7 @@ fn a_declaration_a_refusal_writes_out_has_a_free_name() {
 
 #[test]
 fn a_nested_option_is_named_as_its_file_names_it() {
-    let app = crate::diagnostics::App::new("local-names");
+    let app = crate::diagnostics::App::new();
     let lib = "type Address = { street: string }\nenum Kind = Home | Work(floor: number)\n";
     app.write("lib.contract", lib);
     let source = |held: &str| {
@@ -734,7 +734,7 @@ fn a_type_and_an_enum_cannot_share_a_name() {
         ("syntax-duplicate-declaration", 2),
         "{e}"
     );
-    let files = crate::diagnostics::App::new("one-name");
+    let files = crate::diagnostics::App::new();
     files.write("lib.contract", shape);
     for own in [strings, tagged] {
         let source = format!("use Maybe from \"./lib.contract\"\n{own}{app}");

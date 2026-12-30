@@ -4,7 +4,7 @@ package exact.android
 import java.nio.ByteBuffer
 
 internal const val FILE_INPUTS = false
-typealias FileInputHost = SelectHost
+typealias FileInputHost = DropHost
 typealias FileInputActivity = LaunchQueueActivity
 
 internal fun SceneState.readFileInput(node: SceneNode, buf: ByteBuffer) {}

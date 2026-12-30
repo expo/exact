@@ -30,6 +30,7 @@ impl Services for Server {
     fn stop(&mut self, token: Token) {
         let _ = self.0.send(Heard::Stopped(token));
     }
+    fn close_opening(&mut self, _: u64) {}
 }
 
 struct Session {
@@ -530,6 +531,83 @@ fn a_dropped_call_gets_no_answer_and_stops_its_request() {
         drop(open);
         assert!(read.recv().is_err());
         assert_eq!(session.get("count", vec![]), Ok(count(3, false)));
+        session.carrier.close();
+    });
+}
+
+#[test]
+fn a_call_runs_two_hundred_concurrent_requests_with_timeout_and_returns_all_replies() {
+    each(|language, library| {
+        let session = Session::new(library);
+        let fan = session.ask("fanOut", vec![Value::Number(200.0)]);
+        let mut tokens = Vec::with_capacity(200);
+        for _ in 0..200 {
+            let (token, request) = session.sent();
+            assert_eq!(request.method, "GET", "{language}");
+            assert_eq!(
+                request.timeout,
+                exact_library_carrier::Timeout::LimitMs(2500),
+                "{language}"
+            );
+            tokens.push(token);
+        }
+        for token in tokens {
+            session.replies.give(token, ok(200, "ok"));
+        }
+        assert_eq!(value(&fan), Ok(Value::Number(200.0)), "{language}");
+        session.carrier.close();
+    });
+}
+
+#[test]
+fn spawned_session_work_outlives_caller_cancellation_and_stops_on_close() {
+    each(|language, library| {
+        let session = Session::new(library);
+        let (call_id, fg_answer) = session.ask_with("spawnWork", vec![], vec![]);
+        let mut fg_token = None;
+        let mut bg_token = None;
+        for _ in 0..2 {
+            let (token, request) = session.sent();
+            if request.url.ends_with("/bg") {
+                assert_eq!(
+                    request.timeout,
+                    exact_library_carrier::Timeout::None,
+                    "{language}"
+                );
+                bg_token = Some(token);
+            } else if request.url.ends_with("/fg") {
+                assert_eq!(
+                    request.timeout,
+                    exact_library_carrier::Timeout::Idle,
+                    "{language}"
+                );
+                fg_token = Some(token);
+            } else {
+                panic!("{language} unexpected request url: {}", request.url);
+            }
+        }
+        let fg_token = fg_token.expect("foreground token");
+        let bg_token = bg_token.expect("background token");
+
+        // Dropping the calling source stops /fg, NOT the session-owned /bg request.
+        session.carrier.drop_call(call_id);
+        assert_eq!(session.stopped(), fg_token, "{language}");
+        assert!(fg_answer.recv().is_err(), "{language}");
+        assert!(
+            session
+                .heard
+                .recv_timeout(Duration::from_millis(50))
+                .is_err(),
+            "{language}: spawned session request was stopped when caller dropped"
+        );
+
+        // Closing the opening stops the spawned session request.
+        assert_eq!(
+            session.get("signOut", vec![]),
+            Ok(Value::Unit),
+            "{language}"
+        );
+        assert_eq!(session.stopped(), bg_token, "{language}");
         session.carrier.close();
     });
 }

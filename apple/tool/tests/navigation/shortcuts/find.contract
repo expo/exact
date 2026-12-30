@@ -1,0 +1,33 @@
+routes nav:
+  home "/"
+    list "/list" fullscreen
+
+component App:
+  state note = "needle\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nrow\nneedle"
+  state collection = ""
+  state searches = 0
+  action search:
+    searches = searches + 1
+    focus("collection")
+  action show:
+    nav = push(nav, "/list")
+  action leave:
+    nav = back(nav)
+  action filter:
+    searches = searches + 1
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "list":
+          column navigationKey=`${entry.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 padding=60 gap=12 background-color="Canvas":
+            text `Filtered ${searches}`
+            button "Filter" aria-keyshortcuts="Meta+F" disabled=(searches > 0) press=filter
+            input bind=collection aria-label="Filter field" height=40
+            button "Back" press=leave
+        else:
+          column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0 padding=32 gap=12:
+            input id="collection" bind=collection aria-label="Collection" placeholder="Collection" height=40
+            button "Search" aria-keyshortcuts="Meta+F" press=search
+            text `Searches ${searches}, length ${note.length}`
+            textarea bind=note -exact-find=true aria-label="Note" height=120
+            button "List" press=show

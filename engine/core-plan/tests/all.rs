@@ -29,3 +29,5 @@ mod select;
 mod state;
 #[path = "traps.rs"]
 mod traps;
+#[path = "unreadable_styles.rs"]
+mod unreadable_styles;

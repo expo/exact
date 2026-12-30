@@ -1,0 +1,231 @@
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
+      fatalError("missing window or wrong engine")
+    }
+    func view(_ name: String) -> NSView? {
+      host.testIds.first { $0.value == name }.flatMap { host.views[$0.key] }
+    }
+    func row(_ deck: Int) -> SceneControlView { view("deck-\(deck)") as! SceneControlView }
+    var page: String {
+      let id = host.testIds.first { $0.value == "page" }?.key
+      return id.flatMap { host.snapshot?.text($0) } ?? ""
+    }
+    func until(_ label: String, _ ready: () -> Bool) {
+      let deadline = Date().addingTimeInterval(15)
+      while !ready() {
+        if Date() > deadline { fatalError("\(label): page \(page)") }
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
+    }
+    func check(_ ok: Bool, _ label: String) {
+      if !ok {
+        fatalError("\(label): page \(page), focus \(String(describing: window.firstResponder))")
+      }
+    }
+    func effects(_ root: NSView, _ material: NSVisualEffectView.Material) -> [NSVisualEffectView] {
+      let own = (root as? NSVisualEffectView).map { $0.material == material ? [$0] : [] } ?? []
+      return own + root.subviews.flatMap { effects($0, material) }
+    }
+    func selects(_ deck: Int) -> Bool {
+      let plates = effects(host, .selection)
+      return page == "\(deck)" && plates.count == 1 && plates[0].superview === row(deck).superview
+        && plates[0].frame == row(deck).frame && row(deck).isAccessibilitySelected()
+    }
+    func click(_ row: SceneControlView) {
+      let point = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
+        if type == .leftMouseDown { row.mouseDown(with: event) } else { row.mouseUp(with: event) }
+      }
+    }
+    func key(_ special: NSEvent.SpecialKey, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
+      let characters = String(special.unicodeScalar)
+      window.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags,
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: characters, charactersIgnoringModifiers: characters,
+          isARepeat: false, keyCode: code)!)
+    }
+    func press(_ name: String) {
+      check(host.performAccessiblePress((view(name) as! SceneControlView).nodeId), name)
+    }
+    func down(_ flags: NSEvent.ModifierFlags = []) { key(.downArrow, 125, flags) }
+    func up(_ flags: NSEvent.ModifierFlags = []) { key(.upArrow, 126, flags) }
+
+    until("the rows") { view("deck-0") != nil }
+    // No event loop has run. If a key is the first to ask for events, AppKit can lock up.
+    _ = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: false)
+    window.becomeKey()
+    window.setContentSize(NSSize(width: 900, height: 480))
+    let list = view("decks") as! SceneScrollView
+    until("the split") { list.frame.width == 260 }
+
+    // The look of a source list.
+    let backing = effects(host, .sidebar)
+    check(backing.count == 1 && backing[0].frame.width == 260, "the material of the column")
+    // A change of backing scale can move a page edge without a new list revision.
+    let column = backing[0].superview!
+    let size = column.frame.size
+    for delta: CGFloat in [0, 0.5, 0] {
+      column.setFrameSize(NSSize(width: size.width, height: size.height + delta))
+      check(backing[0].frame == column.bounds, "material \(backing[0].frame) in \(column.bounds)")
+    }
+    check(effects(host, .selection).isEmpty, "a selection without a page beside the list")
+    let frame = row(0).convert(row(0).bounds, to: list)
+    check(frame.height == 32 && frame.minX == 10 && frame.width == 240, "a row at \(frame)")
+    check(view("chevron-0") == nil, "a disclosure in a sidebar")
+
+    // Clicks and window activation both affect the selected row.
+    click(row(2))
+    until("click") { selects(2) }
+    let plate = effects(host, .selection)[0]
+    check(window.firstResponder === list.flippedDoc, "a click focuses the list")
+    func emphasized(_ active: Bool) -> Bool {
+      plate.isEmphasized == active && row(2).appearance?.name == (active ? .darkAqua : .aqua)
+        && macViewIsDark(view("title-2")!) == active
+    }
+    check(emphasized(true), "the accent of a list with the keys")
+    window.resignKey()
+    check(emphasized(false), "inactive row restores its light colour scheme")
+    window.becomeKey()
+    check(emphasized(true), "active row has light text")
+
+    // Reapply the authored light scheme without changing focus or selection.
+    func darkScheme() -> Bool {
+      let scope: ExactSceneColourScope? = host.snapshot?.row(row(2).nodeId, .colourscope)
+      return scope.map { $0.scheme & 3 == 2 } == true
+    }
+    press("scheme")
+    until("dark scheme") { darkScheme() }
+    press("scheme")
+    until("light scheme") { !darkScheme() }
+    check(emphasized(true), "light text on the accent after a change of scheme")
+
+    // A second link to the same destination makes the selection ambiguous.
+    press("twice")
+    until("duplicate link") { !row(2).isAccessibilitySelected() }
+    check(effects(host, .selection).isEmpty, "a selection with two matches")
+    check(row(2).appearance?.name == .aqua, "deselection restores the authored scheme")
+    press("twice")
+    until("unique link") { selects(2) }
+    press("card")
+    until("pushed card") { view("return") != nil }
+    check(row(2).isAccessibilitySelected(), "a push changed the selected deck")
+    press("return")
+    until("back to the deck") { view("return") == nil && selects(2) }
+
+    // External links have their own stops even if only the URLs changed.
+    let compose = view("compose")!
+    func previous() { key(.tab, 48, .shift) }
+    key(.tab, 48)
+    check(window.firstResponder === compose, "Tab passes the links")
+    check(!plate.isEmphasized, "the accent followed Tab to the button")
+    previous()
+    check(
+      window.firstResponder === list.flippedDoc && plate.isEmphasized, "Shift-Tab reaches the list")
+    key(.tab, 48)
+    press("toggle")
+    until("external links") { !list.flippedDoc.acceptsFirstResponder }
+    previous()
+    check(window.firstResponder === row(23), "Shift-Tab reaches the last external link")
+    check(window.makeFirstResponder(compose), "return to Compose")
+    press("toggle")
+    until("destinations") { list.flippedDoc.acceptsFirstResponder }
+    previous()
+    check(window.firstResponder === list.flippedDoc, "Shift-Tab after the links change")
+    press("load")
+    until("empty list") { view("deck-0") == nil }
+    check(!list.flippedDoc.acceptsFirstResponder, "the empty list takes the keys")
+    press("load")
+    until("loaded list") { view("deck-23") != nil && selects(2) }
+    check(window.makeFirstResponder(compose), "focus after loading")
+    previous()
+    check(window.firstResponder === list.flippedDoc, "Shift-Tab to the reloaded list")
+
+    down()
+    down()
+    until("Down twice") { selects(4) }
+    check(!row(2).isAccessibilitySelected(), "the old row stays selected")
+    up()
+    until("Up") { selects(3) }
+    check(window.firstResponder === list.flippedDoc, "the page took the keys")
+    up(.option)
+    until("Option-Up") { selects(0) }
+    up()
+    down(.option)
+    until("Option-Down") { selects(23) }
+    let clip = list.contentView
+    check(clip.contentInsets.top >= 42 && clip.contentInsets.bottom >= 24, "the scroll insets")
+    let shown = row(23).convert(row(23).bounds, to: clip)
+    check(
+      clip.bounds.minY > 0 && shown.maxY <= clip.bounds.maxY - clip.contentInsets.bottom,
+      "the last row is under the bottom inset")
+    up(.option)
+    until("first row again") { selects(0) }
+    let first = row(0).convert(row(0).bounds, to: clip)
+    check(
+      first.minY >= clip.bounds.minY + clip.contentInsets.top, "the first row is under the toolbar")
+    down(.option)
+    until("last row again") { selects(23) }
+
+    // The action opens a sheet and leaves the destination in place.
+    let offset = clip.bounds.minY
+    down()
+    press("compose")
+    until("the sheet") { view("done") != nil }
+    check(selects(23) && clip.bounds.minY == offset, "the list under the sheet")
+    press("done")
+    until("the sheet closes") { view("done") == nil && host.routeSheets.front == nil }
+    check(selects(23) && clip.bounds.minY == offset, "the list after the sheet")
+    check(window.firstResponder === list.flippedDoc, "the list lost the keys after the sheet")
+    if !host.isWindowKey { window.becomeKey() }
+    check(effects(host, .selection).first?.isEmphasized == true, "the accent after the sheet")
+
+    press("switch")
+    until("other scroller") { effects(host, .sidebar).isEmpty }
+    check(!row(23).isAccessibilitySelected(), "selection on the wrong scroller")
+    press("switch")
+    until("original scroller") { selects(23) }
+
+    // A folded split loses its selection until the columns reappear.
+    window.setContentSize(NSSize(width: 500, height: 480))
+    until("one column") { effects(host, .sidebar).isEmpty && effects(host, .selection).isEmpty }
+    check(!row(23).isAccessibilitySelected(), "a selection in one column")
+    window.setContentSize(NSSize(width: 900, height: 480))
+    until("two columns again") { selects(23) }
+
+    // Both tabs retain a page in the second column. Only the active one can select a row.
+    press("collections")
+    until("collections") { view("folder")?.isHiddenOrHasHiddenAncestor == false }
+    press("folder")
+    until("inner split") { view("items") != nil }
+    let items = view("items") as! SceneScrollView
+    check(
+      (view("folder") as! SceneControlView).isAccessibilitySelected(), "folder in the active tab")
+    check(!row(23).isAccessibilitySelected(), "selection in an inactive tab")
+    check(
+      effects(host, .sidebar).map { $0.frame.width }.sorted() == [210, 220], "the two sidebars")
+    check(window.makeFirstResponder(items.flippedDoc), "focus the middle sidebar")
+    down()
+    until("third column") { view("selected") != nil }
+    let item = view("item") as! SceneControlView
+    check(item.isAccessibilitySelected(), "middle selection")
+    // Put the selected view through the same reset as a recycled list row before the next sync.
+    item.resetForRecycle(newId: 0)
+    item.appearance = NSAppearance(named: .aqua)
+    item.setAccessibilitySelected(true)
+    press("library")
+    until("library restored") { selects(23) }
+    check(item.appearance?.name == .aqua && item.isAccessibilitySelected(), "reused row changed")
+
+    host.teardownForTermination()
+    check(effects(host, .sidebar).isEmpty && effects(host, .selection).isEmpty, "retired list")
+    check(!row(23).isAccessibilitySelected(), "retired selection")
+  }
+}

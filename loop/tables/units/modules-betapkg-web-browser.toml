@@ -1,6 +1,6 @@
-check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs modules/packages/media/web/playback.test.mjs modules/packages/media/web/viewfinder.test.mjs modules/packages/passkeys/web/passkeys.test.mjs modules/packages/background/web/background.test.mjs modules/packages/device/web/device.test.mjs modules/packages/keyboard/web/keyboard.test.mjs modules/packages/local-server/web/local-server.test.mjs modules/packages/notifications/web/notifications.test.mjs modules/packages/photos/web/photos.test.mjs modules/packages/webview/web/webview.test.mjs"
+check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs modules/packages/media/web/playback.test.mjs modules/packages/media/web/viewfinder.test.mjs modules/packages/media/web/video.test.mjs modules/packages/passkeys/web/passkeys.test.mjs modules/packages/background/web/background.test.mjs modules/packages/device/web/device.test.mjs modules/packages/keyboard/web/keyboard.test.mjs modules/packages/local-server/web/local-server.test.mjs modules/packages/notifications/web/notifications.test.mjs modules/packages/photos/web/photos.test.mjs modules/packages/webview/web/webview.test.mjs"
 tool_build = "cargo build -p exact-cli --bin exact"
-builds = "The clipboard publication, playback level and viewfinder tests build their Contract apps with the prepared CLI."
+builds = "The clipboard publication, playback level, viewfinder and video recording tests build their Contract apps with the prepared CLI."
 hourly_seconds = 60.0
 
 gate = false
@@ -13,6 +13,8 @@ paths = [
   "modules/packages/auth-session/web",
   "modules/packages/background/web",
   "modules/packages/clipboard/web",
+  "modules/packages/clipboard/tests/image",
+  "modules/packages/clipboard/tests/paste-picture",
   "modules/packages/contacts/web",
   "modules/packages/contacts/tests/invite",
   "modules/packages/device/web",
@@ -41,8 +43,9 @@ paths = [
   "web/src/chunk_policy.rs",
   "web/src/media.rs",
   "web/src/modules.js",
-  "web/src/modules.rs",
+  "web/src/modules.rs", "web/src/modules/runtime.rs",
   "web/src/modules_tests.rs",
+  "web/src/props.rs",
   "web/src/mutation.rs",
   "web/src/mutation_boot.rs",
   "web/src/mutation_rows.rs",
@@ -51,7 +54,7 @@ paths = [
   "web/src/commands.rs", "web/src/commands/lower.rs",
   "web/src/commands_tests.rs",
   "web/src/expr.rs",
-  "web/src/expr_ops.rs",
+  "web/src/expr_ops.rs", "web/src/expr_effects.rs",
   "web/src/expr_lower.rs",
   "web/src/expr_scope.rs",
   "web/src/app_data_esm.rs",

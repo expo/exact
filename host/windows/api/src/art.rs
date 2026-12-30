@@ -257,15 +257,16 @@ fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
                 }
                 exact_core_link::loaded_input(plan, None, step)
             },
-            |step, stack| {
-                if step.op == Opcode::Send && names.contains(&step.args[1]) {
-                    sources.extend(record);
+            |step, stack| match (step.op, stack) {
+                // The key evaluates above the argument record and may build records of its own.
+                (Opcode::Record, [(_, source)]) => record = Some(*source),
+                (Opcode::Send, _) => {
+                    if names.contains(&step.args[1]) {
+                        sources.extend(record);
+                    }
+                    record = None;
                 }
-                record = if step.op == Opcode::Record {
-                    stack.last().map(|(_, detail)| *detail)
-                } else {
-                    None
-                };
+                _ => {}
             },
         );
         let mut seen = BTreeSet::new();

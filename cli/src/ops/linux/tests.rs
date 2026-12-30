@@ -132,12 +132,17 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Script,
         MotionWindow(Window::Script),
         ScriptHttp,
+        AppCode,
+        AppCodeHttp,
+        ScriptAppCode,
+        ScriptAppCodeHttp,
         MotionWindow(Window::ScriptHttp),
         DataTransfer(DataWindow::Script),
         DataTransfer(DataWindow::ScriptHttp),
         Facts,
         TimedFacts,
         TimedCommands,
+        QueryCommands,
         Queries,
         Activities,
         ActivityQueries,
@@ -225,7 +230,7 @@ fn an_action_that_awaits_a_motion_requires_presenter_verification() {
 
 /// An installed presenter can be older than the CLI, with the same protocol.
 #[test]
-fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {
+fn seeded_a_read_with_a_header_asks_the_presenter_whether_it_can_open_the_app() {
     let verified = |header: &str| {
         let plan = contract::compile(&format!(
             "source count() -> number:\n  url \"http://127.0.0.1:1/count\"\n{header}component App:\n  resource n = count() as shape number\n  view:\n    text n.toString()\n"
@@ -234,9 +239,9 @@ fn seeded_a_loopback_client_asks_the_presenter_whether_it_can_open_the_app() {
         super::plan_needs_verification(&plan)
     };
     assert!(!verified(""));
-    assert!(verified(
-        "  header \"X-Exact-Loopback-Client\" \"mail-reader\"\n"
-    ));
+    for name in ["X-Exact-Loopback-Client", "X-Key"] {
+        assert!(verified(&format!("  header \"{name}\" \"mail-reader\"\n")));
+    }
 }
 
 #[test]
@@ -504,10 +509,10 @@ component App:
     write(r#","event_streams":{"event":{"on_event":"record","idle_ms":1}}"#);
     let refused = super::compile(dir.path(), false, None).err().unwrap();
     assert!(refused.contains("event/idle_ms"), "{refused}");
-    // Without the declaration no reader sends the header.
+    // Without the declaration the source answers once, and its header leaves with the read.
     write("");
-    let refused = super::compile(dir.path(), false, None).err().unwrap();
-    assert!(refused.contains("custom headers"), "{refused}");
+    let (app, ..) = super::compile(dir.path(), false, None).unwrap();
+    assert_eq!(app.streams, "");
 }
 
 /// app.ts reads a stream through the declared source, and sends its other requests itself.
@@ -867,6 +872,13 @@ pub(super) fn open(
         ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
             api::script::decode_sending::<false>(&bytes, provider).map(drop)
         }
+        AppCode | AppCodeHttp => api::app_code::decode_window::<true>(&bytes, provider).map(drop),
+        ScriptAppCode => {
+            api::app_code::decode_script_window::<true>(&bytes, provider, false).map(drop)
+        }
+        ScriptAppCodeHttp => {
+            api::app_code::decode_script_window::<true>(&bytes, provider, true).map(drop)
+        }
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
@@ -897,7 +909,9 @@ pub(super) fn open(
             let checksum = bytes.first_chunk().unwrap();
             drawing().decode(&bytes, checksum, worker).map(drop)
         }
-        Queries | TimedQueries => api::live::decode(&bytes, worker, provider).map(drop),
+        Queries | TimedQueries | QueryCommands => {
+            api::live::decode(&bytes, worker, provider).map(drop)
+        }
         Facts | TimedFacts | TimedCommands => api::delivery::decode_for(&bytes, provider).map(drop),
         Live => api::delivery::decode_live(&bytes).map(drop),
         Regions => api::regions::decode(&bytes).map(drop),
@@ -1020,6 +1034,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "",
             "",
         ),
+        (
+            "exact-linux-query-commands",
+            app(&format!("{two}  action clear:\n    removeAllRanges()\n")),
+            "",
+            "",
+        ),
         ("exact-linux-facts", app(told), "", ""),
         (
             "exact-linux-timed-facts",
@@ -1136,7 +1156,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                         let p = plan()?;
                         (drawing().product(root, &p, "sample", None)?, p)
                     }
-                    "exact-linux-queries" | "exact-linux-timed-queries" => {
+                    "exact-linux-queries"
+                    | "exact-linux-timed-queries"
+                    | "exact-linux-query-commands" => {
                         let p = plan()?;
                         (api::live::product(root, &p, false, "sample", None)?, p)
                     }
@@ -1160,12 +1182,14 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
                     if extra == "frame counts" {
-                        // The policy of a linked region admits one pinned document.
-                        let named = reason.contains("A Linux game cannot read `exactFrames()`");
-                        assert!(
-                            named || runner == "exact-linux-regions",
-                            "{runner}: {reason}"
-                        );
+                        // The policy of a linked region admits one pinned document, and a cache of
+                        // pictures one kind of window.
+                        let cause = match runner {
+                            "exact-linux-regions" => "",
+                            "exact-linux-picture-cache" => "host.linux.pictureCache",
+                            _ => "A Linux game cannot read `exactFrames()`",
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     if extra == "fade" {
                         let cause = if runner == "exact-linux-picture-cache" {
@@ -1188,7 +1212,10 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
             let parts = super::parts(&app, &plan);
             let named = parts.contains(&(api::CONTEXT, api::CONTEXT_REPAIR));
-            let optional = matches!(runner, "exact-linux-queries" | "exact-linux-timed-queries");
+            let optional = matches!(
+                runner,
+                "exact-linux-queries" | "exact-linux-timed-queries" | "exact-linux-query-commands"
+            );
             assert_eq!(
                 named,
                 optional && extra == "context menu",
@@ -1226,6 +1253,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-provider", "translation"),
         ("exact-linux-local", "translation"),
         ("exact-linux-queries", "context menu"),
+        ("exact-linux-query-commands", "context menu"),
+        ("exact-linux-query-commands", "text command"),
         ("exact-linux-reads", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
@@ -1379,7 +1408,8 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
 fn seeded_the_debian_package_has_the_rust_providers() {
     let made = tempfile::tempdir().unwrap();
     let library = "exact_module_meter.so";
-    for file in ["app", "app.exact", library] {
+    let worker = exact_linux_api::live::FILE;
+    for file in ["app", "app.exact", library, worker] {
         std::fs::write(made.path().join(file), file).unwrap();
     }
     let app = exact_linux_api::App {
@@ -1388,12 +1418,18 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         dev: false,
         world: None,
         surfaces: None,
+        app_code: None,
         streams: String::new(),
         drag_reads: String::new(),
         regions: None,
         workspace: None,
         binding: None,
-        payload: None,
+        payload: Some(exact_linux_api::Payload::Providers(
+            exact_linux_api::providers::Linked {
+                queries: Some(exact_linux_api::live::Receipt::new("meter-logic", None)),
+                ..Default::default()
+            },
+        )),
         images: Default::default(),
         vectors: Default::default(),
         hint_delays: Default::default(),
@@ -1410,4 +1446,34 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         list.contains(&format!("/example.meter/{library}")),
         "{list}"
     );
+    let mut lines = list.lines();
+    let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
+    assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
+}
+
+#[test]
+fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
+    let made = tempfile::tempdir().unwrap();
+    let root = made.path();
+    let manifest = r#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    for (action, wanted) in [
+        ("openURL(\"https://help.example/\")", true),
+        ("asked = true", false),
+    ] {
+        let source = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    button \"Help\" press=help aria-keyshortcuts=\"Control+H\"\n");
+        std::fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        assert_eq!(
+            app.provider(&plan),
+            exact_linux_api::Provider::Commands,
+            "{action}"
+        );
+        let mut parts = super::parts(&app, &plan).into_iter();
+        assert_eq!(
+            parts.any(|(part, _)| part == exact_linux_api::LINKS),
+            wanted,
+            "{action}"
+        );
+    }
 }

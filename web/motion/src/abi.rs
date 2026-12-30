@@ -730,8 +730,8 @@ pub extern "C" fn m_order_sample(kind: u32, row: u32, x: f64, y: f64, now: f64) 
     }
     let out = unsafe { &mut OPS };
     out.clear();
-    if let Some([x, y]) = session.key_position() {
-        out.extend([0., 0., x, y, 1., 0.]);
+    if let Some((list, [x, y])) = session.key_position() {
+        out.extend([list as f64, 0., x, y, 1., 0.]);
     } else if let Some(v) = session.lifted_visual(engine) {
         out.extend([
             v.target_list_node as f64,

@@ -1,0 +1,56 @@
+routes nav:
+  tab library "/":
+    deck "/deck/:id"
+  tab review "/review"
+
+component App:
+  state accounts = 0
+  state renamed = false
+  state pointing = false
+  action point(inside: bool):
+    pointing = inside
+  action account:
+    accounts = accounts + 1
+  action rename:
+    renamed = true
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    let opened = open(nav, url)
+    nav = opened.tab == nav.tab ? go(nav, url) : opened
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      text top(nav).url testId="url"
+      text (pointing ? "Over" : "Out") testId="hover"
+      text `Opened ${accounts}` testId="opened"
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0:
+                text e.name
+      column id="options" popover="auto" role="menu":
+        button "Refresh profile" press=rename popovertarget="options" popovertargetaction="hide"
+      column toolbarPlacement="sidebar":
+        if accounts < 2:
+          header testId="profile":
+            link "Profile" href="/deck/42" hover=point testId="link" height=64
+        header testId="duplicate":
+          text "Second"
+        section id="decks" aria-label="Decks":
+          for i in range(40) key=i:
+            link `Deck ${i}` href=path("deck", `${i}`)
+        if accounts < 2:
+          footer testId="sync":
+            column background-color="-exact-secondary-background":
+              link "Sync now" href="/deck/41" testId="refresh" height=44
+              text (renamed ? "Synced" : "Last sync today") font-size=42
+        row role="toolbar" toolbarPlacement="bottom" testId="pinned" padding-bottom=(accounts == 1 ? 40 : 0):
+          button "Account" testId="account" contextmenu=rename contextPopover="options" font-size=42 aria-keyshortcuts="Mod+J" press=account
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review"):
+          image "symbol:checkmark"
+          text "Review"

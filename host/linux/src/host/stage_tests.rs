@@ -668,3 +668,167 @@ fn an_update_that_only_moves_a_box_is_no_later_change_of_its_own_motion() {
         }
     }
 }
+
+#[cfg(feature = "list-seek")]
+#[test]
+fn a_keyed_reveal_keeps_scroll_padding_and_scroll_margin_clear() {
+    let none = || Value::Option(None);
+    // The place of a row in a list of 100 pixels. A list of this style draws the row 52 high.
+    for (padding, block, offset, wanted) in [
+        ("20px 0 10px", "start", none(), 20. + 5.),
+        ("20px 0 10px", "end", none(), 100. - 10. - 3. - 52.),
+        ("20px 0 10px", "center", none(), (25. + 35.) / 2.),
+        ("20px 0 10px", "nearest", none(), 35.),
+        // An offset counts from the row itself.
+        ("20px 0 10px", "end", Value::Number(7.), -7.),
+        // The row and its margin leave 40 pixels for 120 of padding.
+        ("90px 0 30px", "start", none(), 30. + 5.),
+    ] {
+        let source = format!(
+            r#"component App
+  view
+    list id="rows" virtualized=true listStyle="plain" width=200 height=100 scroll-padding="{padding}"
+      for g in range(2) key=`group-${{g}}`
+        section
+          for n in range(10) key=(g * 10 + n)
+            text `Row ${{n}}` id=`row-${{g * 10 + n}}` height=30 scroll-margin-top=5 scroll-margin-bottom=3
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (240, 240), links).unwrap();
+        // A window with a scroller of its own takes the requests.
+        host.take_native_aim();
+        host.frame().unwrap();
+        let args = [
+            Value::str("rows"),
+            Value::Number(13.),
+            Value::str(block),
+            none(),
+            none(),
+            none(),
+            offset,
+        ];
+        host.command("scrollIntoView", &args);
+        host.settle().unwrap();
+        host.frame().unwrap();
+        host.settle().unwrap();
+        let list = host.find("rows").unwrap();
+        let aims = host.take_native_aim();
+        let [(node, Aimed::ScrollWithin(aim))] = aims[..] else {
+            panic!("no request: {}", aims.len());
+        };
+        assert_eq!(node, list);
+        let [least, greatest] = aim.within.map(f64::from_bits);
+        let top = |node| f64::from(host.snapshot().window_frame(node).unwrap().1);
+        let place = top(host.find("row-13").unwrap()) - top(list) - 0f64.clamp(least, greatest);
+        let height = host
+            .snapshot()
+            .window_frame(host.find("row-13").unwrap())
+            .unwrap()
+            .3;
+        assert_eq!((place, height), (wanted, 52.), "{block} {padding}");
+    }
+}
+
+#[test]
+fn scroll_into_view_follows_its_options() {
+    let source = r#"component App
+  view
+    scroll id="page" width=200 height=100
+      column height=300 flex-shrink=0
+      scroll id="inner" width=200 height=60 flex-shrink=0
+        column width=600 flex-shrink=0
+          column height=200 flex-shrink=0
+          text "Target" id="target" width=100 height=20 flex-shrink=0 margin-left=300
+          column height=200 flex-shrink=0
+      column height=300 flex-shrink=0
+"#;
+    let mut host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (200, 100)).unwrap();
+    host.frame().unwrap();
+    let [page, inner] = ["page", "inner"].map(|id| host.find(id).unwrap());
+    let mut show = |options: &[&str]| {
+        let mut args = vec![Value::str("target")];
+        args.extend(options.iter().map(|&option| Value::str(option)));
+        args.resize(4, Value::Option(None));
+        host.command("scrollIntoView", &args);
+        host.settle().unwrap();
+        host.frame().unwrap();
+        [host.offset(page), host.offset(inner)]
+    };
+    // The target is 200 down in a port of 60, which is 300 down in a port of 100.
+    assert_eq!(show(&["nearest"]), [260., 160.]);
+    assert_eq!(show(&[]), [300., 200.]);
+    assert_eq!(show(&["end"]), [260., 160.]);
+    assert_eq!(show(&["center"]), [280., 180.]);
+    // In view, it stays.
+    assert_eq!(show(&["nearest"]), [280., 180.]);
+    #[cfg(feature = "pointing")]
+    for (inline, across) in [
+        ("start", 300.),
+        ("end", 200.),
+        ("center", 250.),
+        ("nearest", 250.),
+    ] {
+        let args = ["target", "nearest", inline].map(Value::str);
+        host.command("scrollIntoView", &args);
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.offset_across(inner), across, "{inline}");
+    }
+}
+
+/// A screen under the open one stays mounted with the same ids.
+#[test]
+fn scroll_into_view_takes_the_open_screen() {
+    let source = r#"
+routes nav
+  home "/"
+    item "/i/:id"
+  notfound
+component App
+  action deeper
+    nav = push(nav, path("item", "1"))
+  action element
+    scrollIntoView("end")
+  action row
+    scrollIntoView("rows", 20)
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          scroll testId=`feed-${e.id}` height=60
+            column height=200 flex-shrink=0
+            text "End" id="end" height=60 flex-shrink=0
+          scroll testId=`outer-${e.id}` height=60
+            column height=200 flex-shrink=0
+            list id="rows" testId=`rows-${e.id}` virtualized=true height=100 flex-shrink=0 estimated-item-height=20
+              for n in range(40) key=n
+                text `Row ${n}` height=20
+"#;
+    let mut host = actions_host(contract::compile(source).unwrap());
+    let mut act = |name: &str| {
+        host.engine.act_by_name(name, &[]).unwrap();
+        for _ in 0..3 {
+            host.settle().unwrap();
+            host.frame().unwrap();
+        }
+        ["feed-", "outer-", "rows-"].map(|kind| {
+            let nodes = host.companion.nodes.iter();
+            let mut places: Vec<_> = nodes
+                .filter_map(|(&node, m)| Some((m.test_id.clone()?, host.offset(node))))
+                .filter(|(id, _)| id.starts_with(kind))
+                .collect();
+            places.sort_by(|a, b| a.0.cmp(&b.0));
+            places.into_iter().map(|(_, at)| at).collect::<Vec<_>>()
+        })
+    };
+    act("deeper");
+    assert_eq!(act("element")[0], [0., 200.]);
+    #[cfg(feature = "list-seek")]
+    {
+        let [_, outer, rows] = act("row");
+        // The scroller around the list moves to the row too.
+        assert_eq!((outer, rows), (vec![0., 200.], vec![0., 400.]));
+    }
+}

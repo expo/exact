@@ -3,6 +3,19 @@ use crate::Session;
 use core::{ffi::c_void, ptr};
 pub use exact_core_engine::sounds::{Op, Voices};
 
+/// Read the bundle policy on the UIKit thread before posting visibility to a worker.
+pub fn stop_sequence(hidden: bool) -> bool {
+    #[cfg(all(target_os = "ios", exact_sounds, exact_page))]
+    unsafe {
+        extern "C" {
+            fn exact_sequence_background_audio() -> bool;
+        }
+        return hidden && !exact_sequence_background_audio();
+    }
+    #[cfg(not(all(target_os = "ios", exact_sounds, exact_page)))]
+    hidden
+}
+
 /// `at` is in milliseconds of device uptime. A change that leaves a value alone holds NaN.
 /// `text` is the file to play, or the reason a hit was dropped.
 #[repr(C)]

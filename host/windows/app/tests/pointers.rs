@@ -214,7 +214,10 @@ fn seeded_a_short_move_still_clicks_when_places_are_rounded() {
             MouseUp(66, 46, NONE),
         ],
     );
-    assert_eq!(heard(&mut display), "down 10,10 move 13,13 up 13,13 press");
+    assert_eq!(
+        heard(&mut display),
+        "down 10.5,10.5 move 13,13 up 13,13 press"
+    );
 }
 
 #[test]
@@ -718,15 +721,15 @@ fn adjacent_display_pixels_press_the_same_cell_at_distinct_offsets() {
     let mut display = support::painted(
         r#"component App:
   state x = -1
-  state cell = -1
+  state start = -1
   action down(e: PointerEvent):
-    cell = e.offsetX
+    start = e.offsetX
   action sample(e: MouseEvent):
     x = e.offsetX
   view:
     column:
       button "Pick" pointerdown=down press=sample width=1 height=30 padding=0
-      text `${cell}` testId="cell"
+      text `${start}` testId="start"
       text `${x}` testId="log"
 "#,
         144,
@@ -736,10 +739,50 @@ fn adjacent_display_pixels_press_the_same_cell_at_distinct_offsets() {
             &mut display,
             [MouseDown(pixel, 5, NONE), MouseUp(pixel, 5, NONE)],
         );
-        assert_eq!(display.host.text("cell").unwrap(), "0");
+        assert_eq!(display.host.text("start"), display.host.text("log"));
         let offset = display.host.text("log").unwrap().parse::<f32>().unwrap();
         assert_eq!((offset * 1.5).round() as i32, pixel);
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn adjacent_pixels_survive_each_step_of_a_drag() {
+    let mut display = support::painted(
+        r#"component App:
+  state log = ""
+  action down(e: PointerEvent):
+    log = `down ${floor(e.offsetX * 1.5 + 0.5)}`
+  action move(e: PointerEvent):
+    log = `${log} move ${floor(e.offsetX * 1.5 + 0.5)}`
+  action up(e: PointerEvent):
+    log = `${log} up ${floor(e.offsetX * 1.5 + 0.5)}`
+  view:
+    column:
+      box pointerdown=down pointermove=move pointerup=up width=100 height=30
+      text log testId="log"
+"#,
+        144,
+    );
+    let logs = [0, 1].map(|x| {
+        send(
+            &mut display,
+            [
+                MouseDown(x, 5, NONE),
+                drag(15, 5, NONE),
+                drag(16, 5, NONE),
+                MouseUp(30 + x, 5, NONE),
+            ],
+        );
+        display.host.text("log").unwrap()
+    });
+    assert_eq!(
+        logs,
+        [
+            "down 0 move 15 move 16 up 30",
+            "down 1 move 15 move 16 up 31"
+        ]
+    );
 }
 
 #[test]

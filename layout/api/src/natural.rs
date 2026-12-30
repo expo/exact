@@ -411,7 +411,10 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && s.position != Position::Fixed
         && s.float == FloatSide::None
         && s.writing.mode == WritingMode::HorizontalTb
-        && matches!(s.leaf_sizing, LeafSizing::Intrinsic | LeafSizing::BlockText)
+        && matches!(
+            s.leaf_sizing,
+            LeafSizing::Intrinsic | LeafSizing::BlockText | LeafSizing::Button
+        )
         && !s.uses_ratio()
         && (s.size[1].is_auto() || s.size[1].is_nonneg_finite_px())
         && (s.min_size[1].is_auto() || s.min_size[1].is_nonneg_finite_px())

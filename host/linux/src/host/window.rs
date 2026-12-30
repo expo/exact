@@ -12,6 +12,9 @@ pub(crate) struct WindowFacts {
     pub reduced: bool,
     /// The bits of `exact_plan::pointers`; none when the desktop names no device.
     pub pointers: u32,
+    /// How the display is turned, as `exact_plan::orientation::SCREEN` bits; none in an app that
+    /// does not read it.
+    pub screen: u32,
     /// How far the window has scrolled its page to the right and down.
     pub page: [f32; 2],
 }
@@ -21,11 +24,13 @@ impl WindowFacts {
     /// The preferences to give an engine that has `now`; none when it knows these facts already.
     pub fn news(self, now: u32) -> Option<u32> {
         // The bits of `exact_plan`'s viewport preferences. `fullscreen` is display mode 2.
-        const MASK: u32 = 1 | 1 << 4 | 7 << 11 | exact_plan::pointers::ALL;
+        const MASK: u32 =
+            1 | 1 << 4 | 7 << 11 | exact_plan::pointers::ALL | exact_plan::orientation::SCREEN;
         let facts = u32::from(self.reduced)
             | u32::from(self.dark) << 4
             | u32::from(self.full) << 12
-            | self.pointers;
+            | self.pointers
+            | self.screen;
         (now & MASK != facts).then_some(now & !MASK | facts)
     }
 
@@ -41,6 +46,50 @@ impl WindowFacts {
             true
         })
     }
+}
+
+/// Tell an engine how its display is turned, as `exact_plan::orientation::SCREEN` bits. Returns
+/// whether that is new.
+#[cfg(any(feature = "contrast", feature = "signed-live"))]
+pub fn turn<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
+    engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    screen: u32,
+) -> bool {
+    prefer(engine, exact_plan::orientation::SCREEN, screen)
+}
+
+/// Tell an engine whether the person asks for less motion. Returns whether that is new.
+#[cfg(feature = "motion")]
+pub fn reduced_motion<
+    const DATA: bool,
+    const EDITS: bool,
+    const ROUTES: bool,
+    const SELECT: u32,
+>(
+    engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    reduced: bool,
+) -> bool {
+    prefer(engine, 1, reduced.into())
+}
+
+/// Set these bits of the viewport preferences to `value`. Returns whether that is new.
+#[cfg(any(
+    feature = "contrast",
+    feature = "signed-live",
+    feature = "full-screen",
+    feature = "motion"
+))]
+fn prefer<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
+    engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    bits: u32,
+    value: u32,
+) -> bool {
+    let now = engine.viewport_sample().preferences;
+    let next = now & !bits | value;
+    if next != now {
+        engine.resize_preferences(next);
+    }
+    next != now
 }
 
 impl<
@@ -69,14 +118,37 @@ impl<
     /// Tell the app whether its window fills the display.
     #[cfg(feature = "full-screen")]
     pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
-        let now = self.engine.viewport_sample().preferences;
         // The display mode of `exact_plan`'s viewport preferences: 0 is a window, 2 the full screen.
-        let next = now & !(7 << 11) | u32::from(full) << 12;
-        if next == now {
-            return Ok(());
+        if prefer(&mut self.engine, 7 << 11, u32::from(full) << 12) {
+            self.settle()?;
         }
-        self.engine.resize_preferences(next);
-        self.settle()
+        Ok(())
+    }
+
+    /// Tell the app whether the person asks for less motion.
+    #[cfg(feature = "motion")]
+    pub fn follow_motion(&mut self, reduced: bool) -> Result<(), String> {
+        if reduced_motion(&mut self.engine, reduced) {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    /// Exchange `frame` with the presented one, so that a press goes to what a person saw then.
+    #[cfg(feature = "motion-ends")]
+    pub fn swap_presented(&mut self, frame: &mut crate::paint::Painted) {
+        if let Some(presented) = &mut self.presented {
+            std::mem::swap(presented, frame);
+        }
+    }
+
+    /// Tell the app how its display is turned.
+    #[cfg(feature = "contrast")]
+    pub fn follow_turn(&mut self, screen: u32) -> Result<(), String> {
+        if turn(&mut self.engine, screen) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
     /// Answer `exactViewport()` and the media queries of the app's styles.

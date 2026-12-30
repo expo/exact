@@ -133,6 +133,17 @@ impl Palette {
         meta: Option<&TerminalNodeMeta>,
     ) -> u32 {
         let (own, styled) = meta.map_or((1.0, false), |m| (m.opacity, m.disabled_styled));
+        self.faded(parent, node, styled, own)
+    }
+
+    /// As [`Self::opacity`], for a node that shows at `own` now.
+    pub(super) fn faded(
+        self,
+        parent: u32,
+        node: &exact_scene::Node,
+        styled: bool,
+        own: f32,
+    ) -> u32 {
         let styled = styled || self.contrast().is_some();
         (parent as f32 * node.drawn_opacity(own, styled).clamp(0.0, 1.0)).round() as u32
     }
@@ -264,7 +275,7 @@ impl Palette {
     pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
         Some(self.resolve(scene, id, scene.row::<Paint>(id)?.0))
     }
-    pub(super) fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
+    pub(crate) fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
         if let Some(c) = self.contrast() {
             // What the app shows stays shown, in the system's colours.
             let shown = |light: u32, dark: u32, ink| match self.pick([light, dark]) & 255 {

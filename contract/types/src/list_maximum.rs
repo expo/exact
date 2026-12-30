@@ -18,6 +18,7 @@ pub(super) fn declared_in(file: &File) -> bool {
         .iter()
         .flat_map(|s| &s.fields)
         .any(|f| bounded(&f.ty))
+        || file.vnext().is_some_and(|v| v.bounded_view_props)
         || file
             .enums
             .iter()

@@ -237,6 +237,8 @@ fn seeded_committed_touch_drag_advances_time_between_pointer_handlers() {
   state trace = ""
   state movedAt = 0
   state releasedAt = 0
+  state liftedX = 0
+  state liftedY = 0
   state y = 0
   action start(e: PointerEvent):
     trace = e.pointerType
@@ -247,6 +249,8 @@ fn seeded_committed_touch_drag_advances_time_between_pointer_handlers() {
   action finish(e: PointerEvent):
     trace = trace + (e.buttons == 0 ? " up" : " held")
     releasedAt = performanceNow()
+    liftedX = e.offsetX
+    liftedY = e.offsetY
   view:
     view testId="talk" width=100 height=100 pointerdown=start pointermove=move pointerup=finish
 "#,
@@ -254,11 +258,16 @@ fn seeded_committed_touch_drag_advances_time_between_pointer_handlers() {
   tap "talk" drag 0 -80 press 1500 over 25 hold 100
   expect state trace == "touch move up"
   expect state y == -30
+  expect state liftedX == 50
+  expect state liftedY == -30
   expect state movedAt == 1525
   expect state releasedAt == 1625
 test "offset origin":
-  tap "talk" drag 0 -80 from 5 10
+  tap "talk" drag 0 -80 from 5 10 release 15 -60
+  expect state trace == "touch move up"
   expect state y == -70
+  expect state liftedX == 15
+  expect state liftedY == -60
 "#,
     );
     assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);

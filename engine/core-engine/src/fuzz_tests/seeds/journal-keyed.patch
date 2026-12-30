@@ -1,8 +1,8 @@
-diff --git a/engine/core/src/journal.rs b/engine/core/src/journal.rs
-index bd3aa2ad4..22b343d48 100644
+# test: exact-core all turn_laws::generated_core_turns_keep_the_turn_laws
+# expect: Cancel(33): want None, got Some(StaleBase)
 --- a/engine/core/src/journal.rs
 +++ b/engine/core/src/journal.rs
-@@ -259,7 +259,8 @@ impl TxnJournal {
+@@ -439,7 +439,8 @@
                      previous,
                  )?,
                  Undo::Keyed(old, previous) => {

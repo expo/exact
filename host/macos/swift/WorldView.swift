@@ -377,8 +377,8 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard acceptsFirstResponder, let handle,
-      case (var w3cCode, let down)? = Self.worldKey(event, down: down)
+    guard acceptsFirstResponder, handle != nil,
+      case (let w3cCode, let down)? = Self.worldKey(event, down: down)
     else {
       return false
     }
@@ -389,12 +389,19 @@ class MacWorldView: NSView, WorldGamepadHost {
           !(window.firstResponder is NSTextView), window.attachedSheet == nil,
           host.routeSheets.front == nil, appOpenDialogsCount(host) == 0
         else { return false }
-        heldModifiers |= key
-      } else {
-        guard heldModifiers & key != 0 else { return false }
-        heldModifiers &= ~key
+      } else if heldModifiers & key == 0 {
+        return false
       }
+      guard postKey(event, code: w3cCode, down: down) else { return false }
+      if down { heldModifiers |= key } else { heldModifiers &= ~key }
+      return true
     }
+    return postKey(event, code: w3cCode, down: down)
+  }
+
+  @objc dynamic func postKey(_ event: NSEvent, code: String, down: Bool) -> Bool {
+    guard let handle else { return false }
+    var w3cCode = code
     w3cCode.withUTF8 {
       exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
     }

@@ -90,7 +90,7 @@ fn a_record_leaves_out_instructions_whose_table_the_build_cannot_read() {
     let names = |plan| Reach::instructions(plan);
     let plain = names(&app("count == 1"));
     assert!(plain.is_sorted());
-    let absent = ["opcode.CallActionProp", "opcode.HasMoreResource"];
+    let absent = ["opcode.HasMoreResource"];
     for name in absent {
         assert!(!plain.contains(&name.to_owned()), "{name}");
     }
@@ -110,6 +110,22 @@ fn a_record_leaves_out_instructions_whose_table_the_build_cannot_read() {
         .map(|f| f.name())
         .collect();
     assert_eq!(calls, ["map", "filter", "querySelectorAll", "sharedFiles"]);
+}
+
+/// An update can share an action body where the build's plan has none.
+#[test]
+fn an_update_can_call_an_action_that_the_build_does_not_share() {
+    let steps: String = (0..16).map(|i| format!("    let n{i} = {i}\n")).collect();
+    let app = |steps: &str| {
+        contract::compile(&format!(
+            "component App:\n  state count = 1\n  action add:\n{steps}    count = count + 1\n  action more:\n    add()\n  view:\n    button \"More\" press=more\n"
+        ))
+        .unwrap()
+    };
+    let (links, record) = release(&app(""), true);
+    // The core that checks the kinds of an update also runs a direct call.
+    assert!(links.contains(exact_plan::code_links::KINDS));
+    assert_eq!(missing(&record, &app(&steps)), 0);
 }
 
 #[test]

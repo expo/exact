@@ -8,6 +8,7 @@ package = "exact-windows-app"
 paths = [
     "host/windows",
     "host/linux/api/tests/window-frames.contract",
+    "host/linux/tests/desktop/groups.contract",
     "host/linux/tests/photos/large.rs",
     "apps/apple-alerts",
     "apps/apple-appearance",
@@ -27,6 +28,7 @@ paths = [
     "apps/tier2-text",
     "modules/schema/src/local/install/desktop-window/lib.rs",
     "modules/schema/src/local/install/global-pointer/lib.rs",
+    "modules/schema/src/local/install/screen-capture/lib.rs",
     "vector/tests/dashes",
     "vector/tests/loops",
 ]

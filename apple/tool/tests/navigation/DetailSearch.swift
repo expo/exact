@@ -180,7 +180,7 @@ final class SessionView: UIView {
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
   let owner = UIViewController()
-  let entryByNode: [UInt32: ExactSceneEntry] = [10: ExactSceneEntry()]
+  var entryByNode: [UInt32: ExactSceneEntry] = [10: ExactSceneEntry()]
   var controllers = [UInt64: UIViewController]()
   var navigation = [UInt32: UINavigationController]()
   var views = [UInt32: UIView]()
@@ -1112,9 +1112,33 @@ private final class EdgeChange {
   drain()
 }
 
+@MainActor private func checkDefaultDetailSearch() {
+  let host = SessionView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+  let scene = Snapshot()
+  let entry = ExactSceneEntry(visit: (1 << 63) | 2, column: 1)
+  scene.entries = [entry]
+  host.entryByNode[entry.node] = entry
+  host.snapshot = scene
+  let source = UIViewController()
+  let search = Search(searchResultsController: nil)
+  source.navigationItem.searchController = search
+  host.controllers[entry.visit] = source
+  host.secondary = UINavigationController(rootViewController: source)
+  var geometry = [UInt32]()
+  bindSearchPanes(host, scene, &geometry)
+  let results = resultParent(host, scene.target)
+  precondition(results?.superview === source.view, "default detail lost its search results")
+  precondition(
+    host.secondary?.topViewController === source, "results replaced their own search field")
+  search.isActive = false
+  host.layoutEntries()
+  precondition(results?.superview == nil, "dismissal left results over the default detail")
+}
+
 @main
 enum Probe {
   @MainActor static func main() {
+    checkDefaultDetailSearch()
     checkSidebarPublication()
     checkSearchClear()
     checkSearchTokens()

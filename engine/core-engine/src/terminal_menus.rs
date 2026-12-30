@@ -68,21 +68,42 @@ fn ancestors(scene: &Snapshot, node: u32) -> impl Iterator<Item = u32> + '_ {
 
 impl TerminalCompanion {
     pub fn authored_inert(&self, scene: &Snapshot, node: u32) -> bool {
-        scene.authored_inert_with(node, |id| {
-            !self.open_modals.is_empty()
-                && self.node(id).is_some_and(|m| {
-                    m.semantic_tag.as_deref() == Some("dialog")
-                        && m.id
-                            .as_ref()
-                            .is_some_and(|name| self.open_modals.contains(name))
-                })
+        scene.authored_inert_with(node, |id| self.open_dialog(id))
+    }
+
+    fn open_dialog(&self, node: u32) -> bool {
+        !self.open_modals.is_empty()
+            && self.node(node).is_some_and(|m| {
+                m.semantic_tag.as_deref() == Some("dialog")
+                    && m.id
+                        .as_ref()
+                        .is_some_and(|name| self.open_modals.contains(name))
+            })
+    }
+
+    /// The elements around this node that can hide it by their `visibility`, from the inside out.
+    /// An open modal dialog shows also in a hidden box.
+    pub fn hiders<'a>(&'a self, scene: &'a Snapshot, node: u32) -> impl Iterator<Item = u32> + 'a {
+        let mut next = Some(node);
+        std::iter::from_fn(move || {
+            let id = next?;
+            next = scene.parent(id).filter(|_| !self.open_dialog(id));
+            Some(id)
         })
     }
 
-    /// Whether the styles hide this node. A transition can still show it.
+    /// Whether the nearest `visibility` around this node hides it. A transition can still show it.
     pub fn unseen(&self, scene: &Snapshot, node: u32) -> bool {
         let own = |id| self.node(id)?.motion.as_ref()?.visible;
-        ancestors(scene, node).any(|id| own(id) == Some(false))
+        self.hiders(scene, node).find_map(own) == Some(false)
+    }
+
+    /// Whether an animation or a transition around this node can hide it while its styles show it.
+    pub fn can_play_away(&self, scene: &Snapshot, node: u32) -> bool {
+        self.hiders(scene, node).any(|id| {
+            let motion = self.node(id).and_then(|meta| meta.motion.as_ref());
+            motion.is_some_and(|m| m.animation.is_some() || m.transition.is_some())
+        })
     }
 
     /// The box that the `position-anchor` of this menu names.

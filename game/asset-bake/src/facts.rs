@@ -3,7 +3,7 @@
 //!
 //! Static rigid models (`EXAR` version 1) expose world-space bounds and may be
 //! normalized deterministically to a bottom-center foot pivot. Animated/skinned
-//! models (`EXAR` version 2) keep vertices in local joint space with inverse-bind
+//! models (`EXAR` versions 2 and 3) keep vertices in local joint space with inverse-bind
 //! matrices, so vertex-only normalization refuses them cleanly (`A-fit`).
 
 use crate::gltf::{self, BakedModel};
@@ -11,6 +11,7 @@ use crate::wav;
 use crate::Fault;
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::model::{self, ModelRecord, HEADER, PART, VERTEX};
+use exact_game_asset::morph::motion;
 
 /// Geometric and structural summary extracted from a baked model record.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,7 +149,7 @@ fn write_f32_le(bytes: &mut [u8], at: usize, value: f32) {
 
 /// Extracts deterministic [`ModelFacts`] from a [`BakedModel`].
 pub fn baked_model_facts(baked: &BakedModel) -> Result<ModelFacts, Fault> {
-    let bytes = &baked.record;
+    let bytes = &baked.record[..];
     if bytes.len() < HEADER || &bytes[..4] != b"EXAR" || bytes[4] != 5 {
         return Err(Fault::new(
             "A-fit",
@@ -156,9 +157,8 @@ pub fn baked_model_facts(baked: &BakedModel) -> Result<ModelFacts, Fault> {
             "bake the glTF model first",
         ));
     }
-    let version = bytes[5];
-    if version == 2 {
-        let anim = AnimatedModel::read(bytes).map_err(|err| {
+    if bytes[5] != 1 {
+        let anim = motion(bytes).and_then(AnimatedModel::read).map_err(|err| {
             Fault::new(
                 "A-fit",
                 format!("animated model record invalid: {err:?}"),

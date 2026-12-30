@@ -49,7 +49,9 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         (PointerUp, "3,4,5,6,0,0,0!-7"),
         (PointerUp, "3,4,5,6,0,0,0!7;1,1"),
         (PointerMove, "3,4,5,6,1.5,1,0"),
-        (PointerMove, "3,4,5,6,0,2,0"),
+        (PointerMove, "3,4,5,6,0,-1,0"),
+        (PointerMove, "3,4,5,6,0,1.5,0"),
+        (PointerMove, "3,4,5,6,0,65536,0"),
         (Contextmenu, "3,4,5,6,0,0,0"),
         (Contextmenu, "3,4,5,6,0,2,0,-1,1"),
         (Contextmenu, "3,4,5,6,0,2,0,3,3"),
@@ -60,13 +62,14 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     ] {
         assert!(parse_core_gesture_commit(kind, payload, [0.; 2], [false, true, false]).is_none());
     }
-    assert!(parse_core_gesture_commit(
-        PointerMove,
-        "-120,4,5,6,0.5,1,3",
-        [0.; 2],
-        [false, true, false]
-    )
-    .is_some());
+    for buttons in [0, 1, 2, 4, 7, 32, u16::MAX] {
+        let sample = format!("-120,4,5,6,0.5,{buttons},3");
+        assert!(
+            parse_core_gesture_commit(PointerMove, &sample, [0.; 2], [false, true, false])
+                .is_some(),
+            "{sample}"
+        );
+    }
     let click = |pointer, button, buttons, flags, character| {
         super::super::pointer_record(
             (pointer, 1.),
@@ -245,6 +248,106 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
         assert_eq!(
             host.engine.slot_by_name("result"),
             Some(&Value::Number(result))
+        );
+    }
+}
+
+#[test]
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+fn uikit_hover_delivers_the_record_of_the_mounted_handler() {
+    use NativeEvent::{HoverEnter, HoverLeave};
+    let mut host = crate::measured_tests::open(
+        r#"component App:
+  state log = ""
+  action point(tag: string, inside: bool, e: PointerEvent):
+    log = `${tag} ${inside} ${e.target} ${e.pointerType} ${e.offsetX} ${e.clientY} ${e.button} ${e.buttons} ${e.pressure} ${e.isPrimary} ${e.shiftKey} ${e.getModifierState("CapsLock")} ${e.movementX} ${e.width}`
+  action touch(e: PointerEvent):
+    log = e.pointerType
+  action box(inside: bool, e: HoverEvent):
+    log = `${inside} ${e.width}`
+  action plain(inside: bool):
+    log = `${inside}`
+  view:
+    column id="bar":
+      view testId="tool" width=80 height=40 hover=point("tool") pointerdown=touch
+      view testId="box" height=40 hover=box
+      view testId="plain" height=40 hover=plain
+"#,
+    );
+    host.engine.install_hover_receiver();
+    let enter = "4,5,80,40,1|11,12,15,17,0,0,97";
+    let pen = "tool true bar pen 11 17 -1 0 0 true true true 0 1";
+    for (name, kind, value, verdict, log) in [
+        ("tool", HoverEnter, enter, Verdict::Accepted, pen),
+        ("tool", HoverEnter, "", Verdict::AppRefused, pen),
+        ("tool", HoverEnter, "4,5,80,40,1", Verdict::AppRefused, pen),
+        (
+            "tool",
+            HoverEnter,
+            "|NaN,2,3,4,0,0,0",
+            Verdict::AppRefused,
+            pen,
+        ),
+        (
+            "tool",
+            HoverEnter,
+            "|1,2,3,4,0,0,16",
+            Verdict::AppRefused,
+            pen,
+        ),
+        (
+            "tool",
+            HoverEnter,
+            "|1,2,3,4,0,0,0;1,2",
+            Verdict::AppRefused,
+            pen,
+        ),
+        (
+            "tool",
+            HoverLeave,
+            "|81,12,85,17,0.5,1,0",
+            Verdict::Accepted,
+            "tool false bar mouse 81 17 -1 1 0.5 true false false 0 1",
+        ),
+        (
+            "tool",
+            HoverLeave,
+            "",
+            Verdict::Accepted,
+            "tool false bar mouse 0 0 -1 0 0 true false false 0 1",
+        ),
+        ("box", HoverEnter, enter, Verdict::Accepted, "true 80"),
+        (
+            "box",
+            HoverLeave,
+            "|81,12,85,17,0,0,0",
+            Verdict::Accepted,
+            "false 0",
+        ),
+        ("plain", HoverEnter, enter, Verdict::Accepted, "true"),
+        #[cfg(exact_pointer_events)]
+        (
+            "tool",
+            NativeEvent::PointerDown,
+            "2,3,4,5,1,1,16,1",
+            Verdict::Accepted,
+            "touch",
+        ),
+    ] {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict, "{name} {value}");
+        assert_eq!(
+            host.engine.slot_by_name("log"),
+            Some(&Value::str(log)),
+            "{name} {value}"
         );
     }
 }
@@ -453,6 +556,8 @@ fn a_bordered_pad_receives_local_samples_and_cancellation_clears_them() {
         r#"component Pad:
   state locked = false
   state result = -1
+  action over(inside: bool, e: PointerEvent):
+    result = e.width
   action read(e: PointerEvent):
     result = match e.samples.at(0) { case some(p) => p.offsetX + 100 * p.offsetY, case none => -2 }
   action lock:
@@ -463,7 +568,7 @@ fn a_bordered_pad_receives_local_samples_and_cancellation_clears_them() {
     column:
       button "Pad" testId="pad" disabled=locked pointerdown=lock pointerup=end(10) pointercancel=end(20)
       button "Fallback" testId="fallback" disabled=locked pointerup=end(30)
-      view testId="border" width=50 height=50 border="3px solid black" pointerdown=read pointermove=read pointerup=read
+      view testId="border" width=50 height=50 border="3px solid black" hover=over pointerdown=read pointermove=read pointerup=read
 "#,
     );
     for (name, kind, value, result) in [
@@ -505,10 +610,12 @@ fn a_context_menu_carries_no_stroke_samples() {
     let mut host = crate::measured_tests::open(
         r#"component Pad:
   state count = -1
+  action over(inside: bool, e: PointerEvent):
+    count = e.movementX
   action menu(e: PointerEvent):
     count = e.samples.length
   view:
-    text "Pad" testId="pad" contextmenu=menu
+    text "Pad" testId="pad" hover=over contextmenu=menu
 "#,
     );
     let node = host.node("pad");

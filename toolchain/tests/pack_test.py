@@ -213,6 +213,8 @@ class PackHost(unittest.TestCase):
                          "modules/packages/passkeys/swift/Passkeys.swift",
                          "modules/packages/sign-in/swift/ExactSignIn.swift",
                          "modules/packages/sign-in/swift/AppleProvider.swift",
+                         "modules/packages/sign-in/swift/ExactSignInGoogle.swift",
+                         "modules/packages/sign-in/swift/GoogleProvider.swift",
                          "modules/packages/translation/swift/Prepare.swift",
                          "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())

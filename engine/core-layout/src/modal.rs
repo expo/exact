@@ -338,7 +338,9 @@ impl CoreLayoutDriver {
                 meta.size = geometry.size;
                 let first = geometry.baselines.first.unwrap_or(geometry.size.height);
                 let is_unread = Baselines::is_unread(first);
-                meta.baseline = if is_unread {
+                let is_leaf = Self::is_measured_leaf(meta.kind);
+                // The layout of a box of boxes can have an old baseline.
+                meta.baseline = if is_unread || !is_leaf {
                     LayoutUnit::from_raw(BASELINE_NOT_KNOWN)
                 } else {
                     first.clamp(LayoutUnit::ZERO, geometry.size.height)
@@ -347,14 +349,14 @@ impl CoreLayoutDriver {
                 if meta.interior.as_deref().copied() != next_interior {
                     meta.interior = next_interior.map(Rc::new);
                 }
-                meta.first_baseline = if is_unread {
+                meta.first_baseline = if !is_leaf {
+                    0
+                } else if is_unread {
                     BASELINE_NOT_KNOWN
-                } else if Self::is_measured_leaf(meta.kind) {
+                } else {
                     meta.key
                         .and_then(|key| self.job.tree().measured_leaf(key))
                         .map_or(0, |leaf| leaf.first_line())
-                } else {
-                    0
                 };
             }
             if let Some((parent, offset)) = placement {
@@ -374,9 +376,10 @@ impl CoreLayoutDriver {
 
 fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior> {
     let p = geometry.padding;
+    let field = cfg!(any(exact_native, feature = "field-insets"))
+        && matches!(kind, LayoutKind::Field | LayoutKind::TextArea);
     if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-        || cfg!(any(exact_native, feature = "field-insets"))
-            && matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
+        || field
         || cfg!(all(exact_native, exact_select_control)) && kind.is_select()
     {
         let b = geometry.border;
@@ -387,7 +390,9 @@ fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior>
             p.left + b.left,
         ]
         .map(LayoutUnit::raw);
-        return (edges != [0; 4]).then_some(LayoutInterior::FieldInsets(edges));
+        // Where fields have margins of their own, the engine tells a written zero from none.
+        let reported = field && FIELD_MARGINS || edges != [0; 4];
+        return reported.then_some(LayoutInterior::FieldInsets(edges));
     }
     let padding = [p.top.raw(), p.right.raw(), p.bottom.raw(), p.left.raw()];
     scroll_bounds(geometry.scroll.as_deref().copied(), padding).map(LayoutInterior::Scroll)

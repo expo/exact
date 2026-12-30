@@ -41,6 +41,7 @@ func checkButtonStartup() {
 }
 
 final class SessionView: UIView {
+  var observers = 0
   var session: UnsafeMutableRawPointer?
   func symbolImage(_ key: String) -> UIImage? { nil }
   func take() {}

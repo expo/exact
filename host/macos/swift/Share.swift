@@ -1,5 +1,9 @@
 import AppKit
 
+@inline(__always) private func macTemplatePixels<T>(_: T, _: UInt32, _: NSWindow, _: CGFloat)
+  -> NSBitmapImageRep?
+{ nil }
+
 /// Assemble a single acknowledged command before entering the system picker.
 @MainActor final class MacShare: NSObject, @MainActor NSSharingServicePickerDelegate {
   /// Whether a toolbar item needs a view of its own, so that the picker can open beside it.
@@ -84,10 +88,18 @@ import AppKit
     guard let owner = macInputWindow(host), let content = owner.contentView else { return false }
     guard var items = request.initialItems() else { return false }
     func picture(_ id: UInt32) -> NSImage? {
-      let view = host.mountedPictureView(id, in: owner)
-      guard let pixels = view.flatMap(picturePixels) ?? boxPixels(host, id, owner)
-      else { return nil }
-      let image = NSImage(size: view?.bounds.size ?? pixels.size)
+      let pixels: NSBitmapImageRep?
+      var size: NSSize?
+      if let scene = host.snapshot, let scale = macTemplateScale(scene, id) {
+        pixels = macTemplatePixels(host, id, owner, scale)
+      } else if let view = host.mountedPictureView(id, in: owner) {
+        pixels = picturePixels(view)
+        size = view.bounds.size
+      } else {
+        pixels = boxPixels(host, id, owner)
+      }
+      guard let pixels else { return nil }
+      let image = NSImage(size: size ?? pixels.size)
       image.addRepresentation(pixels)
       if !request.title.isEmpty { image.accessibilityDescription = request.title }
       return image
@@ -96,9 +108,18 @@ import AppKit
       guard let image = picture(id) else { return false }
       items.append(image)
     }
+    let preview = request.preview.node.flatMap(picture)
+    guard request.preview.node == nil || preview != nil else { return false }
+    let retire: (@MainActor () -> Void)?
+    do {
+      retire = try request.files.insert(into: &items, pictures: request.pictures.count, mac: true) {
+        $0
+      }
+    } catch {
+      return false
+    }
     guard !items.isEmpty else { return false }
-    if let id = request.preview.node {
-      guard let image = picture(id) else { return false }
+    if let image = preview {
       let title = request.title.isEmpty ? nil : request.title
       items = items.map {
         NSPreviewRepresentingActivityItem(item: $0, title: title, image: image, icon: nil)
@@ -123,7 +144,7 @@ import AppKit
         content, NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)
       )
     let next = NSSharingServicePicker(items: items)
-    next.delegate = results.observe(host, ticket, next) ?? self
+    next.delegate = results.observe(host, ticket, next, retire) ?? self
     subject = request.title
     picker = next
     next.show(relativeTo: rect, of: view, preferredEdge: .minY)

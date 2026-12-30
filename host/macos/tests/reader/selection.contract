@@ -1,0 +1,34 @@
+component App:
+  state chapter = "data:text/html,<p><a href='https://example.org'>あの<b>本</b>を読む。</a></p><p>あの<b>本</b>を読む。</p>"
+  state marked = ""
+  state lines = 0
+  state loads = 0
+  action loaded:
+    loads = loads + 1
+  action mark(s: Selection):
+    marked = `${s.start}-${s.end}: ${s.text}`
+    lines = s.rects.length
+  action export(s: Selection):
+    marked = s.text
+    saveFile("passage", text=s.text, suggestedName="Reading.txt")
+  action turn:
+    chapter = "data:text/html,<ruby>漢字<rt>かんじ</rt></ruby><p>あの<b>本</b>を読む。</p><p style='writing-mode:vertical-rl;height:4em'>あの<b>本</b>を読む。</p>"
+    marked = ""
+  view:
+    column width="100%":
+      iframe src=chapter id="chapter" sandbox="" width="100%" height=300 title="Chapter" load=loaded testId="chapter"
+      button "Mark Read" aria-controls="chapter" -exact-menu="selection" press=mark aria-checked=true testId="mark"
+      button "Save" aria-controls="chapter" -exact-menu="selection" press=mark disabled=true
+      button "Export" aria-controls="chapter" -exact-menu="selection" press=export
+      text marked testId="marked"
+      text `${lines}` testId="lines"
+      text `${loads}` testId="loads"
+      button "Next" press=turn testId="next"
+      button "Open" commandfor="sheet" command="show-modal" testId="open"
+      dialog id="sheet" aria-label="Passage" width=360 height=200:
+        iframe src="data:text/html,<p>In a sheet</p>" sandbox="" id="sample" title="Sample" width=300 height=140 testId="sample"
+        button "Mark Read" aria-controls="sample" -exact-menu="selection" press=mark
+        button "Preview" commandfor="preview" command="toggle-popover" testId="previewButton"
+        column id="preview" popover="manual" width=300 height=150:
+          iframe src="data:text/html,<p>Preview</p>" sandbox="" id="note" title="Preview" width=280 height=120 testId="note"
+          button "Mark Read" aria-controls="note" -exact-menu="selection" press=mark

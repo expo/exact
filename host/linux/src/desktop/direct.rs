@@ -14,6 +14,7 @@ mod composition;
 mod damage;
 mod desk;
 mod display;
+mod groups;
 pub(super) use display::prepare;
 pub(super) use exact_core_plan::lists::program::Opening as First;
 mod interaction;
@@ -29,6 +30,7 @@ pub(super) use admit::forced;
 #[cfg(test)]
 use admit::supports;
 pub(super) use admit::{requested, try_root};
+use groups::node;
 use interaction::{Editor, Hit, Placed, Selection};
 const ONE: u32 = 120;
 const LINE_HEIGHT: i32 = 34;
@@ -97,6 +99,7 @@ pub(super) fn run(
             system,
             ..Default::default()
         },
+        turns: None,
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: false,
@@ -159,6 +162,11 @@ struct Model {
     keyboard: Option<keyboard::Keyboard>,
     editor: Option<Editor>,
     suspended: Option<Target>,
+    /// The member of each toolbar and grid that had the focus last, by node and generation.
+    stops: HashMap<(u32, u32), (u32, u32)>,
+    /// How often the controls were searched for groups.
+    #[cfg(test)]
+    scans: std::cell::Cell<usize>,
     drafts: HashMap<Target, Editor>,
     window_active: bool,
     serial: u64,
@@ -233,6 +241,9 @@ impl Model {
             keyboard: None,
             editor: None,
             suspended: None,
+            stops: HashMap::new(),
+            #[cfg(test)]
+            scans: Default::default(),
             drafts: HashMap::new(),
             window_active: false,
             serial: 0,

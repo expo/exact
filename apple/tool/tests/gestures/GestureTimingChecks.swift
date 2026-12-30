@@ -29,6 +29,14 @@ import UIKit
     func competing() -> Bool {
       photo.layer.animation(forKey: "exact.transform.translation.x") != nil
     }
+    func poses() -> [[CGFloat]] {
+      ["pan", "grid"].map { name in
+        let box = view(name)
+        let t = box.transform
+        return [t.tx, t.ty, t.a, box.alpha]
+      }
+    }
+    let styled = poses()
     let mounted = photo.transform.tx
     let onMount = competing()
     move(to: 150) {
@@ -37,23 +45,50 @@ import UIKit
       let fading = photo.layer.animation(forKey: "exact.opacity") != nil
       GestureSessionHost.forHost(host).display(at: CACurrentMediaTime() + 5)
       let midpoint = photo.transform.tx
+      let unstyled = poses()
       move(to: 50) {
         let swipe = self.replaceSwipe(view("swipe"), in: host)
         let session = GestureSessionHost.forHost(host)
         var time = CACurrentMediaTime() + 30
-        @MainActor func follow(
-          _ handle: String, _ target: String, _ label: String, ends: [UInt32] = [3, 2]
-        ) -> [CGFloat] {
+        var turned: ExactSceneGesture = host.snapshot!.row(UInt32(card.tag), .gesture)!
+        turned.style_mask |= 4
+        turned.rotate = 90
+        ExactGestureBridge.sync(card, in: host, row: turned, dsl: "pan")
+        session.display(at: time)
+        let rotated = card.transform.b
+        host.gestureFace(UInt32(card.tag))
+        time += 3
+        session.display(at: time)
+        let restored = card.transform.b
+        @MainActor func pointer(_ handle: String) -> (UInt32, Double) -> Void {
           var node = UInt64(view(handle).tag)
-          let source = view(target)
-          let mark = view(label)
-          var samples: [CGFloat] = []
-          @MainActor func step(_ phase: UInt32, _ x: Double) {
+          return { phase, x in
             time += 0.2
             _ = exact_gesture_step_pointer(
               session.raw, 1, phase, x, 0, time, .infinity, .infinity, &node, 1)
             session.display(at: time)
           }
+        }
+        @MainActor func dragPhoto(_ name: String) -> [CGFloat] {
+          let target = view(name)
+          let step = pointer("drag-" + name)
+          step(0, 0)
+          step(1, -12)
+          // Move 75 points after crossing the recognition threshold.
+          step(1, -87)
+          let held = target.transform.tx
+          host.syncTransform(UInt32(target.tag))
+          let reapplied = target.transform.tx
+          step(3, -87)
+          return [held, reapplied]
+        }
+        @MainActor func follow(
+          _ handle: String, _ target: String, _ label: String, ends: [UInt32] = [3, 2]
+        ) -> [CGFloat] {
+          let step = pointer(handle)
+          let source = view(target)
+          let mark = view(label)
+          var samples: [CGFloat] = []
           for end in ends {
             step(0, 0)
             step(1, 12)
@@ -67,6 +102,7 @@ import UIKit
               samples += [source.transform.tx, mark.alpha]
             }
             step(end, start + (end == 2 ? 64 : 32))
+            if handle == target { host.gestureFace(UInt32(source.tag)) }
             time += 3
             session.display(at: time)
             samples += [source.transform.tx, mark.alpha]
@@ -84,6 +120,9 @@ import UIKit
         image.transform = placed
         host.syncMotionApply([UInt32(image.tag), UInt32(hint.tag)])
         let samples: [String: Any] = [
+          "styled": styled, "unstyled": unstyled,
+          "rotation": [rotated, restored],
+          "photos": ["untimed", "opacity", "height"].map(dragPhoto),
           "detached": [image.transform.tx, hint.alpha],
           "direct": follow("direct", "direct", "first"),
           "pair": pair,

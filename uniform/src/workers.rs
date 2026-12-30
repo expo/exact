@@ -40,8 +40,9 @@ pub struct Workers<E, Raster = Bytes> {
     ask: mpsc::Sender<(RasterKey, Arc<E>)>,
     done: mpsc::Receiver<(RasterKey, Raster)>,
     asked: QuickSet<RasterKey>,
-    /// The numbers of the pictures that something was made of.
-    made: QuickSet<u32>,
+    /// The numbers of the pictures that something was made of, each with whether [`Self::age`] was called
+    /// since.
+    made: QuickMap<u32, bool>,
     /// Those that were asked for and are not here, each with whether the host was told.
     missing: QuickMap<u32, bool>,
 }
@@ -73,7 +74,7 @@ impl<E: Source<Raster>, Raster: Send + 'static> Workers<E, Raster> {
             ask,
             done,
             asked: QuickSet::default(),
-            made: QuickSet::default(),
+            made: QuickMap::default(),
             missing: QuickMap::default(),
         }
     }
@@ -84,9 +85,16 @@ impl<E: Source<Raster>, Raster: Send + 'static> Workers<E, Raster> {
     }
 
     pub fn remove(&mut self, number: u32) {
+        self.release(number);
+        self.missing.remove(&number);
+    }
+
+    /// Lets go of a picture that the host has no room for, and says whether no thread has it any more.
+    /// [`Self::missing`] tells when it is wanted again.
+    pub fn release(&mut self, number: u32) -> bool {
         self.pictures.remove(&number);
         self.made.remove(&number);
-        self.missing.remove(&number);
+        self.asked.iter().all(|key| key.picture != number)
     }
 
     /// Whether the threads can make this, as they have its picture.
@@ -107,19 +115,24 @@ impl<E: Source<Raster>, Raster: Send + 'static> Workers<E, Raster> {
     }
 
     /// Lets go of a picture that the threads are done with, of those that `can` says yes to, and gives
-    /// its number. [`Self::missing`] tells when it is wanted again.
+    /// its number. [`Self::missing`] tells when it is wanted again. One that something was made of since
+    /// [`Self::age`] stays, because a box that grows asks for another size at each refresh.
     pub fn let_go(&mut self, can: impl Fn(&u32) -> bool) -> Option<u32> {
         let asked: QuickSet<u32> = self.asked.iter().map(|key| key.picture).collect();
-        let done = |number: &&u32| can(number) && !asked.contains(number);
-        let number = *self.made.iter().find(done)?;
+        let done = |(number, old): &(&u32, &bool)| **old && can(number) && !asked.contains(number);
+        let (&number, _) = self.made.iter().find(done)?;
         self.made.remove(&number);
         self.pictures.remove(&number);
         Some(number)
     }
 
-    /// Whether a picture was asked for and is not here.
-    pub fn waits(&self, number: u32) -> bool {
-        self.missing.contains_key(&number)
+    /// Has [`Self::let_go`] take every picture of which nothing more is made from now on.
+    pub fn age(&mut self) {
+        self.made.values_mut().for_each(|old| *old = true);
+    }
+
+    pub fn holds(&self, number: u32) -> bool {
+        self.pictures.contains_key(&number)
     }
 
     /// Whether [`Self::missing`] has something to tell.
@@ -143,7 +156,7 @@ impl<E: Source<Raster>, Raster: Send + 'static> Workers<E, Raster> {
             given += E::copied(&pixels);
             self.asked.remove(&key);
             if self.has(&key) {
-                self.made.insert(key.picture);
+                self.made.insert(key.picture, false);
             }
             to(key, pixels);
         }
@@ -198,6 +211,8 @@ mod tests {
         assert_eq!(make(&mut workers, &[key(1, 4.), key(2, 4.)]).len(), 2);
         // The host cannot give the second one again.
         let can = |number: &u32| *number != 2;
+        assert_eq!(workers.let_go(can), None, "more may be made of it");
+        workers.age();
         assert_eq!(workers.let_go(can), Some(1));
         assert_eq!(workers.let_go(can), None);
         assert!(!workers.misses());
@@ -206,16 +221,21 @@ mod tests {
             make(&mut workers, &[key(1, 8.), key(2, 8.)]),
             QuickSet::from_iter([key(2, 8.)])
         );
-        assert!(workers.misses() && workers.waits(1));
+        assert!(workers.misses() && !workers.holds(1));
         assert_eq!(workers.missing(), Some(1));
         workers.ask(vec![key(1, 8.)]);
         assert_eq!(workers.missing(), None, "the host was told");
 
         workers.insert(1, Grey);
-        assert!(!workers.waits(1));
+        assert!(workers.holds(1));
         assert_eq!(make(&mut workers, &[key(1, 8.)]).len(), 1);
+        workers.release(1);
+        workers.age();
+        assert_eq!(workers.let_go(can), None, "the host has it no more");
+        assert_eq!(make(&mut workers, &[key(1, 12.)]).len(), 0);
+        assert_eq!(workers.missing(), Some(1));
         workers.remove(1);
-        assert_eq!(workers.let_go(can), None, "the scene has it no more");
+        assert!(!workers.misses(), "the scene has it no more");
     }
 
     #[test]
@@ -223,9 +243,16 @@ mod tests {
         let mut workers = Workers::start(|| ());
         workers.insert(1, Grey);
         make(&mut workers, &[key(1, 4.)]);
-        workers.ask(vec![key(1, 8.)]);
+        workers.insert(2, Grey);
+        assert!(workers.release(2));
+        workers.insert(2, Grey);
+        workers.ask(vec![key(1, 8.), key(2, 8.)]);
+        assert!(!workers.release(2), "a thread may read it");
+        workers.age();
         assert_eq!(workers.let_go(|_| true), None);
         make(&mut workers, &[]);
+        assert_eq!(workers.let_go(|_| true), None, "it was just made");
+        workers.age();
         assert_eq!(workers.let_go(|_| true), Some(1));
     }
 }

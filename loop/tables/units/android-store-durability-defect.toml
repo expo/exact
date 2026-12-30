@@ -11,7 +11,7 @@ platform = "macos"
 
 package = "exact-store-file-host"
 builds = "Cross-compile exact-store-file-host test binaries for aarch64-linux-android and execute Format 2 NativeDirectory SIGKILL and omitted-flush crash-cut checks on an attached Android emulator."
-exclusive = ["build-directory"]
+exclusive = ["android-emulator", "build-directory"]
 
 paths = [
     "store/file-host",

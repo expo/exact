@@ -124,7 +124,7 @@ fn help_and_input_schemas_explain_each_optional_host() {
     for (verb, action) in [
         ("check", "checks Contract and configured hosts"),
         ("build", "builds for the web"),
-        ("dev", "serves the app interactively"),
+        ("dev", "serves web"),
         ("test", "runs hostless"),
     ] {
         let op = exact_cli::operation(verb).unwrap();

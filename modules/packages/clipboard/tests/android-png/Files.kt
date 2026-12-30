@@ -13,3 +13,7 @@ class ParcelFileDescriptor private constructor(val file: File) {
         }
     }
 }
+
+object Process {
+    fun myPid() = 123
+}

@@ -7,7 +7,7 @@ pub use live::Selection;
 
 pub const MAC_STANDALONE: &str = "Live queries from rust.module.package need a standalone macOS build. Run `exact build macos` from source without a host pack.";
 
-pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source without a host pack, and add `--release` for a release. Sign device bundles separately.";
+pub const IOS_STANDALONE: &str = "Live queries from rust.module.package need a standalone iOS build with the direct profile. Build from source without a host pack. Add `--release` for an unsigned release.";
 
 /// The crate that answers live queries. One in `rust/` has fixed answers instead.
 pub fn package<'a>(app: &Path, manifest: &'a contract::Manifest) -> Option<&'a str> {

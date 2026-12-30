@@ -229,7 +229,9 @@ component App:
     );
     assert!(
         html.contains("[data-route-top=false]{visibility:hidden}")
-            && html.contains("[data-route-list=\"280\"][data-route-top=false]{visibility:visible"),
+            && html.contains(
+                "[data-route-list=\"280\"][data-route-top=false]:not([data-route-over]){visibility:visible"
+            ),
         "split paint sheet must preserve wide list visibility under modals: {html}"
     );
     let list_tag = html
@@ -240,7 +242,8 @@ component App:
         list_tag.contains(r#"data-route-list="280""#)
             && list_tag.contains(r#"data-route-top="false""#)
             && list_tag.contains(" inert")
-            && !list_tag.contains("data-route-pane"),
+            && !list_tag.contains("data-route-pane")
+            && !list_tag.contains("data-route-over"),
         "modal-covered split list must be inert without data-route-pane: {list_tag}"
     );
 

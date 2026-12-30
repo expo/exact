@@ -92,6 +92,10 @@ pub(super) fn emit_media_and_vector_links(
         ));
         swift.push_str(include_str!("../../swift/ImageReports.swift"));
 
+        let image_scale = optional(
+            selected.share_template,
+            "macTemplateImageScale(snapshot, id) ?? ",
+        );
         let replacement = optional(
             selected.symbol_replace,
             "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
@@ -168,7 +172,7 @@ pub(super) fn emit_media_and_vector_links(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: host.textScale,
+    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: {image_scale}host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}

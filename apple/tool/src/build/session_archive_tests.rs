@@ -46,12 +46,34 @@ fn only_a_list_with_a_rotor_links_the_reader() {
         r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
         "",
     );
-    for (source, selected) in [(source, true), (plain.as_str(), false)] {
+    let large = include_str!("../../tests/accessibility/a-rotor-window.contract");
+    let mixed = large.replace(
+        r#" -exact-rotor=Rotor(name="Missed answers", keys=missedIds)"#,
+        "",
+    );
+    for (source, selected, window) in [
+        (source, true, false),
+        (plain.as_str(), false, false),
+        (mixed.as_str(), true, false),
+        (large, true, true),
+    ] {
         let plan = contract::compile(source).unwrap();
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
         assert_eq!(archive.list_rotors, selected);
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_window_rotors")),
+            window
+        );
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let flags = product.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_window_rotors"), window);
         let files = crate::selection::element_access(&plan, false);
         assert_eq!(files.contains(&"accessibility/ListRotors"), selected);
+        assert_eq!(files.contains(&"accessibility/WindowRotors"), window);
         if selected {
             assert!(crate::selection::native_hints(&plan));
         }
@@ -220,6 +242,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             send_keys: mask & 262144 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
+            app_direct: false,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
@@ -249,6 +272,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
+            hover_pointer: false,
             pointer_events: mask & 256 != 0,
             pointer_samples: mask & 512 != 0,
             context_events: mask & 4096 != 0,
@@ -257,6 +281,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             pointer_titles: false,
             access_options: false,
             list_rotors: false,
+            window_rotors: false,
             route_motion: false,
             accessibility_actions: false,
             access_focus: false,
@@ -271,10 +296,12 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             popover_anchor: false,
             popover_rect: false,
             box_transforms: false,
+            list_transitions: false,
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
             hover_look: false,
+            focus_look: false,
             scroll_zoom: false,
             image_fade: false,
             localized: mask & 8192 != 0,
@@ -1075,4 +1102,69 @@ fn app_code_selects_the_library_flag_without_javascript_and_leaves_plain_apps_un
     assert!(core_plain
         .product_rustflags()
         .contains(&"exact_app_library"));
+
+    // 4.1: app.rs + app.ts without direct imports must NOT link exact_app_direct.
+    let mut mixed_no_direct = SessionArchive::for_plan_with_code(&plan, true, true, None).unwrap();
+    let (_, _, args) = mixed_no_direct.recipe("out", "aarch64-apple-ios", "rust", "session");
+    assert!(!args.iter().any(|arg| arg.contains("exact_app_direct")));
+    mixed_no_direct.app_direct = true;
+    let (_, _, args) = mixed_no_direct.recipe("out", "aarch64-apple-ios", "rust", "session");
+    assert!(args.iter().any(|arg| arg.contains("exact_app_direct")));
+
+    core_plain.ibex_carrier = true;
+    assert!(!core_plain.product_rustflags().contains(&"exact_app_direct"));
+    core_plain.app_direct = true;
+    assert!(core_plain.product_rustflags().contains(&"exact_app_direct"));
+}
+
+#[test]
+fn only_a_hover_pointer_reader_links_the_sample() {
+    use crate::build::{
+        core_product::{registered_product, Own},
+        hover_look::link_input,
+    };
+
+    for (suffix, takes_box, pointer) in [
+        ("", false, false),
+        (", e: HoverEvent", true, false),
+        (", e: PointerEvent", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = false\n  action hear(inside: bool{suffix}):\n    on = inside\n  view:\n    box hover=hear\n"
+        )).unwrap();
+        let mut files = Vec::new();
+        assert!(link_input(&plan, false, &mut files));
+        let linked = |file: &str| files.iter().any(|p| p.ends_with(file));
+        assert_eq!(linked("hover/HoverPointer.swift"), pointer, "{suffix}");
+        assert_eq!(linked("hover/HoverBox.swift"), takes_box, "{suffix}");
+        let host = crate::build::native_session::Host::default()
+            .appearance()
+            .native_hints()
+            .hover()
+            .emit(&plan)
+            .unwrap();
+        assert_eq!(
+            host.required_sources
+                .iter()
+                .any(|p| p.ends_with("hover/HoverPointer.swift")),
+            pointer
+        );
+        assert!(!host
+            .required_sources
+            .iter()
+            .any(|p| p.ends_with("hover/Hover.swift")));
+        let mut core = registered_product(&plan, Own::Core, true, true);
+        core.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let flags = core.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_hover_pointer"), pointer, "{suffix}");
+        assert!(!flags.contains(&"exact_pointer_events"));
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_hover_pointer")),
+            pointer,
+            "{suffix}"
+        );
+    }
 }

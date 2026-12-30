@@ -11,6 +11,13 @@ extension ExactMacAppDelegate {
     let fixed = host.views[host.nodeByTestId("fixed")!] as! NSTextField
     let save = host.views[host.nodeByTestId("save")!] as! SceneControlView
     let status = control("status")
+    let sound = host.views[host.nodeByTestId("sound")!] as! SceneSwitchView
+    let repeatBox = host.views[host.nodeByTestId("repeat")!] as! SceneCheckboxView
+    let boxed = host.views[host.nodeByTestId("boxed")!] as! SceneCheckboxView
+    let tint = host.views[host.nodeByTestId("tint")!] as! SceneColorWellView
+    tint.control.controlSize = .small
+    tint.configure(host, tint.nodeId, host.snapshot!, false, "Tint", "tint")
+    precondition(tint.control.controlSize == .small)
     precondition(window.makeFirstResponder(field))
     let editor = field.currentEditor() as! NSTextView
     editor.setMarkedText("かな", selectedRange: NSRange(1..<1), replacementRange: NSRange(0..<0))
@@ -25,6 +32,37 @@ extension ExactMacAppDelegate {
         host.take()
       }
       window.layoutIfNeeded()
+      for (view, native, other, fallback) in [
+        (sound as MacFormView, NSSwitch() as NSControl, "mirror", NSControl.ControlSize.mini),
+        (
+          repeatBox, NSButton(checkboxWithTitle: "", target: nil, action: nil), "reminders",
+          .regular
+        ),
+      ] {
+        native.controlSize = size
+        native.layoutSubtreeIfNeeded()
+        func verify() {
+          precondition(view.control.controlSize == size)
+          precondition(view.frame.size == native.intrinsicContentSize)
+          precondition(view.control.frame.size == native.intrinsicContentSize)
+          precondition(view.control.integerValue == 1)
+        }
+        verify()
+        let id = view.nodeId
+        func reuse(_ next: UInt32) {
+          view.resetForRecycle(newId: next)
+          view.configure(host, next, host.snapshot!, false, "", nil)
+          view.layoutSubtreeIfNeeded()
+        }
+        reuse(host.nodeByTestId(other)!)
+        precondition(view.control.controlSize == fallback && view.control.integerValue == 0)
+        reuse(id)
+        verify()
+      }
+      precondition(boxed.bounds.size == NSSize(width: 32, height: 32))
+      precondition(boxed.button.frame.size == repeatBox.button.frame.size)
+      precondition(boxed.button.frame.midX == 16 && boxed.button.frame.midY == 16)
+      precondition(boxed.button.controlSize == size && boxed.button.state == .on)
       let sample = NSTextField()
       let menu = NSPopUpButton()
       menu.addItem(withTitle: "Open")
@@ -53,6 +91,7 @@ extension ExactMacAppDelegate {
     let grouped = control("grouped")
     let check = host.views[host.nodeByTestId("reminders")!] as! SceneCheckboxView
     let mirror = host.views[host.nodeByTestId("mirror")!] as! SceneSwitchView
+    precondition(mirror.toggle.controlSize == .mini)
     precondition(check.button.accessibilityLabel() == "Reminders")
     precondition(grouped.popup.accessibilityLabel() == "Frequency")
     let label = check.superview as! MacControlLabel

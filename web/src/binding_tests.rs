@@ -42,10 +42,11 @@ fn covered_runtime(seed: &str) -> String {
 }
 
 #[test]
-fn a_list_count_does_not_retain_the_items() {
+fn a_count_does_not_retain_the_list_or_text() {
     let compiled = contract::compile(
         r#"component App:
   state tags: number[] = [1]
+  state query = "ink"
   derive count = tags.length
   derive empty = tags.isEmpty()
   derive head = first(tags) ?? 0
@@ -55,10 +56,17 @@ fn a_list_count_does_not_retain_the_items() {
   derive copies = [1].map(tag => tags).length
   derive many = tags.length > 1
   derive any = ids.length != 0
+  derive typed = query.length > 0
+  derive letters = query.length
+  derive raw = query
+  derive heading = query.toUpperCase()
+  derive width = heading.length
   action add:
     tags = tags.concat([2])
+    query = "pen"
   view:
     column:
+      text heading
       text `${count} ${empty} ${head} ${size} ${top} ${copies}`
       button "Add" press=add
 "#,
@@ -88,6 +96,10 @@ fn a_list_count_does_not_retain_the_items() {
     assert_eq!(read(&[6]), ["s0"]);
     assert_eq!(read(&[7]), ["s0?.length"]);
     assert_eq!(read(&[8]), ["d3('')?.length>0"]);
+    assert_eq!(read(&[9]), ["s1?.length>0"]);
+    assert_eq!(read(&[10, 9]), ["s1?.length"]);
+    assert_eq!(read(&[9, 11]), ["s1"]);
+    assert_eq!(read(&[13]), ["d12('')?.length"]);
 }
 
 #[test]
@@ -894,10 +906,11 @@ fn a_shared_root_can_declare_one_document_fit() {
 fn test_hooks_keep_a_derive_that_only_the_fit_reads() {
     let source = r#"component App:
   state full = false
-  derive fit = full ? "cover" : "auto"
+  derive label = full ? "large" : "compact"
+  derive fit = label == "large" ? "cover" : "auto"
   view:
     column viewport-fit=fit:
-      text "Title"
+      text label
 "#;
     let manifest =
         r#"{"app":{"id":"dev.exact.shared","name":"Shared"},"web_viewport_fit":"contain"}"#;
@@ -914,6 +927,7 @@ fn test_hooks_keep_a_derive_that_only_the_fit_reads() {
         let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
         assert!(html.contains("viewport-fit=contain"));
         assert_eq!(html.contains("cover"), kept, "{html}");
+        assert!(html.contains("compact"), "{html}");
     }
 }
 
@@ -1188,23 +1202,25 @@ fn only_computed_touch_callout_needs_a_runtime_binding() {
 #[test]
 fn selection_keeps_unaffected_rows_without_hiding_other_reads() {
     let compiled = contract::compile(
-        r#"type Station = { id: number }
+        r#"type Channel = { id: number }
+type Station = { id: number, channel: Channel }
 component App:
   state picked = 0
   state another = 1
   derive next = picked + 1
-  state stations = [Station(id=0), Station(id=1)]
+  state stations = [Station(id=0, channel=Channel(id=1)), Station(id=1, channel=Channel(id=0))]
   action selectStation(id: number):
     picked = id
   view:
     column:
       for station in stations key=station.id:
-        let active = picked == station.id
+        let active = picked == station.channel.id
         let upcoming = station.id == next || station.id == another
-        let later = next != station.id
+        let channel = station.channel
+        let later = channel.id != next
         text (upcoming ? "Next" : "")
         text (later ? "Later" : "")
-        button press=selectStation(station.id) aria-pressed=active:
+        button press=selectStation(station.channel.id) aria-pressed=active:
           text (active ? "Playing" : "Listen")
         text `Picked ${picked}`
 "#,
@@ -1224,14 +1240,14 @@ component App:
                 && b.id == exact_kernel_style::PropId::AccessibilityPressed as u16
         })
         .unwrap();
-    assert_eq!(inputs_for(vec![pressed.expr]), ["v[0]===s0"]);
+    assert_eq!(inputs_for(vec![pressed.expr]), ["v[1][0]===s0"]);
     let (upcoming, _) = plan.nodes_at(None, arm).next().unwrap();
     assert_eq!(
         row_plan(&plan, upcoming, &scope).unwrap().deps,
         ["s1", "v[0]===d0('')"]
     );
     let (mut all, _) = codes(&plan, None, arm);
-    let expected = ["s0", "s1", "v[0]===d0('')"];
+    let expected = ["s0", "s1", "v[0]===d0('')", "v[1][0]===d0('')"];
     assert_eq!(inputs_for(all.clone()), expected);
     all.reverse();
     assert_eq!(inputs_for(all), expected);
@@ -1255,7 +1271,8 @@ component Player(start: number):
   view:
     column:
       for track in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
-        let idle = picked != track.id
+        let trackId = track.id
+        let idle = picked != trackId
         button press=play(track.id):
           text (idle ? "Play" : "Playing")
 "#,
@@ -1367,4 +1384,43 @@ fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
             "{read}"
         );
     }
+}
+
+#[test]
+fn position_selection_follows_the_index_after_a_move() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state tracks = ["A", "B", "C"]
+  state picked = 0
+  action play(i: number):
+    picked = i
+  action move():
+    tracks = ["C", "A", "B"]
+  view:
+    column:
+      button "Move" press=move
+      for track, i in tracks key=track:
+        let active = picked == i
+        let idle = i != picked
+        button press=play(i) aria-pressed=active:
+          text (idle ? track : `Playing ${track}`)
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [move,a,b,c] = buttons(root);
+const before = c._row;
+b.onclick(ev());
+assert.deepEqual(walk(root), ['Move','A','Playing B','C']);
+assert.ok(before && c._row === before);
+move.onclick(ev());
+assert.deepEqual(walk(root), ['Move','C','Playing A','B']);
+c.onclick(ev());
+assert.deepEqual(walk(root), ['Move','Playing C','A','B']);
+"#,
+    );
 }

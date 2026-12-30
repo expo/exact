@@ -1,6 +1,6 @@
 //! The thread that has the GPU and shows each frame, in step with the system's compositor.
 use super::File;
-use exact_uniform_windows::{self as uniform, wait_for_refresh, View};
+use exact_uniform_windows::{self as uniform, View};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -13,7 +13,7 @@ use std::{
 
 /// How long nothing is drawn before the memory for the next scroll goes.
 const REST: Duration = Duration::from_secs(1);
-/// The longest wait for the compositor, which stops while the display is off.
+/// The longest wait for the window to take a frame, which it does not while the display is off.
 const REFRESH: u32 = 100;
 /// How often in a row a GPU can be lost before the window gives up.
 const LOSSES: u32 = 3;
@@ -136,6 +136,6 @@ fn show(view: &mut View<File>, updates: &Receiver<Update>, losses: &mut u32) -> 
         }
         more = view.refresh()?;
         (*losses, rested) = (0, false);
-        wait_for_refresh(REFRESH);
+        view.wait(REFRESH)?;
     }
 }

@@ -19,3 +19,4 @@ internal inline fun SceneState.shownScrollY(node: SceneNode, y: Float) = y
 internal inline fun SceneState.imageWidth(node: SceneNode): Float? = null
 internal inline fun SceneState.imageHeight(node: SceneNode): Float? = null
 internal inline val SceneState.isMoving get() = false
+internal inline val SceneState.moving get() = emptySet<Int>()

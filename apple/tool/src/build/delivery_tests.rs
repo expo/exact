@@ -986,6 +986,21 @@ fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
 }
 
 #[test]
+fn an_ios_update_needs_the_departure_prompt_in_the_binary() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let (before, installed) =
+        drawing(&source.replace(r#" -exact-confirm-leave=(draft != "")"#, ""));
+    let (after, update) = drawing(source);
+    let needs = &update.linked_capabilities;
+    let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+    assert!(refused.contains("host.ios.v1.confirm_leave"), "{refused}");
+    let error = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+    assert!(error.contains("-exact-confirm-leave"), "{error}");
+    check_ios_update(Some(&before), &after, &update).unwrap();
+    assert_eq!(stage(needs, &after, needs.clone()), "staged");
+}
+
+#[test]
 fn an_ios_update_needs_the_refusal_reader_in_the_binary() {
     let after = contract::compile(
         r#"type Release = { refusedSeq: number }
@@ -1171,12 +1186,16 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
 /// Names that a host reads from the app's bundle, and why an update cannot make one wrong. Add
 /// a file here only if no number of a plan picks a row in it. Otherwise a release has to bring
 /// it (`record`) or the list has to name its digest (`record_ios_needs`).
-const BUNDLED: [(&str, &str); 8] = [
+const BUNDLED: [(&str, &str); 12] = [
     ("delivery.json", "describes the installed app"),
     ("delivery-assets.json", "describes the installed app"),
     ("hello.sites", "a development build only"),
+    ("app.sites", "the Mac development control server only"),
+    ("ExactPhone.json", "pairs a development phone with the Mac"),
     ("fixtures.json", "a development build only"),
     ("share.ibc", "Info.plist names its one function"),
+    ("kind.refresh", "Mac widget extensions take no updates"),
+    ("widget.ibc", "Mac widget extensions take no updates"),
     ("ExactImages/\\(name)\\(suffix)", "an asset, by name"),
     ("name", "an asset, by name"),
     (

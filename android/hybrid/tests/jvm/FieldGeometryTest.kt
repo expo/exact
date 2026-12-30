@@ -266,6 +266,9 @@ internal fun testKeyboardMotion() {
     shows(24f, "behind the system bar")
     motion.move(162f)
     shows(162f, "opening")
+    requireHybridTrue(motion.moving.containsAll(listOf(root.id, list.id, composer.id)) && bar.id !in motion.moving) {
+        "opening: a renderer with a scene of its own is told what moves"
+    }
     offset(152f, "the reveal follows the keyboard")
     close(290f, list.scrollY, "gestures and reports read the final offset")
     close(610f, list.maxScrollY, "gestures are limited by the final viewport")
@@ -294,6 +297,7 @@ internal fun testKeyboardMotion() {
     layOut(300f)
     stop(show)
     shows(300f, "shown")
+    requireHybridEquals(emptySet<Int>(), motion.moving, "nothing moves at the end")
     motion.begin(hide)
     layOut(0f)
     list.scrollY = 14f

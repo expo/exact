@@ -5,9 +5,9 @@ use exact_plan::code_pool::CodeInterner;
 use exact_plan::input::PlanInput;
 use exact_plan::table_id::ALL_MASK;
 use exact_plan::{
-    is_literal, ActionsRange, ArgsRange, BindingKind, BindingsRow, Code, ComponentSlotsRow,
-    ComponentUsesRow, DerivesRange, EventKind, Opcode, Plan, RegionKind, SlotsRange, TypeKind,
-    Value,
+    is_literal, ActionsId, ActionsRange, ArgsRange, BindingKind, BindingsRow, Code,
+    ComponentSlotsRow, ComponentUsesRow, DerivesRange, EventKind, Opcode, Plan, RegionKind,
+    SlotsRange, TypeKind, Value,
 };
 
 #[path = "support/heap.rs"]
@@ -416,6 +416,21 @@ fn auditing_more_translations_reuses_the_placeholder_buffer() {
 }
 
 #[test]
+fn adding_distinct_bodies_keeps_no_allocation_per_body() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let (_, stats) = measure(|| {
+        for i in 0..1024 {
+            let mut body = Asm::new();
+            body.number(f64::from(i));
+            let code = builder.code(body);
+            assert_eq!(code.offset, i * code.len);
+        }
+    });
+    assert!(stats.retained_allocs <= 2, "{stats:?}");
+    assert_eq!(builder.constant(&Value::Number(0.0)).offset, 0);
+}
+
+#[test]
 fn forward_jumps_patch_inline_and_spilled_labels_in_order() {
     use exact_plan::asm::Arg;
     fn check<const N: usize>() {
@@ -490,16 +505,22 @@ fn literal_walk_checks_every_body_after_the_inline_stack_fills() {
 }
 
 #[test]
-fn an_action_prop_call_requires_a_framed_binding() {
-    let mut b = PlanBuilder::new(1, 2);
-    let mut call = Asm::new();
-    call.call_action_prop(exact_plan::ActionsId(0), 0);
-    let body = b.code(call);
-    b.action("tap", &[], &[], body);
-    assert!(matches!(
-        b.finish(),
-        Err(exact_plan::PlanError::BadCode { .. })
-    ));
+fn shared_action_calls_check_the_target_and_argument_count() {
+    let plan = |target, count| {
+        let mut b = PlanBuilder::new(1, 2);
+        let empty = b.code(Asm::new());
+        b.action("add", &[], &[], empty);
+        let mut call = Asm::new();
+        call.call_action_prop(ActionsId(target), count);
+        let body = b.code(call);
+        b.action("tap", &[], &[], body);
+        b.finish()
+    };
+    let valid = plan(0, 0).unwrap();
+    Plan::decode_admitted::<{ exact_plan::table_id::BASE_MASK }>(&valid.encode()).unwrap();
+    for bad in [plan(2, 0), plan(0, 1)] {
+        assert!(matches!(bad, Err(exact_plan::PlanError::BadCode { .. })));
+    }
 }
 
 #[test]

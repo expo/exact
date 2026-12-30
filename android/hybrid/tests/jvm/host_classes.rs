@@ -5,6 +5,12 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
     for (classes, selected) in [(full_classes, true), (stub_classes, false)] {
         let host = classes.join("exact/android");
         for class in [
+            "BearerHttpKt.class",
+            "ExactOperationEntry.class",
+            "ExactOperationEntry$Bearer.class",
+            "ListMotion.class",
+            "MotionProgram.class",
+            "ListNative.class",
             "ProgressKt.class",
             "ToggleOwner.class",
             "ToggleHit.class",
@@ -23,6 +29,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "PointerHold.class",
             "PointerCanvas.class",
             "PointerHit.class",
+            "FocusGroups.class",
+            "FocusNative.class",
             "FocusPairs.class",
             "EventFactsKt.class",
         ] {
@@ -154,6 +162,16 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "javap ExactActivity",
         );
         assert!(activity.contains("Native.syncAuthFence:(JJ)Z"));
+        assert_eq!(activity.contains("BearerHttpKt.dispatchBearer"), selected);
+        if selected {
+            let calls = run_checked(
+                jdk.command("javap")
+                    .arg("-p")
+                    .arg(host.join("LocalCalls.class")),
+                "javap account callback",
+            );
+            assert!(calls.contains("private final native boolean signedOut(long, long);"));
+        }
         let native = if selected {
             "IbexNative.class"
         } else {
@@ -309,7 +327,10 @@ pub(super) fn panel(
     panel_kt
         .retain(|p| !p.ends_with("RustSourcesStub.kt") && !p.ends_with("ExactPickerHostStub.kt"));
     panel_kt.push(java.join("pickers/ExactPickerHost.kt"));
+    panel_kt.retain(|p| !p.ends_with("QueryFoldersStub.kt") && !p.ends_with("KeptSecretsStub.kt"));
     panel_kt.push(java.join("sources/RustSources.kt"));
+    panel_kt.push(java.join("sources/QueryFolders.kt"));
+    panel_kt.push(java.join("ibex/KeptSecrets.kt"));
     panel_kt.push(java.join("layout/LayoutMotion.kt"));
     panel_kt.push(java.join("fields/GrowingField.kt"));
     run_checked(
@@ -326,6 +347,8 @@ pub(super) fn panel(
             .args(["-p", "-c"])
             .arg(panel_classes.join("exact/android/ExactPickerHostKt.class"))
             .arg(panel_classes.join("exact/android/ExactActivity.class"))
+            .arg(panel_classes.join("exact/android/QueryFolders.class"))
+            .arg(panel_classes.join("exact/android/RustSources.class"))
             .arg(panel_classes.join("exact/android/OwnerRepliesKt.class"))
             .arg(panel_classes.join("exact/android/ExactIbexBoot.class")),
         "javap of date pickers, linked source launch and wake",
@@ -335,6 +358,8 @@ pub(super) fn panel(
         !linked.contains("TextLanguageStubKt"),
         "date picker needs the language stub"
     );
+    assert!(linked.contains("java.lang.String folder(int)"));
+    assert!(linked.contains("KeptSecretsKt.installKeptSecrets:"));
     assert!(linked.contains("RustSources.wake:(JJ)Z"));
     assert!(linked.contains("RustSources.createStandalone:"));
     run_checked(

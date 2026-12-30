@@ -101,6 +101,10 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     }
     let live = |selected: bool| s.live_reads && selected;
     for (enabled, path) in [
+        (
+            s.form_controls && s.native_hints,
+            "apple/controls/SwitchWidth.swift",
+        ),
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
@@ -121,6 +125,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
                 || s.audio
                 || s.drag_files
                 || s.archive_plan.mac_show_file
+                || s.archive_plan.share_files
                 || s.archive_plan.app_upload
                 || s.archive_plan.app_download,
             "apple/image-pipeline/ExactAppFiles.swift",
@@ -147,6 +152,14 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
+        (
+            s.surfaces && s.surface_editor,
+            "apple/surface/swift/SurfaceDraft.swift",
+        ),
+        (
+            s.surfaces && s.surface_editor,
+            "apple/surface/swift/MouseEditor.swift",
+        ),
         (s.surfaces, "apple/surface/swift/MouseInput.swift"),
         (s.surfaces, "apple/surface/swift/MouseReader.swift"),
         (
@@ -176,8 +189,12 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             sources.push(ws.join(path));
         }
     }
+    let ibex_http =
+        s.archive_plan.app_http && (s.archive_plan.ibex_carrier || !s.archive_plan.app_code);
+    let library_http = s.archive_plan.app_http && s.archive_plan.app_code;
     for (enabled, name) in [
-        (s.archive_plan.app_http, "HttpSender"),
+        (ibex_http, "HttpSender"),
+        (library_http, "LibraryHttp"),
         (s.archive_plan.app_upload, "HttpUpload"),
         (s.archive_plan.app_download, "HttpDownload"),
     ] {

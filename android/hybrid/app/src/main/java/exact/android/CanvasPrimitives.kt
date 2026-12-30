@@ -119,7 +119,10 @@ internal fun ExactCanvasView.imageBitmap(node: SceneNode, draws: Boolean = true)
     val requestH = (scene.keyboardMotion.imageHeight(node) ?: node.height) * density
     val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
     val ready = scene.pictureFor(node, requestW, requestH) { w, h ->
-        if (UNIFORM && !draws) images.getUnlessGiven(node.imageUrl, w, h, fit) else images.getOrFetch(node.imageUrl, w, h, fit)
+        if (UNIFORM && !draws) {
+            // The scene asks for the size of the box, and only this for the larger one of a zoom.
+            images.getUnlessGiven(node.imageUrl, w, h, fit, asks = SCROLL_ZOOM && w > ceil(requestW))
+        } else images.getOrFetch(node.imageUrl, w, h, fit)
     }
     val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
     return if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp

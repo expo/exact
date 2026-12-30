@@ -1,4 +1,5 @@
 use super::exact_runner::{Event, Kernel, Runner};
+use crate::folder::Folder;
 use exact_plan::{bytecode::instructions, Opcode, Plan, Value};
 use std::path::Path;
 
@@ -156,10 +157,8 @@ fn lean_distinguishes_action_props_from_value_captures() {
 
 #[test]
 fn only_dispatchable_lifted_actions_need_their_own_bodies() {
-    let path = std::env::temp_dir().join(format!("exact-nested-{}.contract", std::process::id()));
-    std::fs::write(&path, NESTED).unwrap();
+    let path = Folder::app(&[("app.contract", &NESTED)]);
     let compiled = contract::compile_path_mapped_inline(&path, false);
-    std::fs::remove_file(&path).unwrap();
     let (plan, map) = compiled.unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
     assert_eq!(plan.actions.len(), 3);
@@ -699,5 +698,128 @@ component App:
         let invalid = source.replace("BODY", &format!("{body}\n    blur()"));
         let error = contract::compile(&invalid).expect_err(body);
         assert_eq!(error.id, "type-restart-session", "{error}");
+    }
+}
+
+#[test]
+fn shared_action_calls_survive_compaction_and_deep_forwarding() {
+    let mut source = String::from("component App:\n  view:\n    Counter()\ncomponent Counter:\n  state count = 0\n  action unused:\n    count = 99\n  action add(v0: number):\n");
+    for i in 1..=15 {
+        source += &format!("    let v{i} = v{} + 1\n", i - 1);
+    }
+    source += "    count = count + v15\n  action step0(n: number):\n    add(n)\n";
+    for i in 1..=20 {
+        source += &format!("  action step{i}(n: number):\n    step{}(n + 1)\n", i - 1);
+    }
+    source += "  view:\n    button \"Go\" press=step20(2) testId=\"go\"\n";
+    let plan = Plan::decode(&contract::compile_inline(&source).unwrap().encode()).unwrap();
+    assert!(plan.component_use_actions.is_empty());
+    let mut runner = boot(plan.clone());
+    press(&mut runner, "go");
+    assert_eq!(runner.slot("count#1"), Some(&Value::Number(37.)));
+    let tap = plan.action(plan.handlers[0].action);
+    assert!(instructions(plan.code(tap.body)).any(|op| op.unwrap().op == Opcode::CallActionProp));
+    assert!(!plan
+        .actions
+        .iter()
+        .any(|a| plan.str(a.name).starts_with("unused")));
+}
+
+/// Statements that make an action long enough to share.
+fn padding() -> String {
+    (0..16).map(|i| format!("    let n{i} = {i}\n")).collect()
+}
+
+#[test]
+fn a_shared_action_takes_a_number_that_no_state_can_hold() {
+    let source = format!(
+        "component App:\n  state count = 0\n  state seen = \"\"\n  action inner(v: number):\n{0}    seen = v > 3 ? \"large\" : \"small\"\n  action add(v: number):\n{0}    inner(v * 2)\n  action go:\n    add(1 / count)\n  view:\n    button \"Go\" press=go testId=\"go\"\n",
+        padding()
+    );
+    let mut runner = boot(contract::compile(&source).unwrap());
+    press(&mut runner, "go");
+    assert_eq!(runner.slot("seen"), Some(&Value::str("large")));
+}
+
+/// Hosts and tools read these from the body of the handler.
+#[test]
+fn commands_requests_and_events_stay_in_the_handler() {
+    let shares = |parameter: &str, statement: &str| {
+        let source = format!(
+            r#"source rows() -> string[]:
+  url "https://example.com/rows"
+source save(id: string) -> string:
+  url "https://example.com/save/{{id}}"
+  method "POST"
+component App:
+  state count = 0
+  mutation saved as shape string
+  resource items = rows() as shape string[] else empty()
+  action far({parameter}):
+{}{statement}  action go({parameter}):
+    far({})
+  view:
+    column:
+      button "Go" press=go testId="go"
+      text items.length
+      text (saved ?? "")
+"#,
+            padding(),
+            parameter.split(':').next().unwrap()
+        );
+        let plan = contract::compile(&source).unwrap();
+        let go = plan.action(plan.handlers[0].action);
+        let called =
+            instructions(plan.code(go.body)).any(|op| plan.direct_call(&op.unwrap()).is_some());
+        called
+    };
+    assert!(shares("", "    count = 1\n"));
+    for (parameter, statement) in [
+        ("", "    send saved = save(\"a\")\n"),
+        ("", "    saved = none\n"),
+        ("", "    refresh items\n"),
+        ("", "    haptic(\"success\")\n"),
+        ("e: MouseEvent", "    count = e.detail\n"),
+    ] {
+        assert!(!shares(parameter, statement), "{statement}");
+    }
+}
+
+#[test]
+fn a_saved_event_keeps_the_fields_that_a_called_action_reads() {
+    let source = format!(
+        r#"component App:
+  state seen: FocusEvent[] = []
+  state inside = false
+  action keep(e: FocusEvent):
+    seen = seen.concat([e])
+  action inspect(e: FocusEvent):
+{}    inside = e.within
+  action enter(e: FocusEvent):
+    inspect(e)
+  view:
+    column focusin=keep:
+      for s in seen key=s.target:
+        button "Enter" press=enter(s)
+      text `${{inside}}`
+"#,
+        padding()
+    );
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/form.contract");
+    let (plan, map) = contract::SourceMap::compile_path_source_capturing(
+        &path,
+        &source,
+        contract_lower::CaptureSites::Admission,
+    )
+    .unwrap();
+    let map = map.unwrap();
+    let read = &map.event_fields()["FocusEvent.within"];
+    for name in ["keep", "enter"] {
+        let id = plan.actions.iter().position(|a| plan.str(a.name) == name);
+        assert!(
+            read.actions
+                .contains(&exact_plan::ActionsId(id.unwrap() as u32)),
+            "{name}"
+        );
     }
 }
