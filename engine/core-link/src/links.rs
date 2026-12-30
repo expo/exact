@@ -303,5 +303,4 @@ fn appkit_literal(plan: &Plan, b: &exact_plan::BindingsRow, value: &Value) -> Op
     let ink = || style::appkit_metric(plan, b, value, Column::Web);
     style::product_literal(plan, b, value, Column::Mac, true)
         .or_else(|| style::grouped_ink(b).then(ink).flatten())
-        .filter(|d| !crate::open_colours::follows_view(d))
 }
