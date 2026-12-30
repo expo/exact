@@ -762,6 +762,16 @@ impl ModuleSchema {
         false
     }
 
+    /// Whether an operation or a stream can carry bytes.
+    pub fn has_bytes(&self) -> bool {
+        let operations = self.operations.iter().map(|op| (&op.args, &op.result));
+        let streams = self.streams.iter().map(|s| (&s.args, &s.item));
+        operations.chain(streams).any(|(args, result)| {
+            let mut types = args.iter().map(|arg| &arg.ty).chain([result]);
+            types.any(|ty| self.holds_bytes(ty))
+        })
+    }
+
     /// Declare each `bytes` as the string that a plan value has for it.
     pub fn bytes_as_text(&mut self) {
         let operations = self.operations.iter_mut();

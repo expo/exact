@@ -1,6 +1,6 @@
 use super::*;
 use crate::local::rust::{
-    inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
+    desktop, inputs, left_out, lock_folder, named, repairs, selected, staged_manifest, web,
 };
 
 const ID: &str = "local/barcode";
@@ -458,13 +458,27 @@ fn a_rust_provider_answers_calls_and_streams() {
             assert!(api.contains(field), "{api}");
         }
     }
-    for stream in [
-        "  stream frames(from: string): Image lossless(3)\n",
-        "  stream frames(key: bytes): string lossless(3)\n",
+    for (declaration, expected) in [
+        (
+            "  stream frames(from: string): Image lossless(3)\n",
+            "refuses `stream frames` of local/barcode. Send",
+        ),
+        (
+            "  stream frames(key: bytes): string lossless(3)\n",
+            "refuses `stream frames` of local/barcode. Send",
+        ),
+        (
+            "  async decode(image: bytes) -> string\n  value ready: boolean\n",
+            "refuses `value ready` of local/barcode. Declare",
+        ),
     ] {
         for target in [Target::Linux, Target::Windows] {
-            let error = generate(stream, target).unwrap_err();
-            assert!(error.contains("refuses `stream frames`"), "{error}");
+            let _ = generate(declaration, target);
+            let schema = load(&app, ID, target).unwrap();
+            let error = desktop::Library::select(&schema, target, "digest").err();
+            let error = error.unwrap();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("/lib.rs"), "{error}");
         }
     }
     let error = generate("  async decode(at: Line) -> string\n", Target::Android);

@@ -389,7 +389,7 @@ pub fn check_linked(
     #[cfg(all(feature = "modules", feature = "script"))]
     let joined = script
         && app.providers.is_some()
-        && exact_js_ibex::fetch_grants(&app.module).is_ok_and(|lines| lines.is_empty());
+        && !exact_windows_api::sends(&app.module);
     #[cfg(all(not(feature = "modules"), feature = "script"))]
     let joined = false;
     let mut page = Standard {

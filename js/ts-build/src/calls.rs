@@ -19,12 +19,6 @@ pub fn imports_secrets(dir: &Path) -> bool {
             .is_ok_and(|staged| staged.work.keeps)
 }
 
-/// Whether `app.ts` reaches `exact:http`. An entry that does not stage answers false.
-fn imports_http(dir: &Path) -> bool {
-    snapshot::stage(dir, "app.ts", None, Some(&mut Default::default()), None)
-        .is_ok_and(|staged| staged.work.runtime_http)
-}
-
 /// Whether `app.ts` imports direct functions (`exact:app`) or shared tables (`exact:table`).
 pub fn imports_direct(dir: &Path) -> bool {
     dir.join("app.ts").is_file()
@@ -108,13 +102,15 @@ pub fn compile_hostless(
     .map_err(String::from)
 }
 
-/// As [`compile`]. The worker that answers a module call has no HTTP client.
+/// As [`compile`]. The worker that answers a module call has no HTTP client, and `sends` tells
+/// whether the bytecode needs one.
 pub fn compile_windows(
     dir: &Path,
     declarations: &str,
     sources: &[String],
     release: bool,
     env: &PublicEnv,
+    sends: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<u8>, String> {
     let (bytes, manifest) = app_bytecode_with_env(
         dir,
@@ -127,7 +123,7 @@ pub fn compile_windows(
         None,
     )?;
     let manifest: BundleManifest = serde_json::from_str(&manifest).map_err(|e| e.to_string())?;
-    if manifest.exports.iter().any(|name| name == local::PUMP) && imports_http(dir) {
+    if manifest.exports.iter().any(|name| name == local::PUMP) && sends(&bytes) {
         return Err("On Windows, app.ts cannot both call a native module and import `exact:http`. Call the module from an action in app.contract, or use a Contract HTTP source.".into());
     }
     Ok(bytes)

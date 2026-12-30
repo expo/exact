@@ -184,12 +184,15 @@ fn cross_array(
     } else {
         match arrays.take(&string_arg(vm, args, 1)?) {
             Ok(bytes) => {
-                let size = bytes.len();
+                // An allocation that fails ends the call before the script can name the size.
+                if bytes.len() > http_headroom(vm) {
+                    let _ = vm.collect_major_at_safepoint();
+                }
+                if bytes.len() > http_headroom(vm) {
+                    return Some(Err(no_room(vm, bytes.len())));
+                }
                 let buffer = alloc_array_buffer_from_box(vm, bytes.into_boxed_slice());
-                return Some(match buffer {
-                    Ok(buffer) => Ok(JsValue::from_object(buffer)),
-                    Err(_) => Err(no_room(vm, size)),
-                });
+                Ok(buffer.map(JsValue::from_object))
             }
             Err(message) => Err(message),
         }

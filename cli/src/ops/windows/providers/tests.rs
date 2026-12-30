@@ -82,6 +82,9 @@ export async function size(): Promise<number> {
         error.contains("cannot both call a native module"),
         "{error}"
     );
+    // The bytecode leaves this import out.
+    let unused = CALL.replacen("\n", "\nimport { fetch } from \"exact:http\";\n", 1);
+    assert!(build(&unused).unwrap().is_some());
 }
 
 #[test]

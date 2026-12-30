@@ -10,7 +10,7 @@ module:
   async invert(photo: bytes, note: string, parts: bytes[], mask: bytes?) -> Photo
   async digest(data: bytes) -> string
   async broken(data: bytes) -> bytes
-  async snapshot(revision: number) -> bytes
+  async snapshot(size: number) -> bytes
 ";
 
 const PROVIDER: &str = r#"
@@ -39,7 +39,7 @@ impl Operations for Provider {
     }
 
     fn snapshot(&mut self, _: &Context, args: SnapshotArgs) -> Result<Vec<u8>, String> {
-        Ok(vec![0xa1, args.revision as u8])
+        Ok(vec![0xa1; args.size as usize])
     }
 }
 "#;
@@ -47,6 +47,7 @@ impl Operations for Provider {
 const APP: &str = r#"component App:
   resource shown = photo(1) as shape string else empty()
   resource read = values() as shape string else empty()
+  resource pulled = pull(1) as shape string else empty()
   resource caught = failure() as shape string else empty()
   view:
     text "Photo"
@@ -61,8 +62,12 @@ export async function photo(size: number): Promise<string> {
   const { pixels } = await invert({ photo, note: "", parts: [], mask: null });
   return await digest({ data: pixels });
 }
+export async function pull(size: number): Promise<string> {
+  const held = new Uint8Array(Math.min(size, 30 << 20));
+  const bytes = await snapshot({ size });
+  return `${bytes.length} ${bytes[size - 1]} ${held[0]}`;
+}
 export async function values(): Promise<string> {
-  if ((await snapshot({ revision: 42 })).join() !== "161,42") return "another snapshot";
   const photo = new Uint8Array(256).map((_, i) => i);
   const parts = [new Uint8Array(), new Uint8Array([0, 255])];
   // A note that looks like the place of an array stays a note.
@@ -107,7 +112,7 @@ impl App {
             app_dir: root,
             entry_file: "app.ts",
             contract_dts: &contract::typescript(&plan).unwrap(),
-            expected_sources: &["photo".into(), "values".into(), "failure".into()],
+            expected_sources: &["photo", "pull", "values", "failure"].map(String::from),
             dep_root: None,
             grants: Default::default(),
             mode: BuildMode::Release,
@@ -182,8 +187,18 @@ fn app_ts_exchanges_bytes_with_a_provider_from_its_own_library() {
         println!("{size} bytes three times: {:?}", begin.elapsed());
         assert_eq!(shown.unwrap(), digest(size));
     }
-    let error = app.ask("photo", &[Value::Number(f64::from(40 << 20))]);
-    println!("{error:?}");
-    assert!(error.unwrap_err().contains("64 MiB"));
+    assert_eq!(app.ask("pull", &[Value::Number(3.)]).unwrap(), "3 161 0");
+    // The arguments do not fit the first call, and the reply does not fit the second.
+    for (function, size) in [("photo", 40 << 20), ("pull", 40 << 20)] {
+        let error = app.ask(function, &[Value::Number(f64::from(size))]);
+        let error = error.unwrap_err();
+        let expected =
+            format!("app.ts has 64 MiB of memory, which has no room for these {size} bytes");
+        assert!(error.contains(&expected), "{error}");
+    }
+    let error = app.ask("pull", &[Value::Number(f64::from(70 << 20))]);
+    let error = error.unwrap_err();
+    let expected = "answered with 70 MiB, and an array of a call can have at most 48 MiB";
+    assert!(error.contains(expected), "{error}");
     assert_eq!(app.ask("photo", &[Value::Number(5.)]).unwrap(), digest(5));
 }

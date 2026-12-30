@@ -40,7 +40,12 @@ impl Typed {
             arrays.push(bytes.map_err(|_| "a module answered with invalid bytes")?);
             Ok(Value::str(&format!("@{}", arrays.len() - 1)))
         };
-        let value = self.turn(&self.operation()?.result, &plan(reply)?, place)?;
+        // A plan value has no longer text than that of a 48 MiB array.
+        let value = plan(reply).map_err(|error| match reply.len() * 3 / 4 >> 20 {
+            size @ 48.. => format!("the module answered with {size} MiB, and an array of a call can have at most 48 MiB"),
+            _ => error,
+        })?;
+        let value = self.turn(&self.operation()?.result, &value, place)?;
         Ok(frame(&arrays, &value.to_bytes()))
     }
 
