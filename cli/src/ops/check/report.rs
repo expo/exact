@@ -981,8 +981,9 @@ pub(super) fn check_report(
     {
         let app_dir = path.parent().unwrap_or(&request.cwd);
         if path.file_name().and_then(|s| s.to_str()) == Some("app.contract") {
-            if let Err(message) = check_rust_app_code(app_dir, None, None, request.flag("release"))
-            {
+            // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
+            let release = request.flags.get("release") == Some(&true);
+            if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             }
         }
