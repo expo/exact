@@ -1,4 +1,4 @@
-check = "cargo test -p exact-windows --features files,player,local-chat,script-file,text-export,embedded-pictures,web-pictures,global-shortcuts -- --test-threads=2 --skip files_tests:: --skip player_tests::"
+check = "cargo test -p exact-windows --features canvas-capture,files,player,local-chat,script-file,text-export,embedded-pictures,web-pictures,global-shortcuts -- --test-threads=2 --skip files_tests:: --skip player_tests::"
 measured_ms = 2313
 budget_ms = 4700
 readings_ms = [2213, 1821, 1916, 2104, 2313]
