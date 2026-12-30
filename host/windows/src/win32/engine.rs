@@ -210,7 +210,7 @@ pub(super) fn engine<C: crate::Sources>(
             done.recv().map_err(|_| "presenter stopped")?
         };
         #[cfg(feature = "authored-tests")]
-        let mut releases = 0;
+        let mut buttons = Some(0);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
@@ -292,8 +292,13 @@ pub(super) fn engine<C: crate::Sources>(
                 player.expose();
             }
             #[cfg(feature = "authored-tests")]
-            if matches!(input.input, Input::Up(..) | Input::MouseUp(..)) {
-                releases += 1;
+            if observations::button(&input.input) {
+                let accepted = display.view.accept_for::<C>(&input);
+                buttons = if accepted.as_ref().is_some_and(observations::button) {
+                    buttons.map(|n| n + 1)
+                } else {
+                    None
+                };
             }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
@@ -306,7 +311,7 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "shell")]
             {
                 #[cfg(feature = "authored-tests")]
-                observations::publish(&display, handle, releases)?;
+                observations::publish(&display, handle, buttons)?;
                 shell::point(handle, &targets, display.host.cursor());
                 if let Some(opened) = opened.take() {
                     opened(shell::Window::new(handle));

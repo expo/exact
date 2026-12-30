@@ -931,7 +931,7 @@ test "The meter receives the tap":
   expect text "taps" == "Taps 1"
 ```
 
-A tap waits for the window to present after it handles the pointer release. A Rust surface or an app call can reply later. If the next tap depends on that reply, put an `expect text` between the taps to wait for the update. Exact reads the visible text inside the named element and reports a mismatch after three seconds without a change. Each wait has a 15-second limit.
+A tap waits for the window to present after pointer down and again after release. For a link that wraps, the tap lands on its first visible fragment. A Rust surface or an app call can reply later. If the next tap depends on that reply, put an `expect text` between the taps to wait for the update. Exact reads the visible text inside the named element and reports a mismatch after three seconds without a change. Each wait has a 15-second limit.
 
 The Windows driver supports these two steps. It reports other steps, including screenshot comparisons, as `unknown` before opening the window. Use `exact test --target windows` to exercise Windows branches without opening a window.
 

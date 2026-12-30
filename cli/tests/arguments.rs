@@ -760,3 +760,57 @@ test "missed surface":
         "{text}"
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "builds a Windows test program on a private desktop"]
+fn seeded_windows_presented_text_and_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state down = false
+  state pressed = false
+  state failure = ""
+  action move:
+    down = true
+  action hit:
+    pressed = true
+  view:
+    column:
+      text width=110:
+        text "Read "
+        text "one two three four five six" href="https://web.example/" testId="link"
+      row testId="group":
+        text "Low"
+        text failure
+      button "Tap" width=120 height=42 testId="button" pointerdown=move press=hit
+      button "Other" width=(down ? 140 : 100) height=40 press=hit
+      text (pressed ? "Pressed" : (down ? "Down" : "Ready")) testId="status"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "text":
+  expect text "link" == "one two three four five six"
+  expect text "group" == "Low"
+test "move":
+  tap "button"
+  expect text "status" == "Pressed"
+"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "windows", "app.test.contract"])
+        .current_dir(app)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

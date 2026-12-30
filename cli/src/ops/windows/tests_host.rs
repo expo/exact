@@ -31,7 +31,7 @@ struct Window {
     desktop: HDESK,
     process: PROCESS_INFORMATION,
     data: tempfile::TempDir,
-    releases: usize,
+    buttons: usize,
 }
 
 impl Drop for Window {
@@ -49,7 +49,7 @@ impl Drop for Window {
     }
 }
 
-type Frame = (usize, usize, Vec<Target>);
+type Frame = (usize, Option<usize>, Vec<Target>);
 
 impl Window {
     fn open(exe: &Path) -> io::Result<Self> {
@@ -91,7 +91,7 @@ impl Window {
                 desktop,
                 process: Default::default(),
                 data,
-                releases: 0,
+                buttons: 0,
             };
             let startup = STARTUPINFOW {
                 cb: size_of::<STARTUPINFOW>() as u32,
@@ -117,7 +117,7 @@ impl Window {
         }
     }
 
-    /// A release count fences observations even when the tap changes no pixels.
+    /// Count both button transitions even when the tap changes no pixels.
     fn wait<T>(&self, read: impl Fn(HWND, &[Target]) -> Result<T, String>) -> Result<T, Problem> {
         let deadline = Instant::now() + Duration::from_secs(15);
         let path = self.data.path().join("shown");
@@ -131,9 +131,14 @@ impl Window {
             }
             match fs::read(&path) {
                 Ok(bytes) => {
-                    let (window, releases, targets): Frame =
+                    let (window, buttons, targets): Frame =
                         serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    if releases == self.releases {
+                    let Some(buttons) = buttons else {
+                        return Err(Problem::Failed(
+                            "Windows discarded the tap after the layout changed.".into(),
+                        ));
+                    };
+                    if buttons == self.buttons {
                         match read(window as HWND, &targets) {
                             Ok(value) => return Ok(value),
                             Err(reason) => {
@@ -170,15 +175,15 @@ impl WindowsTestHost for Window {
         let process = self.process.hProcess as usize;
         let child = self.process.dwProcessId;
         let window = hwnd as usize;
-        let send = move || {
-            // SAFETY: The desktop and process remain live through the join.
-            // Check the window owner before each message on that desktop.
-            unsafe {
-                if SetThreadDesktop(desktop as HDESK) == 0 {
-                    return Err(io::Error::last_os_error().to_string());
-                }
-                let hwnd = window as HWND;
-                for (msg, buttons) in [(WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0)] {
+        for (msg, held) in [(WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0)] {
+            let send = move || {
+                // SAFETY: The desktop and process remain live through the join.
+                // Check the window owner before each message on that desktop.
+                unsafe {
+                    if SetThreadDesktop(desktop as HDESK) == 0 {
+                        return Err(io::Error::last_os_error().to_string());
+                    }
+                    let hwnd = window as HWND;
                     let mut pid = 0;
                     if hwnd.is_null()
                         || GetWindowThreadProcessId(hwnd, &mut pid) == 0
@@ -187,19 +192,20 @@ impl WindowsTestHost for Window {
                     {
                         return Err("The app no longer owns the presented window.".into());
                     }
-                    if PostMessageW(hwnd, msg, buttons, (x | (y << 16)) as isize) == 0 {
+                    if PostMessageW(hwnd, msg, held, (x | (y << 16)) as isize) == 0 {
                         return Err(io::Error::last_os_error().to_string());
                     }
                 }
-            }
-            Ok(())
-        };
-        std::thread::spawn(send)
-            .join()
-            .map_err(|_| Problem::Incomplete("The Windows input thread stopped.".into()))?
-            .map_err(|why| Problem::Incomplete(format!("Could not tap {id:?}: {why}")))?;
-        self.releases += 1;
-        self.wait(|_, _| Ok(()))
+                Ok(())
+            };
+            std::thread::spawn(send)
+                .join()
+                .map_err(|_| Problem::Incomplete("The Windows input thread stopped.".into()))?
+                .map_err(|why| Problem::Incomplete(format!("Could not tap {id:?}: {why}")))?;
+            self.buttons += 1;
+            self.wait(|_, _| Ok(()))?;
+        }
+        Ok(())
     }
     fn expect_text(&mut self, id: &str, value: &str) -> Result<(), Problem> {
         self.wait(|_, targets| {

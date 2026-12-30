@@ -235,7 +235,7 @@ fn compile_for(root: &Path, dev: bool, testing: bool) -> Result<Package, String>
     };
     let mut app = api::describe(root, dev)?;
     if testing && !root.join("app.json").exists() {
-        app.id = format!("local.exact.test.{}", std::process::id());
+        app.id = "local.exact.test".into();
     }
     app.streams = streams(root, &plan, dev)?;
     let resources = match map.admitted_manifest().filter(|_| !dev) {

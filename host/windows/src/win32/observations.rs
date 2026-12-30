@@ -2,10 +2,21 @@
 use display::frame::Grid;
 use std::{fs, path::PathBuf};
 
+// A stale press or release becomes Cancel or Lift before dispatch.
+pub(super) fn button(event: &crate::Input) -> bool {
+    use crate::Input;
+    match event {
+        Input::Down(..) | Input::Up(..) | Input::MouseUp(..) => true,
+        #[cfg(feature = "pointers")]
+        Input::MouseDown(..) => true,
+        _ => false,
+    }
+}
+
 pub(super) fn publish<C: crate::Sources>(
     display: &crate::Display<C>,
     window: usize,
-    releases: usize,
+    buttons: Option<usize>,
 ) -> Result<(), String> {
     let host = &display.host;
     let Some(frame) = host.presented().filter(|_| !host.stale()) else {
@@ -13,6 +24,7 @@ pub(super) fn publish<C: crate::Sources>(
     };
     let grid = Grid::new(host.size(), display.view.shown);
     let mut targets = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for place in &frame.places {
         let Some(id) = host
             .companion()
@@ -24,14 +36,15 @@ pub(super) fn publish<C: crate::Sources>(
             continue;
         };
         let bounds = grid.rect(place.rect.intersect(place.clip));
-        if bounds.is_empty() {
+        // A wrapped link has one hit rectangle per fragment. Tap inside
+        // the first visible one, since the union can include another link.
+        if bounds.is_empty() || !seen.insert(place.node) {
             continue;
         }
-        let mut text = String::new();
-        crate::tree::words(host.snapshot(), place.node, &mut text);
+        let text = crate::tree::visible_text(host.snapshot(), place.node);
         targets.push((id, bounds.x + bounds.w / 2, bounds.y + bounds.h / 2, text));
     }
-    let bytes = serde_json::to_vec(&(window, releases, targets)).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&(window, buttons, targets)).map_err(|e| e.to_string())?;
     let dir =
         PathBuf::from(std::env::var_os("EXACT_TEST_DIRECTORY").ok_or("missing test directory")?);
     let next = dir.join("next");

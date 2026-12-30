@@ -44,9 +44,16 @@ fn admit(
                 Ok(Action::Text(target, value))
             }
             _ => {
+                if let Some(why) = step.host_refusal("windows") {
+                    return Err((step.span(), why));
+                }
+                let name = match step {
+                    Step::ScreenshotRegion { within: None, .. } => "remember screenshot",
+                    Step::ScreenshotRegion { .. } => "expect screenshot",
+                    _ => step.kind(),
+                };
                 let why = format!(
-                    "Windows tests do not support {}. Use plain tap or expect text with a testId.",
-                    step.kind()
+                    "Windows tests do not support `{name}`. Use plain `tap` or `expect text` with a testId."
                 );
                 Err((step.span(), why))
             }
@@ -133,6 +140,8 @@ test "checks" on windows
   expect text "two" == "2"
   tap "missing"
   expect text "three" == "3"
+test "secret":
+  expect stored secret "token" none
 "#;
         let file = contract_syntax::parse(source).unwrap();
         let root = Path::new(".");
@@ -154,7 +163,11 @@ test "checks" on windows
             .as_ref()
             .unwrap()
             .1
-            .contains("ScreenshotRegion"));
+            .contains("remember screenshot"));
+        assert_eq!(
+            rows[3].0.unknown.as_ref().unwrap().1,
+            file.tests[3].steps[0].host_refusal("windows").unwrap()
+        );
         assert_eq!(
             rows[2]
                 .0
