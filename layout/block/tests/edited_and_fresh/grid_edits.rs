@@ -287,6 +287,8 @@ fn an_edit_lays_out_one_row_of_a_grid_whose_rows_stand_apart() {
     let mut lengths = shares();
     lengths.grid.columns[0] = length(60.);
     lengths.grid.columns[1] = GridTrackSize::Length(LengthValue::Percent(0.25));
+    let mut flexible = shares();
+    flexible.grid.columns[1] = GridTrackSize::Fr(1.);
     let mut given = shares();
     given.grid_container.auto_tracks[1] = vec![length(25.), length(40.)];
     let mut held = given.clone();
@@ -298,6 +300,7 @@ fn an_edit_lays_out_one_row_of_a_grid_whose_rows_stand_apart() {
     for (name, grid) in [
         ("shares", shares()),
         ("lengths", lengths),
+        ("1fr", flexible),
         ("given rows", given),
         ("given rows in a height", held),
         ("given and automatic rows", mixed),
@@ -318,7 +321,6 @@ fn an_edit_lays_out_a_grid_again_whose_items_share_its_space() {
         grid
     };
     let grids = [
-        ("1fr", with(&|g| g.grid.columns[1] = GridTrackSize::Fr(1.))),
         ("auto", with(&|g| g.grid.columns[1] = GridTrackSize::Auto)),
         ("height", with(&|g| g.size[1] = px(900.))),
         ("least height", with(&|g| g.min_size[1] = px(100.))),

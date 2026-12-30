@@ -12,10 +12,19 @@ type ReadingDocument = {
   revision: number,
 }
 
+type ReadingSelection = {
+  revision: number,
+  start: number,
+  end: number,
+  reading: string,
+}
+
 module:
   view reading-editor:
     prop document: ReadingDocument
     prop returnKey: ReadingReturnKey = "newline"
+    prop editReadingTitle: string = ""
+    event editReading(selection: ReadingSelection)
     command correctReading(revision: number, start: number, end: number, reading: string) once
     event changed(document: ReadingDocument)
     event submitted(document: ReadingDocument)

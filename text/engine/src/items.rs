@@ -675,6 +675,10 @@ impl Flow {
         }
     }
 
+    pub(crate) fn has_identity_source(&self) -> bool {
+        self.sources.is_empty()
+    }
+
     #[inline(always)]
     pub fn source_start(&self, i: usize) -> usize {
         if self.sources.is_empty() {

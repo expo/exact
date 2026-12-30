@@ -1178,7 +1178,7 @@ pub(crate) fn select_with_modules(
         s.archive_plan.mac_margins = false;
         s.window_corners = false;
     }
-    s.viewport = s.system_scheme || s.needs_window_geometry(plan);
+    s.viewport = config.any_expression || s.system_scheme || s.needs_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
         || s.archive_plan.pinch

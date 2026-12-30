@@ -493,7 +493,7 @@ component About:
 
 ### `exact check` passes and a control is missing
 
-`exact check` without a host checks the language and the hosts that `app.json` names under `host`. If the check passes, it lists any hosts that it left out. One of those can still refuse a control, as Android and Windows do with `input type="color"`.
+`exact check` without a host checks the language and the hosts that `app.json` names under `host`. If the check passes, it lists any hosts that it left out. One of those can still refuse a control, as Android does with `input type="color"`.
 
 Name each host you ship, as in `"host": {"web": {}, "linux": {}}`, or check one with `exact check linux`. Then compare your controls with [Which control each host draws](controls.md#which-control-each-host-draws).
 
