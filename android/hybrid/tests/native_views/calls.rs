@@ -625,6 +625,7 @@ fn clipboard_buttons_send_the_format_and_the_preview_flag() {
             vec![
                 Value::NONE,
                 Value::str("<b>Total</b> 42<script>alert(1)</script>"),
+                Value::NONE, // localOnly
                 Value::NONE,
                 Value::some(Value::str("Total 42")),
             ],
@@ -634,6 +635,7 @@ fn clipboard_buttons_send_the_format_and_the_preview_flag() {
             "writeText",
             vec![
                 Value::NONE,
+                Value::NONE, // localOnly
                 Value::some(Value::Bool(true)),
                 Value::str("Secret 314159"),
             ],

@@ -610,7 +610,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(not(exact_core_product), exact_reveal_results))]
             name if name.starts_with(exact_plan::SELECTION_THEN) => apple && !authored,
             #[cfg(any(not(exact_core_product), exact_url_results))]
-            "canOpenURL" | "openURL" if n == 2 => apple && !appkit && !authored,
+            "canOpenURL" | "openURL" if n == 2 => apple && !authored,
             #[cfg(any(not(exact_core_product), exact_restart_session))]
             "restartSession" => apple && n == 1,
             "openURL" => {

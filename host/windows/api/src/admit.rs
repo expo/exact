@@ -1023,7 +1023,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             ]
             .contains(&name)
         {
-            let mut message = format!("Windows does not supply `{name}()` yet.");
+            let mut message = if name == "exactGeometry" {
+                "Windows supplies only `scroll.visibleKeys` in `exactGeometry`. Remove other fields from the geometry shape.".into()
+            } else {
+                format!("Windows does not supply `{name}()` yet.")
+            };
             if exact_core_plan::geometry_tab_presentation(plan, &resource) {
                 message.push_str(" Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.");
             }
@@ -1181,7 +1185,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
-    let plain = framed && !page && !saved && !outside && !translated && !app.window.keep_running;
+    // An app with the uniform renderer has a program of its own, built as the standard one.
+    let plain = framed && !page && !saved && !outside && !translated;
+    let plain = plain && !app.window.keep_running && !app.uniform;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }

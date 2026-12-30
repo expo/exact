@@ -10,10 +10,7 @@ impl Selected {
         action: &BuildAction<'_>,
         manifest: &contract::Manifest,
     ) -> Result<()> {
-        if !matches!(
-            action,
-            BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp
-        ) {
+        if !action.uses_app_id() {
             return Ok(());
         }
         self.watch = manifest.watch()?;
