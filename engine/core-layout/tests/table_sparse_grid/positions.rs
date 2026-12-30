@@ -153,6 +153,21 @@ fn a_percentage_of_the_table_wrapper_or_of_the_height_by_a_ratio() {
     }
 }
 
+/// `grid-row` and `grid-column` place an absolute box only in a grid container
+/// (CSS Position 3 §2.1.1).
+#[test]
+fn a_table_ignores_the_grid_lines_of_an_absolute_box() {
+    let mut rules = plain();
+    rules[0].push(position(1));
+    for line in [P::GRID_ROW, P::GRID_COLUMN] {
+        rules[ABSOLUTE].push(rule(
+            line,
+            StyleValue::GridPlacement([1 << 30 | 2, 1 << 30 | 3]),
+        ));
+    }
+    assert_eq!(at(boxes(&page(&rules))[ABSOLUTE]), [-26., -16.]);
+}
+
 /// A table without rows is as high as its captions and its own height together
 /// (CSS Tables 3 §3.2). Firefox gives such a table no height unless it has a width.
 #[test]
