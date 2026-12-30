@@ -11,6 +11,7 @@ fn members(size: usize) -> Live {
                     asked: Asked::default(),
                     value: Value::Number(0.),
                     failure: None,
+                    stream: None,
                 }))
             })
             .collect(),

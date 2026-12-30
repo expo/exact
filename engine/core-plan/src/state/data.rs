@@ -386,8 +386,12 @@ impl Staging<'_> {
     ) -> Result<(), CoreFault> {
         if let Some(data) = &self.state.data {
             for resource in data.resources().actor_reads() {
-                demands.entry(resource).or_insert(Demand::Refresh);
                 self.affected.insert(data.binding(resource));
+                if data.resources().is_family(resource) {
+                    demands.insert(resource, Demand::Restart);
+                    continue;
+                }
+                demands.entry(resource).or_insert(Demand::Refresh);
                 // A reset can change accounts even when the gate closes in this turn.
                 self.value(turn, resource, data.stand_in(resource).clone())?;
             }
@@ -558,7 +562,7 @@ impl Staging<'_> {
     }
 
     #[cfg(feature = "app-modules")]
-    pub(super) fn sample(
+    pub(super) fn sample<const SELECT: u32>(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
@@ -567,17 +571,23 @@ impl Staging<'_> {
     ) -> Result<(), CoreFault> {
         #[cfg(any(not(exact_core_product), exact_event_streams, exact_data_actor))]
         let data = self.state.data.as_ref();
+        // A guard can decide on an actor's answer while the ticket stays open.
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        if matches!(sample, Sample::Value(_) | Sample::Member(..))
+            && !self.state.route_guards.is_empty()
+            && !self.state.guards_ask
+            && data.is_some_and(|d| d.resources().is_actor_read(resource))
+        {
+            _settled.resources.insert(resource);
+        }
         match sample {
-            Sample::Value(value) => {
-                // A guard can decide on an actor's answer while the ticket stays open.
-                #[cfg(any(exact_data_actor, not(exact_core_product)))]
-                if !self.state.route_guards.is_empty()
-                    && !self.state.guards_ask
-                    && data.is_some_and(|d| d.resources().is_actor_read(resource))
-                {
-                    _settled.resources.insert(resource);
-                }
-                self.reply(turn, resource, Ok(value))
+            Sample::Value(value) => self.reply(turn, resource, Ok(value)),
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            Sample::Member(id, value) => {
+                let data = data.ok_or(CoreFault::InvalidPlan)?;
+                let prior = self.questions.remove(&resource);
+                let question = data.member_answer(resource, id, Ok(value), prior);
+                self.question::<SELECT>(turn, resource, question)
             }
             #[cfg(any(not(exact_core_product), exact_event_streams))]
             Sample::Clear => {
@@ -641,11 +651,18 @@ impl Staging<'_> {
     }
 }
 
+/// What takes a sample, its request and the number of the sample.
+#[cfg(feature = "app-modules")]
+type Reader = (crate::WorkTarget, Capability, u64);
+
 /// What a turn commits to a subscription that it does not spend.
 #[cfg(feature = "app-modules")]
 #[derive(Clone)]
 pub(super) enum Sample {
     Value(Value),
+    /// A value of one member.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    Member(usize, Value),
     /// Show the placeholder. The request stays pending.
     #[cfg(any(not(exact_core_product), exact_event_streams))]
     Clear,
@@ -923,10 +940,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     #[cfg(feature = "app-modules")]
     pub fn finish_actor_read(&mut self, cap: Capability) -> Result<(), ActionError> {
         use exact_core::door::{CapabilityClass, Completion};
-        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
-            return Err(ActionError::MissingRouter);
-        };
-        if self.next_module_sequence(index).is_none_or(|n| n <= 1) {
+        if self.next_sample(cap).is_none_or(|n| n <= 1) {
             return Err(ActionError::MissingRouter);
         }
         let completion = Completion {
@@ -940,9 +954,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Ok(())
     }
 
+    /// The number of the next value for the resource or the member that `cap` belongs to.
     #[cfg(feature = "app-modules")]
-    pub fn next_module_sequence(&self, index: usize) -> Option<u64> {
-        self.data()?.stream_sequence(index)?.checked_add(1)
+    pub fn next_sample(&self, cap: Capability) -> Option<u64> {
+        self.data()?.sample_sequence(cap)?.checked_add(1)
     }
 
     /// Commit one subscription value without spending the resource's end token.
@@ -973,34 +988,41 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.commit_sample(&readers, value, now)
     }
 
-    /// The resource that takes `value`, with the position the value gets there.
+    /// The resource or the member that takes `value`, with the position the value gets there.
     #[cfg(feature = "app-modules")]
-    fn sample_reader(
-        &self,
-        cap: Capability,
-        value: &Value,
-    ) -> Result<(usize, Capability, u64), ActionError> {
-        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+    fn sample_reader(&self, cap: Capability, value: &Value) -> Result<Reader, ActionError> {
+        let (Some(target), Some(sequence)) = (self.work_target(cap), self.next_sample(cap)) else {
             return Err(ActionError::MissingRouter);
         };
-        let sequence = self
-            .next_module_sequence(index)
-            .ok_or(ActionError::MissingRouter)?;
-        if !value.conforms(&self.plan, self.plan.resources[index].ty) {
+        let conforms = self
+            .call_type(cap)
+            .is_some_and(|ty| value.conforms(&self.plan, ty));
+        if !conforms {
             return Err(ActionError::MissingRouter);
         }
-        Ok((index, cap, sequence))
+        Ok((target, cap, sequence))
     }
 
     #[cfg(feature = "app-modules")]
     fn commit_sample(
         &mut self,
-        readers: &[(usize, Capability, u64)],
+        readers: &[Reader],
         value: Value,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         // The last reader takes the value itself, so a single one costs no copy.
-        let values = core::iter::repeat_n(value, readers.len()).map(Sample::Value);
+        let values = core::iter::repeat_n(value, readers.len());
+        let mut samples = readers
+            .iter()
+            .zip(values)
+            .filter_map(|((target, ..), value)| {
+                Some(match *target {
+                    crate::WorkTarget::Resource(index) => (index, Sample::Value(value)),
+                    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                    crate::WorkTarget::Member { family, id } => (family, Sample::Member(id, value)),
+                    _ => return None,
+                })
+            });
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
@@ -1009,12 +1031,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 None,
                 false,
                 [],
-                &mut readers.iter().map(|reader| reader.0).zip(values),
+                &mut samples,
             )
         })?;
         if let Some(data) = self.data_mut() {
-            for &(index, cap, sequence) in readers {
-                data.confirm_sample(index, cap, sequence);
+            // A member counts its values as they land.
+            for &(target, cap, sequence) in readers {
+                if let crate::WorkTarget::Resource(index) = target {
+                    data.confirm_sample(index, cap, sequence);
+                }
             }
         }
         Ok(writes)

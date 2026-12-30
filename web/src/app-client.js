@@ -15,7 +15,8 @@ class $clientReader{
       this.cancel().catch(()=>{});
       // Let the reset finish. A changed or disabled resource already has a new sequence.
       queueMicrotask(()=>{
-        if(!hidden&&resources[i]?.seq===seq)turn(()=>forced.add(i));
+        const row=resources[i];
+        if(!hidden&&row?.seq===seq)turn(()=>forced.add(row.family??i));
       });
     };
     this.signal.addEventListener('abort',this.abort);

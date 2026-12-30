@@ -705,46 +705,122 @@ component App:
     'app.ts': 'export async function* batch() { yield { token: null } }',
   }));
   expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages or `each`');
+  expect(out.text).toContain('Check `batch`. Only dataActor sources used exclusively for resources without pages');
 });
 
-test('an actor answers each keyed member once', () => {
-  const out = build(app('iterator-each', {
-    dataActor: { scope: 'session-reset', sources: ['item'] },
-  }, {
-    'app.contract': `component App:
-  resource parts = item(part) for part in ["a", "b"] key=part as shape string
-  view:
-    text parts.join(",")
-`,
-    'app.ts': 'export async function* item(part: string) { yield part }',
-  }));
-  expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `item`. Only dataActor sources used exclusively for resources without pages or `each`');
-});
-
-test('an iterator in the screen of a route is sent to the root component', () => {
-  const out = build(app('iterator-screen', {
-    dataActor: { scope: 'session-reset', sources: ['item'] },
+test('each screen and each item of a list follows its own iterator', async () => {
+  site = published(app('iterator-screen', {
+    dataActor: { scope: 'session-reset', sources: ['list', 'add'] },
   }, {
     'app.contract': `routes nav:
   home "/" Home
+  chat "/chat/:room" Chat
 
 component App:
+  state rooms = ["x"]
+  resource feeds = list(room) for room in rooms key=room as shape string
+  mutation saved as shape string
+  action save(text: string):
+    send saved = add(text)
+  action more:
+    rooms = ["y", "x"]
+  action open(room: string):
+    nav = push(nav, path("chat", room))
+  action follow(url: string):
+    nav = go(nav, url)
+  action leave:
+    nav = reset(nav, path("chat", "c"))
   view:
-    main:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      text feeds.join(" ") testId="items"
+      text (match saved { case some(s) => s, case none => "" }) testId="saved"
+      button "Open" press=open("a")
+      button "Next" press=open("b")
+      button "Send" press=save("two")
+      button "Again" press=save("three")
+      button "More" press=more
+      button "Leave" press=leave
       outlet
 
 component Home:
-  resource row = item("a") as shape string else empty()
   view:
-    text row
+    text "Home"
+
+component Chat:
+  props:
+    room: string
+  resource feed = list(room) as shape string else empty()
+  view:
+    text feed testId="feed"
 `,
-    'app.ts': 'export async function* item(part: string) { yield part }',
+    'app.ts': `const open = new Map<string, (text: string) => void>()
+let starts = 0
+export function list(room: string): AsyncIterator<string> {
+  const id = room + ++starts, ready = [id]
+  let wake = () => {}
+  open.set(id, text => { ready.push(id + text); wake() })
+  return {
+    async next(): Promise<IteratorResult<string>> {
+      while (!ready.length) await new Promise<void>(resolve => { wake = resolve })
+      return { done: false, value: ready.shift()! }
+    },
+    async return() {
+      open.delete(id)
+      console.log("unsubscribe " + id)
+      return { done: true, value: undefined }
+    }
+  }
+}
+export function add(text: string) {
+  for (const push of open.values()) push(text)
+  return [...open.keys()].join(",") + " " + text
+}
+`,
   }));
-  expect(out.ok).toBe(false);
-  expect(out.text).toContain('A resource in the screen of a route counts as `each`, so declare it in the root component.');
-});
+  await open(async ({ page, press, items, errors }) => {
+    const stops = [];
+    page.on('console', line => {
+      if (line.text().startsWith('unsubscribe ')) stops.push(line.text().slice(12));
+    });
+    const feed = page.getByTestId('feed').filter({ visible: true });
+    const shows = text => feed.getByText(text, { exact: true }).waitFor();
+    const lists = text => until(text, async () => await items() === text);
+    await lists('x1');
+    await press('Open');
+    await shows('a2');
+    await press('Send');
+    await shows('a2two');
+    await press('Next');
+    await shows('b3');
+    await press('Again');
+    await shows('b3three');
+    await lists('x1three');
+    expect(stops).toEqual([]);
+    // The covered screen has taken the value too.
+    await page.goBack();
+    await shows('a2three');
+    await until('one unsubscribe', () => stops.length === 1);
+    await press('More');
+    await lists('y4 x1three');
+    await press('Send');
+    await shows('a2two');
+    await lists('y4two x1two');
+    await page.getByText('x1,a2,y4 two', { exact: true }).waitFor();
+    await page.goBack();
+    await page.getByText('Home', { exact: true }).waitFor();
+    await until('two unsubscribes', () => stops.length === 2);
+    expect(stops).toEqual(['b3', 'a2']);
+    await press('Leave');
+    await until('a new client', async () => /^y\d x\d$/.test(await items()));
+    await press('Send');
+    await until('live again', async () => /^y\dtwo x\dtwo$/.test(await items()));
+    await feed.getByText(/^c\dtwo$/).waitFor();
+    // The new client has these three subscriptions alone.
+    await page.getByTestId('saved').getByText(/^\w\d,\w\d,\w\d two$/).waitFor();
+    expect(stops.length).toBe(4);
+    expect(errors).toEqual([]);
+  });
+}, 15000);
 
 test('an iterator must answer an actor resource with its declared shape', () => {
   for (const [name, sources, script, source] of [

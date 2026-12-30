@@ -976,6 +976,83 @@ export function notes() {
 }
 
 #[test]
+fn each_open_screen_keeps_its_own_iterator() {
+    use exact_engine_api::{Answered, Question};
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/" Home
+  chat "/chat/:room" Chat
+component App:
+  action open(room: string):
+    nav = push(nav, path("chat", room))
+  action leave:
+    nav = back(nav)
+  view:
+    column:
+      button "A" press=open("a") testId="a"
+      button "B" press=open("b") testId="b"
+      button "C" press=open("c") testId="c"
+      button "Back" press=leave testId="back"
+      outlet
+component Home:
+  view:
+    text "Home"
+component Chat:
+  props:
+    room: string
+  resource feed = notes(room) as shape string else empty()
+  view:
+    text `${feed}/${pending(feed)}/${failed(feed)}` testId="feed"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let module = compile_module(
+        "app.ts",
+        r#"
+let closed = "";
+export function notes(room) {
+  const before = closed;
+  let n = 0;
+  return {
+    async next() {
+      if (++n > 2) await new Promise(() => {});
+      return {value: room + n + before};
+    },
+    return() { closed += "-" + room; return {done: true}; }
+  };
+}
+"#,
+    )
+    .unwrap();
+    let (mut session, mut worker, rx) = actor_worker(&plan, module.bytes);
+    // The number of open iterators, and the last value of the screen on top.
+    for (press, open, wanted) in [
+        ("a", 1, "a2/false/false"),
+        ("b", 2, "b2/false/false"),
+        ("back", 1, "a2/false/false"),
+        ("c", 2, "c2-b/false/false"),
+    ] {
+        press_read(&mut session, press);
+        worker.pump(&mut session).unwrap();
+        loop {
+            let node = read_node(&mut session, "feed");
+            let Ok(Answered::Texts(text)) = session.engine().unwrap().sync(Question::Text { node })
+            else {
+                panic!()
+            };
+            if worker.waiting == open && worker.idle() && text.join("") == wanted {
+                break;
+            }
+            let refused = rx.recv_timeout(std::time::Duration::from_secs(10));
+            assert!(!refused.expect(press), "{press}: {text:?}");
+            worker.pump(&mut session).unwrap();
+        }
+    }
+}
+
+#[test]
 fn actor_worker_closes_pending_reads_and_settles_each_ticket_once() {
     use exact_engine_api::{Answered, Question};
     let plan = contract::compile(
