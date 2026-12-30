@@ -174,7 +174,7 @@ fn both_arm_targets_can_stage_the_same_data_crate() {
 }
 
 #[test]
-fn a_grant_that_android_cannot_serve_is_refused_by_name() {
+fn rust_query_grants_select_services_and_require_a_secret_owner() {
     let app = tempfile::tempdir().unwrap();
     let file = |name: &str, text: &str| {
         let path = app.path().join(name);
@@ -197,4 +197,56 @@ fn a_grant_that_android_cannot_serve_is_refused_by_name() {
     let manifest = contract::Manifest::read(app.path()).unwrap();
     let refusal = select(app.path(), &manifest, &plan, true, false).unwrap_err();
     assert!(refusal.contains("`fs.read app:/outside`"), "{refusal}");
+
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    file(
+        "logic/Cargo.toml",
+        &format!(
+            r#"[package]
+name="keeps-logic"
+version="0.1.0"
+[lib]
+crate-type=["cdylib"]
+[dependencies]
+keeps={{path="../data"}}
+exact-logic-abi={{path={:?}}}
+"#,
+            sdk.join("logic/abi")
+        ),
+    );
+    file(
+        "logic/src/lib.rs",
+        "exact_logic_abi::export!(keeps::Reader, keeps::Reader::default());",
+    );
+    file(
+        "data/Cargo.toml",
+        &format!(
+            r#"[package]
+name="keeps"
+version="0.1.0"
+[dependencies]
+exact-data-seam={{path={:?}}}
+"#,
+            sdk.join("data/seam")
+        ),
+    );
+    for grant in [
+        "fs.read app:/data",
+        "fs.write app:/tmp",
+        "secret.keep reader.token",
+    ] {
+        file(
+            "data/src/lib.rs",
+            &format!("fn grants(&self) -> &str {{\n    {grant:?}\n}}\n"),
+        );
+        let selected = select(app.path(), &manifest, &plan, true, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.keeps_files(), grant.starts_with("fs."));
+        assert_eq!(selected.keeps_secrets(), grant.starts_with("secret."));
+    }
+    let mut anonymous = manifest;
+    anonymous.json["app"]["id"] = serde_json::Value::Null;
+    let error = select(app.path(), &anonymous, &plan, true, false).unwrap_err();
+    assert!(error.contains("app identity"), "{error}");
 }
