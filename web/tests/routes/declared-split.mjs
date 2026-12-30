@@ -151,6 +151,16 @@ export function declaredSplitTests({ test, afterAll }) {
     assert.ok(await page.getByTestId('sheet').evaluate(node => node === document.activeElement));
   }, engines);
 
+  regressionTest('split-focus', 900, 'keeps a focus choice made during arrival', async (page, url) => {
+    const field = await fillFilter(page, url, 'reply');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('x');
+    await frames(page);
+    assert.equal(await page.getByLabel('Reply').inputValue(), 'x');
+    assert.equal(await field.inputValue(), 'reply');
+    assert.equal(await page.getByTestId('saved').textContent(), '1');
+  }, engines);
+
   regressionTest('split-focus', 900, 'respects changes before restoring the filter', async (page, url) => {
     for (const [change, target] of [
       ['focus', 'button'],
