@@ -472,7 +472,15 @@ impl<S: UpdateSource> VulkanFrameExecutor<S> {
         Ok(())
     }
 
-    fn set_rate_cap(&mut self, hz: NonZeroU32) {
+    /// Retire the display callbacks between EGL contexts. A running clock
+    /// starts again on the next wait, after the new window is attached.
+    #[cfg(target_os = "android")]
+    pub fn retire_display_updates(&mut self) -> Result<(), String> {
+        self.stop_source(Instant::now() + crate::present::BOUND)
+    }
+
+    /// Limit display updates without changing the native window's refresh rate.
+    pub fn set_rate_cap(&mut self, hz: NonZeroU32) {
         let mut state = self.sink.0.lock().unwrap();
         if state.rate != Some(hz) {
             state.rate = Some(hz);

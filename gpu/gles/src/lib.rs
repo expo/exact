@@ -42,6 +42,23 @@
 //! # }
 //! ```
 //!
+//! For a native Android game, enable the `frame-pacing` feature. Give the executor and
+//! device to the frame host and mount on the same thread. The mount registers the
+//! baked shaders and asks the executor for a new generation after context loss.
+//!
+//! ```no_run
+//! # #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+//! # fn open() -> Result<(), String> {
+//! use exact_gpu_device::FrameExecutor;
+//! use exact_gpu_gles::GlesFrameExecutor;
+//!
+//! let mut executor = GlesFrameExecutor::default();
+//! let device = executor.recover(None, 1)?;
+//! println!("OpenGL ES on {}", device.adapter());
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! Detach before returning a destroyed window to Android. A replacement window can reuse the
 //! textures. After device loss, use `GlesDevice::open_at` and rebuild them for the new generation.
 #![cfg(any(target_os = "android", target_os = "linux"))]
@@ -53,6 +70,11 @@ mod ffi;
 mod limits;
 mod objects;
 mod preflight;
+
+#[cfg(all(target_os = "android", feature = "frame-pacing"))]
+mod pacing;
+#[cfg(all(target_os = "android", feature = "frame-pacing"))]
+pub use pacing::GlesFrameExecutor;
 
 use encode::{Encoder, Framebuffers, Readback};
 use exact_gpu_device::*;
@@ -86,6 +108,8 @@ pub struct GlesDevice {
     table: ResourceTable,
     shaders: BTreeMap<ShaderKey, Rc<BakedPlatformShader>>,
     replies: Vec<Reply>,
+    #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+    poll_deadline: std::cell::Cell<Option<u64>>,
     lost: bool,
 }
 
@@ -116,6 +140,8 @@ impl GlesDevice {
             replies: vec![],
             #[cfg(target_os = "android")]
             window: None,
+            #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+            poll_deadline: Default::default(),
             lost: false,
         })
     }
@@ -299,6 +325,11 @@ impl Device for GlesDevice {
         }
     }
     fn poll(&mut self) -> Vec<Reply> {
+        if self.cx.lost.get() {
+            self.lose("OpenGL ES context lost".into());
+        }
+        #[cfg(all(target_os = "android", feature = "frame-pacing"))]
+        self.poll_deadline.set(None);
         self.settle(0);
         std::mem::take(&mut self.replies)
     }

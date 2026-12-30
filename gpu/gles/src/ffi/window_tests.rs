@@ -332,3 +332,152 @@ fn a_hidden_window_keeps_the_picture_for_the_next_visible_update() {
         AImageReader_delete(reader);
     }
 }
+
+#[cfg(feature = "frame-pacing")]
+#[test]
+fn game_clock_draws_on_a_display_update_and_reopens_after_loss() {
+    use std::num::NonZeroU32;
+    let mut clock = crate::GlesFrameExecutor::default();
+    let wake = NoticeWake::default();
+    wake.bind();
+    let surface = SurfaceId(7);
+    let mut device = clock.recover(None, 1).unwrap();
+    let (mut reader, mut window) = (null_mut(), null_mut());
+    // SAFETY: the reader owns the borrowed window through both generations.
+    unsafe {
+        assert_eq!(AImageReader_new(16, 16, 1, 2, &mut reader), 0);
+        assert_eq!(AImageReader_getWindow(reader, &mut window), 0);
+    }
+    unsafe extern "C" fn failed_swap(_: super::Ptr, _: super::Ptr) -> u32 {
+        0
+    }
+    unsafe extern "C" fn context_lost() -> i32 {
+        0x300E
+    }
+    let egl = &mut Rc::get_mut(&mut device.cx).unwrap().egl;
+    egl.eglSwapBuffers = failed_swap;
+    egl.eglGetError = context_lost;
+    clock.updates(true).unwrap();
+    for generation in 1..=2 {
+        assert_eq!(device.generation(), generation);
+        // SAFETY: recovery drops the previous EGL surface before reattachment.
+        unsafe { device.attach_android_surface(surface, window).unwrap() };
+        let hz = NonZeroU32::new(30).unwrap();
+        assert!(clock.rate(&mut device, SurfaceId(8), hz).is_err());
+        clock.rate(&mut device, surface, hz).unwrap();
+        let deadline = exact_gpu_vulkan::monotonic_ns() + 3_000_000_000;
+        let update = clock.wait(&wake, Some(deadline), 2_000_000_000).unwrap();
+        assert!(matches!(update, Wait::Update { .. }), "{update:?}");
+        clock.visible(&mut device, true).unwrap();
+        device.submit(SubmissionId(1), &picture_at(surface, generation));
+        assert_eq!(clock.poll_by(&device), Some(0));
+        if generation == 1 {
+            assert!(clock.recover(Some(device), 3).is_err());
+            device = clock.recover(None, 2).unwrap();
+            assert!(
+                device
+                    .poll()
+                    .iter()
+                    .any(|r| matches!(r.body, ReplyBody::DeviceLost { generation: 1 }))
+            );
+            continue;
+        }
+        assert!(
+            device
+                .poll()
+                .iter()
+                .any(|r| matches!(r.body, ReplyBody::Presentation(Presentation::NotReported)))
+        );
+        let mut image = null_mut();
+        // SAFETY: the reader and its acquired image are live.
+        unsafe {
+            assert_eq!(AImageReader_acquireNextImage(reader, &mut image), 0);
+            AImage_delete(image);
+        }
+    }
+    clock.updates(false).unwrap();
+    device.finish();
+    device.detach_android_surface(surface).unwrap();
+    assert!(clock.end_generation(&mut device).is_empty());
+    assert_eq!(clock.poll_by(&device), None);
+    // SAFETY: EGL has detached and both images have been released.
+    unsafe { AImageReader_delete(reader) };
+}
+
+#[test]
+fn the_painter_can_copy_a_backdrop_region_before_blurring_it() {
+    let mut frame = picture(SurfaceId(1));
+    frame.commands.pop();
+    let Command::CreateTexture(source, mut desc) = frame.commands[0].clone() else {
+        unreachable!()
+    };
+    desc.usage = desc.usage | TextureUsage::COPY_SRC;
+    let target = Handle::new(2, 1);
+    frame.commands[0] = Command::CreateTexture(source, desc.clone());
+    frame.commands.push(Command::CreateTexture(target, desc));
+    for y in 0..2 {
+        frame.commands.push(Command::CopyTexture {
+            source,
+            region: Rect {
+                x: 0,
+                y: 1 - y,
+                width: 1,
+                height: 1,
+            },
+            target,
+            x: 0,
+            y,
+        });
+    }
+    frame.commands.push(Command::ReadTexture {
+        texture: target,
+        into: 1,
+    });
+    check_readback(
+        &frame,
+        Format::Rgba8Unorm,
+        &[0, 0, 255, 255, 255, 0, 0, 255],
+    );
+}
+
+#[test]
+fn the_painter_completion_texture_returns_one_byte_per_texel() {
+    let mut frame = picture(SurfaceId(1));
+    frame.commands.pop();
+    let Command::CreateTexture(texture, desc) = &mut frame.commands[0] else {
+        unreachable!()
+    };
+    desc.format = Format::R8Unorm;
+    desc.usage = desc.usage | TextureUsage::COPY_SRC;
+    let texture = *texture;
+    let Command::WriteTexture(_, _, bytes, pitch, _) = &mut frame.commands[1] else {
+        unreachable!()
+    };
+    *pitch = 1;
+    bytes.length = 2;
+    frame.bytes = vec![13, 79];
+    frame
+        .commands
+        .push(Command::ReadTexture { texture, into: 1 });
+    check_readback(&frame, Format::R8Unorm, &[13, 79]);
+}
+
+fn check_readback(frame: &Frame, expected: Format, pixels: &[u8]) {
+    let mut device = GlesDevice::open().unwrap();
+    device.submit(SubmissionId(1), frame);
+    device.finish();
+    let replies = device.poll();
+    let mut read = false;
+    for reply in replies {
+        match reply.body {
+            ReplyBody::Committed => {}
+            ReplyBody::Readback { format, bytes, .. } => {
+                assert_eq!(format, expected);
+                assert_eq!(bytes, pixels);
+                read = true;
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(read);
+}

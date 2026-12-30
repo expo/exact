@@ -9,6 +9,7 @@
 
 use crate::limits::Limits;
 use std::{
+    cell::Cell,
     ffi::{CStr, CString, c_char, c_int, c_uint, c_void},
     ptr::{null, null_mut},
     rc::Rc,
@@ -131,6 +132,7 @@ calls! {
         glBindBufferRange(target: c_uint, unit: c_uint, buffer: c_uint, offset: isize, size: isize);
         glActiveTexture(unit: c_uint);
         glBindTexture(target: c_uint, texture: c_uint);
+        glCopyTexSubImage2D(target: c_uint, level: i32, dx: i32, dy: i32, x: i32, y: i32, width: i32, height: i32);
         glTexStorage2D(target: c_uint, levels: c_int, format: c_uint, width: c_int, height: c_int);
         glTexStorage3D(target: c_uint, levels: c_int, format: c_uint, width: c_int, height: c_int, layers: c_int);
         glTexParameteri(target: c_uint, name: c_uint, value: c_int);
@@ -319,8 +321,17 @@ impl Egl {
     }
 
     fn failed(&self, what: &str) -> String {
+        self.failure(what, None)
+    }
+
+    fn failure(&self, what: &str, lost: Option<&Cell<bool>>) -> String {
         // SAFETY: the call reads this thread's last error.
         let code = unsafe { (self.eglGetError)() };
+        if code == 0x300E
+            && let Some(lost) = lost
+        {
+            lost.set(true);
+        }
         format!("OpenGL ES: {what} failed with EGL error {code:#x}; fix: use the Vulkan device")
     }
 
@@ -367,6 +378,7 @@ pub(crate) struct Context {
     surface: Ptr,
     calls: Calls,
     base_vertex: Option<BaseVertexDraw>,
+    pub lost: Cell<bool>,
     pub limits: Limits,
     pub name: String,
 }
@@ -431,6 +443,7 @@ impl Context {
             let cx = Self {
                 base_vertex: base_vertex
                     .map(|found| std::mem::transmute::<Ptr, BaseVertexDraw>(found)),
+                lost: Default::default(),
                 name: string((calls.glGetString)(0x1F01)),
                 egl,
                 #[cfg(target_os = "android")]
@@ -480,6 +493,10 @@ impl Context {
                 0x0502 => "GL_INVALID_OPERATION",
                 0x0505 => "GL_OUT_OF_MEMORY",
                 0x0506 => "GL_INVALID_FRAMEBUFFER_OPERATION",
+                0x0507 => {
+                    self.lost.set(true);
+                    "GL_CONTEXT_LOST"
+                }
                 _ => "a GL error",
             };
             first.get_or_insert(name);
@@ -814,7 +831,7 @@ mod android {
 
     pub(crate) struct Window {
         cx: Rc<Context>,
-        id: SurfaceId,
+        pub(crate) id: SurfaceId,
         visible: bool,
         surface: Ptr,
     }
@@ -888,7 +905,7 @@ mod android {
             let cx = &self.cx;
             // SAFETY: both surfaces have the context's config and live on this thread.
             if unsafe { (cx.egl.eglMakeCurrent)(cx.display, surface, surface, cx.context) } == 0 {
-                return Err(cx.egl.failed("eglMakeCurrent"));
+                return Err(cx.egl.failure("eglMakeCurrent", Some(&cx.lost)));
             }
             Ok(())
         }
@@ -910,7 +927,7 @@ mod android {
                     (cx.egl.eglQuerySurface)(cx.display, self.surface, attribute, &mut value)
                 } == 0
                 {
-                    return Err(cx.egl.failed("eglQuerySurface"));
+                    return Err(cx.egl.failure("eglQuerySurface", Some(&cx.lost)));
                 }
                 Ok(value)
             };
@@ -943,7 +960,7 @@ mod android {
             }
             // SAFETY: this thread owns the current surface.
             if unsafe { (cx.egl.eglSwapBuffers)(cx.display, self.surface) } == 0 {
-                return Err(cx.egl.failed("eglSwapBuffers"));
+                return Err(cx.egl.failure("eglSwapBuffers", Some(&cx.lost)));
             }
             Ok(Presentation::NotReported)
         }
