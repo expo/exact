@@ -2,6 +2,8 @@
 pub use super::core_archive::*;
 use super::*;
 
+const BUNDLED_PLAN: &str = include_str!("../../../swift/BundledPlan.swift");
+
 #[path = "watch_state.rs"]
 mod watch_state;
 #[path = "widgets/values.rs"]
@@ -196,6 +198,9 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
+            BuildAction::ModulePreview(dir) => {
+                return Self::of(&BuildAction::ModuleHost(dir, true))
+            }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }
@@ -363,7 +368,7 @@ impl Selected {
             && (!standalone || self.config.data_actor.is_empty())
             && (!standalone || self.config.event_streams.is_empty())
             && !self.config.uikit.push_wakes
-            && !self.uses_local_provider(plan)
+            && !(standalone && self.uses_local_provider(plan))
             && !self.config.field_decorations
             && !self.config.inline_atoms
             && !hatches
@@ -473,7 +478,7 @@ impl Selected {
             }
         }
         let app_host = !resident && !origin && !has_canvas;
-        reject_if!(!app_host && self.uses_local_provider(plan) =>
+        reject_if!(!app_host && !(origin && self.packages.only_call_providers(plan)) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
@@ -681,9 +686,19 @@ impl Selected {
         }
     }
 
-    pub(super) fn select_plan_updates(&mut self, updates: bool, ibc: Option<&[u8]>) {
+    pub(super) fn select_plan_updates(
+        &mut self,
+        updates: bool,
+        ibc: Option<&[u8]>,
+        registry: &mut String,
+    ) {
         if let Some(links) = &mut self.links {
             select_code(links, updates, ibc);
+            if links.starts_with(exact_plan::code_links::header(true)) {
+                self.config.uikit.bundled_plan = true;
+                registry.push('\n');
+                registry.push_str(BUNDLED_PLAN);
+            }
         }
     }
 
@@ -759,6 +774,7 @@ impl Selected {
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
             self.config.uikit.pointer_samples = plan.names_samples();
+            self.config.uikit.touch_facts = plan.reads_touch_facts();
             self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);

@@ -1,7 +1,7 @@
 //! The store behind `exact:secrets` on Apple (LLP 1172.009.000 D3 to D5). Each kept name is a
-//! generic password in the app's `exact.secrets` service, readable after the device's first
-//! unlock and never moved to another device. A write takes the store's lease first, so a write
-//! that names what its call saw changes nothing after another writer, in this process or another.
+//! generic password in the app's `exact.secrets` service. New items are readable after the first
+//! unlock on this device. An imported item can be stricter. A write takes the store's lease
+//! before comparing values, so it cannot overwrite a change by another writer.
 //! A locked Keychain can report a kept item absent, so the store answers `None` or removes an item
 //! only once the Keychain has shown that it is unlocked. An app can show a failure, so no message
 //! holds a name or a value. Each starts with the code that `exact-secrets` gives its cause (D1),
@@ -10,7 +10,7 @@
 use crate::guard::{Guard, Guarded, Protection, Unlock};
 use crate::unlocks::hold_of;
 use crate::{
-    identity, keep_readable, open_lease_directory, open_lease_file, unlocked, write_item, Item,
+    identity, keep_readable, open_lease_directory, open_lease_file, unlocked, write_using, Item,
     SecOps, Unlocks, AUTH_FAILED, INTERACTION_NOT_ALLOWED, ITEM_NOT_FOUND, MISSING_ENTITLEMENT,
     USER_CANCELED,
 };
@@ -147,7 +147,16 @@ impl<S: SecOps> KeptStore<S> {
     pub fn read(&self, name: &str) -> Result<Option<String>, String> {
         check_name(name)?;
         let Some(protection) = self.protection(name) else {
-            return self.read_in(&self.ops, self.item(&self.service, name), refusal);
+            let item = self.item(&self.service, name);
+            let current = self.read_in(&self.ops, item, refusal)?;
+            if current.is_some() {
+                return Ok(current);
+            }
+            if !self.has_exact2(name)? {
+                // Another reader may have moved the item between the two lookups.
+                return Self::decode(self.ops.copy(item), refusal);
+            }
+            return self.read_leased(&self.ops, item, refusal, &self.hold()?);
         };
         let lent = self.unlocks.for_read(name).ok_or_else(presence_required)?;
         let service = self.guarded_service(protection);
@@ -230,12 +239,62 @@ impl<S: SecOps> KeptStore<S> {
             }
             copied => copied,
         };
+        Self::decode(copied, refuse)
+    }
+
+    fn decode(
+        copied: Result<Vec<u8>, i32>,
+        refuse: fn(i32, &str) -> String,
+    ) -> Result<Option<String>, String> {
         match copied {
             Ok(bytes) => String::from_utf8(bytes)
                 .map(Some)
                 .map_err(|_| format!("{IO}: keychain read: not UTF-8")),
             Err(ITEM_NOT_FOUND) => Ok(None),
             Err(status) => Err(refuse(status, "read")),
+        }
+    }
+
+    fn exact2<'a>(&'a self, name: &'a str) -> Item<'a> {
+        let (app, _) = self.service.split_once('/').unwrap();
+        self.item(app, name)
+    }
+
+    fn has_exact2(&self, name: &str) -> Result<bool, String> {
+        match self.ops.copy_exact2(self.exact2(name), self.mark_item()) {
+            // Exact 2 kept strings. Leave unrelated binary items under the bundle ID alone.
+            Ok(bytes) => Ok(std::str::from_utf8(&bytes).is_ok()),
+            Err(ITEM_NOT_FOUND) => Ok(false),
+            Err(status) => Err(refusal(status, "read")),
+        }
+    }
+
+    fn read_leased(
+        &self,
+        ops: &impl SecOps,
+        item: Item,
+        refuse: fn(i32, &str) -> String,
+        lease: &Lease,
+    ) -> Result<Option<String>, String> {
+        let current = self.read_in(ops, item, refuse)?;
+        if current.is_none() && item.service == self.service && self.import(item, lease)? {
+            return self.read_in(ops, item, refuse);
+        }
+        Ok(current)
+    }
+
+    /// The destination was absent under the lease. A concurrent move can still win.
+    fn import(&self, item: Item, lease: &Lease) -> Result<bool, String> {
+        if !self.has_exact2(item.account)? {
+            return Ok(false);
+        }
+        lease.held(&self.lease)?;
+        match self
+            .ops
+            .move_service(self.exact2(item.account), self.mark_item(), item.service)
+        {
+            Ok(()) | Err(crate::DUPLICATE_ITEM | ITEM_NOT_FOUND) => Ok(true),
+            Err(status) => Err(refusal(status, "move")),
         }
     }
 
@@ -249,8 +308,17 @@ impl<S: SecOps> KeptStore<S> {
     ) -> Result<bool, String> {
         let lease = self.hold()?;
         if let Some(seen) = seen {
-            if self.read_in(ops, item, refuse)?.as_deref() != seen {
+            if self.read_leased(ops, item, refuse, &lease)?.as_deref() != seen {
                 return Ok(false);
+            }
+        } else if value.is_some() && item.service == self.service {
+            // A first write inherits the old item's protection even without a prior read.
+            match ops.copy(item) {
+                Ok(_) => {}
+                Err(ITEM_NOT_FOUND) => {
+                    self.import(item, &lease)?;
+                }
+                Err(status) => return Err(refuse(status, "read")),
             }
         }
         if value.is_none() {
@@ -259,7 +327,18 @@ impl<S: SecOps> KeptStore<S> {
                 .map_err(|status| refusal(status, "forget"))?;
         }
         let held = || lease.held(&self.lease);
-        write_item(ops, item, value, held, refuse).map(|()| true)
+        // Remove any shadowed Exact 2 value first. A failure must leave the current one in place.
+        if value.is_none() && item.service == self.service && self.has_exact2(item.account)? {
+            held()?;
+            match ops.delete_exact2(self.exact2(item.account), self.mark_item()) {
+                Ok(()) | Err(ITEM_NOT_FOUND) => {}
+                Err(status) => return Err(refuse(status, "forget")),
+            }
+        }
+        write_using(ops, item, value, held, refuse, |data| {
+            ops.update_kept(item, data)
+        })
+        .map(|()| true)
     }
 
     fn item<'a>(&self, service: &'a str, name: &'a str) -> Item<'a> {

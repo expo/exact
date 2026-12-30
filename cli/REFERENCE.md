@@ -1487,6 +1487,31 @@ Its result, when it passes:
       },
       "type": "object"
     },
+    "bundle_requirements": {
+      "additionalProperties": {
+        "properties": {
+          "entitlements": {
+            "type": "object"
+          },
+          "grants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "info_plist": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "grants",
+          "entitlements",
+          "info_plist"
+        ],
+        "type": "object"
+      },
+      "type": "object"
+    },
     "errors": {
       "minimum": 0,
       "type": "integer"
@@ -5352,7 +5377,7 @@ Arguments:
   --notary-profile <string>  optional. Mac Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
   --installer-identity <string>  optional. Mac App Store package signer.
-  --provisioning-profile <string>  optional. One per iOS bundle or one for a Mac release.
+  --provisioning-profile <string>  optional. One per provisioned iOS or macOS bundle.
   --device <string>  optional. iPhone UDID.
 Flags:
   --release                   Release build.
@@ -5410,6 +5435,31 @@ Its result, when it passes:
         "string",
         "null"
       ]
+    },
+    "bundle_requirements": {
+      "additionalProperties": {
+        "properties": {
+          "entitlements": {
+            "type": "object"
+          },
+          "grants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "info_plist": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "grants",
+          "entitlements",
+          "info_plist"
+        ],
+        "type": "object"
+      },
+      "type": "object"
     },
     "cohort_path": {
       "type": [

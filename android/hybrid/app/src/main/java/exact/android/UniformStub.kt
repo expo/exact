@@ -17,6 +17,7 @@ internal fun UniformPage.prepare(cache: java.io.File) {}
 internal fun UniformPage.join(session: Long, cache: java.io.File) {}
 internal fun UniformPage.close() {}
 internal fun UniformPage.pictureArrived() {}
+internal fun UniformPage.trim() {}
 internal fun UniformPage.draw(view: ExactCanvasView, canvas: Canvas, ground: Int) = false
 internal fun UniformPage.beneath(view: ExactCanvasView, parent: ViewGroup) {}
 internal fun UniformPage.redraws(view: ExactCanvasView) = false

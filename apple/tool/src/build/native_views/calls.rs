@@ -20,15 +20,43 @@ void exact_ibex_local_bridge_cancel(void *);\n\
 void exact_ibex_local_bridge_free(void *);\n\
 bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t), const uint8_t **, size_t *);\n";
 
-pub const HEADER: &str = "\
-bool exact_app_module_activation(void *, const char *, const char *, const uint8_t *, size_t);\n\
-bool exact_app_module_emit(void *, const char *, const char *, const uint8_t *, size_t);\n\
+macro_rules! session_calls {
+    () => {
+        "\
 void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint32_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
 bool exact_app_modules_live(void *, uint64_t);\n\
 const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\
 bool exact_app_modules_publish(void *, uint64_t, const uint8_t *, size_t, bool *);\n\
-bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n\
-void exact_app_modules_elements(void *, const uint8_t *, size_t, void *, void (*)(void *, uint32_t));\n";
+bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n"
+    };
+}
+
+pub const HEADER: &str = concat!(
+    "\
+bool exact_app_module_activation(void *, const char *, const char *, const uint8_t *, size_t);\n\
+bool exact_app_module_emit(void *, const char *, const char *, const uint8_t *, size_t);\n",
+    session_calls!(),
+    "void exact_app_modules_elements(void *, const uint8_t *, size_t, void *, void (*)(void *, uint32_t));\n"
+);
+
+pub fn ios_header(collection: bool) -> String {
+    // A collection passes a Presentation pointer to the six operations it implements.
+    let mut header = if collection { session_calls!() } else { HEADER }.to_owned();
+    header.push_str("bool exact_app_modules_retire(void *, uint64_t);\n");
+    if collection {
+        header = header.replace("exact_app_modules_", "exact_origin_modules_");
+    }
+    header
+}
+
+#[test]
+fn collection_bridge_declares_only_the_six_session_operations() {
+    let header = ios_header(true);
+    assert_eq!(header.lines().count(), 6, "{header}");
+    for op in ["take", "live", "issuer", "publish", "reply", "retire"] {
+        assert!(header.contains(&format!("exact_origin_modules_{op}(")));
+    }
+}
 
 /// Each selected media feature extends the same module instance.
 pub(super) fn provider_type(schema: &ModuleSchema, module: &str, out: &mut String) -> String {

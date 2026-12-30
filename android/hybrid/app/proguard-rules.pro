@@ -30,7 +30,9 @@
 -keep class exact.android.InterestKt
 -keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.DropHost
 -keep class exact.android.FileInputHost
+-keep class exact.android.FileFoldersKt
 -keep class exact.android.ShowPickerKt
 -keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
@@ -40,6 +42,9 @@
 -keep class exact.android.PlaybackService { public <init>(); }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
 -keep class exact.modules.exact_app_icon.LauncherActivity { public <init>(); }
+-keep class exact.android.ReminderClicks {
+    private static native <methods>;
+}
 -keep class exact.android.QuietPush {
     private static native <methods>;
 }

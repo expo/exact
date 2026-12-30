@@ -147,3 +147,91 @@ fn a_file_input_opens_from_an_action_and_its_mount_hears_the_answer() {
     );
     assert!(!late, "the input has gone");
 }
+
+#[test]
+fn a_file_target_hears_types_before_the_ordered_files() {
+    let plan = contract::compile(
+        r#"component App:
+  state result = ""
+  action show(e: DragEvent):
+    result = e.types.join(",") + ":" + e.files.map(f => f.name + f.size.toString()).join(",")
+  action failed(reason: string):
+    result = reason
+  view:
+    column dropAccept="image/*, .csv" dragenter=show drop=show error=failed testId="target":
+      text result testId="result"
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_plan::needs_file_drops(&plan));
+    let boot = Session::boot(
+        &plan.encode(),
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    );
+    #[cfg(not(exact_android_file_drops))]
+    assert!(boot.err().unwrap().contains("exact_android_file_drops"));
+    #[cfg(exact_android_file_drops)]
+    {
+        use exact_scene::NativeEvent::*;
+        let mut session = boot.unwrap();
+        let mut mirror = wire::Mirror::default();
+        let bytes = session.take_and_acknowledge_delta().unwrap();
+        assert!(bytes.windows(4).any(|w| w == b"DROP"));
+        mirror.apply(&bytes);
+        let id = mirror.any_by_test_id("target")[0];
+        let result = mirror.any_by_test_id("result")[0];
+        let header = "Files,image/png\n1\n2\n3\n4\n";
+        let paths = "app:/tmp/picked/a/0\0a.png\0image/png\x001\0app:/tmp/picked/a/1\0b.png\0image/png\x002";
+        for (kind, value, expected) in [
+            (LocalEnter, header.to_owned(), "Files,image/png:"),
+            (
+                LocalDrop,
+                format!("{header}{paths}"),
+                "Files,image/png:a.png1,b.png2",
+            ),
+            (FileError, String::new(), "copy-failed"),
+        ] {
+            assert!(session.native_event(
+                mirror.revision,
+                id,
+                mirror.nodes[&id].generation,
+                kind as u32,
+                value,
+                20
+            ));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(mirror.nodes[&result].text, expected);
+        }
+    }
+}
+
+#[cfg(all(
+    exact_file_input,
+    exact_file_cancel,
+    exact_file_error,
+    not(exact_file_folders)
+))]
+#[test]
+fn a_file_picker_without_tree_support_refuses_a_folder() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    input type="file" webkitdirectory=true aria-label="Album"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let error = Session::boot(
+        &plan,
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .err()
+    .expect("a folder requires the tree picker");
+    assert!(error.contains("exact_file_folders"), "{error}");
+}

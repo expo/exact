@@ -87,15 +87,68 @@ fn instructions_at(
     code: &[u8],
     pc: usize,
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + '_ {
-    let mut r = Reader::at(code, pc);
-    let mut failed = false;
-    core::iter::from_fn(move || {
-        if failed || r.is_empty() {
+    Instructions { code, pc }
+}
+
+struct Instructions<B> {
+    code: B,
+    pc: usize,
+}
+
+impl<B: AsRef<[u8]>> Iterator for Instructions<B> {
+    type Item = Result<Instruction, DecodeError>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let code = self.code.as_ref();
+        if self.pc >= code.len() {
             return None;
         }
-        let next = decode(&mut r);
-        failed = next.is_err();
-        Some(next)
+        let mut reader = Reader::at(code, self.pc);
+        let step = decode(&mut reader);
+        self.pc = if step.is_ok() {
+            reader.position()
+        } else {
+            code.len()
+        };
+        Some(step)
+    }
+
+    // Count instruction boundaries without decoding the operands. The final
+    // item still counts if it is unknown (zero width) or runs past the end.
+    #[inline]
+    fn count(mut self) -> usize {
+        let code = self.code.as_ref();
+        let mut n = 0;
+        while let Some(&byte) = code.get(self.pc) {
+            n += 1;
+            let width = Opcode::WIDTHS[byte as usize];
+            if width == 0 {
+                break;
+            }
+            self.pc += usize::from(width);
+        }
+        n
+    }
+}
+
+/// The derives loaded by this body, including repeated loads. A reader
+/// counting uses needs no other operands. Stop at a malformed instruction.
+pub fn loaded_derives(mut code: &[u8]) -> impl Iterator<Item = crate::DerivesId> + '_ {
+    core::iter::from_fn(move || loop {
+        let &op = code.first()?;
+        let width = Opcode::WIDTHS[op as usize];
+        if width == 0 {
+            return None;
+        }
+        let (step, rest) = code.split_at_checked(width.into())?;
+        code = rest;
+        if op == Opcode::LoadDerive as u8 {
+            let [_, a, b, c, d] = *step else {
+                return None;
+            };
+            return Some(crate::DerivesId(u32::from_le_bytes([a, b, c, d])));
+        }
     })
 }
 
@@ -143,19 +196,7 @@ pub fn returns_value(code: &[u8], next: usize) -> Option<bool> {
 pub fn instructions_of<'a>(
     code: crate::CodeSlice<'a>,
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    let mut pos = 0usize;
-    let mut failed = false;
-    core::iter::from_fn(move || {
-        let slice = code.as_slice();
-        if failed || pos >= slice.len() {
-            return None;
-        }
-        let mut r = Reader::at(slice, pos);
-        let next = decode(&mut r);
-        pos = r.position();
-        failed = next.is_err();
-        Some(next)
-    })
+    Instructions { code, pc: 0 }
 }
 
 /// At the start of a filter callback, recognize `slot.includes(local)` followed
@@ -560,6 +601,27 @@ mod tests {
     use super::*;
     use crate::asm::Asm;
     use crate::builder::PlanBuilder;
+
+    #[test]
+    fn counting_skips_operands_and_stops_at_the_same_error_as_decoding() {
+        let mut body = [Opcode::Unit as u8; 16];
+        for byte in 0..=u8::MAX {
+            body[1] = byte;
+            for end in 1..=body.len() {
+                let code = &body[..end];
+                let decoded = instructions(code).fold(0, |n, _| n + 1);
+                assert_eq!(instructions(code).count(), decoded);
+                let mut owned = instructions_of(crate::CodeSlice::borrowed(code));
+                owned.next().unwrap().unwrap();
+                assert_eq!(owned.count(), decoded - 1);
+                let loads = instructions(code)
+                    .flatten()
+                    .filter(|step| step.op == Opcode::LoadDerive)
+                    .map(|step| step.args[0] as u32);
+                assert!(loaded_derives(code).map(|id| id.0).eq(loads));
+            }
+        }
+    }
 
     #[test]
     fn checking_a_missing_input_preserves_the_callback_stack_and_pending_branches() {

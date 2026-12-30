@@ -989,7 +989,8 @@ pub(super) fn control_box(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     Some(if days { LayoutKind::Dates } else { kind })
 }
 
-pub(super) fn color_input(p: &Plan, n: &NodesRow) -> bool {
+/// Whether `n` is an `input type="color"`.
+pub fn color_input(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::TextInput as u8 && literal_text(p, n, PropId::Type) == Some("color")
 }
 
@@ -1108,6 +1109,13 @@ pub fn file_drop_filter(list: &str) -> bool {
                 .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x-exact/"))
                 || token.eq_ignore_ascii_case("x-exact/file"))
     })
+}
+
+/// Only an explicit file filter registers a native destination for files from another app.
+pub fn needs_file_drops(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(p).is_some_and(file_drop_filter))
 }
 
 /// File inputs need a document picker on the target host.

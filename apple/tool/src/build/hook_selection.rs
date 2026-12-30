@@ -442,6 +442,7 @@ impl SwiftHooks {
         self.hover_pointer = shared || super::super::hover_look::pointer(plan);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
+        self.touch_facts = shared || plan.reads_touch_facts();
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance
             || own.config.box_edges

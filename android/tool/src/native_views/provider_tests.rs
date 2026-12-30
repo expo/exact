@@ -868,3 +868,82 @@ class WidgetRow(value: String, title: String)
         tools::diagnostic(&result.stderr)
     );
 }
+
+#[test]
+fn reminder_clicks_link_only_for_a_bound_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = std::path::Path::new("../../modules/packages/notifications/tests");
+    for (name, listens) in [("clicks", true), ("ring", false)] {
+        let out = dir.path().join(name);
+        let app = fixtures.join(name);
+        let plan = android_plan(&app);
+        let options = plan
+            .types
+            .iter()
+            .find(|ty| plan.str(ty.name) == "scheduleLocal__options")
+            .unwrap();
+        assert_eq!(options.fields.len, 10, "the provider reads ten fields");
+        super::stage_android_native_views(&plan, &app, &out).unwrap();
+        assert_eq!(out.join("reminder-clicks").exists(), listens);
+        let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+        assert_eq!(manifest.contains(r#"android:name="exact.android.ReminderTap" android:targetActivity="exact.android.ExactActivity" android:exported="false""#), listens);
+    }
+}
+
+#[test]
+#[ignore = "requires Android SDK, Kotlin and Java"]
+fn reminder_clicks_through_generated_calls() {
+    super::run_generated_calls(
+        "notifications",
+        "clicks",
+        "exact.android.ReminderClicksTest",
+    );
+}
+
+#[test]
+fn only_the_private_reminder_alias_belongs_to_the_host() {
+    use crate::hybrid_verify::component_tree;
+    let alias = r#"      E: application (line=2)
+          E: activity-alias (line=3)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="exact.android.ReminderTap"
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+            A: http://schemas.android.com/apk/res/android:targetActivity(0x01010202)="exact.android.ExactActivity"
+"#;
+    assert!(component_tree(alias).0.is_none());
+    assert_eq!(component_tree(alias).2, 1);
+    let metadata = alias
+        .split_once("            A: http://schemas.android.com/apk/res/android:exported")
+        .unwrap()
+        .0
+        .replace("activity-alias", "meta-data");
+    assert_eq!(component_tree(&metadata).2, 0);
+    assert_eq!(component_tree(&alias.repeat(2)).2, 2);
+    for changed in [
+        alias.replace("false", "true"),
+        alias.replace("ExactActivity", "AnotherActivity"),
+        alias.replace("ReminderTap", "AnotherAlias"),
+        format!("{alias}              E: intent-filter (line=4)\n"),
+    ] {
+        assert!(component_tree(&changed).0.is_some());
+    }
+}
+
+#[test]
+fn explicit_empty_reminder_actions_use_the_plain_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let clicks = std::path::Path::new("../../modules/packages/notifications/tests/clicks");
+    std::fs::copy(clicks.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = std::fs::read_to_string(clicks.join("app.contract")).unwrap();
+    for value in ["none", "[]"] {
+        let app = source.replace("requestPermission=true", &format!("actions={value}"));
+        assert_ne!(app, source);
+        std::fs::write(dir.path().join("app.contract"), app).unwrap();
+        let plan = android_plan(dir.path());
+        let options = plan
+            .types
+            .iter()
+            .find(|ty| plan.str(ty.name) == "scheduleLocal__options")
+            .unwrap();
+        assert_eq!(options.fields.len, 10, "{value}");
+    }
+}
