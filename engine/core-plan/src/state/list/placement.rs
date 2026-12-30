@@ -386,6 +386,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (port.width > 0. && port.height > 0.).then_some(f64::from(port.height))
     }
 
+    /// A jump beyond the visible rows leaves no reading row to preserve.
+    pub fn jumps_past_rows(&self, id: SlotId, step: f64) -> bool {
+        self.placement_height(id).is_some_and(|h| step.abs() >= h)
+            && self.list(id).is_some_and(|list| {
+                !list.options.follow_end
+                    && !list.sections.grouped()
+                    && !list.placement.planner.staged()
+                    && list.placement.planner.pending().is_none()
+            })
+            && self.handler(id, EventKind::Reachstart).is_none()
+            && self.handler(id, EventKind::Reachend).is_none()
+    }
+
     /// Which offset to measure before publication and how to follow its movement.
     /// Settling the destination measures the deferred host band in the same pass.
     pub fn list_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {

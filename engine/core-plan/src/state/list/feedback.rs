@@ -1207,7 +1207,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let offset = (at + shift).clamp(-leading, index.max_offset(height));
                 restored = placement::Restored::moved(offset, shift);
             }
-            if !anchor.follows_end && offset <= previous_leading {
+            if let WindowTarget::NativeJump(clip) = target {
+                next.offset = (clip - leading).clamp(-leading, index.max_offset(height));
+            } else if !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
             } else if matches!(target, WindowTarget::NativeEnd { .. }) {
                 // Use the restored row to select the next window. Sending its

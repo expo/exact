@@ -1217,3 +1217,29 @@ fn virtual_snap_in_flight() {
         .values()
         .any(|(row, _)| row.y == 17220.));
 }
+
+#[test]
+fn a_jump_keeps_the_native_clip_through_measurement() {
+    for (height, at, limit, end) in [
+        ("40", 2990., 3000., 3000.),
+        ("i == 73 ? 20 : 40", 2990., 3000., 2980.),
+        ("i == 73 ? 20 : i == 78 ? 60 : 40", 2990., 3000., 3000.),
+        ("i == 73 ? 60 : 40", 3020., 3084., 3020.),
+    ] {
+        let src = source("", 80).replace("i == 180 && count > 200 ? 60 : 40", height);
+        let mut lab = Lab::from_source(&src, Some(0.5));
+        lab.scroll(0., limit);
+        lab.scroll(at, limit);
+        let revision = lab.snapshot.header.revision;
+        let first = lab.engine.probe_window_position(lab.list).unwrap();
+        assert_eq!(
+            (first.offset, first.maximum),
+            (at.min(end), end),
+            "{height}"
+        );
+        assert_eq!(lab.row(), None, "{height}");
+        lab.scroll(at, limit);
+        assert_eq!(lab.snapshot.header.revision, revision, "{height}");
+        assert_eq!(lab.engine.probe_window_position(lab.list), Some(first));
+    }
+}

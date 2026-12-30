@@ -122,6 +122,8 @@ pub enum WindowTarget {
     Anchor,
     End,
     NativeClip,
+    /// The reported clip before clamping to the estimated range.
+    NativeJump(f64),
     /// A jump to the native limit holds the clip until release, then follows the measured end.
     NativeEnd {
         completed: bool,
