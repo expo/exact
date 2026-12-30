@@ -85,6 +85,50 @@ pub(crate) fn animation(wire: &WireAnim) -> Animation {
     }
 }
 
+/// Samples already include continuous easing. Only a step needs the clock to
+/// select a level, with the same phase and direction as the other properties.
+#[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+pub(crate) struct ListTrack {
+    pub index: usize,
+    stops: u32,
+    samples: Vec<[f32; 7]>,
+}
+
+#[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+impl ListTrack {
+    pub fn sample(&self, animation: &Animation, time: f64) -> Option<[f64; 6]> {
+        let (progress, before) = animation.directed(time)?;
+        let (mut start, mut end, mut curve) = (0., 1., &animation.easing);
+        for (i, frame) in animation.keyframes.0.iter().enumerate() {
+            if self.stops & (1 << i) == 0 {
+                continue;
+            }
+            if frame.offset > progress || frame.offset == 1. {
+                end = frame.offset;
+                break;
+            }
+            start = frame.offset;
+            curve = frame.easing.as_ref().unwrap_or(&animation.easing);
+        }
+        let t = if matches!(curve, Easing::Steps { .. }) {
+            let span = end - start;
+            start + span * curve.progress_from((progress - start) / span, before)
+        } else {
+            progress
+        } as f32;
+        let hi = self
+            .samples
+            .partition_point(|s| s[0] < t)
+            .clamp(1, self.samples.len() - 1);
+        let (a, b) = (&self.samples[hi - 1], &self.samples[hi]);
+        let fraction = f64::from(t - a[0]) / f64::from(b[0] - a[0]);
+        Some(std::array::from_fn(|i| {
+            let (x, y) = (f64::from(a[i + 1]), f64::from(b[i + 1]));
+            x + (y - x) * fraction
+        }))
+    }
+}
+
 /// The drag that a box's keyframes follow, over a range in dp.
 #[cfg(any(test, exact_android_drag_timelines))]
 #[derive(Clone, Copy)]
@@ -102,36 +146,57 @@ impl crate::gestures::HybridGestureSession {
     /// endless one never starts. What a drag moves still follows the finger. Returns whether the
     /// list follows a drag, or `None` for a wire or a list that is not valid.
     pub fn play_keyframes(&mut self, node: u64, wire: &str, now: f64, still: bool) -> Option<bool> {
-        let mut list = exact_motion::Animations::NONE;
+        let motion = if wire.is_empty() {
+            None
+        } else {
+            Some(exact_scene::motion::decode_base64_wire(wire).ok()?)
+        };
         #[cfg(any(test, exact_android_drag_timelines))]
-        let mut follow = None;
-        if !wire.is_empty() {
-            let motion = exact_scene::motion::decode_base64_wire(wire).ok()?;
-            list.0.extend(motion.enter.iter().map(animation));
-            #[cfg(any(test, exact_android_drag_timelines))]
-            if let Some(t) = motion.timeline.filter(|t| t.consumer != 0) {
-                follow = Some(Follow {
+        let follows = {
+            let follow = motion
+                .as_ref()
+                .and_then(|m| m.timeline.as_ref())
+                .filter(|t| t.consumer != 0)
+                .map(|t| Follow {
                     // A drag has no length to take a percentage of.
                     source: (t.source != 0 && t.percent_mask == 0).then_some(t.source.into()),
                     horizontal: t.horizontal,
                     range: t.range.map(f64::from),
                 });
-            }
-        }
-        #[cfg(any(test, exact_android_drag_timelines))]
-        let follows = {
             self.follow(node, follow);
             follow.is_some()
         };
         #[cfg(not(any(test, exact_android_drag_timelines)))]
         let follows = false;
-        if still && !follows {
-            list.0.retain(|a| a.end_time().is_finite());
-            for animation in &mut list.0 {
-                (animation.duration, animation.delay) = (0., 0.);
+        let mut list = exact_motion::Animations::NONE;
+        #[cfg(exact_box_transforms)]
+        let mut tracks = Vec::new();
+        for entry in motion.into_iter().flat_map(|m| m.enter) {
+            let mut anim = animation(&entry);
+            if still && !follows {
+                if !anim.end_time().is_finite() {
+                    continue;
+                }
+                (anim.duration, anim.delay) = (0., 0.);
             }
+            #[cfg(exact_box_transforms)]
+            if !entry.transforms.is_empty() {
+                tracks.push(ListTrack {
+                    index: list.0.len(),
+                    stops: entry.transform_stops,
+                    samples: entry.transforms,
+                });
+            }
+            list.0.push(anim);
         }
-        self.set_animations(node, &list, now).then_some(follows)
+        self.set_animations(node, &list, now).then_some(())?;
+        #[cfg(exact_box_transforms)]
+        if tracks.is_empty() {
+            self.lists.remove(&node);
+        } else {
+            self.lists.insert(node, tracks);
+        }
+        Some(follows)
     }
 
     /// The ARGB fill that a box with this resting one shows at the last sampled time.

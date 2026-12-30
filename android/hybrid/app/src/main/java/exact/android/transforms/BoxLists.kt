@@ -16,7 +16,8 @@ internal open class BoxListEntry {
             list = null
         } else {
             val values = FloatArray(8) { buf.getFloat(offset + 4 * it) }
-            if (values.contentEquals(list?.values)) return false
+            val current = list
+            if (current != null) return current.updateRest(values)
             list = BoxAffine(values)
         }
         return true
@@ -24,15 +25,41 @@ internal open class BoxListEntry {
 }
 
 /** CSS coefficients and the origin relative to the centre, all lengths in dp. */
-internal class BoxAffine(val values: FloatArray) {
-    private val css = Matrix().apply {
-        val v = values
-        setValues(floatArrayOf(v[0], v[2], v[4], v[1], v[3], v[5], 0f, 0f, 1f))
-    }
+internal class BoxAffine(private val values: FloatArray) {
+    private val css = Matrix()
+    private val coefficients = FloatArray(9).apply { this[8] = 1f }
     private val forward = Matrix()
     private val inverse = Matrix()
     private val point = FloatArray(2)
-    val visible = css.invert(inverse)
+    private var animated = false
+    var visible = false
+        private set
+
+    init {
+        sample(null)
+    }
+
+    fun updateRest(next: FloatArray): Boolean {
+        if (next.contentEquals(values)) return false
+        next.copyInto(values)
+        // A resize can move the pivot while a paused animation still holds the matrix.
+        if (!animated) sample(null)
+        return true
+    }
+
+    /** The six CSS coefficients follow the individual properties. Outside fill, use the resting list. */
+    fun sample(row: DoubleArray?) {
+        animated = row != null && !row[9].isNaN()
+        fun value(i: Int) = if (animated) row!![9 + i].toFloat() else values[i]
+        coefficients[0] = value(0)
+        coefficients[1] = value(2)
+        coefficients[2] = value(4)
+        coefficients[3] = value(1)
+        coefficients[4] = value(3)
+        coefficients[5] = value(5)
+        css.setValues(coefficients)
+        visible = css.invert(inverse)
+    }
 
     // Translation is applied by the caller, outside the common pivot.
     fun matrix(gt: GestureTransform?, width: Float, height: Float): Matrix {

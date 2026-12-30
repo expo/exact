@@ -557,3 +557,66 @@ component App:
     assert_eq!(tags, [0, 2, 0]);
     assert!(last.windows(4).any(|w| w == b"MOTN"));
 }
+
+#[test]
+fn awning_uses_the_players_clock_and_the_planners_samples() {
+    let plan = contract::compile(
+        r#"keyframes sway:
+  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+component App:
+  view:
+    box animation="sway 1s linear both"
+"#,
+    )
+    .unwrap();
+    let text = "sway 1s linear both";
+    let Some(exact_core_plan::Declaration::KeyframeAnims(entries)) =
+        exact_core_plan::parse_keyframe_animation(&plan, false, &exact_plan::Value::str(text))
+    else {
+        panic!()
+    };
+    let entry = &entries.entries()[0];
+    let mut session = rested();
+    let mut list = exact_motion::Animations(vec![entry.animation()]);
+    assert!(session.set_animations(BOX, &list, 0.));
+    session.lists.insert(
+        BOX,
+        vec![ListTrack {
+            index: 0,
+            stops: entry.transform_stops,
+            samples: entry
+                .samples(None)
+                .iter()
+                .map(|s| s.map(f32::from_bits))
+                .collect(),
+        }],
+    );
+    for (time, angle, height) in [
+        (0., -3_f64, 1.06),
+        (0.175, -0.5, 1.03),
+        (0.35, 2., 1.),
+        (0.65, -1., 1.),
+        (1., 0., 1.),
+    ] {
+        assert_eq!(shown(&mut session, time).1, time < 1.);
+        let [_, _, c, d, _, _] = session.sample_list(BOX).unwrap();
+        assert!((c - angle.to_radians().tan() * height).abs() < 1e-6 && (d - height).abs() < 1e-6);
+    }
+    session.detach_node(BOX);
+    assert!(session.sample_list(BOX).is_none());
+    list.0[0].easing = Easing::Steps {
+        count: 2,
+        position: exact_motion::StepPosition::JumpEnd,
+    };
+    let clock = ListTrack {
+        index: 0,
+        stops: 0b1111,
+        samples: vec![[0.; 7], [1.; 7]],
+    };
+    for (time, expected) in [(0.17, 0.), (0.18, 0.175), (0.4, 0.35), (0.55, 0.5)] {
+        assert!((clock.sample(&list.0[0], time).unwrap()[0] - expected).abs() < 1e-6);
+    }
+}

@@ -109,7 +109,7 @@ class GestureController(
     internal val registrations = HashMap<Int, MotionBinding>(8)
     internal val transforms = HashMap<Int, TransformState>(8)
     private val handoffBounds = HashMap<Int, FloatArray>(4)
-    internal val sampled = DoubleArray(9)
+    internal val sampled = DoubleArray(if (KEYFRAMES && BOX_LISTS) 15 else 9)
     private val tmp2 = DoubleArray(2)
     private val tmp3 = DoubleArray(3)
     private val tmpNodes4 = LongArray(4)
@@ -388,6 +388,7 @@ class GestureController(
             if (id !in styleIds || scene.nodes[id]?.generation != slot.generation) {
                 if (scene.nodes[id]?.generation == slot.generation) priorScales[id] = slot.sample.factors
                 Native.gestureUnregister(h, styleKey(id), false)
+                if (BOX_LISTS && KEYFRAMES) scene.transforms.list(id)?.sample(null)
                 slots.remove()
                 composedTransforms.remove(id)
                 onTransformsChanged()
