@@ -381,6 +381,12 @@ unavailable, keep the read-only memory mapping. The primary window releases
 the last delivery reply at first pixel. A framed update borrows its expanded
 bytes only for the duration of the native call.
 
+A direct release that reads either refusal field in `exactDelivery()`
+links the Apple refusal reader and lists it among its signed capabilities.
+Each window observes the delegate's check and stops observing when it retires.
+Only the primary window starts the check. The `mac_push` test serves a damaged
+file for a signed update, relaunches and then serves the intact file.
+
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.

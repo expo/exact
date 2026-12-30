@@ -121,11 +121,6 @@ pub(super) fn inspect<const SELECT: u32>(
             if project(p, r, &facts).is_none() {
                 missing_resource("resources.host-fact-fields");
             }
-            // An installed host refuses the unknown fields themselves.
-            #[cfg(not(any(exact_core_product, exact_android_delivery)))]
-            if host == AdmissionHost::AppKit && host_facts::reads_refusal(p, r) {
-                missing_resource("resources.delivery-refusal");
-            }
         }
         if signature.is_some_and(|s| {
             (!sampled && !answer.is_some_and(|a| exact_core_data::answers(p, s.ty, a)))

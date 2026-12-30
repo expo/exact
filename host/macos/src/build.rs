@@ -893,6 +893,9 @@ fn build_compiled(
     swift_args.extend(swift_imports(work_dir));
     swift_args.extend(swift_job_flags(work_dir, options.release, &help));
     swift_args.extend(swift_defines(&selected));
+    if delivery_json.is_some() && selected.archive_plan.update_refusals {
+        swift_args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
+    }
     if reuse_host {
         let object = apple_tool!("compile macOS Swift development host" =>
             reuse::host_object(work_dir, &swift_args, &swift_sources));

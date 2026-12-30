@@ -401,6 +401,7 @@ selection_flags! {
         screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         frame_counts: true from exact_core_plan::host_facts::reads_frames(plan),
+        update_refusals: true from exact_core_plan::host_facts::reads_delivery_refusal(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
         motion_results: true [input, standard_library] from exact_core_plan::uses_motion_results(plan),

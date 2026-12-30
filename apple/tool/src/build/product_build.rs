@@ -522,8 +522,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
-        own.config.uikit.update_refusals =
-            exact_core_plan::host_facts::reads_delivery_refusal(&plan);
+        own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
         }
@@ -1170,9 +1169,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
                 };
                 registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
             }
-            own.config
-                .uikit
-                .link_checks(prefix, &mut header, &mut registry);
+            own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {

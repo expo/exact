@@ -197,6 +197,7 @@ class MacMenuView: SceneSelectView {
         swift.push_str("}\n");
     }
     let vectors = selected.vectors || selected.template_icons;
+    updates::emit_checks(selected, delivery, &mut header, &mut swift);
     updates::emit(&mut swift, delivery, ibex, framed, vectors);
     if delivery && selected.archive_plan.mac_table {
         writeln!(
