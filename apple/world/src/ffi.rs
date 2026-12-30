@@ -14,7 +14,7 @@ use crate::{WorldAnchor, WorldHaptic, WorldRow, WorldSession, MAX_RECORD_BYTES};
 use exact_game_core::PointerPhase;
 use exact_game_host::{Level, ViewFacts};
 #[cfg(feature = "surface")]
-use exact_gpu_surface::{Input, Modifiers, Phase, Pinch, Pointer, Wheel};
+use exact_gpu_surface::{Input, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
 use std::ffi::c_void;
 use std::path::Path;
 use std::slice;
@@ -422,6 +422,16 @@ unsafe fn copy_output<T: Copy>(out: *mut T, capacity: usize, data: &[T]) -> usiz
     count
 }
 
+#[cfg(feature = "surface")]
+fn surface_modifiers(bits: u8) -> Modifiers {
+    Modifiers {
+        shift: bits & 1 != 0,
+        control: bits & 2 != 0,
+        alt: bits & 4 != 0,
+        meta: bits & 8 != 0,
+    }
+}
+
 live_world! {
     /// Updates safe-area insets `[top, right, bottom, left]` in points without
     /// requiring a bounds or scale change (LLP 1225.004 D2).
@@ -715,24 +725,57 @@ live_world! {
         &session,
         phase: u8,
         contact: u8,
+        kind: u8,
         button: u8,
         modifiers: u8,
         x: f32,
         y: f32,
         timestamp_s: f64,
     ) -> bool {
-        let held = |bit: u8| modifiers & bit != 0;
-        let modifiers = Modifiers {
-            shift: held(1),
-            control: held(2),
-            alt: held(4),
-            meta: held(8),
-        };
+        let modifiers = surface_modifiers(modifiers);
         let at = [x, y];
         PHASES.get(usize::from(phase)).is_some_and(|&phase| {
-            let pointer = Pointer { phase, at, contact, button, modifiers };
+            let kind = match kind {
+                1 => PointerKind::Mouse,
+                2 => PointerKind::Touch,
+                3 => PointerKind::Pen,
+                _ => PointerKind::Unknown,
+            };
+            let pointer = Pointer { phase, at, contact, kind, button, modifiers };
             x.is_finite() && y.is_finite() && session.point(pointer, timestamp_s)
         })
+    }
+
+    /// Posts a key from a canvas with the characters of the current keyboard layout.
+    ///
+    /// # Safety
+    /// The handle must be live or null. Each string must be null or NUL-terminated.
+    #[cfg(feature = "surface")]
+    unsafe fn exact_world_surface_key(
+        &session,
+        code: *const std::ffi::c_char,
+        usage: u32,
+        down: bool,
+        modifiers: u8,
+        characters: *const std::ffi::c_char,
+        plain: *const std::ffi::c_char,
+    ) -> bool {
+        let read = |ptr: *const std::ffi::c_char| {
+            // SAFETY: Each non-null string lives for this call.
+            if ptr.is_null() {
+                return None;
+            }
+            unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().ok()
+        };
+        let (Some(code), Some(text), Some(plain)) = (read(code), read(characters), read(plain)) else {
+            return false;
+        };
+        let code = if code.is_empty() {
+            hid_usage_to_w3c_code(usage).unwrap_or(plain)
+        } else {
+            code
+        };
+        !code.is_empty() && session.surface_key(code, down, surface_modifiers(modifiers), text, plain)
     }
 
     /// Adds a step of the wheel for a surface; see `exact_world_surface.h`.
@@ -750,11 +793,12 @@ live_world! {
         y: f32,
         dx: f32,
         dy: f32,
+        modifiers: u8,
     ) {
         if [x, y, dx, dy].iter().all(|v| v.is_finite()) {
             let phase = PHASES[..4].get(usize::from(phase)).copied();
             let (at, delta) = ([x, y], [dx, dy]);
-            session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum, modifiers: Modifiers::default() }));
+            session.gesture(Input::Wheel(Wheel { at, delta, precise, phase, momentum, modifiers: surface_modifiers(modifiers) }));
         }
     }
 

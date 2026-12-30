@@ -58,6 +58,22 @@ extension UIGestureRecognizer {
 }
 
 extension SurfaceView {
+  override func forwardPresses(_ presses: Set<UIPress>, down: Bool, timestamp: TimeInterval) -> Bool
+  {
+    guard let handle else { return false }
+    var handled = false
+    for press in presses {
+      guard let key = press.key else { continue }
+      if exact_world_surface_key(
+        handle, "", UInt32(key.keyCode.rawValue), down, modifiers(key.modifierFlags),
+        key.characters, key.charactersIgnoringModifiers)
+      {
+        handled = true
+      }
+    }
+    return handled
+  }
+
   func listen() {
     guard !input.listens else { return }
     input.listens = true
@@ -65,7 +81,11 @@ extension SurfaceView {
     _ = SurfacePan(self, wheel: .continuous)
     _ = SurfacePan(self, wheel: .discrete)
     addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinch)))
-    addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hover)))
+    for type in [UITouch.TouchType.indirectPointer, .pencil] {
+      let hover = UIHoverGestureRecognizer(target: self, action: #selector(hover))
+      hover.allowedTouchTypes = [NSNumber(value: type.rawValue)]
+      addGestureRecognizer(hover)
+    }
   }
 
   @objc fileprivate func wheel(_ pan: UIPanGestureRecognizer) {
@@ -75,7 +95,7 @@ extension SurfaceView {
     if acceptsInput, let handle, precise || moved != .zero {
       exact_world_wheel(
         handle, precise ? pan.step : 255, false, precise, Float(at.x), Float(at.y),
-        Float(-moved.x), Float(-moved.y))
+        Float(-moved.x), Float(-moved.y), modifiers(pan.modifierFlags))
     }
   }
 
@@ -92,8 +112,10 @@ extension SurfaceView {
     guard acceptsInput, let handle else { return }
     let over = hover.state == .began || hover.state == .changed
     let at = hover.location(in: self)
+    let pen = hover.allowedTouchTypes.first?.intValue == UITouch.TouchType.pencil.rawValue
     _ = exact_world_point(
-      handle, over ? 4 : 5, 0, 0, modifiers(hover.modifierFlags), Float(at.x), Float(at.y), 0)
+      handle, over ? 4 : 5, 0, pen ? 3 : 1, 0, modifiers(hover.modifierFlags), Float(at.x),
+      Float(at.y), 0)
   }
 
   private func modifiers(_ flags: UIKeyModifierFlags) -> UInt8 {
@@ -108,8 +130,15 @@ extension SurfaceView {
     let at = touch.location(in: self)
     let mask = event?.buttonMask ?? []
     let button: UInt8 = mask.contains(.secondary) ? 2 : mask.contains(.button(3)) ? 1 : 0
+    let kind: UInt8
+    switch touch.type {
+    case .direct: kind = 2
+    case .pencil: kind = 3
+    case .indirectPointer: kind = 1
+    default: kind = 0
+    }
     return exact_world_point(
-      handle, phase, UInt8(clamping: contact), button, modifiers(event?.modifierFlags ?? []),
+      handle, phase, UInt8(clamping: contact), kind, button, modifiers(event?.modifierFlags ?? []),
       Float(at.x), Float(at.y), touch.timestamp)
   }
 

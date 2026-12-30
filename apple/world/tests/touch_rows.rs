@@ -72,6 +72,10 @@ fn each_visible_row_is_an_element_that_keeps_its_place() {
         let right = name == "Whole";
         runs += &format!("  precondition(rowsAreRead{name}() == {right}, \"{name}\")\n");
     }
+    let input = include_str!("../../surface/swift/TouchInput.swift");
+    let devices = include_str!("swift/TouchDevices.swift");
+    add("Devices", &format!("{input}\n{devices}"));
+    runs += "  hearDevices()\n";
     let read = "@_cdecl(\"exact_world_read\") func heard(_: OpaquePointer, _: Bool) {}\n";
     add("main", &format!("{runs}}}\n{read}"));
     assert!(compiler.args(["-o", "rows"]).status().unwrap().success());

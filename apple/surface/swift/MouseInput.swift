@@ -5,6 +5,7 @@ import AppKit
 final class SurfaceInput {
   /// The button of the last press. A second button is not heard until its release.
   fileprivate var button: Int?
+  fileprivate var pressedKind: UInt8 = 1
   /// Whether the surface takes the scroll that goes on, as its start decided.
   fileprivate var scrolls = false
   fileprivate var pendingStart: NSEvent?
@@ -25,6 +26,22 @@ extension NSEvent.Phase {
 }
 
 extension SurfaceView {
+  private func modifiers(_ flags: NSEvent.ModifierFlags) -> UInt8 {
+    let held: [(NSEvent.ModifierFlags, UInt8)] = [
+      (.shift, 1), (.control, 2), (.option, 4), (.command, 8),
+    ]
+    return held.reduce(0) { $0 | (flags.contains($1.0) ? $1.1 : 0) }
+  }
+
+  override func postKey(_ event: NSEvent, code: String, down: Bool) {
+    guard let handle else { return }
+    // AppKit raises an exception for characters on a modifier transition.
+    let flags = event.type == .flagsChanged
+    _ = exact_world_surface_key(
+      handle, code, 0, down, modifiers(event.modifierFlags),
+      flags ? "" : event.characters ?? "", flags ? "" : event.charactersIgnoringModifiers ?? "")
+  }
+
   func listen() {
     guard input.area == nil else { return }
     let area = NSTrackingArea(
@@ -54,15 +71,21 @@ extension SurfaceView {
   private func point(_ event: NSEvent, _ phase: UInt8) -> Bool {
     guard let handle else { return false }
     let (at, flags) = (at(event), event.modifierFlags)
-    let held: [(NSEvent.ModifierFlags, UInt8)] = [
-      (.shift, 1), (.control, 2), (.option, 4), (.command, 8),
-    ]
-    let modifiers = held.reduce(0) { $0 | (flags.contains($1.0) ? $1.1 : 0) }
+    let modifiers = modifiers(flags)
     // AppKit counts the right button before the middle one, and the web after it.
     let button = input.button ?? 0
     let number = button == 1 ? 2 : button == 2 ? 1 : UInt8(clamping: button)
     return exact_world_point(
-      handle, phase, 0, number, modifiers, Float(at.x), Float(at.y), event.timestamp)
+      handle, phase, 0, buttonKind(event, phase), number, modifiers, Float(at.x), Float(at.y),
+      event.timestamp)
+  }
+
+  private func buttonKind(_ event: NSEvent, _ phase: UInt8) -> UInt8 {
+    if phase == 5 { return input.pressedKind }
+    if phase == 0 || phase == 4 {
+      input.pressedKind = event.subtype == .tabletPoint ? 3 : 1
+    }
+    return input.pressedKind
   }
 
   private func press(_ event: NSEvent) {
@@ -135,7 +158,7 @@ extension SurfaceView {
     let at = at(event)
     exact_world_wheel(
       handle, phase, momentum, event.hasPreciseScrollingDeltas, Float(at.x), Float(at.y),
-      Float(delta.x), Float(delta.y))
+      Float(delta.x), Float(delta.y), modifiers(event.modifierFlags))
   }
 
   override func magnify(with event: NSEvent) {

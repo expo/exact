@@ -61,8 +61,21 @@ impl Surface for Ear {
     }
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         let heard = match input {
+            Input::Pointer(p) if p.kind != exact_gpu_surface::PointerKind::Unknown => {
+                format!("{:?} {:?}", p.phase, p.kind)
+            }
             Input::Pointer(pointer) => format!("{:?}", pointer.phase),
+            Input::Wheel(w) if w.modifiers.control => "zoom".into(),
             Input::Wheel(wheel) => format!("wheel {}", wheel.delta[1]),
+            Input::Key(key) if !key.key.is_empty() => format!(
+                "{} {} {:?} {:?} {} {}",
+                key.code,
+                key.key,
+                key.text(),
+                key.modifiers,
+                key.down,
+                key.repeat
+            ),
             Input::Key(key) => key.code.into(),
             _ => "busy".into(),
         };
@@ -259,4 +272,91 @@ fn a_reader_wakes_a_surface_at_rest() {
     assert_eq!(rows.text, "📁abc");
     assert_eq!(rows.selected, Some(4..7));
     assert_eq!((rows.height, rows.top), (10.0, -1.5));
+}
+
+#[test]
+fn a_canvas_hears_text_and_shortcuts() {
+    use exact_apple_world::ffi::*;
+    // SAFETY: This mount has no layer or callbacks. All buffers live through the call.
+    let handle = unsafe {
+        mount_in(
+            &[EAR],
+            Some("ear"),
+            None,
+            std::ptr::null_mut(),
+            [8; 2],
+            1.,
+            0,
+            None,
+            None,
+        )
+    };
+    let next = || {
+        let mut bytes = vec![0; 65536];
+        let mut len = 0;
+        let heard = wait("input", || unsafe {
+            exact_world_take_message(handle, bytes.as_mut_ptr(), bytes.len(), &mut len)
+                .then(|| String::from_utf8(bytes[..len].to_vec()).unwrap())
+        });
+        println!("{heard}");
+        heard
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let control = Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    let option = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let command = Modifiers {
+        meta: true,
+        ..Default::default()
+    };
+    let none = Modifiers::default();
+    for (code, usage, flags, chars, plain, key, typed, held) in [
+        (c"Digit1", 30, 1, c"!", c"1", "!", Some("!"), shift),
+        (c"KeyE", 8, 4, c"", c"e", "Dead", None, option),
+        (c"KeyC", 6, 2, c"\x03", c"c", "c", None, control),
+        (c"KeyE", 8, 0, c"é", c"e", "é", Some("é"), none),
+        (c"KeyO", 18, 4, c"ø", c"o", "ø", Some("ø"), none),
+        (c"KeyC", 6, 8, c"c", c"c", "c", None, command),
+        (c"Tab", 43, 1, c"\x19", c"\t", "Tab", None, shift),
+        (c"AltLeft", 226, 4, c"", c"", "Alt", None, option),
+    ] {
+        for (name, hid) in [(code, 0), (c"", usage)] {
+            for (down, repeat) in [(true, false), (true, true), (false, false)] {
+                assert!(unsafe {
+                    exact_world_surface_key(
+                        handle,
+                        name.as_ptr(),
+                        hid,
+                        down,
+                        flags,
+                        chars.as_ptr(),
+                        plain.as_ptr(),
+                    )
+                });
+                let typed = if down { typed } else { None };
+                let code = code.to_str().unwrap();
+                assert_eq!(
+                    next(),
+                    format!("{code} {key} {typed:?} {held:?} {down} {repeat}")
+                );
+            }
+        }
+    }
+    unsafe { exact_world_wheel(handle, 255, false, false, 0., 0., 0., 1., 2) };
+    assert_eq!(next(), "zoom");
+    for (kind, name) in [(1, "Mouse"), (2, "Touch"), (3, "Pen")] {
+        for (phase, step) in [(0, "Down"), (2, "Up")] {
+            assert!(unsafe { exact_world_point(handle, phase, 0, kind, 0, 0, 0., 0., 0.) });
+            assert_eq!(next(), format!("{step} {name}"));
+        }
+    }
+    unsafe { exact_world_close(handle) };
 }

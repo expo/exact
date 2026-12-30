@@ -35,6 +35,11 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
             "steps ? !leaves(delta)",
             "steps || momentum ? !leaves(delta)",
         ),
+        (
+            "WheelWithoutKeys",
+            "Float(delta.y), modifiers(event.modifierFlags)",
+            "Float(delta.y), 0",
+        ),
         ("AtRest", "guard delta != .zero else { return }", ""),
         (
             "StepsWithPhase",

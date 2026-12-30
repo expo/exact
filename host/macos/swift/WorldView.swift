@@ -377,8 +377,8 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard acceptsFirstResponder, let handle,
-      case (var w3cCode, let down)? = Self.worldKey(event, down: down)
+    guard acceptsFirstResponder, handle != nil,
+      case (let w3cCode, let down)? = Self.worldKey(event, down: down)
     else {
       return false
     }
@@ -395,10 +395,16 @@ class MacWorldView: NSView, WorldGamepadHost {
         heldModifiers &= ~key
       }
     }
+    postKey(event, code: w3cCode, down: down)
+    return true
+  }
+
+  @objc dynamic func postKey(_ event: NSEvent, code: String, down: Bool) {
+    guard let handle else { return }
+    var w3cCode = code
     w3cCode.withUTF8 {
       exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
     }
-    return true
   }
 
   /// Name a key by its physical code.

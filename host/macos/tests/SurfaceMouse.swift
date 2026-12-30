@@ -4,6 +4,7 @@ import AppKit
 class Recorder: NSView {
   let handle = OpaquePointer(bitPattern: 1)
   var pans: UInt32 = 0
+  @objc dynamic func postKey(_ event: NSEvent, code: String, down: Bool) {}
   var passed = 0
   // SurfaceView.leaves
   override var isFlipped: Bool { true }
@@ -17,16 +18,25 @@ var buttonsDown = 0
 var heard: [String] = []
 @discardableResult
 func exact_world_point(
-  _ handle: OpaquePointer, _ phase: UInt8, _ contact: UInt8, _ button: UInt8, _ modifiers: UInt8,
+  _ handle: OpaquePointer, _ phase: UInt8, _ contact: UInt8, _ kind: UInt8, _ button: UInt8,
+  _ modifiers: UInt8,
   _ x: Float, _ y: Float, _ time: Double
 ) -> Bool {
-  heard.append("point \(phase) button \(button) keys \(modifiers) at \(x) \(y)")
+  heard.append(
+    kind == 3 ? "pen \(phase)" : "point \(phase) button \(button) keys \(modifiers) at \(x) \(y)")
+  return true
+}
+func exact_world_surface_key(
+  _ handle: OpaquePointer, _ code: String, _ usage: UInt32, _ down: Bool, _ modifiers: UInt8,
+  _ text: String, _ plain: String
+) -> Bool {
+  heard.append("\(code) \(down) \(modifiers) \(text) \(plain)")
   return true
 }
 func exact_world_wheel(
   _ handle: OpaquePointer, _ phase: UInt8, _ momentum: Bool, _ precise: Bool, _ x: Float,
-  _ y: Float, _ dx: Float, _ dy: Float
-) { heard.append("wheel \(phase) \(momentum) \(precise) by \(dx + 0) \(dy)") }
+  _ y: Float, _ dx: Float, _ dy: Float, _ modifiers: UInt8
+) { heard.append("wheel \(phase) \(momentum) \(precise) by \(dx + 0) \(dy) keys \(modifiers)") }
 func exact_world_pinch(
   _ handle: OpaquePointer, _ phase: UInt8, _ x: Float, _ y: Float, _ scale: Float
 ) { heard.append("pinch \(phase) \(scale)") }
@@ -34,6 +44,8 @@ func exact_world_pinch(
 /// AppKit makes no event with a phase or a magnification of ours.
 final class Event: NSEvent {
   var at = NSPoint(x: 10, y: 20)
+  var pen = false
+  override var subtype: NSEvent.EventSubtype { pen ? .tabletPoint : .mouseEvent }
   var button = 0
   var keys: NSEvent.ModifierFlags = []
   var (fingers, runsOut): (NSEvent.Phase, NSEvent.Phase) = ([], [])
@@ -86,7 +98,13 @@ func hears(_ view: Recorder) -> Bool {
   view.mouseDown(with: mouse())
   buttonsDown = 0
   view.mouseUp(with: mouse())
-  view.scrollWheel(with: scroll(0, -1))
+  let pen = mouse()
+  pen.pen = true
+  view.mouseDown(with: pen)
+  view.mouseUp(with: mouse())
+  let step = scroll(0, -1)
+  step.keys = [.control, .option]
+  view.scrollWheel(with: step)
   // Up and down stay with the page, with the momentum of such a scroll in any direction.
   view.pans = 12
   view.scrollWheel(with: scroll(0, -5, .began))
@@ -95,6 +113,11 @@ func hears(_ view: Recorder) -> Bool {
   view.scrollWheel(with: scroll(-3, 1, .began))
   view.scrollWheel(with: scroll(0, -5, .ended))
   view.scrollWheel(with: scroll(0, -5, momentum: .changed))
+  let key = NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: [.option], timestamp: 1,
+    windowNumber: 0, context: nil, characters: "ø", charactersIgnoringModifiers: "o",
+    isARepeat: false, keyCode: 31)!
+  view.postKey(key, code: "KeyO", down: true)
   let pinch = Event()
   pinch.fingers = .changed
   view.magnify(with: pinch)
@@ -111,10 +134,12 @@ func hears(_ view: Recorder) -> Bool {
       "point 3 button 1 keys 0 at 10.0 80.0",
       "point 0 button 0 keys 0 at 10.0 80.0",
       "point 2 button 0 keys 0 at 10.0 80.0",
-      "wheel 255 false false by 0.0 40.0",
-      "wheel 0 false true by 3.0 -1.0",
-      "wheel 2 false true by 0.0 5.0",
-      "wheel 1 true true by 0.0 5.0",
+      "pen 0", "pen 2",
+      "wheel 255 false false by 0.0 40.0 keys 6",
+      "wheel 0 false true by 3.0 -1.0 keys 0",
+      "wheel 2 false true by 0.0 5.0 keys 0",
+      "wheel 1 true true by 0.0 5.0 keys 0",
+      "KeyO true 4 ø o",
       "pinch 1 1.25",
     ]
 }

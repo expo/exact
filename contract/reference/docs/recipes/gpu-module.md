@@ -391,10 +391,10 @@ there, and pass a boolean that picks one.
 
 | `Input` | What it says |
 |---|---|
-| `Pointer(p)` | A finger or the mouse: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
-| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android fills `w.modifiers`. |
+| `Pointer(p)` | A finger, a pen or the mouse: `p.kind`, `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android, iOS and macOS fill `w.modifiers`. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
-| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android fills `k.key` and `k.modifiers`. |
+| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android, iOS and macOS fill `k.key` and `k.modifiers`. |
 | `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
@@ -429,8 +429,31 @@ Input::Key(key) if key.down => match key.text() {
 },
 ```
 
-On iOS, macOS, Linux, Windows and the web `k.key` is empty, no modifier is set and `k.text()`
-gives nothing. Read `k.code` there.
+On iOS and macOS, a hardware shortcut such as Control+C keeps its letter. When Option
+selects a character such as `ø`, `k.modifiers.alt` is false so `k.text()` returns that character.
+A dead key gives `Dead`. The keyboard layout supplies the composed character. On Linux,
+Windows and the web, read `k.code`. Those hosts leave `k.key` empty and key modifiers unset.
+
+For a terminal, use `p.kind` to choose what a drag does. The first finger and the mouse can
+both have `p.contact == 0`. iOS and macOS identify the device. Handle `Unknown` for other hosts.
+Control and the wheel can zoom even if a plain scroll arrives in the same frame.
+
+```rust
+use exact_gpu_surface::{Input, Phase, PointerKind};
+
+fn action(input: Input<'_>) -> &'static str {
+    match input {
+        Input::Pointer(p) if p.phase == Phase::Move => match p.kind {
+            PointerKind::Touch => "scroll",
+            PointerKind::Pen | PointerKind::Mouse => "select",
+            PointerKind::Unknown => "drag",
+        },
+        Input::Wheel(w) if w.modifiers.control => "zoom",
+        Input::Wheel(_) => "scroll",
+        _ => "ignore",
+    }
+}
+```
 
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
