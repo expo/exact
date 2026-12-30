@@ -105,6 +105,8 @@ exact-linux-api = { path = "../../linux/api" }
 exact-grants = { path = "../../../grants" }
 exact-js-ibex = { path = "../../../js/ibex" }
 exact-js-ibex-compile = { path = "../../../js/ibex-compile" }
+exact-service-authority = { path = "../../../services/authority" }
+exact-service-http = { path = "../../../services/http" }
 exact-module-schema = { path = "../../../modules/schema" }
 exact-scene = { path = "../../../scene" }
 exact-windows-editor = { path = "../editor" }

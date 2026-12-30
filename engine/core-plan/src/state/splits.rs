@@ -272,15 +272,11 @@ pub(super) struct Departure {
 pub(super) struct Requests {
     #[cfg(exact_confirm_leave)]
     pub(super) departure: Option<Box<Departure>>,
-    pub(super) panes: Option<PaneRequests>,
-}
-
-/// The presentation and the column width that each mounted page requests, by its visit.
-#[derive(Clone, Default)]
-pub(super) struct PaneRequests {
-    by_visit: BTreeMap<u64, PaneRequest>,
-    /// Whether `by_visit` has changed since the host's entries were projected from it.
-    changed: Cell<bool>,
+    /// Only pages that request a width or presentation need a map by visit.
+    pub(super) panes: Option<BTreeMap<u64, PaneRequest>>,
+    pub(super) placeholder: bool,
+    /// Layout has changed a request since the host projected its entries.
+    pub(super) changed: Cell<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -360,7 +356,7 @@ fn hide_panes<'v>(
 }
 
 impl State {
-    pub(super) fn pane_requests(&self) -> Option<&PaneRequests> {
+    pub(super) fn pane_requests(&self) -> Option<&BTreeMap<u64, PaneRequest>> {
         self.split_saved_styles.requests.as_ref()?.panes.as_ref()
     }
 
@@ -371,7 +367,7 @@ impl State {
     ) -> SplitPanes<'a> {
         SplitPanes {
             specs: routes.splits(),
-            requests: self.pane_requests().map(|requests| &requests.by_visit),
+            requests: self.pane_requests(),
         }
     }
 
@@ -438,7 +434,11 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
     }
 
     pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
-        self.requests()?.by_visit.get(&visit)?.presentation
+        self.state
+            .as_ref()?
+            .pane_requests()?
+            .get(&visit)?
+            .presentation
     }
 
     /// The declared splits, with the widths that mounted visits ask for.
@@ -455,8 +455,7 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         state.map_or(bare, |state| state.split_panes(routes))
     }
 
-    /// Whether a turn has changed the presentation or the column width that a mounted page
-    /// requests since the host last called `pane_requests_projected`.
+    /// Whether presentation, column width or placeholder presence changed since projection.
     pub fn pane_requests_changed(&self) -> bool {
         self.requests()
             .is_some_and(|requests| requests.changed.get())
@@ -468,8 +467,8 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
         }
     }
 
-    fn requests(&self) -> Option<&PaneRequests> {
-        self.state.as_ref()?.pane_requests()
+    fn requests(&self) -> Option<&Requests> {
+        self.state.as_ref()?.split_saved_styles.requests.as_deref()
     }
 
     fn ignored_edges(&self, slot: SlotId) -> u8 {
@@ -978,7 +977,6 @@ pub(super) fn route_columns(
     if plain && router_override.is_none() && !changed {
         return Ok(());
     }
-    let mut requests = state.split_saved_styles.requests.as_mut().and_then(|r| r.panes.as_mut());
     let Some((table, _)) = &state.routes else {
         return Ok(());
     };
@@ -1006,7 +1004,14 @@ pub(super) fn route_columns(
         PropId::NavigationSplit as u16,
         PropId::NavigationPresentation as u16,
     );
-    if let Some(requests) = requests.as_mut() {
+    let requests = &mut state.split_saved_styles.requests;
+    let placeholder = has_splits && !sites.placeholders.is_empty();
+    if placeholder != requests.as_ref().is_some_and(|r| r.placeholder) {
+        let request = requests.get_or_insert_with(Default::default);
+        request.placeholder = placeholder;
+        request.changed.set(true);
+    }
+    if let Some(Requests { panes: Some(panes), changed, .. }) = requests.as_deref_mut() {
         let mut next = BTreeMap::new();
         for &(slot, visit) in &sites.keyed {
             let presentation = sites.presentations.get(&slot).and_then(|text| {
@@ -1029,14 +1034,15 @@ pub(super) fn route_columns(
                 next.insert(visit, request);
             }
         }
-        if requests.by_visit != next {
-            requests.by_visit = next;
-            requests.changed.set(true);
+        if *panes != next {
+            *panes = next;
+            changed.set(true);
         }
     }
+    let requests = requests.as_ref().and_then(|r| r.panes.as_ref());
     let splits = SplitPanes {
         specs: routes.splits(),
-        requests: requests.as_ref().map(|requests| &requests.by_visit),
+        requests,
     };
     let projected = project_stacks_with_presentation_requests(
         &routes.table,
@@ -1044,7 +1050,7 @@ pub(super) fn route_columns(
         routes.presentations(),
         splits,
         geom,
-        |visit| requests.as_ref()?.by_visit.get(&visit)?.presentation,
+        |visit| requests?.get(&visit)?.presentation,
     );
     // An outlet can unmount while its modal group is still on the stack.
     let modal_bounds = &mut state.split_saved_styles.modal_bounds;

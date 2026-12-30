@@ -35,6 +35,7 @@ final class MenuModule: ExactModule, ExactMenuPresenter {
   var presentations = 0
   var finish: ((NSMenuItem?) -> Void)?
   var accept = true
+  var delay = false
 
   func presentMenu(
     _ menu: NSMenu, in view: NSView, at point: NSPoint, selected: NSMenuItem?,
@@ -45,6 +46,8 @@ final class MenuModule: ExactModule, ExactMenuPresenter {
     if let selected {
       precondition(menu.items.map(\.title) == ["Folder", "Folder", "Closed"])
       precondition(menu.items.contains(selected) && style(selected).checkable)
+      self.finish = finish
+    } else if delay {
       self.finish = finish
     } else {
       precondition(menu.items.map(\.title) == ["Archive"] && !style(menu.items[0]).checkable)

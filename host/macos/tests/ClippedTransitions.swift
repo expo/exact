@@ -22,6 +22,7 @@ final class Snapshot {
 }
 func skipsTransitions(_: SessionView) -> Bool { false }
 let macScaleKeyframes = false
+let macListTransitions = false
 struct MacScaleSample { let value: CGFloat? }
 final class SceneLayerNode: NSView {
   override var isFlipped: Bool { true }
