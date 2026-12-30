@@ -2,10 +2,6 @@ import ExactModules
 import LocalAuthentication
 import Security
 
-#if os(iOS)
-  import UIKit
-#endif
-
 /// Both calls refer to the worker that supplied the access control, even if a reload
 /// replaces the worker while the prompt is on screen.
 public typealias ExactSecretPrompt = (
@@ -36,11 +32,4 @@ extension ExactModuleContext {
     }
     return prompt
   }
-
-  #if os(iOS)
-    /// The scene of the view that made `call`. A hold ends when this scene leaves the foreground.
-    public func secretScene(for call: CallContext) -> UIScene? {
-      ((try? sdk(call, grant: "local-auth"))?.anchor as? UIView)?.window?.windowScene
-    }
-  #endif
 }

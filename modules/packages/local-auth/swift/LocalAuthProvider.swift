@@ -42,7 +42,8 @@ final class ExactLocalAuthModule: ExactModule {
           // A hold prompt leaves the single unlock for a write, and the current hold until
           // this one replaces it.
           if hold {
-            guard let scene = context.secretScene(for: call),
+            let scene = try context.windowScene(call)
+            guard
               scene.activationState == .foregroundActive
                 || scene.activationState == .foregroundInactive
             else { throw ModuleCallError.busy(resource: "prompt") }

@@ -130,16 +130,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       return true
     }
     func prompt(
-      _ reason: String, busy: Bool = false, secret: String? = nil, hold: Bool = false
+      _ reason: String, busy: Bool = false, secret: String? = "vault.key", hold: Bool = false
     ) async throws -> LocalAuthStatus {
       let call = CallContext(
         sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .userGesture,
         userActivation: true, foreground: true)
-      sdk.begin(call, resolve: { [self] _ in busy ? nil : owner }, live: { true })
+      sdk.begin(
+        call, resolve: { [self] _ in busy ? nil : owner.presentedViewController ?? owner },
+        live: { true })
       sdk.bind(context, call, grants: ["local-auth"])
       defer { sdk.retire(call.requestId) }
       let args = ExactLocalAuth_AuthenticateArgs(
-        reason: reason, secret: secret ?? name, hold: hold ? .foreground : nil)
+        reason: reason, secret: secret, hold: hold ? .foreground : nil)
       return try await module.authenticate(context: call, args: args).status
     }
     func unlock() async throws {
@@ -187,23 +189,38 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let held = "vault.held"
     check(view.beginSecret(name, hold: true) == nil, "held a name without hold=")
     check(view.beginSecret(held, hold: true) != nil, "refused a name with hold=")
-    do {
-      _ = try await prompt("refused", hold: true)
-      failures.append("held a name without hold=")
-    } catch ModuleCallError.invalidArgument(let field, _) where field == "hold" {}
+    for secret in [nil, name] {
+      do {
+        _ = try await prompt("refused", secret: secret, hold: true)
+        failures.append("held a missing or ineligible name")
+      } catch ModuleCallError.invalidArgument(let field, _) where field == "hold" {}
+    }
     check(evaluated == nil, "a refused hold prompted")
     let scene = view.window?.windowScene
     check(scene != nil, "the view has no scene")
     func holding(_ reason: String) async throws -> LAContext? {
-      let status = try await prompt(reason, secret: held, hold: true)
-      check(status == .authenticated, "\(reason): no hold")
-      return evaluated
+      do {
+        let status = try await prompt(reason, secret: held, hold: true)
+        check(status == .authenticated, "\(reason): no hold")
+        return evaluated
+      } catch ModuleCallError.busy(let resource) {
+        failures.append("\(reason): busy \(resource)")
+        return nil
+      }
     }
     check(
       try await prompt("background", secret: held, hold: true) == .failed && evaluated == nil,
       "a prompt completed after its scene entered the background")
     weak var first = try await holding("hold")
-    weak var second = try await holding("replace")
+    let page = UIViewController()
+    page.modalPresentationStyle = .fullScreen
+    page.view.backgroundColor = .systemBackground
+    await withCheckedContinuation { done in
+      owner.present(page, animated: false) { done.resume() }
+    }
+    check(
+      view.window == nil && page.view.window != nil, "full-screen page did not detach the anchor")
+    weak var second = try await holding("full-screen replacement")
     check(first == nil && second != nil, "a new hold did not replace the old one")
     NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
     check(second != nil, "an inactive scene ended the hold")
