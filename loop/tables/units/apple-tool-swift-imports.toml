@@ -5,7 +5,7 @@ exclusive = ["simulator"]
 gate = false
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apps/stocktake/modules/stock", "apple/native-views", "modules/apple-runtime", "modules/rust-runtime", "modules/schema/src", "apple/tool/src/build/native_views", "host/macos/src/build.rs", "host/macos/src/swift_job.rs", "host/macos/src/presentation.rs", "host/macos/src/swift_inputs.rs"]
+paths = ["apps/stocktake/modules/stock", "apple/native-views", "modules/apple-runtime", "modules/rust-runtime", "modules/schema/src", "apple/tool/src/build/native_views", "host/macos/src/build.rs", "host/macos/src/build_dev.rs", "host/macos/src/swift_job.rs", "host/macos/src/presentation.rs", "host/macos/src/swift_inputs.rs"]
 requires = ["xcrun --find simctl", "xcrun --find swiftc", "xcrun --find metal", "xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --sdk iphoneos --show-sdk-path"]
 
 reason = "Check the release host and development registration against the selected C imports. The editor must see renamed arguments after a failed compile and forget removed providers. A warm build must catch a change to a transitive header alone. Simulator reuse must distinguish a Contract edit from a Swift package edit. An invalid shader must stop the build with its file and line."

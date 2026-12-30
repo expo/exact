@@ -415,7 +415,11 @@ pub fn check_linked(
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
-        artwork: match exact_windows::Artwork::needed(&plan) || cfg!(feature = "clipboard-image") {
+        artwork: match exact_windows::Artwork::needed(&plan)
+            || cfg!(any(
+                feature = "clipboard-image",
+                feature = "clipboard-read-image"
+            )) {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),

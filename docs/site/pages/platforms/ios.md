@@ -26,9 +26,13 @@ The first run can take several minutes to prepare the Simulator host. The termin
 
 To open one named example on the prebuilt Simulator host, run `exact dev ios --preview "Long title"`. Use the exact name of a `preview` in `app.contract` or one of its imports. Omitted callbacks do nothing. A save that needs a new view tree reopens the selected preview automatically. If an edit breaks the sample or renames it, the last working sample stays open until the selected name builds again.
 
-For example, add this row and preview beside your app component.
+For example, this app has a row and a preview of it with a longer title.
 
 ```contract
+component App:
+  view:
+    Row(title="Lunch")
+
 component Row(title: string):
   view:
     column padding=16:
@@ -403,7 +407,7 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant together with `background_tasks`.
 - The [`app.spotlight`](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) grant.
 
-On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` for external signing. Unless the app embeds a watch app or a compiled extension from `host.ios.extensions`, you can also [sign the build locally](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone). Pass `--provisioning-profile` once for the app and once for each extension. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
+On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` for external signing. Unless the app embeds a watch app, you can also [sign the build locally](../../../@main/modules/AUTHORING.md#sign-a-development-build-for-your-iphone). Pass `--provisioning-profile` once for the app and once for each extension. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
 
 For other apps, the default is a device. If the prebuilt host and the module SDK both lack a feature the app uses, such as `audio` or [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), the checkout can still link the app from source. Use `exact build ios --sdk simulator` or either device command above. Leave out `--host-pack` and `--profile app-drop`. The fallback link keeps the device default. Use `exact build ios --unsigned` for external signing or `exact build ios --sign-identity ID --provisioning-profile FILE` to sign locally on macOS.
 

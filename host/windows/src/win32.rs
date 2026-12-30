@@ -584,7 +584,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
-    let _look = targets.look.watch(hwnd);
+    let _look = targets.look.watch(
+        hwnd,
+        exact_core_plan::plan_reads_orientation(app.program.app.plan()),
+    );
     #[cfg(feature = "dialog-blur")]
     let _effects = (!cfg!(feature = "uniform")
         && exact_core_plan::backdrops::has_blur(app.program.app.plan()))
@@ -710,7 +713,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
-    #[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
+    #[cfg(any(
+        feature = "clipboard-image",
+        feature = "clipboard-read-image",
+        feature = "clipboard-rgba"
+    ))]
     if hwnd == (*sender).hwnd
         && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
             || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
@@ -960,7 +967,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     #[cfg(feature = "appearance")]
-    if hwnd == (*sender).hwnd && targets.look.message(message, wparam) {
+    if hwnd == (*sender).hwnd && targets.look.message(hwnd, message, wparam) {
         post(Input::Tick);
     }
     let x = lparam as i16 as i32;

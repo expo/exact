@@ -53,6 +53,11 @@ fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     let window: &[_] = &["capture", "brightness"];
     for (request, class, methods) in [
         (
+            r#"transform="skewX(10deg)" transition="transform 1s""#,
+            "ListNative",
+            &["observe"][..],
+        ),
+        (
             "wakelock=\"screen\"",
             "power.WakeNative",
             &["takeDelta"][..],
@@ -735,4 +740,11 @@ fn only_an_app_that_shows_a_file_has_the_viewer_and_its_provider() {
             );
         }
     }
+}
+
+#[test]
+fn the_list_transition_stub_never_ships() {
+    let plan = contract::compile("component App:\n  view:\n    box\n").unwrap();
+    let dex = ["exact.android.ListTransitionsStubKt".to_owned()].into();
+    assert!(verify(&plan, false, &dex, "").is_err());
 }
