@@ -130,6 +130,7 @@ impl WindowConfig {
 pub struct TransportSecurity {
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
+    pub allows_arbitrary_loads_in_web_content: bool,
 }
 
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`

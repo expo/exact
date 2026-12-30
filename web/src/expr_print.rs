@@ -351,13 +351,16 @@ pub(super) fn load_slot(
     let option = kind == TypeKind::Option;
     let bool_val = kind == TypeKind::Bool;
     let scalar_text = bool_val || kind == TypeKind::Number;
-    let mut value = scope.slot(
-        plan,
-        id,
+    // Constant and ID proofs discard the script. The plan slot already
+    // distinguishes reads without walking the page to number its live slots.
+    let index = if scope.proof_kind.is_some() {
+        id as usize
+    } else {
         slots(plan)
             .binary_search(&id)
-            .map_err(|_| crate::bindings::missing::why(plan, id, code))?,
-    );
+            .map_err(|_| crate::bindings::missing::why(plan, id, code))?
+    };
+    let mut value = scope.slot(plan, id, index);
     if scope.gesture
         && crate::control::gesture_values::slots(plan)
             .values()
