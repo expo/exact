@@ -349,6 +349,62 @@ fn refusals(source: &str) -> [Option<Vec<(String, String, contract_syntax::Span)
     })
 }
 
+/// `Outer` has no list of its own: one arm hands its `children` to the list of `Inner`. Both forms
+/// lower the children by the checks of a row, so they refuse and draw the same.
+#[test]
+fn children_that_are_rows_through_a_component_in_one_arm_share_its_body() {
+    let page = |child: &str| {
+        format!(
+            r#"component App:
+  state end = false
+  state taps = 0
+  action flip:
+    end = !end
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      text `${{taps}}`
+      button "Flip" press=flip
+      Outer(end=end):
+        {child}
+      Outer(end=!end):
+        text "b"
+      Outer(end=false):
+        {child}
+      Inner():
+        text "d"
+      Inner():
+        text "e"
+component Outer(end: bool):
+  slot
+  view:
+    column:
+      if end:
+        Inner():
+          children
+      else:
+        column:
+          children
+component Inner:
+  slot
+  view:
+    list height=90:
+      children
+"#
+        )
+    };
+    let source = page("button \"a\" press=tap");
+    let (shared, inline) = lowered_for(&source, true);
+    assert_eq!(uses(&shared), [("Inner", 3), ("Outer", 3)]);
+    let plans = (Outcome::Accepted(shared), Outcome::Accepted(inline));
+    assert!(compare("forwarded", plans, &[]).unwrap() > 0);
+    let hover = "view aria-label=\"a\" role=\"group\":\n          :hover:\n            background-color=\"red\"";
+    let [shared, inline] = refusals(&page(hover));
+    assert_eq!(shared, inline);
+    assert!(shared.is_some());
+}
+
 /// A row of the platform's list takes no hover look of its own, also through a call.
 #[test]
 fn a_row_among_children_is_a_row_of_the_list() {
