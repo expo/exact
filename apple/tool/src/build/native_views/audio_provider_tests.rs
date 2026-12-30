@@ -269,6 +269,66 @@ fn ios_answer_before_scene() -> crate::Result<()> {
 #[test]
 #[ignore = "launches a collection app in the iOS Simulator"]
 fn ios_answer_before_scene_with_history() -> crate::Result<()> {
+    let dir = history_app()?;
+    run_incoming("call-history", &dir.path().join("app.contract"))
+}
+
+#[test]
+fn collection_call_transport_admission() -> crate::Result<()> {
+    let dir = history_app()?;
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let compile = || {
+        let contract::PortCompiled::Collection(app) = contract::CompileSession::new()
+            .compile_path_ported_for_target(&entry, "ios")
+            .unwrap()
+        else {
+            panic!("expected the history collection")
+        };
+        app
+    };
+    let compiled = compile();
+    contract::check_plan_target(compiled.plan.plan(), "ios", Some(&compiled.map), &entry).unwrap();
+    let check = || crate::admit::check_ios_plan(compiled.plan.plan(), app, true, true);
+    let advice = check().unwrap();
+    let path = app.join("app.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    let apple = manifest.as_object_mut().unwrap().remove("apple").unwrap();
+    fs::write(&path, manifest.to_string())?;
+    let missing = check();
+    manifest["apple"] = apple;
+    manifest["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("local/other".into());
+    fs::write(&path, manifest.to_string())?;
+    fs::create_dir_all(app.join("modules/other/ios"))?;
+    fs::write(app.join("modules/other/ios/Other.swift"), "")?;
+    fs::write(
+        app.join("modules/other/module.contract"),
+        "module:\n  requires media.microphone\n  requires device.calls\n  async second() -> unit\n",
+    )?;
+    let source =
+        fs::read_to_string(&entry)?.replace("  action forward:", "  action forward:\n    second()");
+    fs::write(&entry, format!("use second from \"local/other\"\n{source}"))?;
+    let two = compile();
+    let duplicate = crate::admit_ios_plan(two.plan.plan(), app, true);
+    assert!(
+        advice.unused.is_empty() && missing.is_err() && duplicate.is_err(),
+        "{advice:?} missing={missing:?} duplicate={duplicate:?}"
+    );
+    assert!(missing
+        .unwrap_err()
+        .iter()
+        .any(|e| e.message.contains("NSMicrophoneUsageDescription")));
+    assert!(duplicate
+        .unwrap_err()
+        .iter()
+        .any(|e| e.message.contains("device.calls")));
+    Ok(())
+}
+
+fn history_app() -> crate::Result<tempfile::TempDir> {
     let app = root().join("modules/packages/calls/tests/ios");
     let dir = tempfile::tempdir_in(&app)?;
     let history = dir.path();
@@ -284,7 +344,7 @@ fn ios_answer_before_scene_with_history() -> crate::Result<()> {
     }
     let entry = history.join("app.contract");
     fs::copy(app.join("history.contract"), &entry)?;
-    run_incoming("call-history", &entry)
+    Ok(dir)
 }
 
 #[cfg(target_os = "macos")]

@@ -833,6 +833,11 @@ impl OriginState {
         (self.admitted.iter()).find(|e| e.posted.is_some() && !e.committed)
     }
 
+    /// A write would still be refused because the first window has not arrived.
+    pub fn opening(&self) -> bool {
+        matches!(self.phase, Phase::Opening | Phase::Reading)
+    }
+
     /// How many admitted edits have no outcome.
     #[inline]
     pub fn waiting(&self) -> usize {

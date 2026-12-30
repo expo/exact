@@ -47,6 +47,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   private var pendingReadySession: UnsafeMutableRawPointer?
   private var pendingReadyViewport: (size: CGSize, font: Float)?
   private var refusal: UIStackView?
+  var refused: Bool { refusal != nil }
   private lazy var retryButton = UIButton(type: .system)
   private lazy var wake = OriginWake { [weak self] in self?.woke($0) }
 
@@ -60,7 +61,16 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     hasPositiveLayout = true
     guard attempt >= 0 else { return }
     if let mounted {
-      adoptOrigin(self, mounted, area)
+      if adoptOrigin(self, mounted, area) {
+        let shortcut = openingShortcut(self, "")
+        let record = takeOriginRecord(self)
+        if !shortcut.isEmpty {
+          mounted.open(shortcut)
+        } else if record.map(mounted.restoreWindowActivity) != true {
+          mounted.take()
+        }
+        originStartupWitness(self, "mounted")
+      }
       _ = mounted.resize(area)
     } else if pendingReadySession != nil {
       self.pump(attempt)
@@ -216,7 +226,9 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   }
 
   private func show(_ message: String, retry: ExactOriginRetry) {
+    let windowless = openingWithoutWindow(self)
     refuseOrigin(self, message)
+    if windowless { return }
     let token = attempt
     let label = UILabel()
     label.text = message
@@ -312,7 +324,13 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
       window = nil
       return
     }
-    disconnectOrigin(self)
+    if disconnectOrigin(self) {
+      window?.rootViewController = nil
+      window = nil
+      hasPositiveLayout = false
+      if pendingReadySession != nil { pump(attempt) }
+      return
+    }
     attempt = -1
     hasPositiveLayout = false
     _ = wake.advance()
@@ -351,8 +369,8 @@ private func closeOriginDelivery(_: some UIViewController) {}
 
 @MainActor private func openingWithoutWindow<T>(_: T) -> Bool { false }
 @MainActor private func connectingOrigin<T>(_ startup: T) -> T { startup }
-@MainActor private func disconnectOrigin<T>(_: T) {}
-@MainActor private func adoptOrigin<T>(_: T, _: SessionView, _: CGRect) {}
+@MainActor private func disconnectOrigin<T>(_: T) -> Bool { false }
+@MainActor private func adoptOrigin<T>(_: T, _: SessionView, _: CGRect) -> Bool { false }
 @MainActor private func prepareOrigin<T>(_: T, _: SessionView) -> Bool { true }
 @MainActor private func refuseOrigin<T>(_: T, _: String) {}
 @MainActor private func finishPendingModuleTurn<T>(_: T) -> Bool { false }

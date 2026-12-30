@@ -1,9 +1,8 @@
 //! A timed origin's live clock through the presentation entries the product binds.
 use super::*;
 use crate::clock::Seed;
-use crate::startup_tests::{clock_fixture, listing, product, Styled, CLOCK_FIXTURE};
+use crate::startup_tests::{clock_fixture, listing, Styled, CLOCK_FIXTURE};
 use exact_engine_api::{Revision, DEFAULT_VIEWPORT};
-use exact_engine_origin::CollectionLinks;
 use exact_origin_start::Progress;
 use exact_plan::Value;
 use std::{sync::mpsc, time::Duration};
@@ -42,12 +41,18 @@ fn seeded(
 
 /// Start `app` on a fresh directory and mount the certified session it hands over.
 fn mounted(app: &contract::CompiledCollection) -> (*mut c_void, tempfile::TempDir) {
+    let (raw, dir, _) = mounted_with_wakes(app);
+    (raw, dir)
+}
+
+fn mounted_with_wakes(
+    app: &contract::CompiledCollection,
+) -> (*mut c_void, tempfile::TempDir, mpsc::Receiver<()>) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("timer");
     let (wake, wakes) = mpsc::channel();
-    let envelope = app.envelope.clone();
-    let mut starting = crate::collection::projected(
-        CollectionLinks::for_admitted_plan(&app.plan),
+    let requests = !app.plan.plan().modules.is_empty();
+    let mut starting = crate::start_with_registry(
         app.envelope.clone(),
         path,
         1,
@@ -57,7 +62,13 @@ fn mounted(app: &contract::CompiledCollection) -> (*mut c_void, tempfile::TempDi
         Box::new(move || {
             let _ = wake.send(());
         }),
-        move || product(&envelope, listing()),
+        move || {
+            let mut links = listing();
+            if requests {
+                links.select_requests();
+            }
+            crate::Product::for_plan(&app.plan, links)
+        },
     )
     .unwrap()
     .joining();
@@ -69,7 +80,7 @@ fn mounted(app: &contract::CompiledCollection) -> (*mut c_void, tempfile::TempDi
             Progress::Refused(why) => panic!("{}", why.message()),
         }
     };
-    (Presentation::new(live), temp)
+    (Presentation::new(live), temp, wakes)
 }
 
 unsafe fn open(raw: *mut c_void, clocked: bool) {
@@ -849,6 +860,82 @@ fn an_appkit_origin_acknowledges_a_popover_and_its_toggle_handler() {
         toggle(menu);
         assert_eq!(slot(raw, "visible"), Some(Value::Bool(true)));
         assert_eq!(present().1, [[menu.node, 5, menu.generation, 0, 0]]);
+        exact_origin_view_free(raw);
+    }
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn collection_call_turn_releases_its_history_and_starts_the_transport() {
+    use super::modules::{exact_origin_modules_publish, exact_origin_modules_take};
+    unsafe extern "C" fn receive(
+        owner: *mut c_void,
+        ticket: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: bool,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        *owner.cast::<u64>() = ticket;
+    }
+    unsafe extern "C" fn cancel(_: *mut c_void, _: u64) {}
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/calls/tests/ios");
+    let dir = tempfile::tempdir_in(&fixture).unwrap();
+    let entry = dir.path().join("app.contract");
+    let mut manifest = contract::Manifest::read(&fixture).unwrap().json;
+    manifest.as_object_mut().unwrap().remove("intents");
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::copy(fixture.join("history.contract"), &entry).unwrap();
+    std::fs::create_dir_all(dir.path().join("modules/transport/ios")).unwrap();
+    for file in [
+        "modules/transport/module.contract",
+        "modules/transport/ios/Transport.swift",
+    ] {
+        std::fs::copy(fixture.join(file), dir.path().join(file)).unwrap();
+    }
+    let contract::PortCompiled::Collection(app) = contract::CompileSession::new()
+        .compile_path_ported_for_target(&entry, "ios")
+        .unwrap()
+    else {
+        panic!("expected the history collection")
+    };
+    let (raw, _directory, wakes) = mounted_with_wakes(&app);
+    unsafe {
+        assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+        let mut ticket = 0u64;
+        let owner = std::ptr::addr_of_mut!(ticket).cast();
+        exact_origin_modules_take(raw, owner, false, receive, cancel);
+        assert_eq!(ticket, 0, "the first read has not reached the session");
+        while ticket == 0 {
+            wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+            (*raw.cast::<Presentation>()).pump();
+            exact_origin_modules_take(raw, owner, false, receive, cancel);
+        }
+        let sample =
+            br#"{"kind":"incoming","id":"1","displayName":"Office","video":false,"token":""}"#;
+        let mut take = false;
+        assert!(exact_origin_modules_publish(
+            raw,
+            ticket,
+            sample.as_ptr(),
+            sample.len(),
+            &mut take
+        ));
+        assert!(take);
+        let reader = ticket;
+        exact_origin_modules_take(raw, owner, false, receive, cancel);
+        assert_ne!(ticket, reader);
+        let session = &mut *raw.cast::<Presentation>();
+        assert!(session.modules.take_ordinary().is_empty());
+        assert_eq!(session.started.engine.0.unsaved(), 1);
+        assert_eq!(session.started.engine.0.turns(0).len(), 1);
         exact_origin_view_free(raw);
     }
 }

@@ -381,11 +381,15 @@ mod modules {
             engine.settle(before);
             let changed = before != engine.next_turn_index();
             self.post_released();
+            self.prune();
             (result, changed)
         }
     }
 
     entry!(exact_origin_modules_take(s, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
+        if s.started.engine.0.collection_opening() {
+            return;
+        }
         let (notices, _) = s.module_turn(|calls, engine| calls.collect(engine, activated));
         for notice in notices {
             notice.send(owner, receive, cancel);

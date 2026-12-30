@@ -30,19 +30,19 @@ extension AppDelegate {
 @MainActor func openCollection(_ app: AppDelegate, failed: @escaping @MainActor () -> Void) -> Bool
 {
   if let opening = app.opening {
-    opening.failures.append(failed)
+    guard !opening.controller.refused else { return false }
+    if app.pendingSession == nil { opening.failures.append(failed) }
     return true
   }
   let startup = OriginStartup()
   let opening = Opening(startup)
+  opening.failures.append(failed)
   app.opening = opening
   startup.begin(
     viewport: (
       UIScreen.main.bounds.size, Float(UIFont.preferredFont(forTextStyle: .body).pointSize)
     ))
-  if app.opening == nil { return false }
-  opening.failures.append(failed)
-  return true
+  return app.opening != nil || startup.mounted != nil
 }
 
 @MainActor func openingWithoutWindow(_ startup: OriginStartup) -> Bool {
@@ -50,13 +50,15 @@ extension AppDelegate {
     && (UIApplication.shared.delegate as? AppDelegate)?.opening?.controller === startup
 }
 
-@MainActor func disconnectOrigin(_ startup: OriginStartup) {
+@MainActor func disconnectOrigin(_ startup: OriginStartup) -> Bool {
   guard let app = UIApplication.shared.delegate as? AppDelegate,
-    app.opening?.controller === startup
-  else { return }
-  refuseOrigin(startup, "The scene disconnected while opening.")
+    let opening = app.opening, opening.controller === startup
+  else { return false }
+  // A scene can disappear before its first layout. Keep the call's writer
+  // and subscription available to the next scene.
+  if app.pendingSession != nil || !opening.failures.isEmpty { return true }
   app.opening = nil
-  if let host = app.pendingSession { _ = adoptPendingSession(app, host.frame) }
+  return false
 }
 
 @MainActor func connectingOrigin(_ scene: OriginStartup) -> OriginStartup {
@@ -92,14 +94,12 @@ extension AppDelegate {
   return true
 }
 
-@MainActor func adoptOrigin(_ startup: OriginStartup, _ host: SessionView, _ area: CGRect) {
+@MainActor func adoptOrigin(_ startup: OriginStartup, _ host: SessionView, _ area: CGRect) -> Bool {
   guard startup.window != nil, let app = UIApplication.shared.delegate as? AppDelegate,
     app.pendingSession === host
-  else {
-    return
-  }
+  else { return false }
   app.opening = nil
   _ = adoptPendingSession(app, area)
   startup.view.addSubview(host)
-  host.take()
+  return true
 }

@@ -425,6 +425,11 @@ pub(crate) enum Unlinked {
     AccountCollection,
 }
 
+fn links_incoming_calls(plan: &Plan) -> bool {
+    local::calls(plan)
+        .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
+}
+
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
 fn unlinked_providers(
@@ -457,10 +462,7 @@ fn unlinked_providers(
             ..Default::default()
         }
     };
-    let calls_linked = session == Unlinked::Collection
-        && local::calls(plan).any(|m| {
-            modules::provider_interface(plan.str(m.package)) == modules::calls::PACKAGE_ID
-        });
+    let calls_linked = session == Unlinked::Collection && links_incoming_calls(plan);
     let calls = local::calls(plan).filter(|row| {
         if session == Unlinked::AccountCollection {
             return false;

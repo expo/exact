@@ -341,6 +341,9 @@ pub(super) fn command(
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
     }
+    if hooks.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
+    }
     if hooks.gestures {
         directory.as_mut_os_string().push("-gestures");
     }

@@ -2,6 +2,12 @@
 use super::*;
 
 impl Collecting {
+    /// Wait to start a subscription whose first sample can write to the collection.
+    #[cfg(feature = "app-modules")]
+    pub fn collection_opening(&self) -> bool {
+        self.state().is_some_and(|state| state.opening())
+    }
+
     /// The inner engine. The host calls [`Collecting::settle`] before another action runs.
     pub fn engine_mut(&mut self) -> &mut CoreEngine {
         &mut self.engine

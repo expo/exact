@@ -51,7 +51,8 @@ over that session and its subscription. If the session fails to open, the
 host logs the failure and ends the call as failed once CallKit accepts it.
 
 With a local collection, the host opens the database after reporting the
-call. The first window uses the same database and reader. If file protection
+call. The subscription waits for the initial read so the first event can
+write a row. The first window uses the same database and reader. If file protection
 prevents the open, the call fails and the app receives no actions from it.
 An account collection cannot use `callEvents` on iOS. Canvas apps still
 need a scene.
