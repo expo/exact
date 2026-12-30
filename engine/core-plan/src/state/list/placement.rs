@@ -245,6 +245,37 @@ impl List {
         Ok(restored((offset, shift)))
     }
 
+    /// A replacement can fill the host clip beyond the estimated end.
+    /// Stop once the end is measured, even if a child overflows its row.
+    pub(super) fn replacement_preparation(
+        &self,
+        index: &SizeIndex,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> Option<(f64, WindowTarget)> {
+        self.port?;
+        let placement = &self.placement;
+        if placement.revealed || placement.directed {
+            return None;
+        }
+        let top = placement
+            .planner
+            .host_offset()
+            .unwrap_or(self.observed_offset)
+            .min(port.maximum);
+        if top <= self.offset + index.leading() {
+            return None;
+        }
+        let end = feedback::physical_max(index, port);
+        if top <= end || end_measured(self, index, f64::from(port.height)) {
+            return None;
+        }
+        Some(if placement.planner.pinned() {
+            (end, WindowTarget::PrepareEnd)
+        } else {
+            (top, WindowTarget::Prepare(Some(top)))
+        })
+    }
+
     pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
         let offset = (self.offset + index.leading()).max(0.);
         (offset, WindowTarget::Prepare(None))
