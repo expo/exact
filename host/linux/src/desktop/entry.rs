@@ -214,8 +214,25 @@ fn protocol(provider: api::Provider) -> String {
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(beside_queries(provider))
         .collect();
     format!("{}{linked}", provider.protocol())
+}
+
+/// The parts of the window with commands of an app with live queries.
+fn beside_queries(provider: api::Provider) -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "query-clock")]
+    let parts = [
+        cfg!(feature = "reads").then_some(api::live::READS),
+        cfg!(feature = "sends").then_some(api::live::SENDS),
+        cfg!(feature = "query-motion").then_some(api::live::MOTION),
+    ];
+    #[cfg(not(feature = "query-clock"))]
+    let parts = [None; 3];
+    parts
+        .into_iter()
+        .flatten()
+        .filter(move |_| provider.query_window())
 }
 
 /// Checks the library beside the program for `--verify`.

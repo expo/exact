@@ -940,4 +940,108 @@ component App:
             Ok(())
         });
     }
+
+    #[cfg(all(feature = "query-motion", feature = "commands", feature = "reads"))]
+    async fn fade() {
+        let opened = async || {
+            for _ in 0..500 {
+                for window in Window::list_toplevels() {
+                    if ["Harbor", "Ada"]
+                        .iter()
+                        .all(|text| labelled(&window, text).is_some())
+                    {
+                        return window;
+                    }
+                }
+                glib::timeout_future(Duration::from_millis(20)).await;
+            }
+            panic!("the window shows no answer of the crate and the server");
+        };
+        let window = opened().await;
+        // The widget that fades, which can be the text or the box around it.
+        let shown = || {
+            let mut at = labelled(&window, "Harbor").unwrap();
+            let mut least = at.opacity();
+            while let Some(parent) = at.parent() {
+                least = least.min(parent.opacity());
+                at = parent;
+            }
+            least
+        };
+        assert_eq!(shown(), 1.);
+        let press = labelled(&window, "Leave").unwrap();
+        let press = press.ancestor(gtk4::Button::static_type()).unwrap();
+        press.downcast::<gtk4::Button>().unwrap().emit_clicked();
+        let mut between = 0;
+        for _ in 0..500 {
+            let now = shown();
+            if now == 0. {
+                assert!(between > 2, "the box jumped to its end");
+                window.downcast::<Window>().unwrap().close();
+                return;
+            }
+            between += usize::from((0.2..0.8).contains(&now));
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the box still shows at {}", shown());
+    }
+
+    #[cfg(all(feature = "query-motion", feature = "commands", feature = "reads"))]
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn a_window_with_rust_queries_and_requests_plays_a_transition() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let name =
+            "layers::tests::queried::a_window_with_rust_queries_and_requests_plays_a_transition";
+        let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let source = format!(
+            r#"source person() -> string:
+  url "http://{}/person"
+component App:
+  state away = false
+  resource title = title() as shape string
+  resource person = person() as shape string
+  action leave:
+    away = true
+  view:
+    column width=300 height=300:
+      text person
+      text title opacity=(away ? 0 : 1) transition="opacity 1s linear"
+      button "Leave" press=leave width=80
+"#,
+            server.local_addr().unwrap()
+        );
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name);
+        let named = r#"{"app":{"id":"org.example.fade","name":"Fade"}}"#;
+        std::fs::write(path("app.json"), named).unwrap();
+        std::fs::write(path("app.contract"), source).unwrap();
+        let plan = contract::compile_path(&path("app.contract")).unwrap();
+        let answer = exact_engine_carrier::Answered {
+            key: 1,
+            reply: exact_engine_api::Reply::Called(Ok(Value::str("Harbor").to_bytes())),
+        };
+        let answer = serde_json::to_string(&answer).unwrap();
+        let worker = path("worker");
+        let script = format!("#!/bin/sh\nread call\necho 'exact-carrier {answer}'\nread call\n");
+        std::fs::write(&worker, script).unwrap();
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        alone(name, fade(), |name| {
+            std::thread::spawn(move || {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
+                lines.find(|line| line.is_empty()).unwrap();
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 5";
+                write!(stream, "{head}\r\nConnection: close\r\n\r\n\"Ada\"").unwrap();
+            });
+            gtk4::init().unwrap();
+            gtk4::Settings::default()
+                .unwrap()
+                .set_gtk_enable_animations(true);
+            let mut app = api::live::describe(root.path(), &plan, false, "sample").unwrap();
+            app.name = name;
+            start::query_windows(app, plan.clone(), LaunchUrl::default(), false, worker)
+        });
+    }
 }

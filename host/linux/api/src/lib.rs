@@ -67,7 +67,8 @@ pub use images::{
 pub use local::{Binding, Row};
 pub use remote::{
     asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, reads_with_headers,
-    request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
+    request_headers, socket_url, transport, web_link, Transport, HEADERS_REPAIR,
+    LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -486,6 +487,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
+    #[cfg(feature = "query-clock")]
+    if cfg!(not(feature = "query-motion")) && motion && presenter.query_window() {
+        return Err(live::MOTION_REPAIR.into());
+    }
     if MOTION {
         motion::owned(app, p, presenter, drags)?;
     }
@@ -593,8 +598,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
+    let shows_remote = linked || presenter.query_window();
     if app.payload.is_some()
-        && (app.id != p.app_id || app.binding.is_some() || (!linked && app.images.remote()))
+        && (app.id != p.app_id || app.binding.is_some() || (!shows_remote && app.images.remote()))
     {
         return Err(
             "Linux bundled providers require the declared app identity and no other provider"

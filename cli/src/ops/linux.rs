@@ -79,6 +79,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(api::live::window_parts(app, plan))
         .collect()
 }
 
@@ -753,7 +754,11 @@ fn stamp(
     copy_videos(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    let keeps = plan.root_settings_required() || (app.app_code.is_some() && plan.router.is_some());
+    // The running copy holds the store of its submissions.
+    let submits = provider.query_window() && api::transport(app, plan) == api::Transport::Sends;
+    let keeps = submits
+        || plan.root_settings_required()
+        || (app.app_code.is_some() && plan.router.is_some());
     if signed
         || keeps
         || app.images.photos()
