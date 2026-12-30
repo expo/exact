@@ -1220,3 +1220,21 @@ fn android_hover_pointer_requires_a_canvas_box() {
         );
     }
 }
+
+#[test]
+fn windows_hover_records() {
+    use native_tables::NativeTables;
+    let links = Links {
+        native: Some(&const { NativeTables::DYNAMIC.with_windows_display(false) }),
+        ..DYNAMIC
+    };
+    for record in ["PointerEvent", "HoverEvent"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = false\n  action over(inside: bool, e: {record}):\n    on = inside\n  view:\n    box width=50 height=50 hover=over\n"
+        )).unwrap();
+        let admission = links
+            .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(admission.missing, Default::default(), "{record}");
+    }
+}

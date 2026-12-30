@@ -458,7 +458,8 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
                     button
                 } else {
                     crate::Button::Up
-                },
+                }
+                .with_buttons(crate::turns::other_buttons(w)),
             };
             if let Some(slot) = port.moved.keep(motion) {
                 let mut event = port.targets.capture(Input::Tick);

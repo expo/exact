@@ -662,6 +662,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         reports,
         surfaces,
         no_images,
+        windows_hover: host == AdmissionHost::Portable && links.windows_display(),
         has_submit,
         has_error,
         has_drag_start,

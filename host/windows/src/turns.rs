@@ -178,6 +178,19 @@ fn pointer_positions<C: Sources>(
     (hit, hit)
 }
 
+/// WM_MOUSEMOVE puts Shift and Control between the right and middle buttons.
+#[cfg(all(feature = "pointers", any(windows, test)))]
+pub(super) fn other_buttons(flags: usize) -> u8 {
+    (flags & 2 | (flags & 0x70) >> 2) as u8
+}
+
+#[cfg(feature = "pointers")]
+#[test]
+fn hover_buttons_exclude_modifiers() {
+    assert_eq!(other_buttons(0x0d), 0);
+    assert_eq!(other_buttons(0x72), 30);
+}
+
 pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
     host: &mut Host<C>,
     input: Input,

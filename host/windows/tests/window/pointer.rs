@@ -388,3 +388,178 @@ fn cursor_regions_follow_rows_after_scrolling() {
     assert_eq!(send(at_top), Cursor::Text);
     assert!(!display.host.presented().unwrap().has_only_readonly_rows());
 }
+
+#[cfg(feature = "pointers")]
+#[test]
+fn hover_records_follow_the_mouse_in_layout_pixels() {
+    use exact_windows::Button;
+    let source = r#"component App:
+  state result = ""
+  action over(inside: bool, e: PointerEvent):
+    result = `${inside} ${e.pointerType} ${e.clientX},${e.clientY} ${e.offsetX},${e.offsetY} ${e.button} ${e.buttons} ${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey}`
+  view:
+    column:
+      box width=100 height=60 border="4px solid red" hover=over
+      text result testId="result"
+"#;
+    // Feed the Linux host the crossings GTK reports at the same border box.
+    let mut linux = Display::boot(contract::compile(source).unwrap(), (480, 360), 96).unwrap();
+    linux.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    let node = linux.host.presented().unwrap().hovers[0].node;
+    let mut crossing = |x, buttons, inside: bool| {
+        let mouse = exact_engine_api::Crossing {
+            at: exact_engine_api::MouseRelease {
+                client: [x, 16.],
+                border: Some([x, 16.]),
+                modifiers: 5,
+                detail: 1,
+            },
+            buttons,
+        };
+        linux
+            .host
+            .hover(node, inside.then_some([0., 0., 100., 60.]), Some(&mouse))
+            .unwrap();
+        linux.dispatch(Expose, |f, _| Ok(f)).unwrap();
+        linux.host.text("result").unwrap()
+    };
+    let enter = crossing(50., 0, true);
+    let leave = crossing(120., 1, false);
+    assert_eq!(enter, "true mouse 50,16 46,12 -1 0 true false true false");
+    assert_eq!(
+        leave,
+        "false mouse 120,16 116,12 -1 1 true false true false"
+    );
+    for dpi in [96, 144] {
+        let mut app = Display::boot(contract::compile(source).unwrap(), (480, 360), dpi).unwrap();
+        let held = Held {
+            shift: true,
+            alt: true,
+            ..Held::default()
+        };
+        let moved = |x, button| MouseMove(x * dpi as i32 / 96, 16 * dpi as i32 / 96, held, button);
+        let mut send = |event| {
+            app.dispatch(event, |f, _| Ok(f)).unwrap();
+            app.host.text("result").unwrap_or_default()
+        };
+        send(Expose);
+        assert_eq!(send(moved(50, Button::Up)), enter);
+        assert_eq!(send(moved(120, Button::Down)), leave);
+        assert_eq!(
+            send(moved(50, Button::Up.with_buttons(6))),
+            crossing(50., 6, true)
+        );
+        send(moved(60, Button::Up));
+        assert_eq!(
+            send(Leave),
+            "false mouse 60,16 56,12 -1 0 true false true false"
+        );
+    }
+}
+
+#[cfg(feature = "semantics")]
+#[test]
+fn hover_uses_the_line_under_the_mouse() {
+    let source = r#"component App:
+  state result = "start"
+  action over(inside: bool, e: HoverEvent):
+    result = `${inside} ${e.x},${e.y} ${e.width},${e.height} ${e.pointerType}`
+  view:
+    column:
+      text width=80:
+        text "One two three four five six seven" hover=over
+      text result testId="result"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (320, 240), 96).unwrap();
+    let show = |f, _| Ok(f);
+    app.dispatch(Expose, show).unwrap();
+    let parts = &app.host.presented().unwrap().hovers;
+    let first = parts[0];
+    let r = parts
+        .iter()
+        .find(|c| c.node == first.node && c.rect.y > first.rect.y)
+        .expect("wrapped word")
+        .rect;
+    app.dispatch(Move(r.x + 1, r.y + 1), show).unwrap();
+    assert_eq!(
+        app.host.text("result"),
+        Some(format!("true {},{} {},{} mouse", r.x, r.y, r.w, r.h))
+    );
+    app.dispatch(Leave, show).unwrap();
+    assert_eq!(
+        app.host.text("result").as_deref(),
+        Some("false 0,0 0,0 mouse")
+    );
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn hover_follows_a_scrolled_row_only_on_motion() {
+    let mut app = overlay(
+        r#"component App:
+  state report = "start"
+  action over(n: number, inside: bool, e: HoverEvent):
+    report = `${report} ${n}:${inside}:${e.y}`
+  view:
+    column:
+      list listStyle="none" width=100 height=80:
+        for n in range(90) key=n:
+          box width=100 height=40 flex-shrink=0 hover=over(n)
+      text report testId="report"
+"#,
+    );
+    let mut send = |event| {
+        app.dispatch(event, |f, _| Ok(f)).unwrap();
+        app.host.text("report").unwrap()
+    };
+    send(Expose);
+    assert_eq!(send(Move(10, 10)), "start 0:true:0");
+    assert_eq!(send(Wheel(10, 10, 48.)), "start 0:true:0 0:false:0");
+    assert_eq!(send(Move(10, 10)), "start 0:true:0 0:false:0 1:true:-8");
+}
+
+#[cfg(feature = "shell")]
+#[test]
+fn hover_leaves_once_when_disabled_or_covered_and_silently_when_removed() {
+    for (body, expected) in [
+        (
+            r#"button "Disable" width=100 height=60 disabled=changed hover=over"#,
+            "in out",
+        ),
+        (
+            r#"box width=100 height=60 hover=over
+      if changed:
+        box position="absolute" inset=0 background-color="red""#,
+            "in out",
+        ),
+        (
+            r#"if !changed:
+        box width=100 height=60 hover=over"#,
+            "in",
+        ),
+    ] {
+        let source = format!(
+            r#"component App:
+  state changed = false
+  state log = "start"
+  action over(inside: bool):
+    if inside:
+      log = "in"
+      changed = true
+    else:
+      log = log + " out"
+  view:
+    column position="relative":
+      {body}
+      text log testId="log"
+"#
+        );
+        let mut app = Display::boot(contract::compile(&source).unwrap(), (320, 240), 96).unwrap();
+        for event in [Expose, Move(8, 8), Expose, Leave] {
+            app.dispatch(event, |f, _| Ok(f)).unwrap();
+            if !matches!(event, Expose) {
+                assert_eq!(app.host.text("log").as_deref(), Some(expected), "{body}");
+            }
+        }
+    }
+}

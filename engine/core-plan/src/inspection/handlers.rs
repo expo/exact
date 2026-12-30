@@ -16,6 +16,7 @@ pub(super) struct Handlers<'a> {
     pub(super) reports: bool,
     pub(super) surfaces: bool,
     pub(super) no_images: bool,
+    pub(super) windows_hover: bool,
     pub(super) has_submit: bool,
     pub(super) has_error: bool,
     pub(super) has_drag_start: bool,
@@ -60,6 +61,7 @@ impl Handlers<'_> {
             reports,
             surfaces,
             no_images,
+            windows_hover,
             has_submit,
             has_error,
             has_drag_start,
@@ -102,6 +104,7 @@ impl Handlers<'_> {
                 {
                     Some("handlers.contextmenu-conditional")
                 }
+                E::Hover if windows_hover => None,
                 E::Hover if p.hover_pointer(p.handler(id)) => match host {
                     UIKit | AppKit | AdmissionHost::Gtk => None,
                     AndroidCanvas

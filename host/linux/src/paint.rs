@@ -235,7 +235,7 @@ pub struct Painted {
     /// What each posed box around a target lets through of it.
     #[cfg(feature = "poses")]
     posed: Vec<(Target, posed::Upright)>,
-    /// Nodes that listen for the pointer passing over them, in paint order.
+    /// Hover targets and the boxes that can cover them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
     /// Each pointer handler or cursor region and the number of controls painted before it.
@@ -390,6 +390,8 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     // The kept rows carry their controls, but not how many lie under each of these.
     #[cfg(feature = "pointer-events")]
     let eligible = eligible && painted.pointers.is_empty();
+    #[cfg(feature = "pointing")]
+    let eligible = eligible && painted.hovers.is_empty();
     #[cfg(feature = "desktop-video")]
     let eligible = eligible && painted.video.is_none();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
@@ -1030,7 +1032,10 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "drawn-elsewhere")]
     let hovers = hovers || native.hovers(id);
     #[cfg(feature = "pointing")]
-    if hovers && !navigation.inert(snapshot, view.companion, id) {
+    // Later boxes can cover a listener even if they have no handler of their own.
+    if (hovers || !out.hovers.is_empty() && !ignored)
+        && !navigation.inert(snapshot, view.companion, id)
+    {
         out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.

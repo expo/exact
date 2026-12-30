@@ -1397,6 +1397,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || frames
         || fonts
         || report.scales
+        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
         || report.moves
         || exact_core_plan::key_groups(plan)
         || exact_core_plan::backdrops::has_blur(plan);
