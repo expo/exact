@@ -2,8 +2,9 @@
 //! style shows that nothing else can change.
 use super::placer::{Cell, Placer};
 use super::support::{
-    can_reuse_prebuilt, col_span_area_x, init_simple_cols, insert_or_reuse_childless,
-    positioned_item_offset, record_grid_child_obs, solve_childless_item,
+    can_reuse_prebuilt, check_auto_min_col, col_span_area_x, exceeds_share, init_simple_cols,
+    insert_or_reuse_childless, limits_read, own_minimum, positioned_item_offset,
+    record_grid_child_obs, signed_h_margin, solve_childless_item,
 };
 use super::{is_flexible, publish_grid, ItemSolvers};
 use crate::geometry::*;
@@ -12,7 +13,7 @@ use crate::geometry::*;
 use crate::no_std_prelude::*;
 use crate::repeat::columns_in;
 use crate::sizing::finalize_simple_tracks;
-use crate::tracks::{unit, Breadth, SmallBuf, Track};
+use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 
 const MAX_DIRTY: usize = 8;
@@ -40,6 +41,8 @@ enum Rows {
 
 /// The only grids that an edit lays out in part. `cols` receives their columns.
 /// - The columns follow from the width of the grid: lengths, percentages and `minmax(0, 1fr)`.
+///   So does `1fr` while no item is wider than its share. The second result says that there is
+///   one, for `Patch::keeps_shares`.
 /// - Each row has a given height, or follows its own items alone.
 ///
 /// `place_items` then asks that the items fill the rows in order.
@@ -48,9 +51,9 @@ fn sizes_rows_apart(
     geom: &BoxGeometry,
     cols: &mut [Track],
     calc: &CalcTable,
-) -> Option<Rows> {
-    let reads_items = init_simple_cols(columns, geom.basis[0], calc, cols)?;
-    if reads_items != (false, false) {
+) -> Option<(Rows, bool)> {
+    let (reads_minimums, reads_widths) = init_simple_cols(columns, geom.basis[0], calc, cols)?;
+    if reads_widths {
         return None;
     }
     // A flexible one can be lower than its items, by the rounding of its share.
@@ -69,10 +72,10 @@ fn sizes_rows_apart(
         }
     }
     if given {
-        return Some(Rows::Given);
+        return Some((Rows::Given, reads_minimums));
     }
     let free = geom.basis[1].is_none() && geom.limits[1] == [LayoutUnit::ZERO, LayoutUnit::MAX];
-    free.then_some(Rows::Content)
+    free.then_some((Rows::Content, reads_minimums))
 }
 
 /// `None` if an item names its row, or its cell takes a search, as behind one over several rows.
@@ -147,7 +150,7 @@ pub(super) fn try_patch_prev_grid(
     let ncols = columns.len();
     let mut col_tracks = SmallBuf::<Track, 4>::from_elem(Track::collapsed(), ncols);
     let cols: &mut [Track] = &mut col_tracks;
-    let rows = sizes_rows_apart((s, columns), &geom, cols, calc)?;
+    let (rows, reads_minimums) = sizes_rows_apart((s, columns), &geom, cols, calc)?;
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;
 
     let (inner_x, _) = finalize_simple_tracks(cols, col_gap, &geom, 0);
@@ -198,10 +201,12 @@ pub(super) fn try_patch_prev_grid(
         geom: &geom,
         cols,
         given: &given,
+        col_gap,
         row_gap: i64::from(row_gap.raw()),
+        reads_minimums,
         pf,
         laid_out,
-        solvers: ItemSolvers::new(cold, s, false),
+        solvers: ItemSolvers::new(cold, s, reads_minimums),
         prev_serial,
         kids,
         cells: &cells,
@@ -210,6 +215,9 @@ pub(super) fn try_patch_prev_grid(
         size: old_size,
         baselines,
     };
+    if reads_minimums {
+        patch.keeps_shares(cold)?;
+    }
     let (mut touched, mut at, mut shrinks) = (0, 0, false);
     while at < dirty_len {
         let old = patch.size.height;
@@ -256,7 +264,10 @@ struct Patch<'a, 'b> {
     cols: &'a [Track],
     /// Every row, where each has a given height.
     given: &'a [Track],
+    col_gap: LayoutUnit,
     row_gap: i64,
+    /// Whether the least width of an item can widen a column.
+    reads_minimums: bool,
     pf: FragmentId,
     /// The turn of that layout.
     laid_out: Epoch,
@@ -272,6 +283,80 @@ struct Patch<'a, 'b> {
 }
 
 impl Patch<'_, '_> {
+    /// Whether the flexible columns were as wide in the earlier layout as with no item in them, and
+    /// would be so without the changed items. `lay_out_item` asks the same of each as it is now.
+    fn keeps_shares(&self, cold: &ColdContext<'_>) -> Option<()> {
+        // In columns of `1fr`, one that an item holds at its rounded share leaves the others at least
+        // theirs, rounded down. Other factors can leave less: the sum can fall below 1, and the
+        // products of the general solver are rounded.
+        for (at, col) in self.cols.iter().enumerate() {
+            if let Breadth::Flex(_) = col.max {
+                if col.weight() != ONE_FR {
+                    return None;
+                }
+                let shown = |i: usize| {
+                    let alone = self.cells[i].columns.map(usize::from) == [at, at + 1];
+                    alone.then(|| self.shows_width(i)).flatten()
+                };
+                if !(0..self.kids.len()).find_map(shown)? {
+                    return None;
+                }
+            }
+        }
+        // An item as wide as a column that is rounded up holds it, and the others share what it
+        // leaves (CSS Grid 2 §12.7.1). Once it is narrower, they can be a unit narrower too.
+        let (tree, calc) = (self.ctx.tree, self.ctx.tree.calc_table());
+        for &i in self.dirty {
+            let [start, end] = self.cells[i].columns.map(usize::from);
+            if !exceeds_share(self.cols, &self.cols[start..end]) {
+                continue;
+            }
+            let info = tree.node_info(self.kids[i]);
+            if info.style_epoch > self.laid_out {
+                return None;
+            }
+            // Its content does not count over several columns, nor beside a minimum of its own.
+            if end - start > 1 || own_minimum(info.style, calc)?.is_some() {
+                continue;
+            }
+            let room = self.cols[start].base - signed_h_margin(info.style, calc)?;
+            // Without a serial, the record can be older than the layout.
+            if self.prev_serial.is_none() || !cold.was_narrower(self.kids[i], info.epoch, room) {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    /// Whether an unchanged item was offered the width that its column has now. `None` if its layout
+    /// does not show the width it was offered.
+    fn shows_width(&self, i: usize) -> Option<bool> {
+        if self.dirty.contains(&i) {
+            return None;
+        }
+        let (tree, calc) = (self.ctx.tree, self.ctx.tree.calc_table());
+        let info = tree.node_info(self.kids[i]);
+        let is_leaf = info.children.is_empty() && info.has_leaf;
+        let parent = (self.geom, self.s);
+        let (x, width) = self.area_x(i);
+        let widths =
+            |space: &ConstraintSpace| (space.fixed[0], space.available[0], space.percent_basis[0]);
+        let offered = |width| {
+            let area = [(x, width), (0, LayoutUnit::ZERO)];
+            let geometry = ItemGeometry::new(parent, (info.style, is_leaf), area, false, calc);
+            Some(widths(
+                &geometry.ok()?.space.normalize_for(info.deps, info.hints),
+            ))
+        };
+        let now = offered(width)?;
+        // One that a narrower column would leave as wide holds its column at that width itself.
+        if offered(width + LayoutUnit::from_raw(1))? == now {
+            return None;
+        }
+        let old = self.list.get(i)?.fragment;
+        Some(self.ctx.arena.with_space(old, |_, space| widths(space)) == now)
+    }
+
     /// Lays out the row of the changed item `at`, and steps past those in it. Returns how many
     /// items it laid out.
     fn lay_out_row(
@@ -462,6 +547,12 @@ impl Patch<'_, '_> {
         let ((has_kids, is_leaf), _) =
             self.solvers
                 .eligible((tree, arena), self.s, calc, ch, &info)?;
+        let [start, end] = self.cells[i].columns.map(usize::from);
+        let mut most = None;
+        if self.reads_minimums {
+            let (cols, gap, env) = (self.cols, self.col_gap, self.geom.env);
+            most = check_auto_min_col(self.ctx, ch, start, end, cols, gap, env, cold, budget)?;
+        }
         let area = [self.area_x(i), row];
         let parent = (self.geom, self.s);
         let mut geometry = ItemGeometry::new(parent, (cs, is_leaf), area, false, calc).ok()?;
@@ -506,7 +597,7 @@ impl Patch<'_, '_> {
         let ends = [0, self.kids.len() - 1];
         super::record_baselines(&mut self.baselines, i, ends, flow[1], height, lines);
         if let Some(serial) = self.prev_serial.filter(|_| !in_slot) {
-            let [start, end] = self.cells[i].columns.map(usize::from);
+            let read = most.filter(|_| end - start == 1 && !fitted && (has_kids || is_leaf));
             record_grid_child_obs(
                 self.ctx,
                 cold,
@@ -516,7 +607,7 @@ impl Patch<'_, '_> {
                 (start, end, follows_items),
                 (id, run),
                 (fitted, false),
-                None,
+                read.and_then(|most| limits_read(most, cs, calc)),
             );
         }
         let fragment = id;

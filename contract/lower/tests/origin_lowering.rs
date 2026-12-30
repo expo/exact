@@ -476,3 +476,22 @@ component Notes:
     );
     assert!(!silent_code.contains(&(Opcode::BindLocal as u8)));
 }
+
+#[test]
+fn an_oversized_action_names_the_copies_of_a_collection_app() {
+    let steps: String = (0..60).map(|i| format!("    let v{i} = {i}\n")).collect();
+    let source = NOTES.replace(
+        "  view:\n",
+        &format!(
+            "  action clear:\n{steps}    draft = \"\"\n  action many:\n{}  view:\n",
+            "    clear()\n".repeat(20)
+        ),
+    );
+    let error = lower(&source).unwrap_err().remove(0);
+    assert_eq!(error.id, "syntax-call-size");
+    assert!(
+        error.message.ends_with("Call `clear` from fewer places or shorten its body. An app with a synced collection holds a copy of each called action."),
+        "{}",
+        error.message
+    );
+}

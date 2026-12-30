@@ -465,3 +465,30 @@ fn a_percentage_row_of_lanes_counts_in_the_row_of_the_lanes() {
         }
     }
 }
+
+/// Texts in one flexible column, narrower than it, whose height follows from that of their row.
+#[test]
+fn an_edit_in_a_flexible_column_shows_at_a_height_that_follows_the_row() {
+    let ratio = |s: &mut BoxStyle| s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    let half = |s: &mut BoxStyle| s.size[1] = HALF;
+    let full = |s: &mut BoxStyle| s.size[1] = FULL;
+    for given in [&ratio as &dyn Fn(&mut BoxStyle), &half, &full] {
+        let words = |n| text(with(style(Display::Block), given), n);
+        let mut around = style(Display::Grid);
+        around.grid.columns = vec![GridTrackSize::Fr(1.); 2];
+        let items = vec![words(3), high(50.), words(5), words(2)];
+        let tree = node(page(300.), vec![node(around, items)]);
+        let width = |width| Edit::Style(0, page(width));
+        let edits = [
+            Edit::Text(2, 9),
+            width(200.),
+            Edit::Text(4, 12),
+            Edit::Text(2, 1),
+            width(90.),
+            Edit::Text(5, 7),
+            Edit::Style(3, high(20.).0),
+            Edit::Text(4, 2),
+        ];
+        assert_fresh(tree, &edits);
+    }
+}

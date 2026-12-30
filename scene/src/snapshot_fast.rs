@@ -177,9 +177,12 @@ impl Snapshot {
         Some(InPlace::Dynamic)
     }
 
-    pub(super) fn update_nodes(&mut self, nodes: &[Node], in_place: &InPlace) {
+    /// Return the flags that changed on at least one node.
+    pub(super) fn update_nodes(&mut self, nodes: &[Node], in_place: &InPlace) -> u32 {
+        let mut changed = 0;
         let mut apply_one = |node: &Node, idx: u32| {
             let held = &mut self.items.dense[idx as usize].node;
+            changed |= held.flags ^ node.flags;
             self.authored_inert -= u32::from(held.flags & flag::AUTHOREDINERT != 0);
             self.authored_inert += u32::from(node.flags & flag::AUTHOREDINERT != 0);
             *held = Node { children_offset: 0, children_count: 0, ..*node };
@@ -197,5 +200,6 @@ impl Snapshot {
                 }
             }
         }
+        changed
     }
 }

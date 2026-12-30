@@ -273,6 +273,9 @@ pub(crate) struct TxnState {
     /// The box that an edit reached from a child marked `Missed::Unmatched`.
     pub(crate) over_gap: Option<NodeKey>,
     as_wide: AsWide,
+    /// Whether the boxes around the one asked last are known to be as wide as before only if it
+    /// gives its recorded answers again.
+    by_answers: bool,
     /// The charges of the widths asked for `as_wide`.
     pub(crate) spent_alone: u32,
     /// A box got another parent in this turn, or lost its own.

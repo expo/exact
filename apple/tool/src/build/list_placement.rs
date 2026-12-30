@@ -24,23 +24,13 @@ pub(super) const HOOKS: &str = "\
 ";
 
 pub(super) fn check_unlinked(plan: &exact_plan::Plan) -> crate::Result<()> {
-    use exact_apple_stamp::classify;
-    let errors = [
-        classify::unlinked_list_strip(plan),
-        classify::unlinked_list_placement(plan),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|(key, message)| format!("{key}: {message}"))
-    .collect::<Vec<_>>();
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("\n").into())
+    match exact_apple_stamp::classify::unlinked_list_strip(plan) {
+        Some((key, message)) => Err(format!("{key}: {message}").into()),
+        None => Ok(()),
     }
 }
 
-/// A captured session can answer a placement request.
+/// Every session answers placement requests. Only a captured one windows a strip.
 pub(super) fn select(
     plan: &exact_plan::Plan,
     captured: bool,
@@ -49,7 +39,6 @@ pub(super) fn select(
 ) -> crate::Result<bool> {
     if !captured {
         check_unlinked(plan)?;
-        return Ok(false);
     }
     // A prebuilt host is linked once, for the lists of every app that it will run.
     let selected = prebuilt || exact_core_plan::lists::places(plan);
@@ -58,22 +47,18 @@ pub(super) fn select(
     Ok(selected)
 }
 
-/// The shared session enables placement. Only the publisher can resolve the
+/// The session at `prefix` enables placement. Only the publisher can resolve the
 /// revision a gesture or placement answer refers to.
-pub(super) fn emit(
-    inputs: CapturedInputs,
-    companion: bool,
-    header: &mut String,
-    swift: &mut String,
-) {
-    let prefix = inputs.prefix();
-    let publisher = CapturedInputs::publisher(companion);
+pub(super) fn emit(publisher: &str, prefix: &str, header: &mut String, swift: &mut String) {
     *header += &format!(
         "bool {publisher}placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);\nvoid {prefix}place_lists(void *, double);\nbool {prefix}windowed_list(void *, uint32_t);\nbool {prefix}list_coast(void *, uint32_t, double *, double *);\n"
     );
-    *swift += &format!(
-        "let exact_session_placed = {publisher}placed\nlet exact_session_place_lists = {prefix}place_lists\nlet exact_session_windowed_list = {prefix}windowed_list\nlet exact_session_list_coast = {prefix}list_coast\n"
-    );
+    // The session of a Canvas app has the names that Swift calls.
+    if prefix != "exact_session_" {
+        *swift += &format!(
+            "let exact_session_placed = {publisher}placed\nlet exact_session_place_lists = {prefix}place_lists\nlet exact_session_windowed_list = {prefix}windowed_list\nlet exact_session_list_coast = {prefix}list_coast\n"
+        );
+    }
     *swift += WINDOWED;
     *swift += HOOKS;
 }
