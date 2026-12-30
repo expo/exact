@@ -3526,6 +3526,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3623,6 +3625,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "png",
  "ring",
  "rustix",
  "serde",
