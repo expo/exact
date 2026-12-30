@@ -343,11 +343,46 @@ A page or a session arrives a game's model groups through `Session::shelve_with(
 
 ### Sprites, shapes and draw order
 
-A sprite chooses region, size, tint, layer, order, blend, pivot, and flips. `Atlas::new(size, grid, rgba)` divides an image into uniform cells; `Atlas::flat` below makes four cells in two columns. Shapes have `circle`, `ring`, `arc`, `rounded_box`, `line`, and `capsule` constructors, plus fill, outline, layer, order, and blend. `Text` adds alignment, line gap, glyph set and the same drawing styles. `Number` adds digit count, zero padding, decimals, percent and minutes-seconds formats. Draw order inside one producer is blend class, layer, order mode, order value, then a stable owner/part tie-break. Use `Blend::Alpha` for translucent colour. `Mesh2d` draws triangles whose points change at each tick, such as the parts of a character that a rig runtime poses: textured and tinted, each part `Alpha`, `Add` or `Multiply`, and the whole mesh at one layer and order among the blended sprites. Register `mesh_list()`, add `.meshes()` to the producer, and see `Mesh2d` in `2d/src/meshes.rs` for its texture coordinates, its cost and its budget. The engine reads no rig format, and meshes have no clipping masks.
+A sprite chooses region, size, tint, layer, order, blend, pivot, and flips. `Atlas::new(size, grid, rgba)` divides an image into uniform cells; `Atlas::flat` below makes four cells in two columns. Shapes have `circle`, `ring`, `arc`, `rounded_box`, `line`, and `capsule` constructors, plus fill, outline, layer, order, and blend. `Text` adds alignment, line gap, glyph set and the same drawing styles. `Number` adds digit count, zero padding, decimals, percent and minutes-seconds formats. Draw order inside one producer is blend class, layer, order mode, order value, then a stable owner/part tie-break. Use `Blend::Alpha` for translucent colour.
 
 For a mesh and a burst that use the same file picture, register both on one producer with `Sprites::without_atlas().pictures(&shelf).meshes().particles(&effects)`. They share one wait per drawing scope. Remove either look while loading and the other still receives the picture. Remove both and the arrival skips that scope. The [working example](2d/tests/meshes.rs) exercises both removal orders.
 
 Across producers, `layer` orders opaque and cutout looks through depth: at one world `z` a higher layer is in front, whichever producer draws it and whichever was added first. Layers -127 to 127 are distinct, and they tie on a view's two planes: a positive layer never carries a look past the near plane, so a look on or just inside it is drawn there, tied with the layers above, and every layer of a look on the far plane draws at depth zero. Looks keep their `z` order whatever their layers when they are an eighth of a unit apart in an orthographic view, and in a perspective view when they are farther apart than 1/16,500 of their distance from the camera. `order` does not cross producers: two producers' looks on one layer at one `z` draw in the order the producers were added. Blended looks (`Blend::Alpha`, `Blend::Add`, and `Text` and `Number` unless made opaque) test depth without writing it, so an opaque or cutout look in front of one, nearer or on a higher layer at its `z`, hides it from any producer, and otherwise they draw in the order their producers were added.
+
+### Meshes and masks
+
+`Mesh2d` draws triangles whose points change at each tick, such as the parts of a character that a rig runtime poses: textured and tinted, each part `Alpha`, `Add` or `Multiply`, and the whole mesh at one layer and order among the blended sprites. Register `mesh_list()`, add `.meshes()` to the producer, and see `Mesh2d` in `2d/src/meshes.rs` for its texture coordinates, its cost and its budget. The engine reads no rig format.
+
+Add `.mesh_masks()` when parts clip others. `.masks([0, 1])` names up to eight parts of the same mesh by index: the part shows as far as the greatest alpha of their pictures, their union, and `.inverted(true)` shows it where they are not. A mask is drawn as any part is; a tint of alpha zero leaves it a mask alone, since a mask's tint does not count. A part that is its own mask, an index past the mesh and a mask with masks of its own are refused, so nested masks, which clip by an intersection, are left out: give such a part one mask cut to the intersection.
+
+```rust
+use exact_game_2d::{Mesh2d, MeshPart, Region, Sprites};
+use exact_game_core::math::Vec2;
+
+pub fn rig_sprites() -> Sprites {
+    Sprites::new(crate::guide_atlas()).mesh_masks()
+}
+
+/// A rectangle of one atlas cell; a rig runtime gives a drawable's arrays here.
+fn drawable(cell: u16, centre: Vec2, half: Vec2) -> MeshPart {
+    let corners = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    let points = corners.map(|(x, y)| centre + Vec2::new(x * half.x, y * half.y));
+    let uvs = corners.map(|(x, y)| Vec2::new(0.5 + x * 0.5, 0.5 - y * 0.5));
+    MeshPart::new(Region::Cell(cell), points, uvs, [0, 1, 2, 0, 2, 3])
+}
+
+/// An eye that looks towards `gaze`. Parts 0 and 1 mask the iris together, and part 1
+/// is not drawn. The shadow falls only where the white is not.
+pub fn eye(gaze: Vec2) -> Mesh2d {
+    let white = drawable(0, Vec2::ZERO, Vec2::new(0.5, 0.3));
+    let corner = drawable(0, Vec2::new(0.5, 0.0), Vec2::new(0.2, 0.1)).tint([0; 4]);
+    let iris = drawable(2, gaze, Vec2::splat(0.35)).masks([0, 1]);
+    let shadow = drawable(3, Vec2::ZERO, Vec2::splat(0.6)).masks([0]);
+    Mesh2d::new([white, corner, iris, shadow.inverted(true)]).layer(2)
+}
+```
+
+A mask takes no pass and no texture. Each pixel of a clipped part finds the triangles of its masks at its own place, so the cost follows the size of the clipped part, the number of its masks and how many of their triangles crowd one place: a fan costs most at its centre. The picture's soft edge clips softly. The edge of the mask's triangles is tested once a pixel, so it stays stepped on a multisampled view: leave a transparent border in the mask's picture.
 
 ### Text
 

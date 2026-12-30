@@ -631,6 +631,7 @@ pub(super) struct SwiftHooks {
     pub sidebar_counts: bool,
     pub delete_rows: bool,
     pub swipe_actions: bool,
+    pub list_menus: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
@@ -1036,7 +1037,7 @@ struct HistoryPop {
         let field = [
             (self.field, "fieldFace(id);"),
             (
-                self.field_decorations,
+                self.field_decorations && self.field,
                 " (views[id] as? UITextField)?.applyDecorations();",
             ),
             (

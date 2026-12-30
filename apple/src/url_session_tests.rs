@@ -2,7 +2,8 @@
 #![cfg(target_os = "macos")]
 use super::*;
 use exact_grants::{HttpMethod, Origin};
-use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
+use exact_service_authority::CapSecSession;
+use exact_service_http::{CarrierError, ExactHttpCarrier};
 use std::ffi::{c_char, CStr, CString};
 use std::net::Ipv6Addr;
 use std::path::Path;
@@ -362,8 +363,7 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender:
         app: exact_grants::GrantSet::parse(&grants).unwrap(),
         ..exact_grants::policy::AppGrantPolicy::empty()
     };
-    let session =
-        exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
+    let session = CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
     let carrier = ExactHttpCarrier::new(session, Arc::new(sender));
     let url = format!("http://127.0.0.1:{port}/large");
     let refused = carrier.fetch_simple("app", &url, "GET", vec![], 16 * MIB);
@@ -697,8 +697,7 @@ fn response_headers_share_the_body_limit(sender: &Sender<()>) {
     });
     let mut policy = exact_grants::policy::AppGrantPolicy::empty();
     policy.app = exact_grants::GrantSet::parse(&format!("net.fetch {origin}")).unwrap();
-    let session =
-        exact_js_ibex::CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
+    let session = CapSecSession::new(Arc::new(policy.resolve(&Default::default()).unwrap()));
     let carrier = ExactHttpCarrier::new(session, Arc::new(sender.clone()));
     let refused = ["Location", "X-Result"].map(|_| {
         matches!(

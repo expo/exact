@@ -68,6 +68,8 @@ pub enum Startup {
 pub struct Prepared<B> {
     #[cfg(feature = "app-sources")]
     pub script: Option<Vec<u8>>,
+    #[cfg(feature = "account-actor")]
+    pub actor: Vec<String>,
     pub envelope: Vec<u8>,
     pub backend: B,
     pub auth: AuthConfig,
@@ -82,6 +84,8 @@ struct Landed<B> {
     answers: Answers,
     #[cfg(feature = "app-sources")]
     script: Option<Vec<u8>>,
+    #[cfg(feature = "account-actor")]
+    actor: Vec<String>,
 }
 
 /// A request the carrier has not answered: the login generation that asked, and the shown
@@ -173,6 +177,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                     answers,
                     #[cfg(feature = "app-sources")]
                     script: prepared.script,
+                    #[cfg(feature = "account-actor")]
+                    actor: prepared.actor,
                 })
             },
             wake.clone(),
@@ -325,7 +331,12 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             let launched = landed.and_then(|read| {
                 #[cfg(feature = "app-sources")]
                 if let Some(script) = read.script {
-                    self.app = Some(crate::app::App::new(&read.envelope, script)?);
+                    self.app = Some(crate::app::App::new(
+                        &read.envelope,
+                        script,
+                        #[cfg(feature = "account-actor")]
+                        read.actor,
+                    )?);
                 }
                 Ok((
                     Trying::primed(read.backend, Some(read.answers)),
@@ -516,6 +527,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         #[cfg(feature = "app-sources")]
         if let Some(app) = &mut self.app {
             app.follow(scope);
+            #[cfg(feature = "account-actor")]
+            app.reset(W::navigation_epoch(door));
         }
         for call in calls {
             #[cfg(feature = "app-sources")]

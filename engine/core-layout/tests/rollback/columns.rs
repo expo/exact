@@ -300,11 +300,12 @@ fn compare_scene(w: &World, fresh: &World) -> Result<(), String> {
         if let Some(parent) = record.placement.parent {
             expected.placement.parent = Some(translate(parent).ok_or("retired parent")?);
         }
-        if fresh.scene.get(&other) != Some(&expected) {
-            return Err(format!(
-                "box {key:?} receipt {expected:?} fresh {:?}",
-                fresh.scene.get(&other)
-            ));
+        let found = fresh.scene.get(&other);
+        if let Some(found) = found.filter(|_| !baseline_is_read(w.job.tree(), key.0)) {
+            expected.geometry.baselines = found.geometry.baselines;
+        }
+        if found != Some(&expected) {
+            return Err(format!("box {key:?} receipt {expected:?} fresh {found:?}"));
         }
     }
     if w.scene.len() != fresh.scene.len() {
