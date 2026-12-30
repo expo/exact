@@ -8,6 +8,7 @@ use harness_terminal::{
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
 
 fn submit_prompt(host: &mut terminal_links::TerminalHost<HarnessData, ()>, text: &str) {
     let prompt = host
@@ -17,6 +18,12 @@ fn submit_prompt(host: &mut terminal_links::TerminalHost<HarnessData, ()>, text:
         .expect("type prompt");
     let send = host.find_by_test_id("btn-send").expect("btn-send mounted");
     host.press_node(send).expect("press send");
+}
+
+/// Press a key after a pause in typing (LLP 1282.000 D1).
+fn answer(host: &mut terminal_links::TerminalHost<HarnessData, ()>, key: Key) {
+    let later = Instant::now() + Duration::from_secs(1);
+    host.handle_key_at(key, later).expect("answer");
 }
 
 #[test]
@@ -156,14 +163,47 @@ fn typed_ahead_key_cannot_approve_unshown_tool_prompt() {
     );
 
     // Pressing '1' AFTER flush approves the tool and settles the reply.
-    host.handle_key(Key::Char('1'))
-        .expect("press 1 after flush");
+    answer(&mut host, Key::Char('1'));
     vt.render(&mut host);
     let full = vt.text(true);
     assert!(
         full.contains("Completed") && full.contains("ls -la"),
         "tool completed after post-flush approval:\n{full}"
     );
+}
+
+#[test]
+fn typing_on_after_a_prompt_leaves_its_command_waiting() {
+    let plan = contract::compile_path_terminal(&terminal_contract_path())
+        .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
+    let enter = || Key::Named("Enter");
+    let words: Vec<Key> = "and then".chars().map(Key::Char).collect();
+    for keys in [words, vec![enter()], vec![Key::Char('1')]] {
+        let data = HarnessData::new(Options::offline(None));
+        let mut host = terminal_links::boot(plan.clone(), "/", data, (), Mode::Inline, 90, 22)
+            .expect("boot harness inline");
+        let mut vt = Vt::new(&host);
+        vt.render(&mut host);
+        let sent = Instant::now();
+        let prompt = "run ls".chars().map(Key::Char).chain([enter()]);
+        for key in prompt.chain(keys.iter().cloned()) {
+            host.handle_key_at(key, sent).expect("type");
+            vt.render(&mut host);
+        }
+        let screen = vt.text(true);
+        assert!(
+            screen.contains("Allow Bash to run?") && !screen.contains("Completed"),
+            "{keys:?} answered the question:\n{screen}"
+        );
+
+        // Escape refuses at once, and the prompt takes text again.
+        host.handle_key_at(Key::Named("Escape"), sent)
+            .expect("refuse");
+        vt.render(&mut host);
+        assert!(host.find_by_test_id("approve-yes").is_none());
+        assert!(!vt.text(true).contains("Completed"));
+        assert_eq!(host.focused(), host.find_by_test_id("prompt"));
+    }
 }
 
 #[test]
@@ -204,7 +244,7 @@ fn model_dialog_inline_anchors_downward_answers_cursor_query_and_preserves_turn_
     assert_eq!(data.active_model(), "mock-fast");
 
     // Approve the in-flight tool turn and verify it keeps `"mock"` (the model it started with!).
-    host.handle_key(Key::Char('1')).expect("approve tool");
+    answer(&mut host, Key::Char('1'));
     vt.render(&mut host);
     let full = vt.text(true);
     assert!(

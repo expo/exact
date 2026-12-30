@@ -302,6 +302,7 @@ const STANDARD: &[&str] = &[
     "what a transformed box holds",
     "inputmode on a surface",
     "scrollMetrics",
+    "headers on a page GET",
     "the turn of the display",
 ];
 
@@ -1127,11 +1128,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         let headers = exact_linux_api::request_headers(plan, &request);
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => {
-                headers
-                    || exact_linux_api::picture_headers(plan, &request)
-                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
-            }
+            ("GET", "") => headers || exact_linux_api::sends_headers(&app.streams, plan, &request),
             ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };

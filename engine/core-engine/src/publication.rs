@@ -1374,7 +1374,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(all(exact_native, exact_field_decorations))]
         if matches!(kind, Kind::Field | Kind::Text) {
-            crate::native::decorations::publish(
+            crate::decorations::publish(
                 &self.plan,
                 sides,
                 node,
