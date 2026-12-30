@@ -997,7 +997,7 @@ component App:
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
-**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux. Windows refuses both names.
+**Anchor a calendar to the whole field.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it. This works on the web, iOS, macOS and Android, and for menus on Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button).
 
 ```contract
 component App:

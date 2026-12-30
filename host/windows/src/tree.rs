@@ -225,10 +225,16 @@ impl Watch {
 }
 
 impl Viewport {
-    /// Keep what a tree needs only while a client reads the page.
+    /// Keep the places of all elements only while a client reads the page or a menu needs one.
     pub(super) fn follow_readers<C: Sources>(&self, host: &mut Host<C>) {
+        // A menu can stand beside a box that nobody presses.
+        #[cfg(feature = "tray")]
+        let beside = host.menu_anchor().is_some();
+        #[cfg(not(feature = "tray"))]
+        let beside = false;
         host.keep_places(
-            cfg!(feature = "authored-tests")
+            beside
+                || cfg!(feature = "authored-tests")
                 || self.targets.tree.0.lock().unwrap().strong_count() > 0,
         );
     }
@@ -413,6 +419,12 @@ fn build<C: Sources>(
         };
         let authored = scene.row::<Authored>(node).map(|(row, _)| *row);
         let states = authored.map_or(0, |row| row.state);
+        #[cfg(feature = "tray")]
+        let states = match host.unfolds(node) {
+            Some(true) => states & !state::COLLAPSED | state::EXPANDED,
+            Some(false) => states & !state::EXPANDED | state::COLLAPSED,
+            None => states,
+        };
         if states & (state::HIDDEN | state::DISPLAYNONE) != 0 || host.hides(node) {
             continue;
         }

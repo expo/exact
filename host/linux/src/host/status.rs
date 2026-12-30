@@ -142,7 +142,7 @@ impl Page<'_> {
         (self.snapshot.role(root) == Some(Role::Menu)).then_some(root)
     }
 
-    fn rows(&self, node: u32, into: &mut Vec<Option<Row>>) {
+    pub(super) fn rows(&self, node: u32, into: &mut Vec<Option<Row>>) {
         for &child in self.snapshot.item(node).map_or(&[][..], |i| &i.children) {
             let kind = self
                 .snapshot

@@ -306,6 +306,10 @@ pub(super) fn engine<C: crate::Sources>(
             if let Some((node, generation)) = input.status.take() {
                 display.host.press_placed(node, generation)?;
             }
+            #[cfg(feature = "tray")]
+            if let Some(closed) = input.popover.take() {
+                display.host.close_menu(closed.serial, closed.picked)?;
+            }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
             #[cfg(feature = "before-unload")]
@@ -424,6 +428,8 @@ pub(super) fn engine<C: crate::Sources>(
             } else {
                 options::queue(handle, &mut display, files.as_deref_mut(), &sender);
             }
+            #[cfg(feature = "tray")]
+            popover::publish(handle, &mut display, minimized)?;
             #[cfg(feature = "hints")]
             let active = !minimized && targets.look.active();
             #[cfg(feature = "hints")]
