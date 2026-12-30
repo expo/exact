@@ -200,6 +200,10 @@ fn seeded_only_an_app_with_a_module_opens_its_folder() {
         images.open_saved(&plan, Some(folder.path().into()));
         let cache = Cache::new(images, mpsc::channel().0);
         assert_eq!(cache.permits("app:/data/red.png"), opens);
+        let mut images = api::Images::default();
+        images.open_saved(&plan, None);
+        let cache = Cache::new(images, mpsc::channel().0);
+        assert!(!cache.permits("app:/data/red.png"));
     }
 }
 
@@ -221,7 +225,7 @@ fn seeded_a_saved_picture_above_4_megapixels_loads() {
     writer.finish().unwrap();
     let mut images = api::Images::default();
     images.folder = Some(Box::new(api::providers::Saved {
-        root: folder.path().into(),
+        root: Some(folder.path().into()),
         decoders: Default::default(),
     }));
     let (send, events) = mpsc::channel();
@@ -268,7 +272,7 @@ fn a_module_decodes_again_only_for_a_larger_box() {
     });
     let mut images = api::Images::default();
     images.folder = Some(Box::new(api::providers::Saved {
-        root: folder.path().into(),
+        root: Some(folder.path().into()),
         decoders: [("still".into(), decoder)].into(),
     }));
     let (send, events) = mpsc::channel();
@@ -381,7 +385,7 @@ fn modules_decode_pictures_of_every_source_and_only_their_own_files() {
         (name.to_owned(), decoder)
     };
     images.folder = Some(Box::new(api::providers::Saved {
-        root: root.path().into(),
+        root: Some(root.path().into()),
         decoders: [
             module("two", b"TWO", [0, 0, 255]),
             module("one", b"ONE", [255, 255, 0]),
@@ -506,9 +510,8 @@ impl Operations for Provider {
     fs::write(dir.join("blue"), b"DOT").unwrap();
     fs::write(dir.join("gone"), b"DOTshort").unwrap();
     fs::write(dir.join("link"), b"DOTpanic").unwrap();
-    let start = |package| {
+    let start = |package, folder: Option<&std::path::Path>| {
         let grants = SessionGrants::default();
-        let folder = Some(data.path());
         let calls = Services::start(&plan, vec![package], grants, folder, Target::Linux).unwrap();
         let mut inputs = api::Images::default();
         inputs.open_saved(&plan, folder.map(Into::into));
@@ -516,12 +519,22 @@ impl Operations for Provider {
         (calls, inputs)
     };
     let file = library.file();
-    for (file, build) in [("missing.so", library.build), (&file, library.build + 1)] {
-        let (_calls, inputs) = start(package(file, build));
+    let compiled = fs::read(root.join(&file)).unwrap();
+    assert_eq!(library.image_decoder(&compiled), Some("still"));
+    for (file, build, reason) in [
+        ("missing.so", library.build, "did not load"),
+        (&file, library.build + 1, "another build"),
+    ] {
+        let (_calls, inputs) = start(package(file, build), Some(data.path()));
         let decoder = &inputs.folder.as_ref().unwrap().decoders["still"];
-        assert!(decoder(b"DOT", (1, 1)).is_none(), "{file} {build}");
+        let error = decoder(b"DOT", (1, 1)).unwrap().unwrap_err();
+        assert!(error.contains(reason), "{error}");
     }
-    let (calls, mut inputs) = start(package(&file, library.build));
+    // A picture from the web needs no folder for the app's data.
+    let (_calls, inputs) = start(package(&file, library.build), None);
+    let decoder = &inputs.folder.as_ref().unwrap().decoders["still"];
+    assert!(decoder(b"DOT", (1, 1)).unwrap().is_ok());
+    let (calls, mut inputs) = start(package(&file, library.build), Some(data.path()));
     let files = inputs.folder.as_mut().unwrap();
     let decoder = files.decoders.get_mut("still").unwrap();
     // A picture from the web can need the module before the page calls it.

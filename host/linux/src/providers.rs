@@ -26,8 +26,6 @@ use std::{
 };
 
 struct Folders {
-    #[cfg(feature = "provider-images")]
-    decoder: library::Decoder,
     app: PathBuf,
     package: PathBuf,
 }
@@ -108,7 +106,8 @@ pub trait Service: Send {
 pub struct Package {
     pub(crate) schema: ModuleSchema,
     pub(crate) open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
-    /// The path and the build of a library that can have a decoder for pictures.
+    /// The path and the build of a library that has a decoder for pictures. On Windows any
+    /// library is here, and the program names those with a decoder.
     pub(crate) library: Option<(PathBuf, u64)>,
 }
 
@@ -152,6 +151,8 @@ pub use stream::Sender;
 
 struct Export {
     folders: Option<Arc<Folders>>,
+    #[cfg(feature = "provider-images")]
+    decoder: Option<Arc<library::Decoder>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -666,8 +667,6 @@ impl Services {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "provider-images")]
-                        decoder: library::Decoder::new(_library),
                         app: dir.into(),
                         package: dir.join("modules").join(slug),
                     })
@@ -675,8 +674,6 @@ impl Services {
             } else if package == NOTIFICATIONS {
                 app_dir.map(|dir| {
                     Arc::new(Folders {
-                        #[cfg(feature = "provider-images")]
-                        decoder: Default::default(),
                         app: dir.into(),
                         package: dir.into(),
                     })
@@ -684,6 +681,8 @@ impl Services {
             } else {
                 None
             };
+            #[cfg(feature = "provider-images")]
+            let decoder = _library.map(|library| Arc::new(library::Decoder::new(library)));
             if workers.contains_key(package) {
                 return Err(format!("invalid module {package}"));
             }
@@ -720,6 +719,8 @@ impl Services {
                     source.to_string(),
                     Export {
                         folders: folders.clone(),
+                        #[cfg(feature = "provider-images")]
+                        decoder: decoder.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,

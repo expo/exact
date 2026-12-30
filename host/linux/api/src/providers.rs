@@ -422,7 +422,8 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
 /// Files the app can show, and the decoder of each module that owns them.
 #[derive(Clone)]
 pub struct Saved {
-    pub root: std::path::PathBuf,
+    /// None if the session has no folder for the app's data.
+    pub root: Option<std::path::PathBuf>,
     pub decoders: std::collections::BTreeMap<String, Decoder>,
 }
 

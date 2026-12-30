@@ -1145,9 +1145,7 @@ pub(super) fn link(
     let (mut sources, input) = Sources::verified(root, plan, app)?;
     if !sources.stage.libraries.is_empty() {
         let cache = root.join("target/exact-linux/modules/rust");
-        for library in &sources.stage.libraries {
-            library.build(root, &cache, exact_toolchain_api::TARGET, output)?;
-        }
+        sources.stage.compile(root, &cache, output)?;
         // Cargo read the app's own files.
         Sources::verified(root, plan, app)?;
     }

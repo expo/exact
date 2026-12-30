@@ -45,6 +45,19 @@ impl Package {
             ..Self::linked(bytes, open)?
         })
     }
+
+    /// The same for a library without a decoder, which no picture then loads.
+    pub fn library_without_decoder(
+        bytes: &[u8],
+        file: impl AsRef<Path>,
+        build: u64,
+        window: Option<extern "C" fn() -> *mut c_void>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            library: None,
+            ..Self::library(bytes, file, build, window)?
+        })
+    }
 }
 
 struct Library {
@@ -349,30 +362,30 @@ use interface::Decode;
 /// The decoder in a module's library. A page can need it before it calls the module, so the
 /// first picture loads the library too, without opening the provider.
 #[cfg(feature = "provider-images")]
-#[derive(Default)]
 pub(super) struct Decoder {
-    library: Option<(PathBuf, u64)>,
+    library: (PathBuf, u64),
     decode: std::sync::OnceLock<Option<Decode>>,
 }
 
 #[cfg(feature = "provider-images")]
 impl Decoder {
-    pub fn new(library: Option<(PathBuf, u64)>) -> Self {
+    pub fn new(library: (PathBuf, u64)) -> Self {
         Self {
             library,
-            ..Self::default()
+            decode: Default::default(),
         }
     }
 
-    fn get(&self) -> Option<Decode> {
-        *self.decode.get_or_init(|| {
-            let (path, build) = self.library.as_ref()?;
-            let found = load(path).and_then(|interface| {
-                // SAFETY: a module's library gave this interface.
-                unsafe { checked(interface, *build) }.ok_or_else(|| refused(path))
-            });
-            found.inspect_err(|error| eprintln!("{error}")).ok()?.decode
-        })
+    /// After a failure the next picture tries again.
+    fn get(&self) -> Result<Option<Decode>, String> {
+        if let Some(decode) = self.decode.get() {
+            return Ok(*decode);
+        }
+        let (path, build) = &self.library;
+        // SAFETY: a module's library gave this interface.
+        let interface = unsafe { checked(load(path)?, *build) };
+        let decode = interface.ok_or_else(|| refused(path))?.decode;
+        Ok(*self.decode.get_or_init(|| decode))
     }
 }
 
@@ -399,15 +412,14 @@ impl super::Services {
             if !selected(slug) {
                 continue;
             }
-            let folders = export.folders.as_ref();
-            let Some(folders) = folders.filter(|own| own.decoder.library.is_some()) else {
+            let Some(decoder) = &export.decoder else {
                 continue;
             };
             decoders.entry(slug.into()).or_insert_with(|| {
-                let folders = Arc::downgrade(folders);
-                Arc::new(move |bytes, cover| {
-                    let decode = folders.upgrade()?.decoder.get()?;
-                    picture(decode, bytes, cover)
+                let decoder = Arc::downgrade(decoder);
+                Arc::new(move |bytes, cover| match decoder.upgrade()?.get() {
+                    Ok(decode) => picture(decode?, bytes, cover),
+                    Err(reason) => Some(Err(reason)),
                 })
             });
         }

@@ -475,7 +475,7 @@ impl Operations for Provider {
 
 Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms.
 
-The first picture that needs the decoder loads the module's library, also before the page has called the module. A file under a module's folder goes only to that module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic or a wrong buffer length also runs the `error` action.
+The first picture that needs the decoder loads the module's library, also before the page has called the module. A file under a module's folder goes only to that module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic, a wrong buffer length or a library that does not load also runs the `error` action.
 
 The target is the box in device pixels, or `u32::MAX` on both axes for original size. It is 2048 on both axes while the page does not know the box yet, as with `height="auto"`, and always with the uniform renderer. A decoder can return fewer pixels than the target. When the box outgrows the target and the original has more pixels, the worker asks again. Return the whole upright picture, with four bytes per pixel in RGBA order, straight alpha and sRGB colour, top row first. Give the original upright dimensions in `natural` so that fit and layout use the right proportions. Two images of the same address share one result. The example uses 40,000 bytes of the window’s pixel budget.
 
@@ -490,7 +490,7 @@ An `image` can show a HEIC or AVIF still from the web, from the app's package or
 
 Not every computer has them, but an app can bring a decoder of its own, as described below. Without either, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev linux` prints one line with the reason and the packages. A `.deb` with such a photo in the app's package recommends the two Debian packages, and `apt` installs them with the app by default.
 
-A photo can have 8 MiB and 16 megapixels. Its longer side is reduced to 1024 pixels, or to 2048 pixels when it comes from the app's package. The place on the page keeps the proportions and the size of the original. To show a photo on every computer, package a JPEG, PNG or WebP.
+A photo can have 8 MiB and 16 megapixels. When the computer decodes it, its longer side is reduced to 1024 pixels, or to 2048 pixels when it comes from the app's package. A decoder of the app gets [the size of the box](#show-a-picture-that-a-module-saved) instead. The place on the page keeps the proportions and the size of the original. To show a photo on every computer, package a JPEG, PNG or WebP.
 
 **Read these photos with a decoder of the app.** Set [`IMAGE_DECODER`](#show-a-picture-that-a-module-saved) in the Rust provider of a module whose function the page uses. Linux then asks it for each photo that the computer cannot read. The page names the photo as usual:
 

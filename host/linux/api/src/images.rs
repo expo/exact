@@ -307,9 +307,9 @@ impl Images {
     /// Let an app with a module of its own show what the module saves in `folder`.
     #[cfg(feature = "providers")]
     pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
-        self.folder = folder.filter(|_| saves_files(plan)).map(|root| {
+        self.folder = saves_files(plan).then(|| {
             Box::new(providers::Saved {
-                root,
+                root: folder,
                 decoders: Default::default(),
             })
         });
