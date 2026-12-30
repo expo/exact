@@ -272,21 +272,35 @@ impl Palette {
         (lines, Some(inks))
     }
 
+    #[cfg(feature = "app-surfaces")]
+    pub(crate) fn surface_colour(
+        self,
+        colour: exact_core_plan::SurfaceColour<'_>,
+    ) -> Option<[u8; 4]> {
+        let value = colour.own.as_deref().unwrap_or(&colour.value);
+        let rgba = exact_core_plan::scheme_colour(value, self.dark).or_else(|| {
+            let id = exact_core_plan::surface_role(value)?;
+            self.role(exact_scene::ColourRole::of(id as u32 + 1)?)
+        })?;
+        Some(
+            self.contrast()
+                .map_or(rgba, |c| shown(rgba, c.window))
+                .to_be_bytes(),
+        )
+    }
+
     pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
         Some(self.resolve(scene, id, scene.row::<Paint>(id)?.0))
     }
     pub(crate) fn resolve(self, scene: &Snapshot, id: u32, mut p: Paint) -> Paint {
         if let Some(c) = self.contrast() {
             // What the app shows stays shown, in the system's colours.
-            let shown = |light: u32, dark: u32, ink| match self.pick([light, dark]) & 255 {
-                0 => 0,
-                _ => ink,
-            };
-            p.background_light = shown(p.background_light, p.background_dark, c.window);
-            p.top_light = shown(p.top_light, p.top_dark, c.text);
-            p.right_light = shown(p.right_light, p.right_dark, c.text);
-            p.bottom_light = shown(p.bottom_light, p.bottom_dark, c.text);
-            p.left_light = shown(p.left_light, p.left_dark, c.text);
+            let paint = |light, dark, ink| shown(self.pick([light, dark]), ink);
+            p.background_light = paint(p.background_light, p.background_dark, c.window);
+            p.top_light = paint(p.top_light, p.top_dark, c.text);
+            p.right_light = paint(p.right_light, p.right_dark, c.text);
+            p.bottom_light = paint(p.bottom_light, p.bottom_dark, c.text);
+            p.left_light = paint(p.left_light, p.left_dark, c.text);
             return p;
         }
         if !self.dark && scene.rows::<exact_scene::ColourRoles>().is_empty() {
@@ -304,5 +318,14 @@ impl Palette {
         p.bottom_light = color(p.bottom_light, p.bottom_dark, roles.bottom);
         p.left_light = color(p.left_light, p.left_dark, roles.left);
         p
+    }
+}
+
+/// A contrast theme replaces visible colours and leaves transparent areas clear.
+fn shown(rgba: u32, ink: u32) -> u32 {
+    if rgba & 255 == 0 {
+        0
+    } else {
+        ink
     }
 }

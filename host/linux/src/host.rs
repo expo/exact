@@ -565,6 +565,13 @@ impl<
         Ok(host)
     }
 
+    /// The arguments of each mounted canvas, with its colours resolved like box backgrounds.
+    #[cfg(feature = "app-surfaces")]
+    pub fn shown_surfaces(&self) -> Vec<(u32, u32, String, Vec<u8>)> {
+        self.engine
+            .shown_surfaces_with(|node, colour| self.palette_at(node).surface_colour(colour))
+    }
+
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
