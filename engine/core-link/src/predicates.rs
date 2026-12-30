@@ -92,17 +92,47 @@ pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
     })
 }
 
+fn focus_group(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole)
+            && any_word(p, &b, |words| {
+                words.split_ascii_whitespace().any(|role| {
+                    role.eq_ignore_ascii_case("toolbar")
+                        || role.eq_ignore_ascii_case("grid")
+                        || role.eq_ignore_ascii_case("tablist")
+                })
+            })
+    })
+}
+
 /// Only pages with a keyboard group need to remember a former row of controls.
 pub fn plan_uses_focus_groups(p: &Plan) -> bool {
-    exact_core_plan::has_focus_stops(p)
-        && p.bindings.iter().any(|b| {
-            b.is_prop(PropId::AccessibilityRole)
-                && any_word(p, &b, |words| {
-                    words.split_ascii_whitespace().any(|role| {
-                        role.eq_ignore_ascii_case("toolbar") || role.eq_ignore_ascii_case("grid")
-                    })
+    exact_core_plan::has_focus_stops(p) && p.nodes.iter().any(|n| focus_group(p, &n))
+}
+
+/// A listener can be on a member, the group itself or a surrounding element.
+pub fn android_key_routes(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
+    if exact_core_plan::routes_keys(p) {
+        return true;
+    }
+    let key = |event| matches!(event, Key | Keycapture | Keyup);
+    if !p.handlers.iter().any(|h| key(h.event)) || !plan_uses_focus_groups(p) {
+        return false;
+    }
+    let listens = |n: &NodesRow| n.handlers.iter().any(|id| key(p.handler(id).event));
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    p.nodes.iter().any(|n| {
+        let group = focus_group(p, &n);
+        let listener = listens(&n);
+        group && listener
+            || (group || listener)
+                && mounts.ancestors(&n).into_iter().any(|id| {
+                    let parent = p.node(id);
+                    group && listens(&parent) || listener && focus_group(p, &parent)
                 })
-        })
+    })
 }
 
 fn uses_placement(p: &Plan, placement: &str) -> bool {

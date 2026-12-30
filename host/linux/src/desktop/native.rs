@@ -549,6 +549,8 @@ mod fading;
 mod fields;
 mod hints;
 mod hollow;
+#[cfg_attr(not(feature = "commands"), path = "native/no_ink.rs")]
+mod ink;
 mod lined;
 mod pressable;
 #[cfg(feature = "commands")]
@@ -1300,7 +1302,6 @@ impl Native {
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
-            fields::speak_entry(field, c.language);
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
@@ -1314,12 +1315,24 @@ impl Native {
                     .and_then(|p| p.enter_key.as_deref())
                     == Some("next"),
             );
+            if !edit.ink.borrow().any(c) {
+                fields::speak_entry(field, c.language);
+            }
+            let inks = edit.ink.borrow().differs(c);
             let differs = || field.text().as_str() != c.title;
-            if edit.ready(ack, differs) && differs() {
-                self.applying.set(true);
-                history::invalidate(edit);
-                replace_entry(field, &c.title);
-                self.applying.set(false);
+            if edit.ready(ack, || inks || differs()) {
+                // Without its ranges, the field does not paint them in each step of the write.
+                let ink = inks.then(|| edit.ink.take());
+                if differs() {
+                    self.applying.set(true);
+                    history::invalidate(edit);
+                    replace_entry(field, &c.title);
+                    self.applying.set(false);
+                }
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Entry(field), c, edit);
+                    edit.ink.replace(ink);
+                }
             }
             if let Some(text) = field
                 .first_child()
@@ -1364,8 +1377,10 @@ impl Native {
             let markdown = c.meta.markup_markdown || self.markdown.is_some();
             #[cfg(not(feature = "commands"))]
             let markdown = false;
-            if edit.ready(ack, || markdown || differs()) {
+            let inks = !markdown && edit.ink.borrow().differs(c);
+            if edit.ready(ack, || markdown || inks || differs()) {
                 self.applying.set(true);
+                let ink = inks.then(|| edit.ink.take());
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
@@ -1376,6 +1391,10 @@ impl Native {
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);
+                }
+                if let Some(mut ink) = ink {
+                    ink.show(&ink::Editor::Area(&buffer), c, edit);
+                    edit.ink.replace(ink);
                 }
                 self.applying.set(false);
             }
