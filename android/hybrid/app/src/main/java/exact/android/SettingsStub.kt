@@ -5,3 +5,7 @@ internal const val ROOT_SETTINGS = false
 @Suppress("UNUSED_PARAMETER")
 internal fun createApp(plan: ByteArray, preferences: android.content.SharedPreferences): Long =
     error("Root settings were not selected")
+
+internal fun android.content.Context.flushSettings() {}
+
+internal fun ExactActivity.settingsSaved(): java.util.concurrent.CompletableFuture<HttpReply>? = null

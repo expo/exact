@@ -1,4 +1,4 @@
-check = "cargo.exe test --locked --release -p exact-windows --features clipboard-image,clipboard-rgba --test image_copy -- --ignored"
+check = "cargo.exe test --locked --release -p exact-windows -p exact-linux-api --features clipboard-image,clipboard-rgba,clipboard-read-image --lib --test image_copy -- --include-ignored paste::tests:: images::pasted::tests:: a_bitmap_keeps"
 
 builds = "Run Windows Cargo from the Linux subsystem on the dedicated Windows desktop."
 exclusive = ["build-directory", "windows-desktop"]
@@ -6,11 +6,11 @@ exclusive = ["build-directory", "windows-desktop"]
 gate = false
 daily = true
 platform = "linux"
-paths = ["host/windows", "host/linux/src"]
+paths = ["host/windows", "host/linux/src", "host/linux/api", "modules/packages/clipboard"]
 requires = [
     'test "$EXACT_WINDOWS_DESKTOP" = 1',
     "command -v cargo.exe",
     "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
 ]
 
-reason = "Copy a bitmap on a private window station and check row order, channel order and clipboard contents after a failed copy."
+reason = "Check pasted pixels and limits, then copy and paste a bitmap on a private window station. A failed copy keeps the original picture."

@@ -286,7 +286,10 @@ pub(super) fn show_providers(
                 .map_err(|e| e.to_string())?
                 .with_file_name(api::live::FILE),
         };
-        api::live::beside_modules(&app, &plan, &file)?.then_some(file)
+        match api::live::beside_modules(&app, &plan, &file)? {
+            true => Some((file, query_needs(&app)?)),
+            false => None,
+        }
     };
     #[cfg_attr(
         not(any(feature = "queries", all(feature = "notifications", feature = "tray"))),
@@ -423,7 +426,9 @@ pub(super) fn show_providers(
         ..Default::default()
     };
     #[cfg(feature = "queries")]
-    let supervisor = worker.map(|file| calls.run_queries(file)).transpose()?;
+    let supervisor = worker
+        .map(|(file, needs)| calls.run_queries(file, needs))
+        .transpose()?;
     let result = match transport {
         Transport::Offline => {
             let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {

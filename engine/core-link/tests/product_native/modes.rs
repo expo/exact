@@ -113,13 +113,13 @@ component App:
   view:
     textarea aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=0, end=1)])
 "#;
-    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Gtk, UIKit};
     let missing = compile(&source.replace(" input=edit", ""), DESIGN);
     for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
         let message = emit(&missing, false, false, true, false).unwrap_err();
         assert!(message.contains("`input` handler"), "{message}");
     }
-    for host in [UIKit, AppKit, AndroidCanvas] {
+    for host in [UIKit, AppKit, AndroidCanvas, Gtk] {
         let check =
             |source: &str| exact_core_link::check_decorations(&compile(source, DESIGN), host);
         let error = check(source).unwrap_err();
