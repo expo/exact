@@ -468,7 +468,7 @@ pub struct Host<
     #[cfg(any(feature = "pages", feature = "reader"))]
     asks: Vec<(String, asks::Ask)>,
     /// The web addresses that presses asked the GTK window to open.
-    #[cfg(feature = "reader")]
+    #[cfg(all(feature = "desktop", feature = "web-links"))]
     pub(crate) links: Vec<String>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
@@ -998,9 +998,14 @@ impl<
             let held = self
                 .pressed
                 .filter(|&node| !self.click_canceled && self.button(node));
-            let generation = held
-                .and_then(|node| self.snapshot.item(node))
-                .map(|item| item.node.generation);
+            let tap = self.contact.and_then(|c| c.target);
+            let [click, touch] = [held, tap].map(|target| {
+                target.and_then(|node| {
+                    self.snapshot
+                        .item(node)
+                        .map(|item| (node, item.node.generation))
+                })
+            });
             self.snapshot.apply(&revision)?;
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
@@ -1008,11 +1013,14 @@ impl<
                 if let Some(media) = self.media.as_deref_mut() {
                     media.read(&self.engine)?;
                 }
-                if let Some(node) = held {
-                    self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
-                        != generation
+                let replaced = |(node, generation)| {
+                    self.snapshot.item(node).map(|item| item.node.generation) != Some(generation)
                         || self.companion.nodes.get(&node).and_then(|m| m.id.as_ref())
-                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref());
+                            != companion.nodes.get(&node).and_then(|m| m.id.as_ref())
+                };
+                self.click_canceled |= click.is_some_and(replaced);
+                if let Some(contact) = &mut self.contact {
+                    contact.canceled |= touch.is_some_and(replaced);
                 }
                 self.companion = companion;
                 #[cfg(feature = "artwork")]
@@ -1243,12 +1251,7 @@ impl<
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
             // Enter sends a form as a press on its button does.
-            let press = cfg!(any(
-                feature = "native-fields",
-                feature = "loopback",
-                feature = "web-links"
-            ));
-            self.settle_from(press)?;
+            self.settle_from(true)?;
         }
         Ok(())
     }
