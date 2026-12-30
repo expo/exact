@@ -7,7 +7,7 @@ import android.view.Surface
 import java.util.concurrent.Executor
 
 class StreamConfigurationMap(private val sizes: Array<Size>?) {
-    fun getOutputSizes(format: Int) = arrayOf(
+    fun getOutputSizes(format: Int) = if (format == 35) arrayOf(Size(640, 480), Size(320, 240)) else arrayOf(
         Size(4200, 2900), Size(4096, 3074), Size(4000, 3000), Size(1280, 720),
     )
     fun getOutputSizes(type: Class<*>) = sizes ?: emptyArray()

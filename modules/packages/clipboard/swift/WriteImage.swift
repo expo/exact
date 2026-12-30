@@ -1,12 +1,5 @@
 import ExactModules
 import Foundation
-import UniformTypeIdentifiers
-
-#if os(macOS)
-  import AppKit
-#else
-  import UIKit
-#endif
 
 extension ExactClipboardModule {
   func writeImage(context call: CallContext, args: ExactClipboard_WriteImageArgs) async throws {
@@ -27,23 +20,9 @@ extension ExactClipboardModule {
     else {
       throw ModuleCallError.declaredRefusal(reason: "The app lost focus or the clipboard changed")
     }
-    try putPicture(data, on: board)
+    try putPicture(data, on: board, invalid: ClipboardPicture.invalid)
     discardCopy()
   }
-}
-
-@MainActor func putPicture(_ data: Data, on board: ClipboardBoard) throws {
-  #if os(macOS)
-    let item = NSPasteboardItem()
-    guard item.setData(data, forType: .png) else { throw ClipboardPicture.invalid }
-    board.clearContents()
-    guard board.writeObjects([item]) else {
-      throw ModuleCallError.custom(
-        code: "PASTEBOARD_WRITE_FAILED", message: "The pasteboard refused the picture")
-    }
-  #else
-    board.setData(data, forPasteboardType: UTType.png.identifier)
-  #endif
 }
 
 extension ClipboardPicture {
