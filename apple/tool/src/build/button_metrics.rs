@@ -52,43 +52,9 @@ fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32
         .collect()
 }
 
-/// A limit can reach a control on the control itself or through any of its mounts.
-fn limits(plan: &Plan, mounts: &exact_core_plan::Mounts<'_>, buttons: &[bool]) -> BTreeSet<u8> {
-    use exact_scene_images::Kind;
-    use exact_schema::MaxTextSize;
-    let mut limits = BTreeSet::new();
-    let limit = exact_schema::StyleId::MaxTextSize;
-    return_if!(!plan.bindings.iter().any(|b| b.is_style(limit)) => limits);
-    let mut owners = BTreeSet::new();
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let measured = match exact_apple_stamp::kinds::native_kind(plan, &node) {
-            Some(Kind::Date) => !node_bindings(plan, &node).any(|b| b.is_prop(PropId::Multiple)),
-            Some(Kind::Select) => exact_core_plan::popup_button(plan, &node),
-            Some(Kind::Checkbox) => true,
-            _ => buttons[i],
-        };
-        if measured {
-            owners.insert(NodesId(i as u32));
-            owners.extend(mounts.ancestors(&node));
-        }
-    }
-    let bindings = owners
-        .into_iter()
-        .flat_map(|id| node_bindings(plan, &plan.node(id)));
-    for binding in bindings.filter(|b| b.is_style(limit)) {
-        let closed = exact_core_plan::closed_string_words(plan, &binding, |word| {
-            limits.extend(MaxTextSize::from_name(word).map(|size| size as u8));
-        });
-        if !closed {
-            limits.extend(MaxTextSize::ALL.map(|size| size as u8));
-        }
-    }
-    limits.remove(&0);
-    limits
-}
-
 #[derive(Default)]
 pub(super) struct Content {
+    shared: bool,
     checkbox: bool,
     options: BTreeMap<u32, BTreeSet<String>>,
     date_languages: BTreeSet<String>,
@@ -134,23 +100,18 @@ pub(super) fn content(plan: &Plan) -> Content {
     let eligible = mounts.button_metrics_eligible_nodes(true);
     let mut content = Content {
         checkbox: exact_core_plan::needs_checkbox(plan),
-        limits: limits(plan, &mounts, &eligible),
+        date_languages: exact_apple_stamp::kinds::date_languages(plan),
+        limits: exact_apple_stamp::kinds::control_limits(plan, &mounts, |i, node| {
+            use exact_scene_images::Kind;
+            match exact_apple_stamp::kinds::native_kind(plan, node) {
+                Some(Kind::Date) => exact_apple_stamp::kinds::single_date(plan, node),
+                Some(Kind::Select) => exact_core_plan::popup_button(plan, node),
+                Some(Kind::Checkbox) => true,
+                _ => eligible[i],
+            }
+        }),
         ..Default::default()
     };
-    if exact_apple_stamp::kinds::date_button(plan) {
-        // The request carries the tag as the style keeps it.
-        let mut capture = |tag: &str| {
-            let tag = exact_schema::Language::parse(tag).tag().to_owned();
-            content.date_languages.insert(tag);
-        };
-        capture("");
-        for table in &plan.locales {
-            capture(plan.str(table.name));
-        }
-        for binding in plan.bindings.iter().filter(|b| b.is_prop(PropId::Lang)) {
-            exact_core_plan::closed_string_words(plan, &binding, &mut capture);
-        }
-    }
     let popups = exact_core_plan::needs_popup(plan);
     return_if!(!popups && !eligible.contains(&true) => content);
     let mut by_node = vec![Vec::new(); eligible.len()];
@@ -274,6 +235,14 @@ fn emit_categories(
         *registry += &format!("typealias SessionButtonSnapshot = {category}\n");
     } else {
         sources.swift(true, "glass/ButtonTextSizes");
+        *registry += r#"extension ButtonTextSizes {
+  @MainActor convenience init?(faces: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage]) {
+    self.init(traits: traits, limits: admittedButtonLimits) {
+      CategorySnapshot(faces: faces, traits: $0, symbols: symbols)
+    }
+  }
+}
+"#;
         let limits: Vec<_> = limits.iter().copied().collect();
         *registry += &format!(
             "typealias CategorySnapshot = {category}\n\
@@ -288,15 +257,37 @@ pub fn emit_snapshots(plan: &Plan, sources: &mut Vec<PathBuf>, registry: &mut St
     content(plan).emit_snapshots(sources, registry);
 }
 
+pub(super) fn select(plan: &Plan, shared: bool, fixed: bool) -> Option<Content> {
+    if shared {
+        Some(Content {
+            shared: true,
+            ..Default::default()
+        })
+    } else {
+        fixed.then(|| content(plan))
+    }
+}
+
 impl Content {
     /// One snapshot per effective text size, containing only the controls the app uses.
     fn emit_snapshots(&self, sources: &mut Vec<PathBuf>, registry: &mut String) {
         use exact_core_plan::{CHECKBOX_FACE, SELECT_FACE, SELECT_RTL_FACE};
         let mut category = "ButtonSnapshot";
-        if !self.date_languages.is_empty() {
+        if self.shared || !self.date_languages.is_empty() {
             sources.swift(true, "glass/DateMetrics");
+            if self.shared {
+                sources.swift(true, "glass/SessionDates");
+                sources.swift(true, "glass/ButtonTextSizes");
+                return;
+            }
             let tags: Vec<_> = self.date_languages.iter().collect();
             *registry += &format!("let dateLanguages = {tags:?}\n");
+            *registry += r#"extension DateMetrics {
+  @MainActor convenience init?(faces: [ButtonFace: [String]], traits: UITraitCollection, symbols: [String: UIImage]) {
+    self.init(faces: faces, traits: traits, symbols: symbols, languages: dateLanguages)
+  }
+}
+"#;
             category = "DateMetrics";
         }
         if self.checkbox || !self.options.is_empty() {
@@ -325,6 +316,10 @@ impl Content {
             category = "FormMetrics";
         }
         emit_categories(&self.limits, sources, registry, category);
+        *registry += r#"@MainActor func buttonCapture(_: UnsafeMutableRawPointer) throws -> ButtonEnvironment.Capture? {
+  { SessionButtonSnapshot(faces: admittedButtons, traits: $0, symbols: $1) }
+}
+"#;
     }
 
     pub(super) fn emit(
@@ -350,11 +345,14 @@ impl Content {
         if !self.titles.is_empty() {
             *registry += "  view.refreshButtonAppearance()\n";
         }
-        if !self.date_languages.is_empty() {
+        if self.shared || !self.date_languages.is_empty() {
             *registry +=
                 "  for (id, face) in view.views { (face as? SceneDatePicker)?.apply(view, id) }\n";
         }
         *registry += "}\n";
+        if self.shared {
+            *header += "bool exact_session_date_languages(void *, uint32_t *, void *, void (*)(void *, const uint8_t *, size_t));\n";
+        }
         self.emit_snapshots(sources, registry);
         let faces = self
             .titles

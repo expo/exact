@@ -3,8 +3,9 @@ use crate::plan::Plan;
 use exact_kernel_style::PropId;
 use exact_plan::{
     bytecode::{instructions, MAX_VALUE_DEPTH},
-    ActionsId, ArmsId, BindingKind, Code, ComponentUseActionsId, ComponentUsesId, HandlersId,
-    NodesId, Opcode, RegionKind, Stdlib, StrId, TypesId, Value,
+    ActionsId, ArmsId, BindingKind, BindingsId, BindingsRow, Code, ComponentUseActionsId,
+    ComponentUsesId, HandlersId, NodesId, NodesRow, Opcode, RegionKind, Stdlib, StrId, TypesId,
+    Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -1035,6 +1036,44 @@ fn dynamic_asset_sources(plan: &Plan, seeds: &[(Code, Option<ArmsId>)]) -> Vec<S
     sources
 }
 
+/// Whether the binding is the source of a player, or of a `source` in it.
+fn media_source(node: &NodesRow, binding: &BindingsRow) -> bool {
+    binding.id == PropId::Src as u16
+        && node.node_type != exact_kernel_style::NodeType::WebView as u8
+}
+
+/// The files under `assets/` that the pictures and players of a plan name, each with the node
+/// and the binding that names it.
+pub fn named_files(plan: &exact_plan::Plan) -> Vec<(NodesId, BindingsId, String)> {
+    let plan = &Plan::new(plan);
+    let mut files = Vec::new();
+    for (id, node) in (0..).map(NodesId).zip(plan.nodes.iter()) {
+        for at in node.bindings.iter() {
+            let binding = plan.binding(at);
+            let shown = [
+                PropId::ImageSource,
+                PropId::ImagePlaceholder,
+                PropId::Poster,
+                PropId::MediaArtwork,
+            ];
+            if binding.kind != BindingKind::Prop
+                || !(shown.iter().any(|&prop| binding.id == prop as u16)
+                    || media_source(&node, &binding))
+            {
+                continue;
+            }
+            let names = dynamic_asset_sources(plan, &[(binding.expr, node.arm)]);
+            let names = names.iter().filter_map(|name| Some(local_asset(name)?.0));
+            files.extend(
+                BTreeSet::from_iter(names)
+                    .into_iter()
+                    .map(|name| (id, at, name.into())),
+            );
+        }
+    }
+    files
+}
+
 /// Every string literal that can become the value of an expression read in `arm`.
 pub(crate) fn literals(plan: &Plan, code: Code, arm: Option<ArmsId>) -> BTreeSet<String> {
     AssetWalker::new(plan, &[(code, arm)])
@@ -1088,9 +1127,7 @@ pub(crate) fn collect(
     let mut dynamic_seeds: [Vec<(Code, Option<ArmsId>)>; 2] = Default::default();
     for (_, node) in plan.view_nodes() {
         for binding in crate::plan::bindings(plan, &node) {
-            // A player's own, or that of a `source` in it.
-            let is_media_src = binding.id == PropId::Src as u16
-                && node.node_type != exact_kernel_style::NodeType::WebView as u8;
+            let is_media_src = media_source(&node, &binding);
             if binding.kind != BindingKind::Prop
                 || !(binding.id == PropId::ImageSource as u16
                     || binding.id == PropId::HeadImage as u16 && manifest.is_some()

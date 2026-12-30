@@ -467,3 +467,61 @@ component App:
         assert_eq!(node_frame(&mut engine, &scene, "choice").3, expected);
     }
 }
+
+#[test]
+fn scaled_fonts_remeasure_below_a_fixed_parent_and_keep_their_own_weight() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column font-size=12:
+      text "東京駅" font-family="serif" lang="ja" font-size="-exact-scaled(20px, -exact-title2)" testId="station"
+      text "駅前" font-size="-exact-scaled(21px, -exact-headline)" testId="street"
+"#,
+    );
+    let mut sample = sample_at(390., 844.);
+    for column in [StyleColumn::Mac, StyleColumn::Ios] {
+        let ios = column == StyleColumn::Ios;
+        sample.font = if ios { 17. } else { 13. };
+        let mut engine = text_engine(&plan, sample.viewport(), column);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        // UIFontMetrics.scaledFont, from Large through all twelve categories and back.
+        for (body, title, headline) in [
+            (17., 20., 21.),
+            (14., 17., 18.),
+            (15., 18., 19.),
+            (16., 19., 20.),
+            (19., 21., 23.),
+            (21., 23., 25.),
+            (23., 24., 28.),
+            (28., 29., 32.),
+            (33., 34., 38.),
+            (40., 37., 46.),
+            (47., 42., 49.),
+            (53., 47., 59.),
+            (17., 20., 21.),
+        ] {
+            if ios {
+                sample.font = body;
+                assert_eq!(engine.resize(sample.viewport()), Verdict::Accepted);
+            }
+            sync_snapshot(&mut engine, &mut scene);
+            for (name, points) in [("station", title), ("street", headline)] {
+                let id = node_id(&mut engine, name);
+                let font = scene
+                    .row::<exact_scene::Font>(id)
+                    .map(|(f, _)| f.size)
+                    .unwrap_or(sample.font);
+                assert_eq!(font, points, "{name} at {body}");
+                assert_eq!(node_frame(&mut engine, &scene, name).3, points);
+                let weight = scene
+                    .row::<exact_scene::TextStyle>(id)
+                    .map_or(0, |(s, _)| s.weight);
+                assert_eq!(weight, 0);
+            }
+            if !ios {
+                break;
+            }
+        }
+    }
+}

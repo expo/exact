@@ -1090,7 +1090,7 @@ fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
     dlg_box.padding[2] = LengthValue::Percent(0.25);
     dlg_box.max_size[1] = LengthValue::Percent(0.5);
     let solvers = SolverRegistry::new(exact_layout_block::block_factory);
-    let fit = CoreLayoutDriver::new(solvers, None);
+    let fit = CoreLayoutDriver::new(solvers);
     fit.fit_top_layer(&mut dlg_box, LayoutKind::Dialog, space)
         .unwrap();
     // padding_v = 0.25*300*2 = 150, limit = 400 - 150 = 250, min(0.5*400=200, 250) = 200.
