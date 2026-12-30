@@ -362,7 +362,7 @@ fn fold_host_probe(harness: &str, expected: Option<&str>) {
             "clamped_page",
             "if settle, atTop, canRestoreReader { contentOffset.y = -adjustedContentInset.top }",
             "_ = (settle, atTop)",
-            "a short page left its bar, height 800",
+            "a short page left its bar, fitted sheet",
         ),
         (
             "late_page_bar",
@@ -398,7 +398,7 @@ fn fold_host_probe(harness: &str, expected: Option<&str>) {
             "refresh_bounce",
             "keyboardDismissMode != .none || refreshControl != nil",
             "keyboardDismissMode != .none",
-            "a fitting page lost its refresh",
+            "leaving a fitted sheet disabled refresh",
         ),
         (
             "taller_port",

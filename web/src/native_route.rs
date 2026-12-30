@@ -516,7 +516,7 @@ struct NavigateProbe<'a> {
     plan: &'a exact_plan::Plan,
     routes: Option<&'a exact_core_route::Routes>,
     slots: Vec<Value>,
-    param: Value,
+    params: Vec<Value>,
     sent: bool,
     commanded: bool,
 }
@@ -556,11 +556,8 @@ impl Scope for NavigateProbe<'_> {
         Some(0)
     }
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
-        if index == 0 {
-            Ok(self.param.clone())
-        } else {
-            Err(Trap::BadParam { pc, index })
-        }
+        let param = self.params.get(usize::from(index)).cloned();
+        param.ok_or(Trap::BadParam { pc, index })
     }
     fn send(
         &mut self,
@@ -575,6 +572,22 @@ impl Scope for NavigateProbe<'_> {
     fn command(&mut self, _name: StrId, _args: Vec<Value>, _pc: usize) -> Result<(), Trap> {
         self.commanded = true;
         Ok(())
+    }
+    fn call_action_prop(
+        &mut self,
+        action: exact_plan::ActionsId,
+        args: Vec<Value>,
+        pc: usize,
+    ) -> Result<(), Trap> {
+        if self.plan.component_action_prop(action).is_some() {
+            return Err(Trap::Malformed { pc });
+        }
+        let body = self.plan.code(self.plan.action(action).body);
+        let steps = lower_eval(body).map_err(|_| Trap::Malformed { pc })?;
+        let params = std::mem::replace(&mut self.params, args);
+        let result = eval_run(&steps, self.plan, self);
+        self.params = params;
+        result.map(drop)
     }
 }
 
@@ -763,7 +776,7 @@ pub(crate) fn prove(
                 plan,
                 routes: routes.as_deref(),
                 slots: initial_slots.clone(),
-                param: Value::str(target),
+                params: vec![Value::str(target)],
                 sent: false,
                 commanded: false,
             };
