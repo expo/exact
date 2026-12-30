@@ -187,6 +187,9 @@ pub struct HostTemplate {
     pub url_results: bool,
     #[serde(default)]
     pub scroll_phase_and_flash: bool,
+    /// Both the template and its module SDK answer placement requests (LLP 1172.002.001).
+    #[serde(default)]
+    pub list_placement: bool,
     #[serde(default)]
     pub vertical_text: bool,
     #[serde(default)]
@@ -557,6 +560,7 @@ impl HostPackManifest {
                 date_metrics: true,
                 url_results: true,
                 scroll_phase_and_flash: true,
+                list_placement: true,
                 vertical_text: true,
                 vertical_selection: true,
                 gesture_bridge: true,
