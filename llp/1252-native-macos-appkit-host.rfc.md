@@ -863,6 +863,13 @@ space for the window buttons.
 Give the image low visibility priority so the actions keep their space. Check
 sidebar changes, a narrow window and Back with `images::toolbar_wordmark`.
 
+On macOS the toolbar follows the detail column of a split (LLP 1212.003 D1).
+Its page supplies the heading and actions, including when the outlet shows
+a default detail without a visit. The tracking separator keeps the wordmark
+centered over the visible detail. Back counts visits only. In one column the
+visible page supplies the header. Check both cases with `panes::book_toolbar`
+and `panes::default_toolbar`.
+
 #### The subtitle in a native header
 
 The window's subtitle is the first plain text after the heading of the

@@ -248,16 +248,29 @@ call fails or the user declines.
 - Run `exact module install system-audio` and add `local/system-audio` to
   `packages`. Grant `device.system-audio-recording` and explain the
   recording in `apple.permissions.NSAudioCaptureUsageDescription`.
-  From a button, call `startProcessRecording(pid=meetingPID)` with the
-  process ID that plays the meeting audio. The recorder refuses its own
-  PID. It records only that process, including all its windows. If the
-  process exits, stop and choose a new PID. From another button call
-  `stopProcessRecording()` to release the tap and save a stereo CAF file.
+  On macOS 14.2 or later, pass the PID of another process that has opened
+  audio. Capture includes all its windows. Other hosts cannot use this module.
+  From a button, call `openProcessAudio(pid=meetingPID)` to monitor the level.
+  Call `readProcessAudio()` for the largest absolute sample on either channel
+  since the previous read (`peak`, with 1 at full scale) and `state`. If a
+  buffer arrives during a read, its peak carries over to the next buffer
+  or the final reading when the process exits. A live track can read zero
+  during silence or before the first buffer arrives. Call `closeProcessAudio()`
+  to stop monitoring. Reads then report `closed` with a peak of zero.
+
+  A Record button calls `startProcessRecording(pid=meetingPID)`. Monitoring
+  and recording can start in either order and must use the same PID.
+  Call `stopProcessRecording()` to save a stereo CAF file. The last consumer
+  to stop releases the tap. If the process quits, the tap closes and the
+  open meter reports `process-exited` instead of `live`. Stop to save the take
+  and close the meter before selecting another PID.
+
   Canceling the sheet returns false. After cancellation or a failed write,
   call Stop again to retry or `discardProcessRecording()` to delete the take.
   A cleanup error after a successful save says the file was saved and gives
   the Core Audio error code. Closing the session discards any unsaved take.
   For a separate microphone recording, use `@exact/media` with its own grant.
+  Speech recognition still uses the microphone.
 - `startListening(locale="en-US")` needs on-device recognition for that
   locale. If it returns true, `stopListening()` releases the microphone and
   returns the words spoken until then. It waits up to five seconds for the
@@ -1463,8 +1476,12 @@ To prepare the next sentence while the first plays, call
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
 when the voice starts it, even if the voice gives no word ranges. The
 previous mark stays until the next sentence starts or the queue empties.
-`cancelSpeech()` stops the whole queue. A dictionary pronunciation can
-replace it by omitting `queue`.
+A dictionary pronunciation can replace the queue by omitting `queue`.
+
+For Stop All, call `cancelSpeech()`. For cleanup when leaving a card,
+save the ID returned by `speak` and call `cancelSpeech(id=cardId)`.
+The provider stops the whole queue only if that utterance is speaking
+or paused. A late cleanup leaves the next card alone.
 
 On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
 `resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
@@ -1693,12 +1710,26 @@ component Editor:
   action edit(value: ReadingDocument):
     doc = value
   view:
-    reading-editor(document=doc, changed=edit, width="100%", height=180)
+    reading-editor(id="sentence", document=doc, changed=edit, width="100%", height=180)
 ```
 
 Inserting 今 before the first 生 moves both readings. Replacing just
 the second 生 removes only its reading. Undo restores both the text
 and the readings. The editor sends one document when conversion ends.
+
+To correct an existing reading, save its range and the document revision
+when the prompt opens. Send those values with the new reading. For example,
+after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+
+```contract
+  action correct(savedRevision: number, value: string):
+    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+```
+
+The editor sends one `changed` document. Undo restores the old reading
+before it undoes the insertion. The editor ignores corrections during
+conversion, for an older revision, or without an exact range match.
+An empty or unchanged reading also leaves history alone.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that

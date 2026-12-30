@@ -41,10 +41,10 @@ suspend fun speechSynthesisEnd(context: ExactModuleContext, utterance: String): 
     return suspendCoroutine { reply -> reader.main.post { reader.end(utterance, reply) } }
 }
 
-suspend fun cancelSpeech(context: ExactModuleContext) {
+suspend fun cancelSpeech(context: ExactModuleContext, id: String?) {
     val reader = context.reader()
     suspendCoroutine<Unit> { reply ->
-        reader.main.post { reply.resumeWith(runCatching { reader.stop() }) }
+        reader.main.post { reply.resumeWith(runCatching { reader.stop(id) }) }
     }
 }
 
@@ -322,7 +322,8 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         if (pending.isEmpty()) shutdown()
     }
 
-    fun stop() {
+    fun stop(id: String? = null) {
+        if (id != null && (state.utterance != id || id !in pending)) return
         if (initializing.isNotEmpty()) ready(TextToSpeech.ERROR)
         if (pending.isNotEmpty()) {
             for ((id, request) in pending.toList()) {

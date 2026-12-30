@@ -843,7 +843,33 @@ component Article:
 }
 
 #[test]
-fn only_an_app_that_names_a_pane_links_the_choice() {
+fn only_mac_splits_get_an_implicit_sidebar() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let fixed = include_str!("panes/book/app.contract").replace(" minPane=200 maxPane=360", "");
+    let stack = fixed.replace("split Library width=240", "Library");
+    for (source, target, sidebar) in [
+        (&fixed, "macos", true),
+        (&stack, "macos", false),
+        (&fixed, "ios", false),
+    ] {
+        std::fs::write(&path, source).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, target).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(plan.pane_slots().count(), usize::from(sidebar));
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Library"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("class RouteHeader"), sidebar);
+        assert!(!swift.contains("class MacRouteDivider"));
+    }
+}
+
+#[test]
+fn a_portable_plan_links_the_choice_only_when_it_names_a_pane() {
     use exact_macos::build::{emit_links, select_for_plan};
     let (asks, plain) = (
         r#"paneHidden(nav, "library")"#,
