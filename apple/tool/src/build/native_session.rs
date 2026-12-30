@@ -477,6 +477,7 @@ impl Host {
             sources.push(crate::root().join("apple/image-pipeline/ExactAppFiles.swift"));
         }
         let number = hooks.field && selection::number_field(plan);
+        let editor_find = exact_core_plan::native_tables::editor_find(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -521,6 +522,7 @@ impl Host {
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (number, "exact_number_field"),
+                (editor_find, "exact_editor_find"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -725,6 +727,7 @@ impl Host {
         files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
+            files.swift(editor_find, "keyboard/TextAreaFind");
             let refuses = hooks.field_length || selection::field_refuses(plan);
             files.swift(refuses, "controls/FieldPaste");
             files.swift(refuses, "controls/FieldLimit");

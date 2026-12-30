@@ -166,6 +166,16 @@ width changes from 200 to 300 points and back.
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
+The development socket draws the page by default so tests can run offscreen.
+For `snapshot` with `scope` set to `window`, the host flushes pending layout and
+asks ScreenCaptureKit for the session window by number. The filter supplies
+the bounds and pixel scale. Round each dimension to the nearest pixel, with
+a minimum of one. The control server finishes each reply before running the
+next command. A pending capture holds its place until the server replies.
+Refuse a changed window frame or a failed capture and leave the file alone.
+On an unlocked Mac, check the buttons, toolbar search field and first row
+in one PNG.
+
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out
 of the page. A button, a link, a select, a search field or a tab list in that header therefore
