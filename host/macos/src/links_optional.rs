@@ -204,6 +204,7 @@ let macKeyFlags = SceneFlag.fieldKey
 "#);
     swift_sources!(swift; true => [
         "let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown",
+        optional(selected.archive_plan.focus_look, ", .otherMouseDown"),
         optional(selected.archive_plan.scroll_drags, ", .scrollWheel"),
         optional(selected.key_releases, ", .keyUp"),
         optional(selected.modifier_keys, ", .flagsChanged"),

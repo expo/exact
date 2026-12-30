@@ -682,3 +682,43 @@ component App:
         assert!(window.send(r#"{"op":"close"}"#)["error"].is_string());
     }
 }
+
+#[test]
+#[ignore = "reads text in a release AppKit window"]
+fn scaled_fonts_keep_the_authored_point_size_on_the_mac() {
+    let app = tempfile::tempdir_in(workspace_root().join("target")).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Scaled","id":"org.example.scaled"}}"#,
+    )
+    .unwrap();
+    let page = r#"component App:
+  view:
+    column align-items="flex-start":
+      text "東京駅" font-family="serif" lang="ja" font-size="-exact-scaled(20px, -exact-title2)" testId="title"
+      text "東京駅" font-family="serif" lang="ja" font-size=20 testId="reference"
+      text "東京駅" font-family="MissingFace, serif" lang="ja" font-size="-exact-scaled(21px, -exact-headline)" testId="fallback"
+"#;
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let check = r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    NSApp.finishLaunching()
+    guard let host = sessionView else { fatalError("no session") }
+    let deadline = Date().addingTimeInterval(10)
+    while host.testIds.count < 3, Date() < deadline {
+      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    let snapshot = host.snapshot!
+    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
+    precondition(snapshot.font(id("title")) == 20)
+    precondition(snapshot.font(id("fallback")) == 21)
+    let title = host.placement(id("title"), in: snapshot).frame.size
+    let reference = host.placement(id("reference"), in: snapshot).frame.size
+    precondition(title.width > 0 && title == reference)
+    print("Title and 20-point reference: \(title)")
+  }
+}"#;
+    let out = workspace_root().join("target/macos-scaled");
+    crate::exercise_window(app.path(), &out, "Scaled", check, false);
+}
