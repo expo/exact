@@ -18,6 +18,8 @@ impl SharedFrame {
     }
 }
 
+const LOST: &str = "Metal device lost; recreate the shared target";
+
 struct Slot {
     memory: Arc<LayerMemory>,
     texture: Option<Obj<dyn MTLTexture>>,
@@ -82,41 +84,64 @@ impl SharedTarget {
         self.device.commands_in_flight() >= IN_FLIGHT_LIMIT
     }
 
-    fn free(&self) -> Option<usize> {
+    /// `get_mut` synchronizes with the release of the last lease, on whatever thread it
+    /// happened, so a reader's accesses come before the next draw. A count does not.
+    fn free(&mut self) -> Option<usize> {
         self.slots
-            .iter()
-            .position(|slot| Arc::strong_count(&slot.memory) == 1)
+            .iter_mut()
+            .position(|slot| Arc::get_mut(&mut slot.memory).is_some())
     }
 
     /// Whether a frame with a picture can be submitted. Poll before asking.
     /// A full pool or submission ring never waits for a reader.
-    pub fn available(&self) -> bool {
+    pub fn available(&mut self) -> bool {
         !self.ring_is_full() && self.free().is_some()
+    }
+
+    /// Refuses an ended target, and a clear that is not premultiplied RGBA. Ask before
+    /// building a frame that cannot be built again.
+    pub fn check(&self, [r, g, b, a]: [f32; 4]) -> Result<(), String> {
+        if self.device.lost {
+            return Err(LOST.into());
+        }
+        if !(0.0..=1.0).contains(&a) || [r, g, b].iter().any(|v| !(0.0..=a).contains(v)) {
+            return Err("clear the shared target with premultiplied RGBA in 0 to 1".into());
+        }
+        Ok(())
     }
 
     /// Submit an offscreen frame. The first picture creates one BGRA8 texture and
     /// one full view, reused by subsequent pictures. The first pass clears it to
     /// premultiplied RGBA. Later passes may load it. Use no present or readback.
     /// A frame without a picture takes no slot, so it runs while readers hold them all.
+    /// A clear that `check` refuses and a busy target leave the frame as it was, to
+    /// submit again. Any other refusal ends the target.
     pub fn submit(
         &mut self,
         frame: &mut Frame,
         picture: Option<Handle<Texture>>,
         clear: [f32; 4],
     ) -> Result<SubmissionId, String> {
-        if self.device.lost {
-            return Err("Metal device lost; recreate the shared target".into());
-        }
+        self.check(clear)?;
         let busy = "shared target busy; poll and release a completed frame";
         if self.ring_is_full() {
             return Err(busy.into());
         }
-        let output = prepare(frame, self.output, picture, clear)?;
-        let index = match picture {
-            Some(_) => Some(self.free().ok_or(busy)?),
+        let slot = match picture {
+            Some(texture) => Some((texture, self.free().ok_or(busy)?)),
             None => None,
         };
-        if let (Some(texture), Some(index)) = (picture, index) {
+        self.draw(frame, slot, clear).map_err(|why| self.end(why))
+    }
+
+    fn draw(
+        &mut self,
+        frame: &mut Frame,
+        slot: Option<(Handle<Texture>, usize)>,
+        clear: [f32; 4],
+    ) -> Result<SubmissionId, String> {
+        let output = prepare(frame, self.output, slot.map(|s| s.0), clear)?;
+        if let Some((texture, index)) = slot {
             let slot = &mut self.slots[index];
             if let Some(o) = self.output {
                 slot.bind(&mut self.device, o)?;
@@ -126,9 +151,9 @@ impl SharedTarget {
         }
         let submission = self.submissions.submit(&mut self.device, frame);
         if let Some(reason) = failure(&self.device.replies) {
-            return Err(self.end(reason));
+            return Err(reason);
         }
-        if let (Some(o), Some(index)) = (output, index) {
+        if let (Some(o), Some((_, index))) = (output, slot) {
             let slot = &mut self.slots[index];
             if self.output.is_none() {
                 let Some(Object::Texture(t)) = self
@@ -151,10 +176,14 @@ impl SharedTarget {
 
     /// Reap without waiting. A commit alone never releases a picture. The
     /// executor retires a submission after its final GPU signal or reports loss.
+    /// An ended target answers every poll with an error.
     pub fn poll(&mut self) -> Result<(Vec<Reply>, Option<SharedFrame>), String> {
         let replies = self.device.poll();
         if let Some(reason) = failure(&replies) {
             return Err(self.end(reason));
+        }
+        if self.device.lost {
+            return Err(LOST.into());
         }
         let ready = self.pending.pop_front_if(|frame| {
             !self
@@ -207,9 +236,7 @@ fn failure(replies: &[Reply]) -> Option<String> {
     replies.iter().find_map(|r| match &r.body {
         ReplyBody::Refused(why) => Some(format!("command {}: {}", why.command_index, why.reason)),
         ReplyBody::Fault { reason, .. } => Some(reason.clone()),
-        ReplyBody::DeviceLost { .. } => {
-            Some("Metal device lost; recreate the shared target".into())
-        }
+        ReplyBody::DeviceLost { .. } => Some(LOST.into()),
         _ => None,
     })
 }
@@ -226,14 +253,8 @@ fn prepare(
     let mut view = current.map(|o| o.view);
     let mut created = false;
     let mut cleared = false;
-    if picture.is_some() {
-        let [r, g, b, a] = clear;
-        if !(0.0..=1.0).contains(&a) || [r, g, b].iter().any(|v| !(0.0..=a).contains(v)) {
-            return Err("clear the shared target with premultiplied RGBA in 0 to 1".into());
-        }
-        if texture != picture {
-            return Err("reuse the shared picture texture or create a new target".into());
-        }
+    if picture.is_some() && texture != picture {
+        return Err("reuse the shared picture texture or create a new target".into());
     }
     for command in &mut frame.commands {
         match command {

@@ -61,12 +61,14 @@ impl<E> SharedWorld<E> {
     }
 
     /// Draw over premultiplied RGBA, or return None without advancing the
-    /// world when all slots are busy. Use [0.; 4] for a transparent background.
+    /// world when all slots are busy. Use [0.; 4] for a transparent background. A
+    /// clear that is not premultiplied is refused without advancing the world.
     pub fn frame(
         &mut self,
         clock: FrameClock,
         clear: [f32; 4],
     ) -> Result<Option<FrameAnswer>, Failed> {
+        self.target.check(clear).map_err(Refusal)?;
         if !self.target.available() {
             return Ok(None);
         }

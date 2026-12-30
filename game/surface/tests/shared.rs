@@ -180,3 +180,14 @@ fn thermal_pressure_slows_a_shared_world_and_keeps_its_size() {
         assert!(read(&next(&mut world)).contains(&[255, 255, 0, 255]));
     }
 }
+
+#[test]
+fn a_refused_clear_leaves_the_world_where_it_was() {
+    let game = exact_game_drift::hosted_from_args("{}", Some(&bundle())).unwrap();
+    let mut world = SharedWorld::new(Box::new(game), VIEW, 1, caps()).unwrap();
+    let refused = world.frame(clock(0), [1., 0., 0., 0.]).unwrap_err();
+    assert!(refused.why.0.contains("premultiplied"), "{refused:?}");
+    let answer = world.frame(clock(0), [0.; 4]).unwrap().unwrap();
+    assert!(answer.picture.is_some());
+    assert!(is_transparent(&read(&next(&mut world))));
+}

@@ -61,24 +61,24 @@ background.
 
 Call `frame(clock, [0.0; 4])` to clear to transparent black before drawing. For a
 tinted background, multiply each RGB component by alpha. Supply all four values in
-the range 0 to 1. If the pool or the GPU submission queue is full, `frame` returns
-`Ok(None)` without advancing the world. Use the frame answer to pace the next turn.
-Poll until every submitted picture arrives, even when the world rests. Each `poll()`
-returns at most one completed `SharedFrame`, in order. A turn without a picture
-produces none. Start a new world and pool on resize or failure.
+the range 0 to 1. Any other colour is refused before the world advances. If the pool
+or the GPU submission queue is full, `frame` returns `Ok(None)` without advancing the
+world. Use the frame answer to pace the next turn. Poll until every submitted picture
+arrives, even when the world rests. Each `poll()` returns at most one completed
+`SharedFrame`, in order. A turn without a picture produces none. Start a new world and
+pool on resize or any other failure.
 
 Deliver input, lifecycle events and pressure to the `SharedWorld` itself. Heat lowers the
 rate in the frame answer and leaves the picture at full size, because the pool has one
-size.
+size. A world's own pressure hook therefore receives heat as memory pressure.
 
 In your app's Rust bridge, keep each frame under its `submission.0` in a table owned
 by that pool. Keep the table alive until Swift returns every frame. Pass the pool
 handle, the submission number and `std::ptr::from_ref(frame.surface()).cast()` to the
-module. On Apple silicon, this Swift function opens the same BGRA8 pixels for Metal
-and Core Video. Use whichever view the consumer needs. On a Mac with discrete
-graphics, use `.managed` for the texture when `device.hasUnifiedMemory` is false. To
-read pixels with the CPU, lock the pixel buffer or the surface, which waits for any copy
-back from the graphics memory. A managed texture's `getBytes` needs a blit with
+module. This Swift function opens the same BGRA8 pixels for Metal and Core Video. Use
+whichever view the consumer needs. To read pixels with the CPU, lock the pixel buffer
+or the surface, which waits for any copy back from the graphics memory. On a Mac with
+discrete graphics the texture is managed, and its `getBytes` needs a blit with
 `synchronize(resource:)` first.
 
 ```swift
@@ -91,7 +91,11 @@ func picture(_ address: UnsafeRawPointer, device: MTLDevice) -> (MTLTexture, CVP
     let desc = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: .bgra8Unorm, width: surface.width, height: surface.height, mipmapped: false)
     desc.usage = .shaderRead
-    desc.storageMode = .shared
+    #if os(macOS)
+        desc.storageMode = device.hasUnifiedMemory ? .shared : .managed
+    #else
+        desc.storageMode = .shared
+    #endif
     guard let texture = device.makeTexture(descriptor: desc, iosurface: surface, plane: 0)
     else { return nil }
     var buffer: Unmanaged<CVPixelBuffer>?

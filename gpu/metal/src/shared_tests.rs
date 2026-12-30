@@ -89,7 +89,7 @@ fn a_commit_and_a_failed_buffer_never_publish_a_shared_frame() {
     assert!(!target.available());
     target.device.fail_next_command_buffer();
     assert!(target.poll().is_err());
-    assert!(target.poll().unwrap().1.is_none());
+    assert!(target.poll().is_err());
 }
 
 #[test]
@@ -133,13 +133,17 @@ fn a_turn_with_commands_alone_needs_no_slot() {
 /// Each command could write or read a slot after its reader has it.
 #[test]
 fn a_shared_attachment_has_no_alias() {
-    let (mut target, texture, view) = target();
-    let generation = target.generation();
+    let drawn = || {
+        let (mut target, texture, view) = target();
+        target
+            .submit(&mut first(texture, view, 4), Some(texture), [0.; 4])
+            .unwrap();
+        drop(next(&mut target));
+        (target, texture, view)
+    };
+    let (mut copied, texture, view) = drawn();
+    let generation = copied.generation();
     let other: Handle<TextureView> = Handle::new(2, generation);
-    target
-        .submit(&mut first(texture, view, 4), Some(texture), [0.; 4])
-        .unwrap();
-    drop(next(&mut target));
     let refused: [(&str, Command); 8] = [
         ("one full view", Command::CreateTextureView(other, texture)),
         (
@@ -173,16 +177,21 @@ fn a_shared_attachment_has_no_alias() {
         ),
     ];
     for (why, command) in refused {
-        let mut frame = frame(vec![
+        let (mut target, ..) = drawn();
+        let mut commands = vec![
             command,
             pass(view, None, Store::Store),
             Command::EndRenderPass,
-        ]);
+        ];
         let answer = target
-            .submit(&mut frame, Some(texture), [0.; 4])
+            .submit(&mut frame(commands.clone()), Some(texture), [0.; 4])
             .unwrap_err();
         assert!(answer.contains(why), "{why}: {answer}");
-        assert!(target.available());
+        // The caller's world has moved on, so a frame that would be valid is refused too.
+        let answer = target
+            .submit(&mut frame(commands.split_off(1)), Some(texture), [0.; 4])
+            .unwrap_err();
+        assert!(answer.contains("recreate the shared target"), "{answer}");
     }
     // The attachment serves passes alone, so no copy or bind group reaches it.
     let copy = Command::CopyTexture {
@@ -202,6 +211,16 @@ fn a_shared_attachment_has_no_alias() {
         desc.usage = TextureUsage::COPY_DST;
     }
     let mut frame = frame(vec![into, copy]);
-    let answer = target.submit(&mut frame, None, [0.; 4]).unwrap_err();
+    let answer = copied.submit(&mut frame, None, [0.; 4]).unwrap_err();
     assert!(answer.contains("COPY_SRC"), "{answer}");
+    // A mip texture would keep the usage that its caller asked for.
+    let (mut target, texture, view) = self::target();
+    let mut frame = first(texture, view, 4);
+    if let Command::CreateTexture(_, desc) = &frame.commands[0] {
+        frame.commands[0] = Command::CreateMipTexture(texture, desc.clone(), 1);
+    }
+    let answer = target
+        .submit(&mut frame, Some(texture), [0.; 4])
+        .unwrap_err();
+    assert!(answer.contains("one full view together"), "{answer}");
 }
