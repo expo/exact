@@ -323,6 +323,10 @@ assert.deepEqual(walk(root), ['Pick', 'Off', 'Off', 'Pick', 'On']);
 fn covered_rows_take_the_key_and_position_from_the_traversal() {
     let compiled = contract::compile(
         r#"type Group = { id: number, values: number[] }
+routes nav:
+  tab home "/"
+  tab away "/away"
+  notfound
 component App:
   state groups = [Group(id=5, values=[9, 9])]
   view:
