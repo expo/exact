@@ -155,7 +155,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
             0,
         ),
         (
-            &["apple-tool-scene-admission"],
+            &["apple-tool-scene-admission", "apple-tool-paste-ignored"],
             "cargo rustc --help --target-dir target/skelios/rust-admission",
             125,
         ),
@@ -167,6 +167,7 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
                 "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
                 "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
                 "apple-tool-text-styles-ignored", "apple-tool-core-products", "apple-tool-painted-back",
+                "apple-tool-paste-ignored",
             ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
@@ -203,7 +204,7 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             125,
         ),
         (
-            &["apple-tool-app-worker"],
+            &["apple-tool-app-worker", "apple-tool-paste-ignored"],
             r#"cargo rustc --help --target-dir "$fixture/products/simulator-fixture-core-release/rust-core""#,
             125,
         ),
