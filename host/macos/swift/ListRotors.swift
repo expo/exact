@@ -12,8 +12,14 @@ private final class ListRotor: NSAccessibilityCustomRotor {
   }
 }
 
+@inline(__always) private func windowRotorName<T>(_: T) -> String? { nil }
+@inline(__always) private func cancelRotor<T>(_: T) {}
+@inline(__always) private func searchWindowRotor<T>(
+  _: T, _: ListRotor, _: NSAccessibilityCustomRotor.SearchParameters
+) -> NSAccessibilityCustomRotor.ItemResult? { nil }
+
 extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
-  private var rotorScene: Snapshot? {
+  fileprivate var rotorScene: Snapshot? {
     guard let host, !host.retired, host.session != nil, !host.routeSheets.transitioning,
       let window, window === macInputWindow(host), !axHidden, !isHiddenOrHasHiddenAncestor,
       let scene = host.snapshot
@@ -29,11 +35,45 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
 
   override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] {
     guard let scene = rotorScene, let generation = nodeGeneration else { return [] }
+    let value = listRotorName(scene, nodeId)
+    if value.hasPrefix("\n") {
+      guard let name = windowRotorName(value) else { return [] }
+      return [ListRotor(self, generation, name)]
+    }
     for row in scene.children(nodeId) {
       let name = listRotorName(scene, row)
       if !name.isEmpty { return [ListRotor(self, generation, name)] }
     }
     return []
+  }
+
+  fileprivate func rotorElements(_ row: UInt32, _ scene: Snapshot, _ host: SessionView) -> [Any] {
+    func elements(_ id: UInt32) -> [Any] {
+      guard !scene.isAccessibilityHidden(id), !scene.displayNone(id) else { return [] }
+      guard let view = host.views[id] else { return scene.children(id).flatMap(elements) }
+      guard view.isDescendant(of: self), !view.isHiddenOrHasHiddenAncestor else { return [] }
+      if let box = view as? SceneBoxView, box.axRole == .group, !box.isPressable {
+        return scene.children(id).flatMap(elements)
+      }
+      return NSAccessibility.unignoredChildren(from: [view])
+    }
+    return elements(row)
+  }
+
+  fileprivate func rotorResult(_ stops: [Any], _ filter: String) -> NSAccessibilityCustomRotor
+    .ItemResult?
+  {
+    guard let first = stops.first as? NSAccessibilityElementProtocol
+    else { return nil }
+    if !filter.isEmpty {
+      guard let item = first as? NSAccessibilityProtocol else { return nil }
+      let name = [
+        item.accessibilityLabel(), item.accessibilityTitle(),
+        item.accessibilityValue() as? String,
+      ].compactMap { $0 }.first { !$0.isEmpty }
+      guard name?.localizedCaseInsensitiveContains(filter) == true else { return nil }
+    }
+    return .init(targetElement: first)
   }
 
   func rotor(
@@ -43,14 +83,9 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
     guard let rotor = rotor as? ListRotor, rotor.list == nodeId, rotor.generation == nodeGeneration,
       let scene = rotorScene, let host
     else { return nil }
-    func elements(_ id: UInt32) -> [Any] {
-      guard !scene.isAccessibilityHidden(id), !scene.displayNone(id) else { return [] }
-      guard let view = host.views[id] else { return scene.children(id).flatMap(elements) }
-      guard view.isDescendant(of: self), !view.isHiddenOrHasHiddenAncestor else { return [] }
-      if let box = view as? SceneBoxView, box.axRole == .group, !box.isPressable {
-        return scene.children(id).flatMap(elements)
-      }
-      return NSAccessibility.unignoredChildren(from: [view])
+    cancelRotor(host)
+    if listRotorName(scene, nodeId).hasPrefix("\n") {
+      return searchWindowRotor(self, rotor, query)
     }
     let start = query.currentItem?.targetElement
     let control = start as? NSView ?? (start as? NSCell)?.controlView
@@ -67,19 +102,11 @@ extension SceneScrollView: NSAccessibilityCustomRotorItemSearchDelegate {
       } else if start == nil && name != rotor.label {
         continue
       }
-      let stops = elements(row)
+      let stops = rotorElements(row, scene, host)
       if stops.contains(where: { $0 as AnyObject === start }) { break }
-      guard name == rotor.label, let first = stops.first as? NSAccessibilityElementProtocol
-      else { continue }
-      if !query.filterString.isEmpty {
-        guard let item = first as? NSAccessibilityProtocol else { continue }
-        let name = [
-          item.accessibilityLabel(), item.accessibilityTitle(),
-          item.accessibilityValue() as? String,
-        ].compactMap { $0 }.first { !$0.isEmpty }
-        guard name?.localizedCaseInsensitiveContains(query.filterString) == true else { continue }
+      if name == rotor.label, let match = rotorResult(stops, query.filterString) {
+        result = match
       }
-      result = .init(targetElement: first)
     }
     return result
   }

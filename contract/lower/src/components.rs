@@ -298,6 +298,7 @@ impl<'a> Lowerer<'a> {
         site_contexts: &SiteContexts,
         body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
         owners: &[contract_syntax::Owner],
+        keyed: &BTreeSet<String>,
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         self.components.site_contexts = site_contexts.clone();
@@ -309,7 +310,7 @@ impl<'a> Lowerer<'a> {
             .collect();
         let grouped =
             crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
-        let styled = self.styled_defs(&comp_by_name, defs, owners)?;
+        let styled = self.styled_defs(&comp_by_name, defs, owners, keyed)?;
         let defs = styled.as_ref().unwrap_or(defs);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {

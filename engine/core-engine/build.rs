@@ -129,7 +129,9 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_first_click)");
+    println!("cargo:rustc-check-cfg=cfg(exact_control_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_key_groups)");
+    println!("cargo:rustc-check-cfg=cfg(exact_focus_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_swipes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");

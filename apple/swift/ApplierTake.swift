@@ -8,12 +8,20 @@ private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
+private struct NoControlRecovery {
+  @inline(__always) func restore(_: SessionView) -> Bool { false }
+}
+private func holdControlFocus(_: some UIView, _: Revision) -> NoControlRecovery {
+  NoControlRecovery()
+}
 private func offerDefaultFocus(_: some UIView) {}
 @inline(__always) private func settleFocusLoss(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
 private func refreshPageTurn(_: some UIView) {}
 private func pagePressCompletion(_: some UIView, _: ExactSceneTarget) -> ((Bool) -> Void)? { nil }
 private func settlePageTurn(_: some UIView, _: Bool) {}
+private func refreshListActions(_: some UIView, _: Revision?) {}
+private func settleListAction(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
@@ -194,6 +202,7 @@ extension SessionView {
       CATransaction.setDisableActions(CATransaction.disableActions())
     #endif
     seedCanvasRevision(&revision)
+    let recovery = holdControlFocus(self, revision)
     let intersections = pendingIntersections(self, revision)
     let applyStops = pendingSheetStops(self, revision)
     do {
@@ -284,10 +293,13 @@ extension SessionView {
       }
       return
     }
+    // A separate capture for recovery grows the acknowledgement even when the app has no controls.
+    let focus = (recovery: recovery, autofocus: autofocus)
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
     refreshAccessActions(self, revision)
+    refreshListActions(self, revision)
     refreshPageTurn(self)
     refreshAccessDetails(self, revision)
     refreshSpokenText(self, revision)
@@ -365,7 +377,10 @@ extension SessionView {
       if accepted, !self.finishFieldCommands(session, ack, pending: fields.pending, blur: &blur),
         !fields.placed
       {
-        self.applyAutofocus(autofocus, owner: session)
+        if focus.recovery.restore(self) {
+          guard hatchObserverAlive(self, session, snapshot, observer) else { return }
+        }
+        self.applyAutofocus(focus.autofocus, owner: session)
       }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
       intersections.apply(self, accepted)
@@ -374,6 +389,7 @@ extension SessionView {
       setViewportAck(self, nil)
       settleSheetReturn(self, accepted)
       settlePageTurn(self, accepted)
+      if accepted { settleListAction(self) }
       if accepted {
         // UIKit can ask for the resized page inside animateChanges. Its measured
         // layout needs the previous revision's acknowledgement to be clear.

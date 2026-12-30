@@ -1056,7 +1056,7 @@ impl Links {
                 .or_else(|| metadata(FORGETS && key == "command.forget"))
                 .or_else(|| metadata(uikit && matches!(key, "handlers.event.accessibilityfocuschange" | "handlers.event.-exact-detent-change")))
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata(host == AdmissionHost::Gtk && key == "command.removeAllRanges"))
+                .or_else(|| metadata((uikit || host == AdmissionHost::Gtk) && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
@@ -1282,8 +1282,9 @@ pub use style_selection::{
     paragraph_context_menu, paragraph_menu_veto, paragraph_readers, position_choices, reads_runs,
     selectable_group, selectable_text, selection_binding, style_operand, suppress_focus_ring,
     text_context_menu, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_focus_ring_override, uses_selectable_paragraph, uses_selection_group, uses_text_selection,
-    OffsetLink, StyleOptOuts, OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
+    uses_appkit_selection_group, uses_focus_ring_override, uses_selectable_paragraph,
+    uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts, OFFSET_BASES,
+    PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,

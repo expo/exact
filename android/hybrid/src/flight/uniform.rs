@@ -62,3 +62,8 @@ pub unsafe extern "C" fn Java_exact_android_UniformScenes_join(
         faces: 0,
     });
 }
+
+#[no_mangle]
+pub extern "C" fn exact_uniform_font(file: usize) -> exact_uniform_text::FontBytes {
+    exact_uniform_text::bundled_bytes(file).into()
+}

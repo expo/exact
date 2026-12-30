@@ -40,6 +40,8 @@ impl Helper {
             | Helper::CountedIndexOf => return None,
             // A component call in a page with qualified keys reaches it.
             Helper::UseKey => return None,
+            // Only a wide record update (6+ fields, 5+ unchanged) calls it.
+            Helper::RecordUpdate => return None,
             // `$graphemes` and `$segments` call its method.
             Helper::Clusters => return None,
             Helper::Range => ("$range", "range(count).length"),
