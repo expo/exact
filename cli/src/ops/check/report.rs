@@ -11,7 +11,7 @@ pub(super) fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
-    let mut groups = Value::Null;
+    let mut requirements = Value::Null;
     // Every host refuses these. The compiler only warns when it has no host.
     for d in &mut report.diagnostics {
         if contract_lower::undescribed(&d.error.id).is_some() {
@@ -126,7 +126,10 @@ pub(super) fn check_report(
                 let admission: Result<(), exact_linux_api::Refusals> = match host {
                     "linux" => linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll).map_err(Into::into),
-                    "windows" => Err(windows::COLLECTION.into()),
+                    "windows" => {
+                        windows::check_collection(coll.map.compiled_app_root(), coll.plan.plan())
+                            .map_err(Into::into)
+                    }
                     "android" => exact_android_tool::app_code::check_android(
                         coll.map.compiled_app_root(),
                         coll.plan.plan(),
@@ -328,7 +331,8 @@ pub(super) fn check_report(
                 }
             }
         }
-        match check_standalone(request, host, &plan, map, &mut groups) {
+        let mut bundles = None;
+        match check_standalone(request, host, &plan, map, &mut bundles) {
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
@@ -535,13 +539,14 @@ pub(super) fn check_report(
                     );
                 }
             }
-            match ios::check_ios_product(
+            match ios::check_ios_bundles(
                 &plan,
                 app_dir,
                 is_origin,
                 account,
                 engine_admitted,
                 release,
+                bundles.as_mut(),
             ) {
                 Err(errors) => {
                     for error in errors {
@@ -630,7 +635,7 @@ pub(super) fn check_report(
             );
         }
         if !is_origin {
-            findings.extend(admit::app_module(&ctx, request));
+            findings.extend(admit::app_module(&ctx, request, bundles.as_mut()));
             findings.extend(admit::android_driver(&ctx, request.verb));
         }
         if host == "linux" {
@@ -920,7 +925,7 @@ pub(super) fn check_report(
             findings.extend(admit::missing_files(&ctx));
         }
         if request.verb == "check"
-            && matches!(host, "macos" | "ios" | "android")
+            && matches!(host, "macos" | "ios" | "android" | "linux" | "windows")
             && !findings.iter().any(is_error)
         {
             if let Err(message) = check_rust_app_code(app_dir, Some(&plan), Some(host), release) {
@@ -931,7 +936,29 @@ pub(super) fn check_report(
         let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
         let admitted = host == "ios" && !findings.iter().any(is_error);
         if let Some(pack) = pack.filter(|_| admitted && request.verb == "check") {
-            findings.extend(release::check_host_pack(request, app_dir, pack));
+            findings.extend(release::check_host_pack(
+                request,
+                app_dir,
+                pack,
+                &mut requirements,
+            ));
+        } else if let Some(bundles) = bundles.filter(|_| admitted && from_source) {
+            let report = if request.verb == "build" && !request.flag("plan") {
+                bundles.validate_groups().map(|()| Value::Null)
+            } else {
+                bundles.checked(
+                    map,
+                    &plan,
+                    watch.as_ref(),
+                    account,
+                    !release,
+                    release::ios_overrides(request),
+                )
+            };
+            match report {
+                Ok(rows) => requirements = rows,
+                Err(error) => findings.push(Diagnostic::new(ids::CHECK_FINDING, error.to_string())),
+            }
         }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
@@ -1015,10 +1042,10 @@ pub(super) fn check_report(
         result["regions"] = profile.report();
     }
     let mut out = Outcome::new(result, text);
-    if overall_ok && groups.is_object() {
-        out.result["app_groups"] = groups;
+    if overall_ok && requirements.is_object() {
+        out.result["bundle_requirements"] = requirements;
         if request.verb == "check" {
-            super::show_app_groups(&mut out);
+            super::show_bundle_requirements(&mut out);
         }
     }
     out.findings = findings;

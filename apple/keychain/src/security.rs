@@ -36,7 +36,9 @@ extern "C" {
         value_callbacks: *const c_void,
     ) -> CFTypeRef;
     fn CFRelease(value: CFTypeRef);
+    fn CFEqual(first: CFTypeRef, second: CFTypeRef) -> u8;
     #[cfg(test)]
+    fn CFDictionaryGetCount(dictionary: CFTypeRef) -> CFIndex;
     fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
 }
 
@@ -47,6 +49,11 @@ extern "C" {
     static kSecAttrService: CFTypeRef;
     static kSecAttrAccount: CFTypeRef;
     static kSecAttrAccessible: CFTypeRef;
+    static kSecAttrAccessibleWhenUnlocked: CFTypeRef;
+    static kSecReturnAttributes: CFTypeRef;
+    static kSecAttrAccessGroup: CFTypeRef;
+    static kSecUseAuthenticationUI: CFTypeRef;
+    static kSecUseAuthenticationUIFail: CFTypeRef;
     static kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: CFTypeRef;
     static kSecAttrAccessibleWhenUnlockedThisDeviceOnly: CFTypeRef;
     static kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly: CFTypeRef;
@@ -74,6 +81,15 @@ const PARAM: i32 = -50;
 
 /// A Core Foundation object this module created, released when it drops.
 struct Owned(CFTypeRef);
+
+impl Owned {
+    /// SAFETY: self is an attributes dictionary and key is a live CFString.
+    unsafe fn get(&self, key: CFTypeRef) -> Result<CFTypeRef, i32> {
+        // SAFETY: the caller supplies a dictionary and a live key.
+        let value = unsafe { CFDictionaryGetValue(self.0, key) };
+        (!value.is_null()).then_some(value).ok_or(PARAM)
+    }
+}
 
 impl Drop for Owned {
     fn drop(&mut self) {
@@ -145,6 +161,70 @@ fn update_with(
     status(call(query.0, change.0))
 }
 
+/// Match the class we inspected so a refresh cannot relax a stricter item.
+/// A class that allows device transfer becomes its device-only counterpart.
+fn refresh_with(
+    item: Item,
+    bytes: &[u8],
+    attributes: &Owned,
+    call: impl FnOnce(CFTypeRef, CFTypeRef) -> i32,
+) -> Result<(), i32> {
+    let value = data(bytes);
+    // SAFETY: the dictionary retains the item's class throughout the call.
+    unsafe {
+        let class = attributes.get(kSecAttrAccessible)?;
+        let query = scoped_query(item, attributes, &[(kSecAttrAccessible, class)])?;
+        let change = if CFEqual(class, kSecAttrAccessibleWhenUnlocked) != 0 {
+            dictionary(&[
+                (kSecValueData, value.0),
+                (
+                    kSecAttrAccessible,
+                    kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                ),
+            ])
+        } else if CFEqual(class, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly) != 0
+            || CFEqual(class, kSecAttrAccessibleWhenUnlockedThisDeviceOnly) != 0
+            || CFEqual(class, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly) != 0
+        {
+            dictionary(&[(kSecValueData, value.0)])
+        } else {
+            change(&value)
+        };
+        status(call(query.0, change.0))
+    }
+}
+
+/// The store creates its unlock marker in the app's default access group. An
+/// unscoped update or deletion would also change items in shared groups.
+fn scoped_query(
+    item: Item,
+    attributes: &Owned,
+    extra: &[(CFTypeRef, CFTypeRef)],
+) -> Result<Owned, i32> {
+    // SAFETY: the attributes own the group until the query retains it.
+    let mut pairs = unsafe {
+        vec![
+            (kSecAttrAccessGroup, attributes.get(kSecAttrAccessGroup)?),
+            (kSecUseAuthenticationUI, kSecUseAuthenticationUIFail),
+        ]
+    };
+    pairs.extend_from_slice(extra);
+    Ok(Security::query(item, &pairs))
+}
+
+fn move_with(
+    item: Item,
+    marker: &Owned,
+    service: &str,
+    call: impl FnOnce(CFTypeRef, CFTypeRef) -> i32,
+) -> Result<(), i32> {
+    let query = scoped_query(item, marker, &[])?;
+    let service = string(service);
+    // SAFETY: the key is a framework constant.
+    let change = dictionary(unsafe { &[(kSecAttrService, service.0)] });
+    status(call(query.0, change.0))
+}
+
 /// The `kSecAttrAccessible` value of `accessible`.
 fn accessible(accessible: Accessible) -> CFTypeRef {
     // SAFETY: the framework's constants are immutable statics.
@@ -186,11 +266,25 @@ fn context(guard: &Guard) -> (CFTypeRef, CFTypeRef) {
 pub struct Security;
 
 impl Security {
-    fn copy_data(query: Owned) -> Result<Vec<u8>, i32> {
+    fn attributes(item: Item) -> Result<Owned, i32> {
+        // SAFETY: the framework's constants are immutable statics.
+        Self::matching(Self::query(item, unsafe {
+            &[
+                (kSecReturnAttributes, kCFBooleanTrue),
+                (kSecUseAuthenticationUI, kSecUseAuthenticationUIFail),
+            ]
+        }))
+    }
+
+    fn matching(query: Owned) -> Result<Owned, i32> {
         let mut found: CFTypeRef = null();
-        // SAFETY: `query` is a live dictionary; a success returns one owned data object.
+        // SAFETY: `query` is a live dictionary; a success returns one owned object.
         status(unsafe { SecItemCopyMatching(query.0, &mut found) })?;
-        let found = Owned(found);
+        Ok(Owned(found))
+    }
+
+    fn copy_data(query: Owned) -> Result<Vec<u8>, i32> {
+        let found = Self::matching(query)?;
         // SAFETY: `found` is the data object the query returned.
         Ok(unsafe {
             let len = CFDataGetLength(found.0) as usize;
@@ -225,7 +319,7 @@ impl SecOps for Security {
         let query = Self::query(item, unsafe {
             &[
                 (kSecReturnData, kCFBooleanTrue),
-                (kSecMatchLimit, kSecMatchLimitOne),
+                (kSecUseAuthenticationUI, kSecUseAuthenticationUIFail),
             ]
         });
         Self::copy_data(query)
@@ -254,10 +348,56 @@ impl SecOps for Security {
         })
     }
 
-    fn delete(&self, item: Item) -> Result<(), i32> {
-        let query = Self::query(item, &[]);
+    fn update_kept(&self, item: Item, bytes: &[u8]) -> Result<(), i32> {
+        // SAFETY: `refresh_with` hands over two live dictionaries.
+        refresh_with(
+            item,
+            bytes,
+            &Self::attributes(item)?,
+            |query, change| unsafe { SecItemUpdate(query, change) },
+        )
+    }
+
+    fn copy_exact2(&self, item: Item, mark: Item) -> Result<Vec<u8>, i32> {
+        let marker = match Self::attributes(mark) {
+            // An unconditional write can be the store's first operation.
+            Err(crate::ITEM_NOT_FOUND) => {
+                crate::unlocked(self, mark)?;
+                Self::attributes(mark)?
+            }
+            result => result?,
+        };
+        // SAFETY: the framework's constants are immutable statics.
+        Self::copy_data(scoped_query(item, &marker, unsafe {
+            &[(kSecReturnData, kCFBooleanTrue)]
+        })?)
+    }
+
+    fn move_service(&self, item: Item, mark: Item, service: &str) -> Result<(), i32> {
+        // SAFETY: `move_with` hands over two live dictionaries.
+        move_with(
+            item,
+            &Self::attributes(mark)?,
+            service,
+            |query, change| unsafe { SecItemUpdate(query, change) },
+        )
+    }
+
+    fn delete_exact2(&self, item: Item, mark: Item) -> Result<(), i32> {
+        let query = scoped_query(item, &Self::attributes(mark)?, &[])?;
         // SAFETY: `query` is a live dictionary.
         status(unsafe { SecItemDelete(query.0) })
+    }
+
+    fn delete(&self, item: Item) -> Result<(), i32> {
+        // SAFETY: the framework constants and query are live.
+        unsafe {
+            let query = Self::query(
+                item,
+                &[(kSecUseAuthenticationUI, kSecUseAuthenticationUIFail)],
+            );
+            status(SecItemDelete(query.0))
+        }
     }
 
     fn copy_guarded(&self, item: Item, guard: &Guard) -> Result<Vec<u8>, i32> {
@@ -355,5 +495,63 @@ mod tests {
             status(call(query.0, change.0))
         }
         assert!(!protects(value_alone));
+    }
+
+    #[test]
+    fn a_refresh_keeps_device_only_access_controls() {
+        let item = Item {
+            service: "app/exact.secrets",
+            account: "session",
+        };
+        // SAFETY: the framework constants and the callback dictionaries are live.
+        unsafe {
+            for class in [
+                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+            ] {
+                let attrs = dictionary(&[
+                    (kSecAttrAccessible, class),
+                    (kSecAttrAccessGroup, string("group").0),
+                ]);
+                refresh_with(item, b"new", &attrs, |query, change| {
+                    assert_eq!(CFDictionaryGetValue(query, kSecAttrAccessible), class);
+                    assert_eq!(CFDictionaryGetCount(change), 1);
+                    assert!(!CFDictionaryGetValue(change, kSecValueData).is_null());
+                    SUCCESS
+                })
+                .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_move_changes_only_the_service_in_the_markers_group_without_prompting() {
+        let item = Item {
+            service: "app",
+            account: "session",
+        };
+        let group = string("app.group");
+        let service = "app/exact.secrets";
+        // SAFETY: the constants and both callback dictionaries are live.
+        unsafe {
+            let marker = dictionary(&[(kSecAttrAccessGroup, group.0)]);
+            let result = move_with(item, &marker, service, |query, change| {
+                assert_eq!(
+                    CFDictionaryGetValue(query, kSecUseDataProtectionKeychain),
+                    kCFBooleanTrue
+                );
+                assert_eq!(
+                    CFDictionaryGetValue(query, kSecUseAuthenticationUI),
+                    kSecUseAuthenticationUIFail
+                );
+                assert_eq!(CFDictionaryGetValue(query, kSecAttrAccessGroup), group.0);
+                assert_eq!(CFDictionaryGetCount(change), 1);
+                let destination = CFDictionaryGetValue(change, kSecAttrService);
+                assert!(!destination.is_null() && CFEqual(destination, string(service).0) != 0);
+                crate::DUPLICATE_ITEM
+            });
+            assert_eq!(result, Err(crate::DUPLICATE_ITEM));
+        }
     }
 }

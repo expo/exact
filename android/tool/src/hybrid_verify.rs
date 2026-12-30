@@ -1389,7 +1389,9 @@ fn verify_folder(
         expected.manifest.as_ref(),
         tools,
     )?;
-    let (components, host) = component_tree(&tree);
+    let (components, host, aliases) = component_tree(&tree);
+    reject_if!(aliases != usize::from(local::notification_clicks(&decoded_plan)) =>
+        "The private reminder tap entry must match notificationclick. Rebuild the APK.");
     native_views::check_release_class(
         &dex_classes,
         modules,

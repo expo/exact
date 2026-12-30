@@ -1,0 +1,779 @@
+//! `transition` between two frames of the window, on a clock of its own (LLP 1271.005 D5).
+#![cfg(feature = "standard")]
+mod support;
+use exact_motion::{
+    engine::TransformTrack, transform::TransformList, Change, Engine, Property, Transitions, Value,
+};
+use exact_windows::{Button, Held, Input::*};
+use exact_windows_app::Standard;
+use std::{cell::Cell, rc::Rc};
+use support::{click, open, pixel, send};
+
+type Display = exact_windows::Display<Standard>;
+
+const RED: u32 = 0xff0000;
+const NONE: Held = Held {
+    control: false,
+    alt: false,
+    shift: false,
+    meta: false,
+};
+/// How long the display of these tests shows a frame, in milliseconds.
+const FRAME: f64 = 10.;
+
+/// A page on a clock that only the test moves.
+struct Window {
+    display: Display,
+    now: Rc<Cell<f64>>,
+}
+
+impl Window {
+    fn open(source: &str) -> Self {
+        let mut display = open(source);
+        let now = Rc::new(Cell::new(1e6));
+        let clock = now.clone();
+        display.motion_clock(move || clock.get());
+        Self { display, now }
+    }
+
+    fn wait(&mut self, ms: f64) {
+        // The window asks for its next frame before it sleeps.
+        self.due();
+        self.now.set(self.now.get() + ms);
+        send(&mut self.display, Tick);
+    }
+
+    /// How many milliseconds the window sleeps until it draws the next frame.
+    fn due(&mut self) -> Option<f64> {
+        let due = self.display.motion_due(|| FRAME);
+        due.map(|wait| (wait.as_secs_f64() * 1e6).round() / 1e3)
+    }
+
+    fn click(&mut self, name: &str) {
+        click(&mut self.display, name);
+    }
+
+    fn press(&mut self, x: i32, y: i32) {
+        send(&mut self.display, MouseDown(x, y, NONE));
+        send(&mut self.display, MouseUp(x, y, NONE));
+    }
+
+    fn text(&self, name: &str) -> String {
+        self.display.host.text(name).unwrap_or_default()
+    }
+
+    /// The first and the last column of a row in which `color` shows.
+    fn row(&self, y: i32, color: impl Fn(u32) -> bool) -> Option<[i32; 2]> {
+        let mut found = (0..support::SIZE.0 as i32).filter(|&x| color(pixel(&self.display, x, y)));
+        let first = found.next()?;
+        Some([first, found.last().unwrap_or(first)])
+    }
+}
+
+/// An awning of 200 by 80 pixels at (100, 50) that hangs from its top edge, over a black square
+/// at (20, 200) that fades with it.
+fn page(timing: &str) -> String {
+    format!(
+        r##"component App:
+  state swung = false
+  state log = ""
+  action swing:
+    swung = !swung
+  action go:
+    log = `${{log}}hit `
+  view:
+    column width=400 height=400 background-color="white":
+      box aria-label="Awning" role="button" press=go position="absolute" left=100 top=50 width=200 height=80 background-color="#ff0000" transform=(swung ? "skewX(-3deg) scaleY(1.06)" : "none") transform-origin="50% 0" transition="transform {timing}"
+      box position="absolute" left=20 top=200 width=40 height=40 background-color="black" opacity=(swung ? 0 : 1) transition="opacity {timing}"
+      button press=swing testId="swing" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      text log testId="log" position="absolute" top=340
+"##
+    )
+}
+
+/// What the motion engine of the Linux window gives for the same page.
+struct Linux {
+    engine: Engine,
+    list: TransformTrack,
+}
+
+impl Linux {
+    fn new(timing: &str) -> Self {
+        let mut engine = Engine::new();
+        let rows = format!("transform {timing}, opacity {timing}");
+        let rows = Transitions::parse(&rows).unwrap();
+        engine.set_transitions(1, rows).unwrap();
+        let mut linux = Self {
+            engine,
+            list: TransformTrack::new(TransformList::default()),
+        };
+        linux.swing(false);
+        linux
+    }
+
+    fn swing(&mut self, swung: bool) {
+        let list = if swung {
+            "skewX(-3deg) scaleY(1.06)"
+        } else {
+            "none"
+        };
+        let list = TransformList::parse(list).unwrap();
+        self.list.observe(&mut self.engine, 1, list);
+        let change = Change {
+            node: 1,
+            property: Property::Opacity,
+            value: Value::scalar(f64::from(!swung)),
+            velocity: None,
+        };
+        self.engine.observe(change).unwrap();
+    }
+
+    fn advance(&mut self, ms: f64) {
+        self.engine.advance(self.engine.now() + ms / 1e3).unwrap();
+        self.list.present(&self.engine);
+    }
+
+    /// Compare the pixels: the awning's edges 78 pixels down, and the gray of the square.
+    fn check(&self, window: &Window, at: &str) {
+        let [a, b, c, d, e, f] = self.list.sample(&self.engine, 1).matrix().map(f64::from);
+        assert_eq!([a, b, e, f], [1., 0., 0., 0.], "{at}");
+        // The corner at (100, 0) from the box's own is the origin.
+        let y = 78.5;
+        let left = 100. + c / d * y;
+        let shown = window.row(128, |color| color == RED).unwrap();
+        for (edge, wanted) in [(shown[0], left), (shown[1] + 1, left + 200.)] {
+            let off = f64::from(edge) - wanted;
+            assert!(off.abs() <= 1.1, "{at}: {edge} for {wanted}");
+        }
+        let bottom = (50..300).filter(|&y| pixel(&window.display, 200, y) == RED);
+        let off = f64::from(bottom.last().unwrap() + 1) - (50. + 80. * d);
+        assert!(off.abs() <= 1.1, "{at}: the bottom is off by {off}");
+        let opacity = self.engine.sampled_value(1, Property::Opacity).unwrap().x;
+        let gray = pixel(&window.display, 40, 220);
+        let [_, r, g, b] = gray.to_be_bytes();
+        assert_eq!([r, g], [g, b], "{at}");
+        let off = f64::from(r) - 255. * (1. - opacity);
+        assert!(off.abs() <= 1.1, "{at}: {r} for an opacity of {opacity}");
+    }
+}
+
+#[test]
+fn an_awning_and_a_fade_show_what_the_linux_engine_gives() {
+    for timing in ["1s linear", "1s ease-out"] {
+        let mut window = Window::open(&page(timing));
+        let mut linux = Linux::new(timing);
+        linux.check(&window, "rest");
+        assert_eq!(window.due(), None, "a page at rest draws nothing");
+        window.click("swing");
+        linux.swing(true);
+        for part in 0..=4 {
+            linux.check(&window, &format!("{timing} at {}%", part * 25));
+            let due = (part < 4).then_some(FRAME);
+            assert_eq!(window.due(), due, "{timing} at {}%", part * 25);
+            if part < 4 {
+                window.wait(250.);
+                linux.advance(250.);
+            }
+        }
+        // The lower left corner is where only the skew brings the awning.
+        window.press(97, 131);
+        assert_eq!(window.text("log"), "hit ");
+        window.press(299, 131);
+        assert_eq!(window.text("log"), "hit ");
+        assert_eq!(window.due(), None);
+    }
+}
+
+#[test]
+fn a_change_in_the_middle_turns_around_in_the_time_that_it_took() {
+    let timing = "1s linear";
+    let mut window = Window::open(&page(timing));
+    let mut linux = Linux::new(timing);
+    window.click("swing");
+    linux.swing(true);
+    window.wait(500.);
+    linux.advance(500.);
+    linux.check(&window, "the middle");
+    window.click("swing");
+    linux.swing(false);
+    linux.check(&window, "the turn");
+    window.wait(250.);
+    linux.advance(250.);
+    linux.check(&window, "half the way back");
+    assert_eq!(pixel(&window.display, 40, 220) & 0xff, 0x40);
+    assert_eq!(window.due(), Some(FRAME));
+    window.wait(250.);
+    linux.advance(250.);
+    linux.check(&window, "the start");
+    assert_eq!(pixel(&window.display, 40, 220), 0);
+    assert_eq!(window.due(), None);
+}
+
+/// One box at (100, 50) of 40 by 20 pixels, with `style`, which `on` can change.
+fn boxed(style: &str) -> String {
+    format!(
+        r##"component App:
+  state on = false
+  state log = ""
+  state ended = 0
+  action turn:
+    on = !on
+  action turnThen:
+    on = !on
+    motion("box", then=count)
+  action count:
+    ended = ended + 1
+  action go:
+    log = `${{log}}hit `
+  action over(inside: bool):
+    log = `${{log}}${{inside ? "in" : "out"}} `
+  view:
+    column width=400 height=400 background-color="white":
+      button id="box" aria-label="Box" press=go hover=over position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" {style}
+      button press=turn testId="turn" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      button press=turnThen testId="then" position="absolute" top=300 left=50 width=40 height=20:
+        text "x"
+      text log testId="log" position="absolute" top=340
+      text `${{ended}}` testId="ended" position="absolute" top=360
+"##
+    )
+}
+
+#[test]
+fn each_transform_property_moves_the_pixels_and_the_reader_bounds() {
+    // The box in the middle and at the end: left, top, right and bottom.
+    for (style, middle, end) in [
+        (
+            r#"translate=(on ? "40px 20px" : "0px 0px") transition="translate 1s linear""#,
+            [120, 60, 160, 80],
+            [140, 70, 180, 90],
+        ),
+        (
+            r#"translate=(on ? "100%" : "0%") transition="translate 1s linear""#,
+            [120, 50, 160, 70],
+            [140, 50, 180, 70],
+        ),
+        (
+            r#"scale=(on ? 3 : 1) transition="scale 1s linear""#,
+            [80, 40, 160, 80],
+            [60, 30, 180, 90],
+        ),
+        (
+            r#"scale=(on ? 3 : 1) transform-origin="0 0" transition="scale 1s linear""#,
+            [100, 50, 180, 90],
+            [100, 50, 220, 110],
+        ),
+        (
+            r#"rotate=(on ? 180 : 0) transition="rotate 1s linear""#,
+            [110, 40, 130, 80],
+            [100, 50, 140, 70],
+        ),
+        (
+            r#"transform=(on ? "translate(40px, 0px)" : "translate(0px, 0px)") transition="transform 1s linear""#,
+            [120, 50, 160, 70],
+            [140, 50, 180, 70],
+        ),
+        (
+            r#"scale=2 translate=(on ? "40px 0px" : "0px 0px") transition="all 1s linear""#,
+            [100, 40, 180, 80],
+            [120, 40, 200, 80],
+        ),
+    ] {
+        let mut window = Window::open(&boxed(style));
+        let watch = window.display.targets().watch();
+        window.click("turn");
+        for (wanted, due) in [(middle, Some(FRAME)), (end, None)] {
+            window.wait(500.);
+            let [l, t, r, b] = wanted;
+            let bounds = watch
+                .tree()
+                .items
+                .iter()
+                .find(|e| e.name == "Box")
+                .unwrap()
+                .bounds;
+            assert_eq!(
+                [bounds.x, bounds.y, bounds.w, bounds.h],
+                [l, t, r - l, b - t],
+                "{style}"
+            );
+            for (x, y) in [(l, t), (r - 1, t), (l, b - 1), (r - 1, b - 1)] {
+                assert_eq!(pixel(&window.display, x, y), RED, "{style}: {x},{y}");
+            }
+            for (x, y) in [(l - 1, t), (l, t - 1), (r, b - 1), (r - 1, b)] {
+                assert_eq!(pixel(&window.display, x, y), 0xffffff, "{style}: {x},{y}");
+            }
+            assert_eq!(window.due(), due, "{style}");
+        }
+    }
+}
+
+#[test]
+fn a_color_turns_into_another() {
+    let style = r##"background-color=(on ? "#0000ff" : "#ff0000") transition="background-color 1s linear""##;
+    let page = boxed(style).replace("background-color=\"#ff0000\" ", "");
+    let mut window = Window::open(&page);
+    window.click("turn");
+    assert_eq!(pixel(&window.display, 120, 60), RED);
+    window.wait(500.);
+    let [_, r, _, b] = pixel(&window.display, 120, 60).to_be_bytes();
+    assert!((60..200).contains(&r) && (60..200).contains(&b), "{r} {b}");
+    window.wait(500.);
+    assert_eq!(pixel(&window.display, 120, 60), 0xff);
+}
+
+#[test]
+fn a_delay_sleeps_until_the_motion_starts() {
+    let style = r#"translate=(on ? "40px 0px" : "0px 0px") transition="translate 1s linear 3s""#;
+    let mut window = Window::open(&boxed(style));
+    window.click("turn");
+    assert_eq!(window.due(), Some(3000.));
+    window.wait(3500.);
+    assert_eq!(window.row(60, |c| c == RED), Some([120, 159]));
+    window.wait(500.);
+    assert_eq!(window.due(), None);
+}
+
+#[test]
+fn a_press_and_the_pointer_follow_the_box() {
+    let style = r#"translate=(on ? "100px 0px" : "0px 0px") transition="translate 1s linear""#;
+    let mut window = Window::open(&boxed(style));
+    window.click("turn");
+    window.wait(500.);
+    send(&mut window.display, MouseMove(180, 60, NONE, Button::Up));
+    assert_eq!(window.text("log"), "in ");
+    window.press(110, 60);
+    window.press(180, 60);
+    // A person pressed on the last frame, and the next one came first.
+    let targets = window.display.targets();
+    let [down, up] = [MouseDown(180, 60, NONE), MouseUp(180, 60, NONE)].map(|i| targets.capture(i));
+    window.wait(FRAME);
+    for message in [down, up] {
+        window
+            .display
+            .deliver(message, |frame, _| Ok(frame))
+            .unwrap();
+    }
+    assert_eq!(window.text("log").matches("hit").count(), 2);
+    // The box leaves a pointer that rests.
+    window.wait(500.);
+    assert!(
+        window.text("log").ends_with("out "),
+        "{}",
+        window.text("log")
+    );
+}
+
+#[test]
+fn a_queued_press_goes_to_the_target_that_the_person_saw() {
+    let source = r##"component App:
+  state on = false
+  state log = ""
+  action turn:
+    on = !on
+  action above:
+    log = `${log}above `
+  action below:
+    log = `${log}below `
+  view:
+    column width=400 height=400 background-color="white":
+      button aria-label="Below" press=below position="absolute" left=100 top=50 width=40 height=20 background-color="#0000ff"
+      button aria-label="Above" press=above position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" translate=(on ? "200px 0px" : "0px 0px") transition="translate 20ms linear"
+      button press=turn testId="turn" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      text log testId="log" position="absolute" top=340
+"##;
+    let mut window = Window::open(source);
+    window.click("turn");
+    let targets = window.display.targets();
+    let queued = [MouseDown(105, 60, NONE), MouseUp(105, 60, NONE)].map(|i| targets.capture(i));
+    window.wait(FRAME);
+    assert_eq!(pixel(&window.display, 105, 60), 0xff);
+    for message in queued {
+        let shown = window.display.deliver(message, |frame, _| Ok(frame));
+        assert!(shown.unwrap());
+    }
+    assert_eq!(window.text("log"), "above ");
+    // A press on the frame that shows now goes to what it shows.
+    window.press(105, 60);
+    assert_eq!(window.text("log"), "above below ");
+}
+
+#[test]
+fn an_awaited_motion_ends_once() {
+    let style = r#"opacity=(on ? 0 : 1) transition="opacity 1s linear""#;
+    let mut window = Window::open(&boxed(style));
+    window.click("then");
+    window.wait(990.);
+    assert_eq!(window.text("ended"), "0");
+    window.wait(FRAME);
+    assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+    // Another change takes the motion over, and only its own end counts.
+    window.click("then");
+    window.wait(500.);
+    window.click("turn");
+    window.wait(5000.);
+    window.wait(FRAME);
+    assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+}
+
+/// The box of [`boxed`], which moves for a second and fades for `fade`, and whose name a button
+/// can change meanwhile.
+fn fading(fade: &str) -> String {
+    let style = format!(
+        r#"translate=(on ? "40px 0px" : "0px 0px") opacity=(on ? 0.5 : 1) transition="translate 1s linear, opacity {fade} linear""#
+    );
+    boxed(&style)
+        .replace("  state log", "  state name = \"Box\"\n  action rename:\n    name = \"Renamed\"\n  state log")
+        .replace("aria-label=\"Box\"", "aria-label=name")
+        .replace(
+            "      text log",
+            "      button press=rename testId=\"rename\" position=\"absolute\" top=300 left=100 width=40 height=20:\n        text \"x\"\n      text log",
+        )
+}
+
+#[test]
+fn an_awaited_motion_ends_with_the_last_of_its_properties() {
+    let mut window = Window::open(&fading("200ms"));
+    window.click("then");
+    for ms in [200., 790.] {
+        window.wait(ms);
+        assert_eq!(window.text("ended"), "0");
+    }
+    window.wait(FRAME);
+    assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+}
+
+#[test]
+fn an_awaited_motion_ends_after_another_change_of_its_box() {
+    // The name changes in the middle, and in the turn that finds the motion over.
+    for before in [500., 1000.] {
+        let mut window = Window::open(&fading("1s"));
+        window.click("then");
+        window.due();
+        window.now.set(window.now.get() + before);
+        window.click("rename");
+        window.wait(1000. - before + FRAME);
+        assert_eq!(window.text("ended"), "1", "after {before} ms");
+    }
+    // The person turns animation off, or minimizes the window.
+    for (reduced, hidden) in [(true, false), (false, true)] {
+        let mut window = Window::open(&fading("1s"));
+        window.click("then");
+        window.wait(500.);
+        window.click("rename");
+        window.display.reduce_motion(reduced, hidden).unwrap();
+        window.wait(FRAME);
+        assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+    }
+}
+
+#[test]
+fn an_awaited_motion_that_plays_nothing_ends_at_once() {
+    let mut window = Window::open(&boxed(r#"opacity=(on ? 0 : 1)"#));
+    window.click("then");
+    window.wait(FRAME);
+    assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+}
+
+#[test]
+fn a_chain_of_motions_without_animation_leaves_time_for_input() {
+    let source = r#"component App:
+  state n = 0
+  action go:
+    n = n + 1
+    motion("box", then=go)
+  view:
+    column width=400 height=400:
+      column id="box" width=40 height=40 opacity=(n % 2) transition="opacity 1s"
+      button press=go testId="go" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      text `${n}` testId="n"
+"#;
+    let mut window = Window::open(source);
+    window.display.reduce_motion(true, false).unwrap();
+    window.press(20, 310);
+    assert_eq!(window.text("n"), "2");
+    assert_eq!(window.due(), Some(FRAME));
+    window.wait(FRAME);
+    assert_eq!(window.text("n"), "3");
+}
+
+#[test]
+fn a_person_who_turned_animation_off_sees_the_end_at_once() {
+    let style = r#"translate=(on ? "40px 0px" : "0px 0px") transition="translate 1s linear""#;
+    let mut window = Window::open(&boxed(style));
+    let at = |window: &Window| window.row(60, |c| c == RED).unwrap()[0];
+    window.click("then");
+    window.wait(500.);
+    assert_eq!(at(&window), 120);
+    // It is turned off in the middle.
+    window.display.reduce_motion(true, false).unwrap();
+    window.wait(FRAME);
+    assert_eq!(at(&window), 140);
+    window.wait(FRAME);
+    assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+    window.click("turn");
+    assert_eq!((at(&window), window.due()), (100, None));
+    window.display.reduce_motion(false, false).unwrap();
+    window.click("turn");
+    assert_eq!((at(&window), window.due()), (100, Some(FRAME)));
+    // A minimized window draws no frames, and the motion does not wait for it.
+    window.display.reduce_motion(false, true).unwrap();
+    window.wait(FRAME);
+    assert_eq!((at(&window), window.due()), (140, None));
+}
+
+/// The awning of four stops, sampled by the motion engine of the Linux window.
+#[test]
+fn keyframes_swing_an_awning_from_its_top_edge() {
+    const RULE: &str = r#"  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+"#;
+    let page = format!(
+        r##"keyframes awningSway:
+{RULE}component App:
+  state open = false
+  state log = ""
+  action show:
+    open = true
+  action go:
+    log = `${{log}}hit `
+  view:
+    column width=400 height=400 background-color="white":
+      if open:
+        box aria-label="Awning" role="button" press=go position="absolute" left=100 top=50 width=200 height=80 background-color="#ff0000" transform-origin="50% 0" animation="awningSway 1500ms ease-out"
+      button press=show testId="show" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      text log testId="log" position="absolute" top=340
+"##
+    );
+    let mut window = Window::open(&page);
+    window.click("show");
+    let mut engine = Engine::new();
+    let mut list = exact_motion::Animations::parse("awningSway 1500ms ease-out").unwrap();
+    let css = [
+        "0% { transform: skewX(-3deg) scaleY(1.06) }",
+        "35% { transform: skewX(2deg) scaleY(1) }",
+        "65% { transform: skewX(-1deg) scaleY(1) }",
+        "100% { transform: skewX(0deg) scaleY(1) }",
+    ];
+    list.0[0].keyframes = exact_motion::Keyframes::parse(&css.join(" ")).unwrap();
+    engine.set_animations(1, &list).unwrap();
+    let mut track = TransformTrack::new(TransformList::default());
+    track.observe(&mut engine, 1, TransformList::default());
+    let mut lefts = Vec::new();
+    for step in 0..=10 {
+        let [_, _, c, d, ..] = track.sample(&engine, 1).matrix().map(f64::from);
+        let shown = window.row(128, |color| color == RED).unwrap();
+        let wanted = 100. + c / d * 78.5;
+        let off = f64::from(shown[0]) - wanted;
+        assert!(off.abs() <= 1.1, "step {step}: {shown:?} for {wanted}");
+        lefts.push(shown[0]);
+        assert_eq!(window.due(), (step < 10).then_some(FRAME), "step {step}");
+        if step == 0 {
+            window.press(97, 131);
+            window.press(299, 131);
+            assert_eq!(window.text("log"), "hit ");
+        }
+        window.wait(150.);
+        engine.advance(engine.now() + 0.15).unwrap();
+    }
+    assert!(lefts[0] < 98 && lefts.iter().any(|&x| x > 101), "{lefts:?}");
+    assert_eq!(lefts.last(), Some(&100));
+}
+
+#[test]
+fn keyframes_of_a_list_play_from_a_choice_with_none() {
+    for choice in [
+        r#"(on ? none : some("slide 1s linear"))"#,
+        r#"(!on ? some("slide 1s linear") : none)"#,
+    ] {
+        let page = format!(
+            "keyframes slide:\n  from transform=\"translate(40px, 0px) skewX(0deg)\"\n{}",
+            boxed(&format!("animation={choice}"))
+        );
+        let mut window = Window::open(&page);
+        window.click("turn");
+        assert_eq!(window.row(60, |c| c == RED), Some([100, 139]), "{choice}");
+        window.click("turn");
+        assert_eq!(window.row(60, |c| c == RED), Some([140, 179]), "{choice}");
+        window.wait(500.);
+        assert_eq!(window.row(60, |c| c == RED), Some([120, 159]), "{choice}");
+    }
+}
+
+#[test]
+fn a_page_whose_boxes_only_rest_has_no_player() {
+    let played = |style: &str| {
+        let window = Window::open(&boxed(style).replace("    motion(\"box\", then=count)\n", ""));
+        // The player holds the clock.
+        Rc::strong_count(&window.now) == 2
+    };
+    assert!(played(r#"scale=2 transition="scale 1s""#));
+    assert!(!played(r#"transform="skewX(5deg)" scale=(on ? 2 : 1)"#));
+    assert!(!played(r#"scale=2 transition="none" animation="none""#));
+}
+
+#[test]
+fn keyframes_play_each_property_and_stop_for_less_motion() {
+    let source = r##"keyframes come:
+  from opacity=0 translate="0px 20px" scale="0.5 1" background-color="#0000ff"
+keyframes pulse:
+  50% opacity=0
+component App:
+  view:
+    column width=400 height=400 background-color="white":
+      box position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" animation="come 1s linear"
+      box position="absolute" left=200 top=50 width=40 height=20 background-color="#000000" animation="pulse 1s linear infinite"
+"##;
+    let mut window = Window::open(source);
+    window.wait(500.);
+    // It opened at the start of its own clock, so only the order of the colors is certain.
+    assert!(window.due().is_some());
+    window.wait(2000.);
+    assert_eq!(pixel(&window.display, 101, 51), RED);
+    assert_eq!(window.due(), Some(FRAME));
+    window.display.reduce_motion(true, false).unwrap();
+    window.wait(FRAME);
+    assert_eq!((pixel(&window.display, 220, 60), window.due()), (0, None));
+}
+
+#[test]
+fn a_chosen_transition_plays_only_while_the_app_asks_for_it() {
+    let style = r#"translate=(on ? "40px 0px" : "0px 0px") transition=(on ? "translate 1s linear" : "none")"#;
+    let mut window = Window::open(&boxed(style));
+    let at = |window: &Window| window.row(60, |c| c == RED).unwrap()[0];
+    window.click("turn");
+    window.wait(500.);
+    assert_eq!(at(&window), 120);
+    window.click("turn");
+    assert_eq!((at(&window), window.due()), (100, None));
+}
+
+/// "Below" under "Above", which moves away in `ms` while a box beside them fades for a second.
+fn stack(ms: u32) -> String {
+    let source = r##"component App:
+  state on = false
+  state log = ""
+  action turn:
+    on = !on
+  action above:
+    log = `${log}above `
+  action below:
+    log = `${log}below `
+  view:
+    column width=400 height=400 background-color="white":
+      button aria-label="Below" press=below position="absolute" left=100 top=50 width=40 height=20 background-color="#0000ff"
+      button aria-label="Above" press=above position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" translate=(on ? "200px 0px" : "0px 0px") transition="translate MSms linear"
+      box position="absolute" left=20 top=200 width=40 height=40 background-color="black" opacity=(on ? 0 : 1) transition="opacity 1s linear"
+      button press=turn testId="turn" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      text log testId="log" position="absolute" top=340
+"##;
+    source.replace("MS", &ms.to_string())
+}
+
+#[test]
+fn a_press_that_waited_for_several_frames_goes_to_what_the_person_saw() {
+    // Once the move of 40 ms is over, each frame only fades the other box. A press that waited
+    // for more moves than the window remembers goes nowhere.
+    for (ms, frames, wanted) in [
+        (40, 2, true),
+        (40, 7, true),
+        (400, 15, true),
+        (400, 30, false),
+    ] {
+        let mut window = Window::open(&stack(ms));
+        window.click("turn");
+        let targets = window.display.targets();
+        let queued = [MouseDown(105, 60, NONE), MouseUp(105, 60, NONE)].map(|i| targets.capture(i));
+        for _ in 0..frames {
+            window.wait(FRAME);
+        }
+        assert_eq!(pixel(&window.display, 105, 60), 0xff);
+        for message in queued {
+            let shown = window.display.deliver(message, |frame, _| Ok(frame));
+            assert!(shown.unwrap());
+        }
+        let wanted = if wanted { "above " } else { "" };
+        assert_eq!(window.text("log"), wanted, "{ms} ms after {frames} frames");
+        window.press(105, 60);
+        assert_eq!(window.text("log"), format!("{wanted}below "));
+    }
+}
+
+#[test]
+fn a_color_that_comes_over_a_field_covers_its_editor() {
+    let source = r##"keyframes flash:
+  from background-color="#ff0000"
+  to background-color="#0000ff"
+component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    column width=400 height=400 background-color="white":
+      input aria-label="Name" testId="field" position="absolute" left=100 top=50 width=200 height=30
+      box position="absolute" left=150 top=40 width=40 height=60 animation=(on ? "flash 1s linear" : "none")
+      button press=turn testId="turn" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+"##;
+    let mut window = Window::open(source);
+    let covers = |window: &Window| window.display.forms().active.expect("the field").covers;
+    window.click("field");
+    assert_eq!(covers(&window), []);
+    window.click("turn");
+    window.click("field");
+    window.wait(500.);
+    assert_ne!(pixel(&window.display, 170, 60), 0xffffff);
+    assert_eq!(covers(&window).len(), 1);
+    window.wait(600.);
+    assert_eq!(covers(&window), []);
+}
+
+#[test]
+fn a_color_comes_to_a_run_of_text_that_has_none() {
+    let source = r##"keyframes flash:
+  from background-color="#ff0000"
+  to background-color="#ff0000"
+component App:
+  view:
+    column width=400 height=400 background-color="white":
+      text position="absolute" left=100 top=50:
+        text "Plain "
+        text "Marked" animation="flash 1s linear"
+"##;
+    let window = Window::open(source);
+    assert!((50..70).any(|y| window.row(y, |c| c == RED).is_some()));
+}
+
+#[test]
+fn a_dialog_with_a_color_fades_whole() {
+    let source = r##"component App:
+  state on = false
+  action show:
+    showModal("d")
+  action turn:
+    on = !on
+  view:
+    column width=400 height=400 background-color="white":
+      button press=show testId="show":
+        text "x"
+      dialog id="d" aria-label="D" width=200 height=100 background-color="#ff0000" opacity=(on ? 0 : 1) transition="opacity 1s linear":
+        button press=turn testId="turn" width=40 height=20:
+          text "x"
+"##;
+    let mut window = Window::open(source);
+    window.click("show");
+    let behind = pixel(&window.display, 5, 390) & 0xff;
+    assert_eq!(pixel(&window.display, 200, 230), RED);
+    window.click("turn");
+    window.wait(500.);
+    let blue = pixel(&window.display, 200, 230) & 0xff;
+    assert!(blue.abs_diff(behind / 2) <= 1, "{blue} over {behind}");
+}

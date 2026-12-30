@@ -8,6 +8,7 @@ pub(super) fn inherit(
     navigation: &Navigation,
     child: u32,
     mut below: Inherited,
+    #[cfg(feature = "motion")] sample: &mut impl FnMut(u32) -> Effect,
 ) -> Option<Inherited> {
     let Some(fixed) = navigation.fixed.iter().find(|f| f.node == child) else {
         return Some(below);
@@ -33,9 +34,13 @@ pub(super) fn inherit(
         below.origin.1 += node.y;
         below.palette = below.palette.enter(view.companion, id);
         below.ink = below.palette.text_ink(scene, id).or(below.ink);
-        below.alpha = below
-            .palette
-            .opacity(below.alpha, node, view.companion.node(id));
+        let from = below.alpha;
+        below.alpha = below.palette.opacity(from, node, view.companion.node(id));
+        #[cfg(feature = "motion")]
+        {
+            let meta = view.companion.node(id);
+            below.alpha = sample(id).alpha(below.palette, below.alpha, from, node, meta);
+        }
     }
     Some(below)
 }

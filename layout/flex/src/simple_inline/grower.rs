@@ -301,12 +301,8 @@ pub(super) fn lay_out_grower(
             budget,
             depth,
         )?;
-        let settled = it.read_layout(arena, id, cs);
-        guard.set(idx, id);
+        it.take_layout(guard, idx, id, cs);
         ran = it.obs_serial != 0;
-        if !settled {
-            return None;
-        }
         if let Some((height, reads)) = content_height(tree, arena, id) {
             content = Some(height);
             line.reads_inside = reads;
@@ -336,9 +332,8 @@ pub(super) fn lay_out_grower(
         if ran && it.obs_serial == 0 {
             cold.truncate_obs(mark);
         }
-        let laid_out = it.read_layout(arena, id, cs);
-        guard.set(idx, id);
-        if !laid_out || it.prebuilt_proof == HeightProof::Unproved {
+        it.take_layout(guard, idx, id, cs);
+        if it.prebuilt_proof == HeightProof::Unproved {
             return None;
         }
         let height = it.prebuilt_size[1];

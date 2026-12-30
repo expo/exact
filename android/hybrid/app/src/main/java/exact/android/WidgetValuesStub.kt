@@ -8,6 +8,9 @@ internal typealias WidgetSlot = Any
 
 internal inline fun saveWidgetValues(context: Context, handle: Long) {}
 
+/** An APK without widgets has none to show the values. */
+inline fun saveWidgetValues(context: Context, kind: String, entries: String) = false
+
 internal inline fun readPlacedWidgets(context: Context, handle: Long, now: Long) = false
 
 internal inline fun widgetHost(activity: Context, read: () -> Unit): WidgetSlot? = null
