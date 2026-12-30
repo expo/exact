@@ -901,6 +901,18 @@ component Scan:
     contract::preflight(&app.0, Some("web")).unwrap();
     contract::check_plan_target(&plan, "web", None, &file).unwrap();
     let shared = source.replace(r#" object-fit="cover" zoom=near"#, "");
+    let reporting = shared
+        .replace("takePhoto from", "CameraReport, takePhoto from")
+        .replace("  action snap:", "  action report(info: CameraReport):\n    why = info.settings.facingMode ?? \"unknown\"\n  action snap:")
+        .replace("camera-view facingMode", "camera-view settingschange=report facingMode");
+    diagnostics(&build(&reporting), 0);
+    let report = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    contract::check_plan_target(&report, "android", None, &file).unwrap();
+    let errors = contract::check_plan_target(&report, "ios", None, &file).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("settingschange")),
+        "{errors:?}"
+    );
     diagnostics(&build(&shared), 0);
     let plain = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     for target in ["macos", "linux", "windows", "tvos"] {
