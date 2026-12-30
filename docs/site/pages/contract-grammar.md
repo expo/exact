@@ -195,11 +195,11 @@ component App:
 
 ```text
 fn      = "fn" NAME "(" [ params ] ")" "->" type-expr [ where ]
-          ( "=" ( expr NL | NL INDENT fn-body DEDENT )
+          ( "=" ( expr NL | match-block | NL INDENT fn-body DEDENT )
           | ":" NL INDENT fn-body DEDENT ) ;
 params  = param { "," param } [ "," ] ;
 param   = NAME ":" type-expr [ where ] ;
-fn-body = { "let" NAME "=" expr NL } ( expr NL | if-expr | match-block ) ;
+fn-body = { "let" NAME "=" ( expr NL | match-block ) } ( expr NL | if-expr | match-block ) ;
 if-expr = "if" expr block(fn-body)
           { "elif" expr block(fn-body) }
           "else" block(fn-body) ;
@@ -1101,7 +1101,7 @@ args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
 match-expr = "match" expr "{" "case" pattern "=>" expr { [ "," ] "case" pattern "=>" expr } [ "," ] "}" ;
-match-block = "match" expr block( [ "case" ] pattern ( ":" | "=>" ) expr NL ) ;
+match-block = "match" expr block( [ "case" ] pattern ( ":" | "=>" ) ( expr NL | match-block | NL INDENT fn-body DEDENT ) ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
            | STRING { "|" STRING } | "_" ;
@@ -1148,7 +1148,7 @@ component App:
       button("Grow", press=grow)
 ```
 
-Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` body (including an indented `fn … =` body) or one of its `if` branches.
+Use the form in braces anywhere an expression goes. An indented `match` expression works where it ends the line: as the value of a `fn`, a `let`, a `derive`, a `state` or an assignment, and as the value of another case. A case can also have its value indented on the lines below it.
 
 ### Options
 

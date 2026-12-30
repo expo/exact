@@ -366,7 +366,7 @@ component App:
 
 ### match
 
-`match` chooses by an enum case, an option, a string or the state of a resource or mutation. As a statement or a view node, each case is a block. As an expression, write its cases in braces (`match s { case Small => "S", ... }`). When a `fn` or one of its `if` branches ends in a `match`, you can also indent the cases under `match s:`.
+`match` chooses by an enum case, an option, a string or the state of a resource or mutation. As a statement or a view node, each case is a block. As an expression, write its cases in braces (`match s { case Small => "S", ... }`). Where the `match` ends the line, as in `derive label = match s:`, you can also indent the cases below it (`Small: "S"`).
 
 ```contract
 enum Size = Small | Medium | Large

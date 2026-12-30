@@ -147,6 +147,7 @@ mod llp1261;
 mod locals;
 mod lowest_param;
 mod manifest_icons;
+mod match_block;
 mod match_guards;
 mod media;
 mod media_session;
