@@ -777,6 +777,14 @@ component App:
     assert_eq!(omitted(source), Some(0));
     let independent = source.replace("group.rows", "range(n)");
     assert_eq!(omitted(&independent), Some(0));
+    let two_lists = independent
+        .replace("rows: number[]", "rows: number[], tags: string[]")
+        .replace("rows=range(n)", r#"rows=range(n), tags=["sale"]"#);
+    assert_eq!(omitted(&two_lists), Some(0));
+    for read in ["group.rows.length", "group.tags.length"] {
+        let js = emit(&two_lists.replace("change(i)", &format!("change({read})")));
+        assert!(!js.contains("items.map((v,i)=>i==="), "{read}");
+    }
     let stored = independent.replace(
         "derive groups = [Group(id=n, rows=range(n))]",
         "state groups = [Group(id=1, rows=range(3))]",
