@@ -272,6 +272,7 @@ impl Selected {
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.uikit.window_rotors = exact_core_plan::window_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();

@@ -1114,12 +1114,28 @@ fn embedded_list_rotors_link_both_sides_of_the_reader() {
         contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
     let bindings = host_without("").emit(&plan).unwrap();
     assert!(bindings.required_cfgs.contains(&"exact_list_rotors"));
+    assert!(!bindings.required_cfgs.contains(&"exact_window_rotors"));
     assert!(bindings.header.contains("exact_snapshot_list_rotor"));
     assert!(bindings.swift.contains("func listRotorName("));
     assert!(bindings
         .required_sources
         .iter()
         .any(|path| path.ends_with("accessibility/ListRotors.swift")));
+    let plan = contract::compile(include_str!(
+        "../../tests/accessibility/a-rotor-quiet.contract"
+    ))
+    .unwrap();
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(bindings.required_cfgs.contains(&"exact_window_rotors"));
+    assert!(bindings
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/WindowRotors.swift")));
+    for method in ["reports", "row_recycle"] {
+        assert!(refusals(host_without(method), &plan)
+            .iter()
+            .any(|(name, _)| name == method));
+    }
 }
 
 #[test]

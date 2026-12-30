@@ -11,6 +11,12 @@ use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
+pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
+
+#[path = "derive_emit.rs"]
+mod emit;
+pub(crate) use emit::{emit_definitions, emit_reachable_definitions, DeriveEntry};
+use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -494,7 +500,9 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     if d.owner.is_none() {
         if let Some(lit) = plan.facts.tx_constant_derives.get(&id) {
             functions.borrow_mut().entry(id).or_insert_with(|| {
-                format!("const d{id}_v={lit};function d{id}(){{return d{id}_v;}}")
+                DeriveEntry::Raw(
+                    format!("const d{id}_v={lit};function d{id}(){{return d{id}_v;}}").into(),
+                )
             });
             return Ok(format!("d{id}()"));
         }
@@ -559,25 +567,46 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             define(plan, id)?;
         }
     }
+    let callee = if let Some(capture) = &scope.derive_callees {
+        let mut cap = capture.borrow_mut();
+        if cap.self_id == id {
+            cap.ambiguous = true;
+            format!("d{id}")
+        } else if let Some(pos) = cap.callees.iter().position(|&c| c == id) {
+            format!("{CALLEE_MARK}{pos}{CALLEE_MARK}")
+        } else {
+            let pos = cap.callees.len();
+            cap.callees.push(id);
+            format!("{CALLEE_MARK}{pos}{CALLEE_MARK}")
+        }
+    } else {
+        format!("d{id}")
+    };
     Ok(format!(
-        "d{id}({}{}{args})",
+        "{callee}({}{}{args})",
         key,
         if args.is_empty() { "" } else { "," }
     ))
 }
 
-// Finite style probes replace some calls with literal CSS. Check the remaining
-// dN(...) calls once. A match inside quoted text can only keep an extra body.
-pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(), String> {
-    if pending.borrow().is_empty() {
+/// Define only the deferred `pending` derives whose `d<id>(` call actually survived in `js`.
+/// Derives queued during `expr::finite()` probing that were unfolded into static CSS or
+/// discarded on probe fallback are dropped without lowering or entering `derive_functions`.
+pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> Result<(), String> {
+    let mut queued = pending.borrow_mut();
+    if queued.is_empty() {
         return Ok(());
     }
-    let calls: BTreeSet<u32> = js
-        .split('(')
-        .filter_map(|prefix| prefix.rsplit_once('d')?.1.parse().ok())
+    let retained: BTreeSet<_> = emit::derive_refs(js)
+        .filter_map(|(id, call)| call.then_some(id))
         .collect();
-    for &id in pending.borrow().iter() {
-        if calls.contains(&id) && !plan.facts.derive_functions.borrow().contains_key(&id) {
+    let to_define: Vec<u32> = queued
+        .drain(..)
+        .filter(|id| retained.contains(id))
+        .collect();
+    drop(queued);
+    for id in to_define {
+        if !plan.facts.derive_functions.borrow().contains_key(&id) {
             define(plan, id)?;
         }
     }
@@ -673,7 +702,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                         i.op == Opcode::LoadDerive && lazy_input(plan, i.args[0] as u32)
                     })
                 }));
-        let mut body = crate::expr::lower(plan, d.body, &declared)?;
+        let callee_cap = std::rc::Rc::new(std::cell::RefCell::new(CalleeCapture {
+            self_id: id,
+            ambiguous: false,
+            callees: Vec::new(),
+            route_slots: Vec::new(),
+        }));
+        declared.derive_callees = Some(callee_cap.clone());
+        let body_template = crate::expr::lower(plan, d.body, &declared)?;
         // A literal has no input that could change it. Development still counts its evaluation.
         let literal = !plan.facts.development
             && !d.unsettled
@@ -685,8 +721,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             crate::shapes::environment(plan, &declared).join(",")
         });
         let comma = if params.is_empty() { "" } else { "," };
-        let mut definition = format!("function d{id}(k{comma}{params}){{");
-        definition.push_if(joined && frames, "const v=items[0];");
         // A row projection and its negation each depend on just one value.
         let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
         let direct = joined
@@ -703,32 +737,88 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let scalar = release_scalar && (field || direct || row_scalar(plan, d.body, &mut 64));
         // A scalar still owns its slots even when it needs no cache entry.
         // A direct projection reads them through its source.
+        // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).
+        let mut route_slot_decls = Vec::new();
         if !direct && effects(plan, d.body).instance {
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
                 if plan.instance_value(slot) {
                     if let Ok(i) = slots(plan).binary_search(&slot) {
-                        definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
+                        let mut cap = callee_cap.borrow_mut();
+                        let pos =
+                            cap.route_slots
+                                .iter()
+                                .position(|&s| s == i)
+                                .unwrap_or_else(|| {
+                                    let p = cap.route_slots.len();
+                                    cap.route_slots.push(i);
+                                    p
+                                });
+                        route_slot_decls.push(pos);
                     }
                 }
             }
         }
         if literal || scalar {
+            let cap = callee_cap.borrow();
+            let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             if scalar {
                 finite_writes::finish_derive(plan, id, &mut body, true);
             }
-            definition.push_str(&format!("return {body};"));
+            let mut definition = format!("function d{id}(k{comma}{params}){{");
+            definition.push_if(joined && frames, "const v=items[0];");
+            for pos in route_slot_decls {
+                let i = cap.route_slots[pos];
+                definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
+            }
+            definition.push_str(&format!("return {body};}}"));
+            entry.insert(DeriveEntry::Raw(definition.into()));
+            continue;
+        }
+        let deps_template = if direct {
+            "[$input]".to_owned()
         } else {
-            let deps = if direct {
+            crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
+        };
+        let list_steps = crate::expr::Helper::ListSteps.needed(plan);
+        let nested = mapped_groups(plan, d);
+        let cap = callee_cap.borrow();
+        if !cap.ambiguous {
+            let check_fn = finite_writes::derive_check_fn(plan, id, true);
+            entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
+                StructuredDerive {
+                    params: params.into_boxed_str(),
+                    joined_frames: joined && frames,
+                    direct,
+                    unsettled: d.unsettled,
+                    list_steps,
+                    nested,
+                    development: plan.facts.development,
+                    check_fn,
+                    label: crate::resource::quote(plan.str(d.name)).into_boxed_str(),
+                    deps_template: deps_template.into_boxed_str(),
+                    body_template: body_template.into_boxed_str(),
+                    callees: cap.callees.as_slice().into(),
+                    route_slots: cap.route_slots.as_slice().into(),
+                    route_slot_decls: route_slot_decls.into_boxed_slice(),
+                },
+            )));
+        } else {
+            let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
+            let deps = instantiate_callees(&deps_template, &cap.callees, &cap.route_slots);
+            let mut definition = format!("function d{id}(k{comma}{params}){{");
+            definition.push_if(joined && frames, "const v=items[0];");
+            if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
-                "[$input]".into()
             } else {
-                crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
-            };
+                for pos in route_slot_decls {
+                    let i = cap.route_slots[pos];
+                    definition.push_str(&format!("const s{i}=routeLocal({i},k).value;"));
+                }
+            }
             finite_writes::finish_derive(plan, id, &mut body, true);
-            let nested = if mapped_groups(plan, d) { ",1" } else { "" };
-            // Without the counter, neither this derive nor one it reads takes a list step.
-            let close = if crate::expr::Helper::ListSteps.needed(plan) {
+            let nested_arg = if nested { ",1" } else { "" };
+            let close = if list_steps {
                 definition.push_str(&format!("return $derive('{id}|'+k,{},$run=>", d.unsettled));
                 body = format!("$run(()=>{body})");
                 ")"
@@ -737,11 +827,10 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 ""
             };
             definition.push_str(&format!(
-                "derived({id},k,{deps},()=>{body}{nested}){close};"
+                "derived({id},k,{deps},()=>{body}{nested_arg}){close};}}"
             ));
+            entry.insert(DeriveEntry::Raw(definition.into()));
         }
-        definition.push('}');
-        entry.insert(definition);
     }
     // A failed probe must not leave a cached caller with a missing dependency.
     plan.facts.derive_functions.borrow_mut().extend(definitions);

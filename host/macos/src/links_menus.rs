@@ -30,6 +30,13 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
     swift_sources!(swift; selected.sidebar_list => [include_str!("../swift/SidebarList.swift")]
         else r#"@inline(__always) func syncMacSidebarFocus(_: ExactWindow) {}
 struct MacSidebarLists {
+  @MainActor @inline(__always) func track(_ view: NSView, in page: NSView) -> NSLayoutConstraint {
+    view.bottomAnchor.constraint(equalTo: page.safeAreaLayoutGuide.topAnchor)
+  }
+  @inline(__always) func untrack() {}
+  @MainActor @inline(__always) func routeFrame(_: SessionView, _: ExactSceneEntry, _ view: NSView, in page: NSView) -> CGRect {
+    view.convert(view.bounds, to: page)
+  }
   @inline(__always) func clear() {}
   @inline(__always) func updateFocus() {}
   @inline(__always) func holds(_: UInt32) -> Bool { false }
