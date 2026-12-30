@@ -26,6 +26,8 @@
 -keep class exact.android.SliderKt
 -keep class exact.android.SpinbuttonKt
 -keep class exact.android.StateWordsKt
+-keep class exact.android.ButtonValueKt
+-keep class exact.android.InterestKt
 -keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.FileInputHost
@@ -109,6 +111,10 @@
 -keep class exact.android.PlayerNative {
     public static native <methods>;
 }
+-keep class exact.android.PictureNative {
+    public static native <methods>;
+}
+-keep class exact.android.CanvasCaptures
 -keep class exact.android.SchemeNative {
     public static native <methods>;
 }
