@@ -1507,7 +1507,8 @@ component App:
 
 - Repeated keys, missing rows and `none` add no rows. On iOS and macOS, a request for more than 64 distinct keys fails.
 - Put the `input` inside a `row`, as here. On the web, a list with a bare `input` as each row mounts every row.
-- On iOS, the field keeps its selection and marked text when the person scrolls away, a row is inserted above it and the person returns.
+- On iOS and macOS, the field keeps its selection and marked text when the person scrolls away, a row is inserted above it and the person returns. On macOS, a click on a button confirms the marked text.
+- On iOS and macOS, deleting the row ends its edit. No other field gets the focus or the text.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
 - `exact check` refuses the attribute for Android, Linux and Windows. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
 

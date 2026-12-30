@@ -126,7 +126,7 @@ pub(in super::super) fn exercise_list_fixture(
         &workspace_root().join(out),
         &name,
         &format!("private let expectsWorker = {worker}\n{fixture}"),
-        // A background window draws its dialogs inside itself.
+        // A background window draws its dialogs inside itself and never becomes active.
         matches!(
             case,
             "Protocol"
@@ -135,6 +135,7 @@ pub(in super::super) fn exercise_list_fixture(
                 | "TitleSegments"
                 | "Closing"
                 | "WorkerRestart"
+                | "KeepMounted"
         ),
     )
 }

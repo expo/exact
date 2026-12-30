@@ -605,3 +605,16 @@ fn hover_reports_the_pointer() {
         );
     }
 }
+
+#[test]
+#[ignore = "needs an unlocked screen: edits, scrolls away from and deletes a list row in an active AppKit window"]
+fn kept_field_holds_its_marked_text() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "KeepMounted",
+            include_str!("keep-mounted.contract"),
+            include_str!("KeepMountedWindow.swift"),
+        );
+    }
+}

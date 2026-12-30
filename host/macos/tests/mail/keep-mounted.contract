@@ -1,0 +1,27 @@
+component App:
+  state rows = range(200)
+  state editing = -1
+  state visits = ""
+  state typed = ""
+  action begin(n: number):
+    editing = n
+    visits = `${visits}+${n}`
+  action finish:
+    editing = -1
+    visits = `${visits}-`
+  action edit(value: string):
+    typed = value
+  action insert:
+    rows = [200].concat(rows)
+  action remove:
+    rows = rows.filter(n => n != 100)
+  view:
+    column width="100%":
+      button "Insert" press=insert testId="insert"
+      button "Delete" press=remove testId="delete"
+      text `${rows.length} ${editing} ${visits}` testId="state"
+      text typed testId="typed"
+      list virtualized=true height=240 width="100%" estimated-item-height=48 keep-mounted=[editing] testId="words":
+        for n in rows key=n:
+          row height=48 testId=`row-${n}`:
+            input focus=begin(n) blur=finish input=edit aria-label=`Word ${n}` testId=`word-${n}` width=200
