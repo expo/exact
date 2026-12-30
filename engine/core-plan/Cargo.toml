@@ -22,6 +22,7 @@ motion-results = []
 # A host outside `exact_native` that draws the system's colour well.
 color-wells = []
 frame-moves = []
+gtk-video = []
 before-unload = []
 gtk-live = []
 app-modules = ["exact-core-regions/app-modules"]

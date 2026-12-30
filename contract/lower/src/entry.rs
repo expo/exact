@@ -675,7 +675,7 @@ fn lower_expanded<'a>(
     }
     let (mut plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
-        sites.connect_saved_focus(&plan);
+        sites.connect_saved_events(&plan);
     }
     // Check every declaration before dropping private entries. Collection
     // envelopes also refer to actions by id outside the ordinary plan.
@@ -688,6 +688,7 @@ fn lower_expanded<'a>(
     if let Some(sites) = &mut sites {
         crate::action_bodies::event_readers(&mut plan, sites);
     }
+    crate::sites::compact_strings(&mut plan, sites.as_mut());
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture)?;
         let tier = if used_fallback && selective.is_none() {

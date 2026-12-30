@@ -53,6 +53,8 @@ pub mod edit;
 mod executable;
 mod handles;
 mod hosts;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod libraries;
 mod observed;
 mod origin;
 #[cfg(test)]
@@ -740,6 +742,10 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
             }
         }
         !self.state.waiting_for_calls()
+            && !self
+                .carried
+                .as_ref()
+                .is_some_and(carried::Carried::library_busy)
     }
     fn close_board(&mut self) {
         drop(self.state.board.take());

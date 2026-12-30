@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 pub(super) struct Libraries {
     inner: SessionLibraries<Ticket>,
+    epoch: u64,
+    account: Option<String>,
     /// The session's own, because the thread of the other calls can end earlier.
     _wake: Arc<Wake>,
     #[cfg(exact_app_http)]
@@ -27,6 +29,8 @@ impl Libraries {
                     wake.post(false);
                 }
             }),
+            epoch: 0,
+            account: None,
             _wake: wake.clone(),
             #[cfg(exact_app_http)]
             http: Arc::default(),
@@ -45,6 +49,8 @@ impl Libraries {
                     }
                 }
             }),
+            epoch: self.epoch,
+            account: self.account.clone(),
             _wake: self._wake.clone(),
             #[cfg(exact_app_http)]
             http: self.http.clone(),
@@ -110,6 +116,22 @@ impl Libraries {
     /// Drops the calls that `live` refuses, which also stops their requests.
     pub fn retain(&mut self, live: impl Fn(&Ticket) -> bool) {
         self.inner.retain(live);
+    }
+
+    pub fn init_account(&mut self, epoch: u64, account: Option<&str>) {
+        self.epoch = epoch;
+        self.account = account.map(str::to_owned);
+    }
+
+    /// Closes open libraries (stopping their requests and failing waiting calls) whenever the
+    /// session's auth fence or navigation epoch advances, or the signed-in account changes.
+    pub fn sync_account(&mut self, epoch: u64, account: Option<&str>, fenced: bool) {
+        let changed = fenced || epoch != self.epoch || self.account.as_deref() != account;
+        self.epoch = epoch;
+        self.account = account.map(str::to_owned);
+        if changed {
+            self.inner.reset("the account changed");
+        }
     }
 
     pub fn idle(&self) -> bool {

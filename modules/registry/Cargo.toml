@@ -1,5 +1,7 @@
 [package]
 name = "exact-module-registry"
+# Add new suites to tests/all.rs. Keep Swift and Simulator suites separate.
+autotests = false
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -42,3 +44,19 @@ exact-builtins-parity = { path = "../builtins-parity" }
 exact-documents-parity = { path = "../documents-parity" }
 exact-module-receipts = { path = "../receipts" }
 exact-subtle-crypto = { path = "../subtle-crypto" }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "betapkg_s1_apple"
+path = "tests/betapkg_s1_apple.rs"
+
+[[test]]
+name = "betapkg_s1_seam"
+path = "tests/betapkg_s1_seam.rs"
+
+[[test]]
+name = "betapkg_s2_apple"
+path = "tests/betapkg_s2_apple.rs"

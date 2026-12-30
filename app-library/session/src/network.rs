@@ -126,7 +126,7 @@ impl Services for Network {
             None,
             map_timeout(request.timeout),
         ) {
-            Ok(exchange) => exchange,
+            Ok(exchange) => exchange.with_tag(token.call_id()),
             Err(why) => {
                 self.0.replies.give(token, Err(format_error(&url, why)));
                 return;
@@ -246,6 +246,7 @@ impl Shared {
             body: std::mem::take(&mut admitted.request.body),
             timeout: admitted.request.timeout,
             writes: admitted.request.writes,
+            tag: admitted.request.tag,
         };
         chosen_client.start(
             hop_id,
@@ -649,7 +650,7 @@ mod tests {
 
         // 1. Cross-origin redirect strips Authorization but preserves x-keep on the same client.
         let (tx, rx) = mpsc::channel();
-        carrier.ask(
+        let redirect_call = carrier.ask(
             "redirect_cross",
             exact_plan::Value::list(vec![]).to_bytes(),
             Vec::new(),
@@ -658,6 +659,7 @@ mod tests {
             },
         );
         let (hop1, done1) = wait_hop(&pool, "https://a.example.test/start");
+        assert_eq!(hop1.tag, redirect_call);
         assert!(hop1
             .headers
             .iter()
@@ -668,6 +670,7 @@ mod tests {
             body: Vec::new(),
         }));
         let (hop2, done2) = wait_hop(&pool, "https://b.example.test/final");
+        assert_eq!(hop2.tag, redirect_call);
         assert!(!hop2
             .headers
             .iter()
@@ -754,14 +757,15 @@ mod tests {
             Vec::new(),
             |_| {},
         );
-        let (_, _fg_done) = wait_hop(&pool, "https://a.example.test/fg");
+        let (fg_hop, _fg_done) = wait_hop(&pool, "https://a.example.test/fg");
+        assert_eq!(fg_hop.tag, fg_call);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !pool
             .in_flight
             .lock()
             .unwrap()
             .values()
-            .any(|(r, _)| r.url == "https://a.example.test/bg")
+            .any(|(r, _)| r.url == "https://a.example.test/bg" && r.tag == abi::SESSION)
         {
             assert!(
                 std::time::Instant::now() < deadline,

@@ -161,6 +161,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
     } else if !cfg!(exact_video_alpha) && native_tables::stacked_video(plan) {
         "alpha on a video requires --cfg exact_video_alpha"
+    } else if !cfg!(exact_video_start) && native_tables::video_start(plan) {
+        "-exact-video-start requires --cfg exact_video_start"
     } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
         "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))
@@ -216,7 +218,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "contextmenu and contextPopover require --cfg exact_context_events"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_pointer_events))
-        && exact_core_plan::pointer_events(plan)
+        && link::android_pointer_events(plan)
     {
         "pointer events require --cfg exact_native --cfg exact_pointer_events"
     } else if cfg!(target_os = "android")
@@ -414,7 +416,10 @@ fn from_plan(
         any(exact_native_views, exact_own_spinbutton, exact_key_routes)
     ))]
     engine.install_key_receiver();
-    #[cfg(all(exact_native, exact_native_views))]
+    #[cfg(all(
+        exact_native,
+        any(exact_native_views, exact_pointer_events, not(target_os = "android"))
+    ))]
     engine.install_hover_receiver();
     Ok(engine)
 }

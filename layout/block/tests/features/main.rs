@@ -1,8 +1,7 @@
 //! The optional block features in one test binary: block and positioned
 //! alignment, button content, length comparisons, line clamping and named
 //! grid lines.
-#[path = "../common/mod.rs"]
-mod common;
+use crate::common;
 
 mod block_justify;
 mod button_content;

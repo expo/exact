@@ -1,12 +1,12 @@
 //! Catalog entries that choose a text (LLP 1060 §3): what the compiler refuses, and by which name.
 
+use crate::folder::Folder;
+
 const EN: &str = ".input {$count :number} .match $count one {{1 card due}} * {{{count} cards due}}";
 
 /// A new folder with an empty `strings` folder.
-fn app_dir() -> std::path::PathBuf {
-    static APPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = APPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("exact-plurals-{}-{n}", std::process::id()));
+fn app_dir() -> Folder {
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("strings")).unwrap();
     dir
 }
@@ -24,7 +24,6 @@ fn compile(tables: &[(&str, &str)], call: &str) -> Result<exact_plan::Plan, Stri
     );
     std::fs::write(&app, source).unwrap();
     let plan = contract::compile_path(&app).map_err(|error| error.to_string());
-    std::fs::remove_dir_all(&dir).unwrap();
     plan
 }
 
@@ -95,7 +94,6 @@ fn a_key_that_names_an_arm_is_refused() {
     )
     .unwrap();
     let error = contract::compile_path(&dir.join("app.contract")).unwrap_err();
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(
         error.to_string().contains("[strings-table] rename"),
         "{error}"

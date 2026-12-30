@@ -287,6 +287,9 @@ pub type Moved = Arc<Mutex<Option<Motion>>>;
 #[derive(Default)]
 pub(super) struct Moves {
     slot: std::cell::RefCell<Moved>,
+    /// The flags of the last [`Input::Pointing`].
+    #[cfg(feature = "surfaces")]
+    pointing: std::cell::Cell<u8>,
     #[cfg(feature = "pointers")]
     press: std::cell::Cell<Press>,
 }
@@ -319,6 +322,17 @@ impl Moves {
         let slot = self.slot.borrow();
         let first = slot.lock().unwrap().replace(motion).is_none();
         first.then(|| slot.clone())
+    }
+
+    /// Whether these flags of [`Input::Pointing`] are new, so that the window queues them. A later
+    /// move then comes after them.
+    #[cfg(feature = "surfaces")]
+    pub(super) fn points(&self, flags: u8) -> bool {
+        let new = self.pointing.replace(flags) != flags;
+        if new {
+            self.part();
+        }
+        new
     }
 
     /// Start a new slot, so that a later move cannot overtake the message queued next.
@@ -561,6 +575,26 @@ mod tests {
         moves.part();
         let after = keep(3).expect("a move after the press takes its own turn");
         assert_eq!((read(&before), read(&after)), (Some(2), Some(3)));
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[test]
+    fn a_move_of_another_device_stays_behind_its_kind() {
+        let moves = Moves::default();
+        let keep = |x| {
+            moves.keep(Motion {
+                at: (x, 0),
+                held: Default::default(),
+                button: crate::Button::Up,
+            })
+        };
+        let mouse = keep(1).unwrap();
+        assert!(!moves.points(0) && keep(2).is_none());
+        // The kind of a pen goes into the queue here.
+        assert!(moves.points(2 << 4));
+        let pen = keep(3).expect("the pen's first move takes its own turn");
+        let read = |slot: &Moved| slot.lock().unwrap().take().map(|motion| motion.at.0);
+        assert_eq!((read(&mouse), read(&pen)), (Some(2), Some(3)));
     }
 
     #[cfg(feature = "pointers")]

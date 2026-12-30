@@ -69,6 +69,12 @@ fn property(name: &str) -> String {
     value.to_string_lossy().into_owned()
 }
 
+/// Gives this thread the priority of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait
+/// for it.
+pub fn hurry() {
+    setpriority(0, 0, -8);
+}
+
 /// What the thread that has the GPU is asked for.
 enum Work {
     Draw {
@@ -337,9 +343,7 @@ impl Gpu {
         let (opened, answer) = channel();
         let thread = std::thread::Builder::new().name("uniform GPU".into());
         let started = thread.spawn(move || {
-            // The number of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait for
-            // this one.
-            setpriority(0, 0, -8);
+            hurry();
             // A frame that the window system draws late is seen, and a tile ahead of a scroll is not.
             let mut kept = Cache::read(cache);
             // SAFETY: The host names a file in the app's own directory for compiled code, and only
