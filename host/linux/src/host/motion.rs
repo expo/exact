@@ -110,7 +110,7 @@ impl Motion {
             }
             for binding in node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Animation)) {
                 binding_closed_values(plan, &binding, |value| {
-                    let text = value.as_str()?.trim();
+                    let text = transition_text(&value)?;
                     let list = exact_core_plan::named_animations(plan, text)?;
                     let mut played = list.0.iter();
                     if played.any(|a| a.keyframes.transforms().next().is_some()) {
@@ -147,7 +147,17 @@ impl Motion {
     }
 
     pub fn advance(&mut self, now_ms: f64) -> Result<(), String> {
-        (self.engine.advance(now_ms / 1000.)).map_err(|why| format!("motion: {why:?}"))
+        (self.engine.advance(now_ms / 1000.)).map_err(|why| format!("motion: {why:?}"))?;
+        #[cfg(feature = "motion-ends")]
+        if let Some(ends) = &mut self.ends {
+            // What ended by now ended before the targets of a new revision.
+            for list in self.lists.values_mut() {
+                list.present(&self.engine);
+            }
+            let (engine, lists) = (&self.engine, &self.lists);
+            ends.retire(|key| tracks(engine, key, &SLOTS, lists.get(&key)));
+        }
+        Ok(())
     }
 
     /// When a frame can differ from the last sample, in milliseconds. This is the time of that
@@ -190,8 +200,32 @@ impl Motion {
         Ok(!over.is_empty())
     }
 
+    /// Take up the motions that an action awaits, and say whether [`Self::finish`] can answer one
+    /// without more time.
+    #[cfg(feature = "motion-ends")]
+    pub fn over<
+        C: Calls,
+        H: Http,
+        const DATA: bool,
+        const EDITS: bool,
+        const ROUTES: bool,
+        const SELECT: u32,
+    >(
+        &mut self,
+        host: &mut Host<C, H, DATA, EDITS, ROUTES, SELECT>,
+    ) -> bool {
+        self.ends.as_mut().is_some_and(|ends| {
+            ends.follow(host.engine.take_awaited_motions());
+            ends.over()
+        })
+    }
+
     /// Show the end of each transition and finite animation at once, or play them again.
     pub fn still(&mut self, still: bool) {
+        #[cfg(feature = "motion-ends")]
+        if let Some(ends) = self.ends.as_mut().filter(|_| still) {
+            ends.finish();
+        }
         self.engine.set_still(still);
     }
 
@@ -248,7 +282,7 @@ impl Motion {
             let written = (!self.turns.is_empty() && !entering.is_empty())
                 .then(|| host.engine.painted_style(id, StyleId::Animation))
                 .flatten();
-            let turns = written.and_then(|v| self.turns.get(v.as_str()?.trim()).cloned());
+            let turns = written.and_then(|v| self.turns.get(transition_text(&v)?).cloned());
             let listed = self.listed.contains(&declaration) || turns.is_some();
             let list = match paint.transform_list {
                 Some(list) => TransformList::parse(&list.text)

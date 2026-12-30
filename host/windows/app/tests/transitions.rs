@@ -367,14 +367,47 @@ fn a_press_and_the_pointer_follow_the_box() {
 }
 
 #[test]
+fn a_queued_press_goes_to_the_target_that_the_person_saw() {
+    let source = r##"component App:
+  state on = false
+  state log = ""
+  action turn:
+    on = !on
+  action above:
+    log = `${log}above `
+  action below:
+    log = `${log}below `
+  view:
+    column width=400 height=400 background-color="white":
+      button aria-label="Below" press=below position="absolute" left=100 top=50 width=40 height=20 background-color="#0000ff"
+      button aria-label="Above" press=above position="absolute" left=100 top=50 width=40 height=20 background-color="#ff0000" translate=(on ? "200px 0px" : "0px 0px") transition="translate 20ms linear"
+      button press=turn testId="turn" position="absolute" top=300 left=0 width=40 height=20:
+        text "x"
+      text log testId="log" position="absolute" top=340
+"##;
+    let mut window = Window::open(source);
+    window.click("turn");
+    let targets = window.display.targets();
+    let queued = [MouseDown(105, 60, NONE), MouseUp(105, 60, NONE)].map(|i| targets.capture(i));
+    window.wait(FRAME);
+    assert_eq!(pixel(&window.display, 105, 60), 0xff);
+    for message in queued {
+        let shown = window.display.deliver(message, |frame, _| Ok(frame));
+        assert!(shown.unwrap());
+    }
+    assert_eq!(window.text("log"), "above ");
+    // A press on the frame that shows now goes to what it shows.
+    window.press(105, 60);
+    assert_eq!(window.text("log"), "above below ");
+}
+
+#[test]
 fn an_awaited_motion_ends_once() {
     let style = r#"opacity=(on ? 0 : 1) transition="opacity 1s linear""#;
     let mut window = Window::open(&boxed(style));
     window.click("then");
     window.wait(990.);
     assert_eq!(window.text("ended"), "0");
-    window.wait(FRAME);
-    assert_eq!(window.text("ended"), "1");
     window.wait(FRAME);
     assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
     // Another change takes the motion over, and only its own end counts.
@@ -384,6 +417,57 @@ fn an_awaited_motion_ends_once() {
     window.wait(5000.);
     window.wait(FRAME);
     assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+}
+
+/// The box of [`boxed`], which moves for a second and fades for `fade`, and whose name a button
+/// can change meanwhile.
+fn fading(fade: &str) -> String {
+    let style = format!(
+        r#"translate=(on ? "40px 0px" : "0px 0px") opacity=(on ? 0.5 : 1) transition="translate 1s linear, opacity {fade} linear""#
+    );
+    boxed(&style)
+        .replace("  state log", "  state name = \"Box\"\n  action rename:\n    name = \"Renamed\"\n  state log")
+        .replace("aria-label=\"Box\"", "aria-label=name")
+        .replace(
+            "      text log",
+            "      button press=rename testId=\"rename\" position=\"absolute\" top=300 left=100 width=40 height=20:\n        text \"x\"\n      text log",
+        )
+}
+
+#[test]
+fn an_awaited_motion_ends_with_the_last_of_its_properties() {
+    let mut window = Window::open(&fading("200ms"));
+    window.click("then");
+    for ms in [200., 790.] {
+        window.wait(ms);
+        assert_eq!(window.text("ended"), "0");
+    }
+    window.wait(FRAME);
+    assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+}
+
+#[test]
+fn an_awaited_motion_ends_after_another_change_of_its_box() {
+    // The name changes in the middle, and in the turn that finds the motion over.
+    for before in [500., 1000.] {
+        let mut window = Window::open(&fading("1s"));
+        window.click("then");
+        window.due();
+        window.now.set(window.now.get() + before);
+        window.click("rename");
+        window.wait(1000. - before + FRAME);
+        assert_eq!(window.text("ended"), "1", "after {before} ms");
+    }
+    // The person turns animation off, or minimizes the window.
+    for (reduced, hidden) in [(true, false), (false, true)] {
+        let mut window = Window::open(&fading("1s"));
+        window.click("then");
+        window.wait(500.);
+        window.click("rename");
+        window.display.reduce_motion(reduced, hidden).unwrap();
+        window.wait(FRAME);
+        assert_eq!((window.text("ended").as_str(), window.due()), ("1", None));
+    }
 }
 
 #[test]
@@ -501,6 +585,36 @@ fn keyframes_swing_an_awning_from_its_top_edge() {
     }
     assert!(lefts[0] < 98 && lefts.iter().any(|&x| x > 101), "{lefts:?}");
     assert_eq!(lefts.last(), Some(&100));
+}
+
+#[test]
+fn keyframes_of_a_list_play_from_a_choice_with_none() {
+    let style = r#"animation=(on ? some("slide 1s linear") : none)"#;
+    let other = r#"animation=(!on ? none : some("slide 1s linear"))"#;
+    for style in [style, other] {
+        let page = format!(
+            "keyframes slide:\n  from transform=\"translate(40px, 0px)\"\n{}",
+            boxed(style)
+        );
+        let mut window = Window::open(&page);
+        assert_eq!(window.row(60, |c| c == RED), Some([100, 139]));
+        window.click("turn");
+        assert_eq!(window.row(60, |c| c == RED), Some([140, 179]), "{style}");
+        window.wait(500.);
+        assert_eq!(window.row(60, |c| c == RED), Some([120, 159]), "{style}");
+    }
+}
+
+#[test]
+fn a_page_whose_boxes_only_rest_has_no_player() {
+    let played = |style: &str| {
+        let window = Window::open(&boxed(style).replace("    motion(\"box\", then=count)\n", ""));
+        // The player holds the clock.
+        Rc::strong_count(&window.now) == 2
+    };
+    assert!(played(r#"scale=2 transition="scale 1s""#));
+    assert!(!played(r#"transform="skewX(5deg)" scale=(on ? 2 : 1)"#));
+    assert!(!played(r#"scale=2 transition="none" animation="none""#));
 }
 
 #[test]

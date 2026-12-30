@@ -292,6 +292,12 @@ impl Look {
         Some(Watch(settings, cookie))
     }
 
+    /// Whether the person turned the animations of windows off.
+    #[cfg(feature = "motion")]
+    pub(crate) fn stands_still(&self) -> bool {
+        self.still.load(Ordering::Acquire)
+    }
+
     /// How the display is turned, if the app reads it.
     pub(crate) fn turn(&self) -> Option<u32> {
         let turn = self.turn.load(Ordering::Acquire);
@@ -339,6 +345,12 @@ impl Look {
         }
     }
 
+    /// Whether the person turned the animations of windows off.
+    #[cfg(feature = "motion")]
+    pub(crate) fn stands_still(&self) -> bool {
+        self.still.load(Ordering::Acquire)
+    }
+
     pub(super) fn apply<C: crate::Sources>(
         &self,
         display: &mut Display<C>,
@@ -346,7 +358,7 @@ impl Look {
     ) -> Result<(), String> {
         display.host.set_contrast(*self.contrast.lock().unwrap());
         #[cfg(feature = "motion")]
-        display.reduce_motion(self.still.load(Ordering::Acquire), minimized)?;
+        display.reduce_motion(self.stands_still(), minimized)?;
         if let Some(turn) = self.turn() {
             display.host.follow_turn(turn)?;
         }

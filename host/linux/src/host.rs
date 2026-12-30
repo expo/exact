@@ -84,6 +84,8 @@ mod typing;
     feature = "place"
 ))]
 mod window;
+#[cfg(feature = "motion")]
+pub use window::reduced_motion;
 #[cfg(any(feature = "contrast", feature = "signed-live"))]
 pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]

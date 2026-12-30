@@ -55,8 +55,37 @@ pub fn turn<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELEC
     engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
     screen: u32,
 ) -> bool {
+    prefer(engine, exact_plan::orientation::SCREEN, screen)
+}
+
+/// Tell an engine whether the person asks for less motion. Returns whether that is new.
+#[cfg(feature = "motion")]
+pub fn reduced_motion<
+    const DATA: bool,
+    const EDITS: bool,
+    const ROUTES: bool,
+    const SELECT: u32,
+>(
+    engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    reduced: bool,
+) -> bool {
+    prefer(engine, 1, reduced.into())
+}
+
+/// Set these bits of the viewport preferences to `value`. Returns whether that is new.
+#[cfg(any(
+    feature = "contrast",
+    feature = "signed-live",
+    feature = "full-screen",
+    feature = "motion"
+))]
+fn prefer<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
+    engine: &mut CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+    bits: u32,
+    value: u32,
+) -> bool {
     let now = engine.viewport_sample().preferences;
-    let next = now & !exact_plan::orientation::SCREEN | screen;
+    let next = now & !bits | value;
     if next != now {
         engine.resize_preferences(next);
     }
@@ -90,25 +119,27 @@ impl<
     #[cfg(feature = "full-screen")]
     pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
         // The display mode of `exact_plan`'s viewport preferences: 0 is a window, 2 the full screen.
-        self.prefer(7 << 11, u32::from(full) << 12)
+        if prefer(&mut self.engine, 7 << 11, u32::from(full) << 12) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
     /// Tell the app whether the person asks for less motion.
     #[cfg(feature = "motion")]
     pub fn follow_motion(&mut self, reduced: bool) -> Result<(), String> {
-        self.prefer(1, reduced.into())
+        if reduced_motion(&mut self.engine, reduced) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
-    /// Set these bits of the viewport preferences to `value`.
-    #[cfg(any(feature = "full-screen", feature = "motion"))]
-    fn prefer(&mut self, bits: u32, value: u32) -> Result<(), String> {
-        let now = self.engine.viewport_sample().preferences;
-        let next = now & !bits | value;
-        if next == now {
-            return Ok(());
+    /// Exchange `frame` with the presented one, so that a press goes to what a person saw then.
+    #[cfg(feature = "motion-ends")]
+    pub fn swap_presented(&mut self, frame: &mut crate::paint::Painted) {
+        if let Some(presented) = &mut self.presented {
+            std::mem::swap(presented, frame);
         }
-        self.engine.resize_preferences(next);
-        self.settle()
     }
 
     /// Tell the app how its display is turned.

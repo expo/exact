@@ -1,6 +1,11 @@
 //! The transitions of a page, sampled for each frame that its window shows (LLP 1271.005 D5).
 use crate::{reads::Host, Sources};
-use display::{host::motion::Motion, paint::Effect};
+use display::{
+    host::motion::Motion,
+    paint::{Effect, Painted},
+};
+use exact_core_plan::{literal_value, presentation::transition_text, BindingKey};
+use exact_schema::StyleId;
 use std::time::{Duration, Instant};
 
 pub(crate) struct Player {
@@ -11,16 +16,29 @@ pub(crate) struct Player {
     at: f64,
     /// When something can look different. Nothing at rest.
     change: Option<f64>,
-    /// An action ran at the end of a motion. It can have started one that is over at once, whose
-    /// answer goes with the next sample, so that a chain of them leaves time for input.
+    /// An action that ran at the end of a motion started one that is over already. Its answer goes
+    /// with the next sample, so that a chain of them leaves time for input.
     answered: bool,
+    /// The frame before the one that shows, without its pixels, if only motion moved its targets.
+    pub earlier: Option<Painted>,
+    /// The person saw `earlier` when they sent the message that the window reads now.
+    pub behind: bool,
     /// How long the display shows a frame, in milliseconds.
     frame: f64,
     still: bool,
 }
 
 impl Player {
+    /// Nothing for a page in which nothing plays. Its boxes rest where [`Host::pose`] says.
     pub fn of(plan: &exact_plan::Plan) -> Result<Option<Box<Self>>, String> {
+        let plays = |b: exact_plan::BindingsRow| {
+            let listed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
+            let fixed = || literal_value(plan, &b);
+            listed && fixed().is_none_or(|v| transition_text(&v) != Some("none"))
+        };
+        if !plan.bindings.iter().any(plays) && !exact_core_plan::uses_motion_results(plan) {
+            return Ok(None);
+        }
         let start = Instant::now();
         let player = |motion| Self {
             motion,
@@ -28,6 +46,8 @@ impl Player {
             at: 0.,
             change: None,
             answered: false,
+            earlier: None,
+            behind: false,
             frame: 1000. / 60.,
             still: false,
         };
@@ -41,6 +61,8 @@ impl Player {
     fn still(&mut self, still: bool) {
         if std::mem::replace(&mut self.still, still) != still {
             self.motion.still(still);
+            // The next turn shows it, and does not wait for the time of a frame.
+            self.at -= self.frame;
             self.change = Some(self.at);
         }
     }
@@ -75,10 +97,19 @@ impl Player {
         Ok(moved)
     }
 
-    /// Run the actions that wait for a motion that the shown frame has ended.
-    pub fn finish<C: Sources>(&mut self, host: &mut Host<C>) -> Result<bool, String> {
-        self.answered = self.motion.finish(host)?;
-        Ok(self.answered)
+    /// Run the actions that wait for a motion that the shown frame has ended, once in each turn.
+    /// Whether some ran.
+    pub fn finish<C: Sources>(
+        &mut self,
+        host: &mut Host<C>,
+        finished: bool,
+    ) -> Result<bool, String> {
+        if finished {
+            self.answered = self.motion.over(host);
+            return Ok(false);
+        }
+        self.answered = false;
+        self.motion.finish(host)
     }
 }
 

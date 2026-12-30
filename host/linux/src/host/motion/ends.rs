@@ -108,6 +108,29 @@ impl Ends {
         }
     }
 
+    /// Forget the tracks that ended by themselves. `playing` gives those that a box still plays.
+    #[cfg(feature = "motion-ends")]
+    pub fn retire(&mut self, playing: impl Fn(u64) -> Vec<Track>) {
+        for started in self.started.iter_mut().filter(|s| !s.left.is_empty()) {
+            let playing = playing(started.key);
+            started.left.retain(|track| playing.contains(track));
+        }
+    }
+
+    /// Every motion under way ends now.
+    #[cfg(feature = "motion-ends")]
+    pub fn finish(&mut self) {
+        self.started.iter_mut().for_each(|s| s.left.clear());
+    }
+
+    /// Whether [`Self::report`] has an answer without more time.
+    #[cfg(feature = "motion-ends")]
+    pub fn over(&self) -> bool {
+        let mut started = self.started.iter();
+        let over = |s: &Started| !s.tickets.is_empty() && (s.cut || s.left.is_empty());
+        !self.ended.is_empty() || started.any(over)
+    }
+
     /// The box is gone.
     pub fn cut(&mut self, key: u64) {
         let gone = self.started.iter_mut().filter(|s| s.key == key);

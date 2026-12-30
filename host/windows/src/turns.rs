@@ -222,6 +222,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     {
         host.pointer_leave();
     }
+    #[cfg(feature = "motion")]
+    let mut seen = view.as_deref_mut().and_then(|v| {
+        let press = matches!(input, Input::Down(..) | Input::Up(..) | Input::MouseUp(..));
+        #[cfg(feature = "pointers")]
+        let press = press || matches!(input, Input::MouseDown(..));
+        let motion = v.motion.as_mut().filter(|m| press && m.behind)?;
+        motion.earlier.take()
+    });
+    #[cfg(feature = "motion")]
+    if let Some(seen) = &mut seen {
+        host.swap_presented(seen);
+    }
     match input {
         Input::Size(w, h) | Input::Resize((w, h), _) if w == 0 || h == 0 => (),
         Input::Size(w, h) | Input::Resize((w, h), _) => {
@@ -345,6 +357,14 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::EffectsChanged => (),
         Input::Expose | Input::Tick => (),
     }
+    #[cfg(feature = "motion")]
+    if let Some(mut seen) = seen {
+        host.swap_presented(&mut seen);
+        // The release of the button can wait in the queue too.
+        if let Some(motion) = view.as_deref_mut().and_then(|v| v.motion.as_mut()) {
+            motion.earlier = Some(seen);
+        }
+    }
     #[cfg(any(feature = "before-unload", feature = "resident"))]
     if host.take_close() {
         return Ok(false);
@@ -441,7 +461,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             debug_assert!(still);
             #[cfg(feature = "motion")]
             if let Some(motion) = view.as_deref_mut().and_then(|v| v.motion.as_mut()) {
-                if !std::mem::replace(&mut finished, true) && motion.finish(host)? {
+                if motion.finish(host, std::mem::replace(&mut finished, true))? {
                     continue;
                 }
             }
@@ -629,6 +649,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         let (frame, quads) = show(painted.frame, commands, dest, text.clone())?;
         painted.frame = frame;
+        #[cfg(feature = "motion")]
+        let mut glided = false;
         if let Some(v) = view.as_mut() {
             let revision = host.snapshot().header.revision;
             // Focus ink alone must not cancel a button-up already in the queue.
@@ -640,7 +662,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let moved = moved || (scales && !old.same_target_poses(&painted));
                 // The person sees where the motion is, and presses it there.
                 #[cfg(feature = "motion")]
-                let moved = moved && !(v.motion.is_some() && glides(v, revision, old, &painted));
+                {
+                    glided = moved && v.motion.is_some() && glides(v, revision, old, &painted);
+                }
+                #[cfg(feature = "motion")]
+                let moved = moved && !glided;
                 moved
             });
             let changed = moved || v.revision != revision;
@@ -688,7 +714,22 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 v.pending = previous;
             }
         }
+        #[cfg(not(feature = "motion"))]
         let retired = host.present_recycling(painted)?;
+        #[cfg(feature = "motion")]
+        let retired = {
+            let mut old = host.present_replacing(painted)?;
+            let pixels = old
+                .as_mut()
+                .map(|old| std::mem::take(&mut old.frame.pixels));
+            if let Some(v) = view.as_deref_mut() {
+                if let Some(motion) = &mut v.motion {
+                    motion.earlier = old.filter(|_| glided);
+                    v.targets.frame.fetch_add(1, Ordering::Release);
+                }
+            }
+            pixels.unwrap_or_default()
+        };
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
             labels.ground.presented();

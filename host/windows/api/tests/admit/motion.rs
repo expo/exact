@@ -81,6 +81,11 @@ fn a_motion_that_a_window_does_not_play_names_what_it_does() {
             "text:\n        text \"Link\" animation=\"k 1s\"",
             "the box around the paragraph",
         ),
+        (
+            "opacity=0",
+            r#"iframe src="https://example.com/" aria-label="a" animation="k 1s""#,
+            "no keyframes of `opacity` on an `iframe`",
+        ),
     ] {
         let found = moving(rule, element);
         assert!(found.contains(why), "{element}: {found}");
@@ -98,6 +103,39 @@ fn a_motion_that_a_window_does_not_play_names_what_it_does() {
         ),
     ] {
         assert_eq!(moving(rule, element), "", "{element}");
+    }
+}
+
+#[test]
+fn a_choice_with_no_animation_first_still_moves_its_box() {
+    for style in [
+        "animation=(on ? none : some(\"grow 1s\"))",
+        "style=(on ? Plain : Calm)",
+    ] {
+        let page = plan(&format!(
+            r#"keyframes grow:
+  to scale=2
+style Plain:
+  opacity=1
+style Calm:
+  when env.reducedMotion:
+    animation="grow 1s"
+component App:
+  state on = true
+  action go:
+    on = false
+  view:
+    column:
+      button "a" press=go
+      row {style}:
+        input aria-label="a"
+"#
+        ));
+        let why = refused(&page);
+        assert!(
+            why.contains("the `animation` that changes them"),
+            "{style}: {why}"
+        );
     }
 }
 

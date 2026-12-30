@@ -824,6 +824,9 @@ pub struct Targets {
     #[cfg(feature = "web")]
     reports: frames::Reports,
     version: Arc<AtomicU64>,
+    /// Counts the frames of a page that moves.
+    #[cfg(feature = "motion")]
+    frame: Arc<AtomicU64>,
     #[cfg(all(windows, feature = "shell"))]
     cursor: Arc<std::sync::atomic::AtomicU8>,
     #[cfg(all(windows, feature = "copy-text"))]
@@ -871,6 +874,8 @@ pub struct Message {
     status: Option<(u32, u32)>,
     window: Targets,
     version: u64,
+    #[cfg(feature = "motion")]
+    frame: u64,
 }
 
 #[cfg(feature = "picker-result")]
@@ -1026,12 +1031,17 @@ impl<C: Sources> Display<C> {
         let prepare = uniform::measure;
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
-        // The first requests of the page can depend on the turn of the display.
+        // The first requests of the page can depend on the turn of the display, and on the
+        // person's wish for less motion.
         #[cfg(all(windows, feature = "appearance"))]
         let prepare = {
             let turn = targets.look.turn();
+            #[cfg(feature = "motion")]
+            let still = targets.look.stands_still();
             move |engine: &mut _| {
                 prepare(engine);
+                #[cfg(feature = "motion")]
+                display::host::reduced_motion(engine, still);
                 if let Some(turn) = turn {
                     display::host::turn(engine, turn);
                 }
@@ -1206,6 +1216,10 @@ impl<C: Sources> Display<C> {
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept_for::<C>(&message);
+        #[cfg(feature = "motion")]
+        if let Some(motion) = &mut self.view.motion {
+            motion.behind = message.frame != self.view.targets.frame.load(Ordering::Acquire);
+        }
         #[cfg(feature = "web")]
         let input = {
             let view = &mut self.view;

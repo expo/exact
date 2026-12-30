@@ -124,6 +124,8 @@ impl Targets {
             status: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
+            #[cfg(feature = "motion")]
+            frame: self.frame.load(Ordering::Acquire),
         }
     }
 }

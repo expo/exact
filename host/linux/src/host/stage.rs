@@ -1157,6 +1157,12 @@ impl<
 
     /// Present and give the caller the pixels of the frame this one replaced.
     pub fn present_recycling(&mut self, painted: Painted) -> Result<Vec<u32>, String> {
+        let previous = self.present_replacing(painted)?;
+        Ok(previous.map(|old| old.frame.pixels).unwrap_or_default())
+    }
+
+    /// Present a frame, and return the one that it replaces.
+    pub fn present_replacing(&mut self, painted: Painted) -> Result<Option<Painted>, String> {
         #[cfg(feature = "follow-end")]
         if self.unshown.is_some() {
             self.observe_followers(&painted);
@@ -1178,7 +1184,7 @@ impl<
         if held || revision.is_some() {
             self.settle_shown()?;
         }
-        Ok(previous.map(|old| old.frame.pixels).unwrap_or_default())
+        Ok(previous)
     }
 
     /// Paint and present in one step, where nothing is between the two: a test, or a

@@ -204,7 +204,7 @@ impl Report<'_> {
     ) {
         let (mut refused, mut timed) = (None, false);
         let closed = binding_closed_values(self.plan, b, |value| {
-            let text = transition_text(&value)?.trim();
+            let text = transition_text(&value)?;
             timed |= text != "none";
             refused = why(text);
             refused.is_none().then_some(())
@@ -424,6 +424,9 @@ fn animation(plan: &Plan, list: &str, on: NodeType, uniform: bool) -> Option<Str
     }
     list.0.iter().find_map(|animation| {
         let mut named = animation.keyframes.properties().into_iter();
+        if on == NodeType::WebView && named.clone().any(|p| p == Property::Opacity) {
+            return Some("Windows plays no keyframes of `opacity` on an `iframe`, whose web view is a window over the page. Remove `animation` from it.".into());
+        }
         let name = named.find(|p| !PLAYED.contains(p))?.name();
         Some(format!("Windows plays no keyframes of `{name}`. Remove it from the keyframes `{}`. They can set `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color`.", animation.name))
     })
@@ -443,7 +446,7 @@ pub(super) fn moves(plan: &Plan, node: &NodesRow) -> bool {
     let mut found = false;
     for b in node_bindings(plan, node).filter(|b| b.is_style(StyleId::Animation)) {
         binding_closed_values(plan, &b, |value| {
-            let list = named_animations(plan, value.as_str()?.trim())?;
+            let list = named_animations(plan, transition_text(&value)?)?;
             found |= list.0.iter().any(|a| {
                 a.keyframes.transforms().next().is_some()
                     || (a.keyframes.properties().iter())
