@@ -2,12 +2,13 @@
 # expect: a measured leaf's display and direction
 --- a/engine/core-plan/src/computed.rs
 +++ b/engine/core-plan/src/computed.rs
-@@ -285,7 +285,7 @@
+@@ -1385,8 +1385,7 @@
              continue;
          }
-         if crate::sites::selected_layout_kind::<false>(p, node).is_some_and(|kind| {
--            kind.is_text() || kind == exact_core::layout_seam::LayoutKind::Button
-+            kind == exact_core::layout_seam::LayoutKind::Button
-         }) {
-             continue;
-         }
+         if crate::sites::selected_layout_kind::<false, 0>(p, node).is_some_and(|kind| {
+-            kind.is_text()
+-                || kind.is_form_control()
++            kind.is_form_control()
+                 || matches!(
+                     kind,
+                     LayoutKind::Button

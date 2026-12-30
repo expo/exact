@@ -74,6 +74,7 @@ final class Snapshot {
   var names: [UInt32: String] = [:]
   var parents: [UInt32: Int64] = [:]
   var paint: [UInt32: ExactScenePaint] = [:]
+  func displayNone(_: UInt32) -> Bool { false }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }

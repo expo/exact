@@ -114,11 +114,7 @@ pub(super) mod tests {
     pub fn pictures(plan: &exact_plan::Plan) -> Pictures {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../modules/packages/clipboard/tests/image");
-        let linked = exact_linux_api::providers::Linked {
-            input: [0; 32],
-            collection: None,
-            module: None,
-        };
+        let linked = exact_linux_api::providers::Linked::default();
         let app = linked.describe(&root, plan, false).unwrap();
         Pictures::new(app.images.photos.clone(), Some(root.join("assets")))
     }

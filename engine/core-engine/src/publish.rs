@@ -495,6 +495,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let session = self.session.as_mut().expect("a booted session");
         if let Some(next_covered) = coverage {
+            use exact_core::{CoreFault, CoreVerdict, RefusalCause};
             let reader = session.reader();
             let sides = &projection.tables.sides;
             // The projection has already resolved each scroll selector within its visit.
@@ -515,7 +516,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let (changed, resized) = session
                 .set_navigation_coverage_with_resize(&leaving, &entering, bars)
-                .map_err(|error| format!("navigation coverage: {error:?}"))?;
+                .map_err(|error| match error {
+                    CoreVerdict::Refused(RefusalCause::Fault(CoreFault::LayoutRefused(key))) => {
+                        session.layout_refusal(key)
+                    }
+                    error => format!("navigation coverage: {error:?}"),
+                })?;
             if changed {
                 self.view.covered_headers = next_covered;
                 if retry {
@@ -633,6 +639,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session
             .taken(&mut self.view.status, next.map(|r| r.header.revision))
             .map_err(|e| format!("freeze published core epoch: {e:?}"))?;
+        #[cfg(all(exact_native, exact_window_rotors))]
+        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            if let Some(last) = &self.view.last {
+                for id in publication::rotors::windows(&self.view.numbers, last) {
+                    session.published_rotor(id);
+                }
+            }
+        }
         if ROUTES || cfg!(exact_native) {
             self.view.covered.forget();
         }

@@ -46,8 +46,8 @@ pub use project::{
 #[cfg(debug_assertions)]
 pub use router::TableWork;
 pub use router::{
-    back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_entity, reset,
-    root, select, stack, top, validate_restored, CheckedTable,
+    back, depth, dismiss, dismiss_group, go, open, params, push, replace, replace_covered,
+    replace_entity, reset, root, select, stack, top, validate_restored, CheckedTable,
 };
 pub use table::{encode_route_segment, PatternIndex};
 

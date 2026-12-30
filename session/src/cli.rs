@@ -21,6 +21,8 @@ pub use lookup::{lookup, provenance};
 mod answers;
 mod frames;
 mod ios_test;
+mod windows_test;
+pub use windows_test::{windows_test, Start as WindowsStart, WindowsTestHost};
 mod selection;
 mod test_files;
 mod unsaved;
@@ -144,6 +146,7 @@ type LaunchIos<'a> =
 
 #[derive(Clone, Copy)]
 enum Driver<'a> {
+    Windows(windows_test::Publish),
     Web(&'a web_test::Publish<'a>),
     Ios(&'a LaunchIos<'a>),
 }

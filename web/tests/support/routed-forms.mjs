@@ -331,19 +331,21 @@ component App:
   test('a page that computes its presentation keeps its own height', async () => {
     const source = lookup.replace('modal detents', 'MODE detents').replace('navigationPresentation="modal"','navigationPresentation=SHOWN')
       .replace('component App:','    plain "/plain" modal detents="medium"\ncomponent App:');
+    // The route line chooses the height of a page that only repeats the sheet, so it can be resized.
     const cases = [
-      ['computed','modal','(e.name == "lookup" ? "modal" : "")'],
-      ['compact','modal-on-compact','"modal"'],
+      ['computed','modal','(e.name == "lookup" ? "modal" : "")',411.5,0],
+      ['compact','modal-on-compact','"modal"',811,1],
     ];
-    for (const [name,mode,shown] of cases) {
+    for (const [name,mode,shown,edited,handles] of cases) {
       await open(`sheet-own-height-${name}`,source.replace('MODE',mode).replace('SHOWN',shown),false,shell,async (page,url) => {
         await page.setViewportSize({width:412,height:823});
         await page.goto(url.href);
         await page.getByText('Look up').click();
+        expect(await page.getByRole('button',{name:'Resize'}).count()).toBe(handles);
         const sheet = page.getByTestId('sheet');
         const press = name => sheet.getByText(name,{exact:true}).evaluate(node => node.click());
         await press('Edit');
-        expect((await sheet.boundingBox()).height).toBe(411.5);
+        expect((await sheet.boundingBox()).height).toBe(edited);
         await press('Done');
         expect((await sheet.boundingBox()).height).toBe(811);
       });
@@ -531,7 +533,7 @@ source check() -> Auth:
   test('split routes share sheet stops and omit unused resizing', () => {
     const others = Array.from({length:5}, (_,i) => `    more${i} "/more${i}" Home`).join('\n');
     const source = sheetSource.replace('medium,large" Settings', `medium" Settings
-    compact "/compact" modal-on-compact detents="medium,large" Home
+    compact "/compact" modal-on-compact detents="medium" Home
 ${others}`);
     const {result,out} = build('sheet-modules',source,false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);

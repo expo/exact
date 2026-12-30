@@ -297,9 +297,10 @@ pub(crate) fn clipboard_provider(root: &Path, plan: &Plan) -> (Vec<u8>, SessionG
 }
 
 #[test]
-fn a_refused_permission_has_the_code_of_the_other_hosts() {
+fn a_refusal_has_the_code_of_the_other_hosts() {
     for (message, code) in [
         ("PermissionDenied: Allow notifications.", "PermissionDenied"),
+        ("INVALID_IMAGE", "INVALID_IMAGE"),
         ("Unavailable: Check the session bus.", "error"),
     ] {
         let mail = Arc::new(Mailbox::default());
@@ -807,6 +808,47 @@ pub(super) fn appears(name: String, cancelled: &dyn Fn() -> bool) -> Result<Stri
         thread::sleep(std::time::Duration::from_millis(10));
     }
     Ok(name)
+}
+
+/// Write a query worker to `file`: a script that gives every call the text `words`.
+#[cfg(all(feature = "queries", feature = "providers"))]
+pub(crate) fn query_worker(file: &Path, words: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let reply = exact_engine_carrier::Answered {
+        key: 77,
+        reply: exact_engine_api::Reply::Called(Ok(Value::str(words).to_bytes())),
+    };
+    let reply = serde_json::to_string(&reply).unwrap();
+    let reply = reply.replace("77", "'\"$key\"'");
+    let script = format!(
+        r#"#!/bin/sh
+while read -r call; do
+    key=${{call#*'"key":'}}
+    key=${{key%%,*}}
+    echo 'exact-carrier {reply}'
+done
+"#
+    );
+    fs::write(file, script).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(all(feature = "queries", feature = "providers"))]
+#[test]
+fn a_module_and_the_query_worker_each_answer_their_own_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("app.queries");
+    query_worker(&file, "from the worker");
+    let mut calls = Driver::new();
+    let supervisor = calls.services.run_queries(file).unwrap();
+    calls.release.send(()).unwrap();
+    calls.send(1, "from the module");
+    assert_eq!(calls.reply(1), Ok(Value::str("from the module")));
+    let answer = Answer::to(2, calls.mail.clone());
+    calls.services.call("note", &[], answer);
+    assert_eq!(calls.reply(2), Ok(Value::str("from the worker")));
+    drop(calls);
+    supervisor.join().unwrap();
 }
 
 /// In the program itself, and from the library of a module.

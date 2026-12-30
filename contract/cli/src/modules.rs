@@ -793,38 +793,64 @@ pub(crate) fn service_types(
     }
 }
 
+pub(crate) struct HostOption {
+    pub package: &'static str,
+    pub operation: &'static str,
+    pub field: &'static str,
+    pub refusal: fn(&str, bool) -> Option<String>,
+}
+
+pub(crate) const HOST_OPTIONS: &[HostOption] = &[
+    HostOption {
+        package: local::passkeys::PACKAGE_ID,
+        operation: local::passkeys::SIGNAL,
+        field: "displayName",
+        refusal: local::passkeys::name_refusal,
+    },
+    HostOption {
+        package: "local/speech-synthesis",
+        operation: "speak",
+        field: "audioSession",
+        refusal: |host, present| {
+            (present && host != "ios").then(|| {
+                format!(
+                    "On `{host}`, `speak` uses the default audio session. Omit `audioSession` in Contract or pass `null` in TypeScript."
+                )
+            })
+        },
+    },
+];
+
 /// Check each surviving call before lowering fills absent options with `none`.
-pub(crate) fn passkey_names(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
-    use local::passkeys::{PACKAGE_ID, SIGNAL};
-    let updates = |m: &&ModuleDecl| m.package == PACKAGE_ID && m.declared == SIGNAL;
-    let names: Vec<_> = file
+pub(crate) fn host_options(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
+    let options: Vec<_> = file
         .modules
         .iter()
-        .filter(updates)
-        .map(|m| &m.name)
+        .filter_map(|m| {
+            let rule = HOST_OPTIONS
+                .iter()
+                .find(|r| r.package == m.package && r.operation == m.declared)?;
+            Some((m.name.as_str(), rule))
+        })
         .collect();
-    if names.is_empty() {
+    if options.is_empty() {
         return Ok(());
     }
     let mut errors = Vec::new();
     calls(file, &mut |name, args, span| {
-        if !names.iter().any(|n| n.as_str() == name) {
+        let Some((_, rule)) = options.iter().find(|(n, _)| *n == name) else {
             return;
-        }
-        let display = args.iter().find_map(|arg| match arg {
-            Expr::NamedArg(key, value, at) if key == "displayName" => Some((&**value, *at)),
+        };
+        let option = args.iter().find_map(|arg| match arg {
+            Expr::NamedArg(key, value, at) if key == rule.field => Some((&**value, *at)),
             _ => None,
         });
-        let present = match display {
-            None | Some((Expr::None(_), _)) => false,
-            // The types refuse an option here, so any other value is text.
-            Some(_) => true,
-        };
-        if let Some(message) = local::passkeys::name_refusal(host, present) {
+        let present = !matches!(option, None | Some((Expr::None(_), _)));
+        if let Some(message) = (rule.refusal)(host, present) {
             errors.push(error(
                 "contract-module-target-unsupported",
                 message,
-                display.map_or(span, |(_, at)| at),
+                option.map_or(span, |(_, at)| at),
             ));
         }
     });

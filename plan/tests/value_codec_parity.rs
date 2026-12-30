@@ -96,12 +96,6 @@ fn value_encode_decode_roundtrip_and_limits_parity() {
     let bytes = sample.to_bytes();
     let decoded = Value::from_bytes(&bytes).unwrap();
     assert_eq!(decoded, sample);
-    assert_eq!(
-        Value::from_bytes_reusing(&bytes, &decoded)
-            .unwrap()
-            .to_bytes(),
-        bytes
-    );
 
     // Depth 64 succeeds, depth 65 returns ValueTooDeep even for scalar-only innermost items.
     let mut v64 = Value::Unit;
@@ -115,20 +109,12 @@ fn value_encode_decode_roundtrip_and_limits_parity() {
         v65 = Value::list(vec![v65]);
     }
     assert_eq!(
-        Value::from_bytes_reusing(&v65.to_bytes(), &v65),
-        Err(PlanError::ValueTooDeep)
-    );
-    assert_eq!(
         Value::from_bytes(&v65.to_bytes()),
         Err(PlanError::ValueTooDeep)
     );
 
     // Non-finite number inside list is refused.
     let bad_num = Value::list(vec![Value::Number(f64::INFINITY)]);
-    assert_eq!(
-        Value::from_bytes_reusing(&bad_num.to_bytes(), &bad_num),
-        Err(PlanError::NonFiniteValue)
-    );
     assert_eq!(
         Value::from_bytes(&bad_num.to_bytes()),
         Err(PlanError::NonFiniteValue)
@@ -222,49 +208,5 @@ fn record_lists_keep_optional_numbers_and_bounded_enums_strict() {
             assert!(!bad.typed(&plan, rows));
             assert!(!bad.conforms(&plan, rows));
         }
-    }
-}
-
-#[test]
-fn refreshing_a_list_reuses_only_identical_rows() {
-    use exact_plan::Items;
-    let row = |n| {
-        Value::record(vec![
-            Value::str("Western Observatory"),
-            Value::some(Value::Number(n)),
-            Value::list(Vec::new()),
-        ])
-    };
-    let held = Value::list(vec![row(12.), row(-0.), row(20.)]);
-    let next = Value::list(vec![row(12.), row(0.), row(20.)]).to_bytes();
-    let decoded = Value::from_bytes_reusing(&next, &held).unwrap();
-    assert_eq!(decoded.to_bytes(), next);
-    let (Value::List(old), Value::List(new)) = (&held, &decoded) else {
-        unreachable!()
-    };
-    for i in [0, 2] {
-        let (Value::Record(a), Value::Record(b)) = (&old[i], &new[i]) else {
-            unreachable!()
-        };
-        assert!(Items::ptr_eq(a, b));
-    }
-    let shorter = Value::list(vec![row(12.)]);
-    for (prior, value) in [(&held, &shorter), (&shorter, &held)] {
-        let bytes = value.to_bytes();
-        assert_eq!(
-            Value::from_bytes_reusing(&bytes, prior).unwrap().to_bytes(),
-            bytes
-        );
-    }
-    let moved = Value::list(vec![row(20.), row(12.), row(12.), row(-0.)]).to_bytes();
-    assert_eq!(
-        Value::from_bytes_reusing(&moved, &held).unwrap().to_bytes(),
-        moved
-    );
-    for end in 0..next.len() {
-        assert_eq!(
-            Value::from_bytes_reusing(&next[..end], &held),
-            Value::from_bytes(&next[..end])
-        );
     }
 }

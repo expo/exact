@@ -37,13 +37,7 @@ fn limits(source: &str, development: bool, cached: bool) -> (usize, usize) {
             call(&plan, id as u32, &scope).unwrap() + ";"
         })
         .collect();
-    let functions: String = plan
-        .facts
-        .derive_functions
-        .borrow()
-        .values()
-        .cloned()
-        .collect();
+    let functions = emit_definitions(&plan);
     let helpers = plan.facts.expr_helpers.get();
     let helpers = helpers.definitions(&plan, development, true).unwrap();
     let script = format!(
