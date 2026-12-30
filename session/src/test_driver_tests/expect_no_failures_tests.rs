@@ -179,7 +179,6 @@ component App:
 /// Builds the app module of a test here from its `items.ts`.
 pub(super) const ITEMS: crate::cli::AppBuilder = crate::cli::AppBuilder {
     typescript: items,
-    rust: |_, _| Ok(None),
     web: |_, _, _| false,
 };
 
