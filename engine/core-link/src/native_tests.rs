@@ -1279,3 +1279,37 @@ component App:
     let error = contract::compile(&look).err().unwrap();
     assert_eq!(error.id, "lower-state-row");
 }
+
+#[test]
+fn android_conditional_list_keeps_the_pivot_checks() {
+    let mut admitted = Vec::new();
+    for (arm, transition, repair) in [
+        ("turn 1s", "", "Move the `rotate` or `translate` keyframes"),
+        ("slide 1s", "", "Move the `rotate` or `translate` keyframes"),
+        (
+            "none",
+            r#"transition="translate 300ms""#,
+            "Remove `translate` from the `transition`",
+        ),
+    ] {
+        let source = format!(
+            r#"keyframes sway:
+  to transform="skewX(5deg)"
+keyframes turn:
+  to rotate="30deg"
+keyframes slide:
+  to translate="40px 0px"
+component App:
+  state on = false
+  view:
+    box transform-origin="50% 0" animation=(on ? "sway 1s" : "{arm}") {transition}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        match emit_android(&plan) {
+            Ok(_) => admitted.push(arm),
+            Err(refusal) => assert!(refusal.contains(repair), "{refusal}"),
+        }
+    }
+    assert!(admitted.is_empty(), "admitted {admitted:?}");
+}

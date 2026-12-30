@@ -201,7 +201,7 @@ pub fn check_android_commands(
 pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRefusal> {
     use exact_core_plan::binding_closed_values;
     use exact_core_plan::presentation::{
-        carries, drag, may_have_gesture, scale_origin, slop_edge, transition_text,
+        carries, drag, list_pivot, may_have_gesture, scale_origin, slop_edge, transition_text,
     };
     use exact_motion::{Property, Transitions};
     use std::collections::BTreeMap;
@@ -423,8 +423,12 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .nodes
         .iter()
         .filter(|node| exact_core_plan::node_bindings(p, node).any(|b| scale_origin(p, node, &b)))
+        .filter(|node| {
+            !list_pivot(p, node)
+                || exact_core_plan::vocab::NodeType::from_wire(node.node_type)
+                    .is_some_and(|ty| ty.svg_tag().is_some())
+        })
         .flat_map(|node| node.bindings.iter())
-        .filter(|id| !listed.contains(id))
         .collect();
     // The canvas receives the width and colour of each edge.
     for (index, b) in p.bindings.iter().enumerate() {
