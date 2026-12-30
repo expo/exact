@@ -264,6 +264,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         let started = CACurrentMediaTime()
       #endif
       let open = presentedChain()
+      if let host { listDialogChanged(host) }
       open.withUnsafeBufferPointer { publishDialogStack(session, $0.baseAddress, $0.count) }
       #if DEVELOPMENT
         stackReports?.append(open.count)
@@ -1415,3 +1416,5 @@ extension SessionView {
 @MainActor private func interruptPointer(_: some AnyObject) {}
 
 @MainActor @inline(__always) private func retiresAnchor(_: some Any) -> Bool { false }
+
+private func listDialogChanged(_: some UIView) {}

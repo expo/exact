@@ -76,10 +76,10 @@ func macListAllows(_ menus: MacMenuHost, _ scene: Snapshot, _ id: UInt32) -> Boo
 }
 
 /// Press with the keys that the menu took when it opened.
-func pressMacMenuItem(_ menus: MacMenuHost, _ id: UInt32) {
+@discardableResult func pressMacMenuItem(_ menus: MacMenuHost, _ id: UInt32) -> Bool {
   menus.lists.chosen = id
   defer { menus.lists.chosen = nil }
-  _ = menus.host?.performAccessiblePress(id)
+  return menus.host?.performAccessiblePress(id) == true
 }
 
 /// `false` leaves the item to the usual press.
@@ -153,4 +153,83 @@ extension MacMenuHost {
   @objc private func forgetKeys(_ request: NSNumber) {
     if lists.opened?.request == request.uint64Value { lists.opened = nil }
   }
+}
+
+typealias ListElement = NSAccessibilityProtocol
+
+@MainActor func listAction(_ name: String, _ run: @escaping @MainActor () -> Bool) -> ElementAction
+{
+  ElementAction(name: name) { run() }
+}
+
+@MainActor func listModal(_ host: SessionView) -> UInt32? { macModalDialog(host) }
+
+@MainActor func listRowAvailable(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> Bool {
+  guard !host.retired, !host.routeSheets.transitioning,
+    scene.node(id).map({ $0.flags & SceneFlag.disabled == 0 }) == true
+  else { return false }
+  let path = scene.path(id)
+  return scene.isShown(path, in: host) && macModalDialog(host).map(path.contains) != false
+    && !path.contains(where: host.routeRoots.hides)
+}
+
+@MainActor func listButtons(_: SessionView, _ scene: Snapshot, _ menu: UInt32) -> [(
+  ExactSceneNode, String
+)] {
+  collectAppContextMenuItems(scene, menu, submenus: true).compactMap { item in
+    guard item.enabled, takesListKeys(scene, item.nodeId), let node = scene.node(item.nodeId),
+      scene.acceptsTarget(node.node, generation: node.generation)
+    else { return nil }
+    return (node, item.label ?? item.title)
+  }
+}
+
+@MainActor func listElements(_ host: SessionView, _ scene: Snapshot, _ row: UInt32) -> [ListElement]
+{
+  scene.subtree([row]).compactMap { id in
+    guard let view = host.views[id], !view.isHiddenOrHasHiddenAncestor, !(view is NSScrollView),
+      !scene.isAccessibilityHidden(id)
+    else { return nil }
+    if let box = view as? SceneBoxView, box.axRole == .group, !box.isPressable { return nil }
+    return NSAccessibility.unignoredDescendant(of: view) as? NSAccessibilityProtocol
+  }
+}
+
+@MainActor func suggestListRow(_ host: SessionView, _ scene: Snapshot, _ row: UInt32) {
+  guard let window = macInputWindow(host), let element = listElements(host, scene, row).first
+  else { return }
+  NSAccessibility.post(
+    element: window, notification: .layoutChanged, userInfo: [.uiElements: [element]])
+}
+
+@MainActor func pressListAction(
+  _ host: SessionView, _ scene: Snapshot, _ row: UInt32, _ button: UInt32
+) -> Bool {
+  guard let menus = host.menuHostStorage as? MacMenuHost, let node = scene.node(row),
+    menus.captureKeys(of: node, scene)
+  else { return false }
+  let posted = pressMacMenuItem(menus, button)
+  if posted { settleListAction(host) }
+  return posted
+}
+
+@MainActor func settleListAction(_ host: SessionView) {
+  guard let actions = ListActionRows.held(host), actions.waiting, !host.retired else { return }
+  guard macEditsSettled(host, includingModules: false) else {
+    guard host.sessionError().isEmpty else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(2)) { [weak host] in
+      if let host { settleListAction(host) }
+    }
+    return
+  }
+  actions.settle(host)
+}
+
+@MainActor func refreshListActions(_ host: SessionView, _ revision: Revision?) {
+  ListActionRows.refresh(host, revision)
+  if revision == nil { settleListAction(host) }
+}
+
+func hiddenSwipeButton(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  scene.hiddenByAuthor(id)
 }

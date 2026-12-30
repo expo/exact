@@ -9,7 +9,9 @@ extension UIAccessibility {
   }
 }
 
-@MainActor func checkListActions(_ test: AccessibilityChecks, _ host: SessionView, _ scene: Snapshot) {
+@MainActor func checkListActions(
+  _ test: AccessibilityChecks, _ host: SessionView, _ scene: Snapshot
+) {
   func id(_ name: String) -> UInt32? { scene.all.first { host.testIdentifier($0) == name } }
   func element(_ key: String) -> NSObject? {
     guard let node = id("label-\(key)") else { return nil }
@@ -22,7 +24,8 @@ extension UIAccessibility {
   func invoke(_ key: String, _ name: String) {
     let actions = element(key)?.accessibilityCustomActions ?? []
     let names = actions.map(\.name)
-    guard names == ["Archive", "Delete", "Save"], let action = actions.first(where: { $0.name == name }),
+    guard names == ["Archive", "Delete", "Save"],
+      let action = actions.first(where: { $0.name == name }),
       action.actionHandler?(action) == true
     else {
       test.failures.append("\(key) offers \(names), could not run \(name)")
@@ -48,7 +51,8 @@ extension UIAccessibility {
   case 4, 6, 8:
     let index = (test.step - 4) / 2
     let (key, answer) = choices[index]
-    guard let dialog = id("confirm"), let alert = host.dialogues.controllers[dialog] as? UIAlertController,
+    guard let dialog = id("confirm"),
+      let alert = host.dialogues.controllers[dialog] as? UIAlertController,
       !alert.isBeingPresented, alert.view.window != nil, let button = id(answer)
     else { return test.poll() }
     if host.dialogues.presented.count != 1 || alert.title != "Delete \(key)?"
@@ -56,9 +60,12 @@ extension UIAccessibility {
     {
       test.failures.append("unexpected alert \(alert.title ?? "") / \(alert.message ?? "")")
     }
-    NotificationCenter.default.addObserver(test, selector: #selector(test.listFocus(_:)),
+    NotificationCenter.default.addObserver(
+      test, selector: #selector(test.listFocus(_:)),
       name: .init("listFocus"), object: nil)
-    if (try? host.dialogues.press(button)) != true { test.failures.append("could not press \(answer)") }
+    if (try? host.dialogues.press(button)) != true {
+      test.failures.append("could not press \(answer)")
+    }
   case 9:
     guard test.records.count == 3 else { return test.poll() }
     tap("lock")

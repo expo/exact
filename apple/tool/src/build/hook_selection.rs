@@ -279,10 +279,9 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
-        sources.swift(
-            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan)),
-            "list-selection/ListMenu",
-        );
+        if menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan)) {
+            sources.group("list-selection", &["ListMenu", "ListActionRows"]);
+        }
         let previews = menus
             && contexts
             && self.hrefs
@@ -468,7 +467,10 @@ impl SwiftHooks {
         if self.appearance_acceptance {
             sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
         }
-        sources.swift(development && app == "list-menu", "tool/tests/gestures/list-menu/ListActions");
+        sources.swift(
+            development && app == "list-menu",
+            "tool/tests/gestures/list-menu/ListActions",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"

@@ -60,7 +60,9 @@ extension ExactMacAppDelegate {
       let element = NSAccessibility.unignoredDescendant(of: row) as? NSAccessibilityProtocol
       return element?.accessibilityCustomActions()?.map(\.name) ?? []
     }
-    check(offered("B") == ["Archive", "Copy Cards", "Cut Cards", "Flag"], "row B offers \(offered("B"))")
+    check(
+      offered("B") == ["Archive", "Copy Cards", "Cut Cards", "Flag"], "row B offers \(offered("B"))"
+    )
     window.becomeKey()
     let menus = host.menuHostStorage as! MacMenuHost
     let edit = NSApp.mainMenu!.items.compactMap(\.submenu).first {

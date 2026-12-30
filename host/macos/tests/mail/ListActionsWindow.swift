@@ -12,8 +12,15 @@ extension NSAccessibility {
 
 extension NSWindow {
   fileprivate var suggestedRow: AnyObject? {
-    get { objc_getAssociatedObject(self, unsafeBitCast(NSWindow.self, to: UnsafeRawPointer.self)) as AnyObject? }
-    set { objc_setAssociatedObject(self, unsafeBitCast(NSWindow.self, to: UnsafeRawPointer.self), newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    get {
+      objc_getAssociatedObject(self, unsafeBitCast(NSWindow.self, to: UnsafeRawPointer.self))
+        as AnyObject?
+    }
+    set {
+      objc_setAssociatedObject(
+        self, unsafeBitCast(NSWindow.self, to: UnsafeRawPointer.self), newValue,
+        .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
   }
 }
 
@@ -63,7 +70,8 @@ extension ExactMacAppDelegate {
     until("the selection") { host.snapshot?.text(find("saved")!) == "Archived [A,B,C]" }
     check(host.performAccessiblePress(find("clear")!))
     let stale = actions("B").first { $0.name == "Delete" }!
-    for (i, item) in [("B", "Cancel", "B"), ("B", "Delete", "C"), ("D", "Delete", "C")].enumerated() {
+    for (i, item) in [("B", "Cancel", "B"), ("B", "Delete", "C"), ("D", "Delete", "C")].enumerated()
+    {
       let (key, answer, next) = item
       window.suggestedRow = nil
       invoke(key, "Delete")
@@ -71,7 +79,8 @@ extension ExactMacAppDelegate {
         dialogs.openAlerts[find("confirm")!]?.alert?.window.sheetParent === window
       }
       let alert = dialogs.openAlerts[find("confirm")!]!.alert!
-      check(dialogs.openAlerts.count == 1 && alert.messageText == "Delete \(key)?", alert.messageText)
+      check(
+        dialogs.openAlerts.count == 1 && alert.messageText == "Delete \(key)?", alert.messageText)
       check(alert.informativeText == "Request \(i + 1)", alert.informativeText)
       alert.buttons.first { $0.title == answer }!.performClick(nil)
       until("focus on \(next)") {
