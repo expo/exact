@@ -733,17 +733,20 @@ test "Save finishes when the reply arrives":
 
 `exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
 
+In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead. A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) can call the browser’s `fetch`. To answer its requests, [run the test in a browser](#run-a-file-in-a-browser).
+
 ### Answer a request from compiled app code
 
-`exact test` also runs compiled app code beside `app.contract` — `app.rs`, `app.c`, and on macOS `app.swift` — alone or alongside `app.ts` (including `exact:app` direct functions and `exact:table` views). It builds the library for the current machine in the shared `exact check` build folder, so a second run without an edit skips compilation.
+`exact test` runs the compiled code file beside `app.contract`: `app.rs`, `app.c` or, on a Mac, `app.swift`. An app can have only one of these files. It can also have an `app.ts`, which can call [direct Rust functions](rust.md#call-rust-from-typescript) in `app.rs`. A second run without an edit skips compilation.
 
-- HTTP requests sent by compiled code under `net.fetch` grants use the same `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`, `release fetch`, `expect request`, `expect no requests`, and `expect fetch` steps as `app.ts`.
-- An unanswered request fails the test and names its method and URL. A request outside `app.json`’s `grants` is refused before leaving the app.
-- Unlike ordinary `app.ts`, a compiled call waiting on a held fetch does not block other calls of the same app, and both resources and actions can send HTTP.
-- Dropping a call cancels its in-flight request. A `reload`, a sign-in or sign-out, and the end of a test close the library so the next call opens fresh state.
-- `exact test web` runs the WebAssembly build of `app.rs`, `app.c`, and `app.kt` in Chrome with the same request fixtures, call cancellation, and account closing.
+`exact test` refuses `app.kt`. Test it on Android or with `exact test web`, which runs the WebAssembly build of `app.rs`, `app.c` or `app.kt` in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
 
-In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead. A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) can call the browser’s `fetch`. To answer its requests, [run the test in a browser](#run-a-file-in-a-browser).
+In `exact test`:
+
+- HTTP requests that compiled code sends under `net.fetch` grants use the same `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`, `release fetch`, `expect request`, `expect no requests` and `expect fetch` steps as `app.ts`.
+- An unanswered request fails the test and names its method and URL. A request that `grants` in `app.json` does not allow is refused before it leaves the app.
+- Unlike ordinary `app.ts`, compiled code can send HTTP from a resource as well as an action, and a call that waits for a held reply does not block the app’s other calls.
+- Dropping a call cancels its request. A `reload`, a sign-in or sign-out, and the end of a test close the library, so the next call starts with fresh state. `nav = reset(…)` closes it too, but not in `exact test web`.
 
 ### Test a session actor
 

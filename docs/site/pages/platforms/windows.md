@@ -48,7 +48,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-sockets --fea
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
 - An app that [answers live resource queries in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
-- An app that uses a native module, such as one that [calls Win32](#call-win32) or copies a picture with [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address).
+- An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
 - An app that sets `"renderer": "uniform"` in `app.json` to [draw with Exact's renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
@@ -484,7 +484,7 @@ $to.Dispose(); $copy.Dispose()
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
 | Canvas | [Save a Rust surface as a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot`. The `capture` event reports the path and pixel dimensions or an error. |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. A button press can also call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture). | Native views and other `@exact/` package operations |
 
 To hang an awning from its top edge, set the origin there. The stretch and shear leave that edge in place and move the bottom edge about 4.4 pixels to the left.
 

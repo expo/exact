@@ -524,7 +524,7 @@ export async function visit(draft: string): Promise<number> {
 
 Add this resource to the component that owns `draftText` and show `text visits.toString()` in its column.
 
-```contract
+```text
 resource visits = visit(draftText) as shape number else empty()
 ```
 

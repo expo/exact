@@ -998,7 +998,7 @@ To allow a single device with a fixed address, grant its origin instead, such as
 - The URL needs a private or link-local address, or a name that ends in `.local`, and the name must lead to such an address. Anything else fails with `Use HTTPS for …`.
 - A redirect from the device to anything outside the local network fails, and so does one from outside to a device in plain HTTP.
 - The request carries the headers that you write and general ones such as `User-Agent`, but no cookies and no saved password. Anyone on the same network can read it, so do not send a password or a token of your service.
-- Exact adds no setting that opens plain HTTP to pictures, web views or modules.
+- For requests from `app.ts`, Exact adds no setting that opens plain HTTP to pictures, web views or modules. An Android app with [compiled code](rust.md#send-a-request) (`app.rs`, `app.c` or `app.kt`) differs: `net.fetch local-network` under `grants` in `app.json` makes Android allow plain HTTP for the whole app. To open plain HTTP to only one device's address, grant its IP address there instead, as in `net.fetch http://[fd00::7]:1400`.
 - iOS and macOS ask the person before the first connection. The request can fail while they ask, for example with `No route to host`. It fails the same way when they refuse. Send it again after a press.
 - The question shows the reason that you write for `@exact/local-network`. An iOS app without that package writes it in `host.ios.localNetworking`. That setting also opens plain HTTP to local hosts for the rest of the app, unless you set `host.ios.appTransportSecurity.allowsLocalNetworking` to `false`.
 - An Android update cannot add this grant to an app that was built without it. Build a new version of the app.
