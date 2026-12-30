@@ -880,13 +880,26 @@ fn verify_folder(
             tools.exported(entry, library)?,
         ])
     })?;
-    let recorded = native_views::push::recorded(&decoded_plan);
+    let mut recorded = native_views::push::recorded(&decoded_plan);
+    // Without app.json the APK's release record identifies the optional provider.
+    let google = local::uses_sign_in(&decoded_plan, "google");
+    if let Some(app) = options.app_dir.as_deref() {
+        if google && local::legacy_google(&app_config(app)?)? {
+            recorded.insert(local::SIGN_IN);
+        }
+    }
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
     if let Some(bytes) = modules {
         let release = module_release(bytes)?;
         check_launch(&dex_classes, Some(&release))?;
+        if google
+            && options.app_dir.is_none()
+            && release.implementations.contains_key(local::SIGN_IN)
+        {
+            recorded.insert(local::SIGN_IN);
+        }
         let ids = release.implementations.keys().map(String::as_str);
         for entry in &release.surface.entries {
             match entry.symbol_kind.as_str() {
@@ -931,6 +944,11 @@ fn verify_folder(
                 "Android protocol routes and push need {required} in {HYBRID_LIB}");
         }
     }
+    let rust = dex_classes.contains("exact.android.RustSources");
+    let folders = dex_classes.contains("exact.android.QueryFolders");
+    reject_if!(dex_classes.contains("exact.android.QueryFoldersStubKt") =>
+        "DEX leaked the compile-only QueryFoldersStubKt class");
+    reject_if!(folders && !rust => "DEX contains QueryFolders without RustSources");
     {
         let plan = &decoded_plan;
         let needs_vectors = exact_core_link::plan_uses_vectors(plan);
@@ -986,7 +1004,7 @@ fn verify_folder(
                 exact_js_ibex::IbexAppCarrier::verify_sending(plan, ibc, native_sources)
             };
             parity.map_err(|e| format!("{HYBRID_IBC} export parity failed: {e}"))?;
-            // Only an app whose bytecode keeps a secret links the Keystore store (P9).
+            // The bytecode and the Keystore store must agree on secret grants (P9).
             reject_if!(keeps != android_exports.contains(KEPT_SECRETS_EXPORT) =>
                 "{HYBRID_IBC} {} secrets but {HYBRID_LIB} {} JNI export {KEPT_SECRETS_EXPORT}",
                 if keeps { "keeps" } else { "keeps no" },
@@ -1003,8 +1021,18 @@ fn verify_folder(
                 "{HYBRID_IBC} present on plan with no app sources (violates P9)");
             reject_if!(has_ibex_native_class =>
                 "non-ibc APK DEX leaked {IBEX_NATIVE_CLASS} (violates P9)");
+            let installed = android_exports.contains(KEPT_SECRETS_EXPORT);
+            if let Some(app) = options.app_dir.as_deref().filter(|_| rust) {
+                let grants = contract::data_grants(app)?;
+                let keeps = grants.lines().any(|line| line.starts_with("secret.keep "));
+                let files = grants.lines().any(|line| line.starts_with("fs."));
+                reject_if!(files != folders =>
+                    "Rust file grants and QueryFolders must ship together");
+                reject_if!(keeps != installed =>
+                    "Rust secret.keep grants and {KEPT_SECRETS_EXPORT} must ship together");
+            }
             if let Some(leaked) = android_exports.iter().find(|&&sym| {
-                sym == KEPT_SECRETS_EXPORT
+                (!rust && sym == KEPT_SECRETS_EXPORT)
                     || (!options.all_features && sym.starts_with(IBEX_NATIVE_EXPORT_PREFIX))
             }) {
                 bail!("non-ibc APK {HYBRID_LIB} leaked JNI export {leaked} (violates P9)");

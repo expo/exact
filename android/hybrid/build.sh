@@ -430,6 +430,7 @@ if [ "$app_ibc" = "1" ]; then
     has_app_secrets=$(provider_flag app_secrets)
     has_app_direct=$(provider_flag app_direct)
 else
+    if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
 if [ "$app_code_http" = 1 ]; then
@@ -1172,6 +1173,15 @@ if [ "$has_video$has_audio" != "00" ]; then
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+fi
+if [ "$rust_queries" = 1 ]; then
+    if [ "$query_files" = 1 ]; then
+        set -- "$@" "$host_dir/sources/QueryFolders.kt"
+    else
+        set -- "$@" "$host_dir/sources/QueryFoldersStub.kt"
+    fi
+fi
+if [ "$has_ibc" = 1 ] || [ "$rust_queries" = 1 ]; then
     if [ "$has_app_secrets" = 1 ]; then
         set -- "$@" "$host_dir/ibex/KeptSecrets.kt"
     else

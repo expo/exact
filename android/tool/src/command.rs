@@ -225,7 +225,9 @@ fn command(args: Vec<OsString>) -> Result<()> {
             if exact_core_plan::has_app_sources(&plan) {
                 let app = Path::new(app_dir);
                 let manifest = host::hybrid_verify::app_manifest(app)?;
-                if host::queries::select(app, &manifest, &plan, true, false)?.is_some() {
+                if let Some(query) = host::queries::select(app, &manifest, &plan, true, false)? {
+                    flag("app_secrets", query.keeps_secrets());
+                    flag("query_files", query.keeps_files());
                     flag("rust_queries", true);
                 }
             }

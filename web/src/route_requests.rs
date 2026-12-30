@@ -548,6 +548,8 @@ pub(crate) struct Transport<'a> {
     pub shares: bool,
     /// Whether a mutation checks or replaces a range of a field.
     pub ranges: bool,
+    /// Whether a mutation takes the answer to a `requestPermission`.
+    pub permissions: bool,
     pub timeouts: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
@@ -1047,6 +1049,19 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let permission_factory;
+    let factory = if transport.permissions {
+        let source = exact_plan::PERMISSION_SEND;
+        let request = if transport.account {
+            "accountSend({permission:args,gen:accountGen})"
+        } else {
+            "{permission:args}"
+        };
+        permission_factory = format!("source==='{source}'?{request}:{factory}");
+        &permission_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -1153,6 +1168,12 @@ pub(crate) fn wire_transport(
     let (send, decode) = if transport.ranges {
         (format!("if(entry.request.range){{rangeStart(entry);continue;}}{send}"),
          format!("if(entry.request.range)return reply.kind?{{failure:['refused','commitTextRange: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
+    let (send, decode) = if transport.permissions {
+        (format!("if(entry.request.permission){{permissionStart(entry);continue;}}{send}"),
+         format!("if(entry.request.permission)return reply.kind?{{failure:['refused','requestPermission: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
     } else {
         (send, decode)
     };

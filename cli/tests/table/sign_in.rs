@@ -65,3 +65,23 @@ fn google_sign_in_needs_the_client_id_of_the_server() {
     let missing = finding(&out, "[manifest-config-missing]").expect("the check passed");
     assert!(missing.message.contains("google.serverClientId"));
 }
+
+#[test]
+fn google_legacy_android_is_an_optional_build_setting() {
+    for value in ["play-services", "unknown"] {
+        let manifest = MANIFEST.replace(
+            r#""google.serverClientId""#,
+            &format!(r#""google.androidLegacy": "{value}", "google.serverClientId""#),
+        );
+        let (out, _) = run("exact check android --strict", &app(&manifest));
+        if value == "unknown" {
+            assert_ne!(out.exit_code, 0);
+            assert!(out
+                .findings
+                .iter()
+                .any(|f| f.message.contains("google.androidLegacy")));
+        } else {
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        }
+    }
+}

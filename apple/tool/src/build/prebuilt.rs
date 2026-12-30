@@ -214,6 +214,7 @@ impl Recipe {
             (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.window_rotors, "exact_window_rotors"),
             (
                 route_motion(canvas, shared, app.route_motion),
                 "exact_route_motion",
@@ -751,7 +752,7 @@ pub(super) fn stamp_with<'a>(
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
         if app_code::file(data_app).is_some() {
-            let _own = app_code::check_ios(data_app, &plan, &manifest, false, false)
+            app_code::check_ios(data_app, &plan, &manifest, false, false)
                 .map_err(Failure::check)?;
             if app_code::uses_any(data_app, &plan) {
                 let work = output

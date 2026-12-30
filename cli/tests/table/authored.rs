@@ -813,6 +813,7 @@ component App:
         "exact check ios",
         "exact check macos",
         "exact check android",
+        "exact check windows",
     ] {
         let bad = source.replace("desk.save(page)", "articles(page)");
         let (out, _) = run(command, &live_files(bad.as_bytes(), LIVE_APP));
@@ -833,7 +834,7 @@ component App:
 }
 
 #[test]
-fn live_rust_queries_allow_local_module_sends_on_apple() {
+fn live_rust_queries_allow_local_module_sends() {
     let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"rust":{"module":{"package":"sample-logic"}}}"#;
     let source = br#"use read from "local/meter"
 component App:
@@ -851,7 +852,8 @@ component App:
     ));
     files.push(("modules/meter/ios/Meter.swift", b""));
     files.push(("modules/meter/macos/Meter.swift", b""));
-    for host in ["ios", "macos"] {
+    files.push(("modules/meter/windows/lib.rs", b""));
+    for host in ["ios", "macos", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
@@ -870,7 +872,8 @@ fn live_rust_queries_require_a_linked_provider() {
             pack.findings
                 .iter()
                 .any(|d| d.message.contains("rust.module.package")
-                    && d.message.contains("standalone")),
+                    && d.message.contains("standalone")
+                    && (host != "ios" || d.message.contains("--sign-identity"))),
             "{:?}",
             pack.findings
         );
@@ -1453,5 +1456,60 @@ fn fmt_reports_character_columns_in_both_places() {
             out.text.starts_with(&format!("3:{} ", range.column)),
             "{out:?}"
         );
+    }
+}
+
+#[test]
+fn windows_links_the_reader_and_names_unserved_grants() {
+    let files = live_files(LIVE_QUERY, LIVE_APP);
+    let (answer, _) = run("exact check windows", &files);
+    assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
+    let (build, _) = run("exact build windows --plan", &files);
+    assert_eq!(
+        build.result["build_mode"], "local-cargo",
+        "{:?}",
+        build.findings
+    );
+    let (pack, _) = run("exact check windows --host-pack pack", &files);
+    assert!(
+        pack.findings
+            .iter()
+            .any(|d| d.message.contains("articles") && d.message.contains("--host-pack")),
+        "{:?}",
+        pack.findings
+    );
+    for grant in ["secret.keep reader.token", "fs.read app:/data/"] {
+        let source = format!("impl DataSource for Queries {{\n    fn grants(&self) -> &str {{\n        {grant:?}\n    }}\n}}\n");
+        let mut files = files.clone();
+        files
+            .iter_mut()
+            .find(|(path, _)| *path == "data/src/lib.rs")
+            .unwrap()
+            .1 = source.as_bytes();
+        let manifest = br#"{"start_url":"/missing","app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
+        files
+            .iter_mut()
+            .find(|(path, _)| *path == "app.json")
+            .unwrap()
+            .1 = manifest;
+        let (answer, _) = run("exact check windows", &files);
+        assert_ne!(answer.exit_code, 0);
+        assert!(
+            answer.findings.iter().any(|d| d.message.contains(grant)),
+            "{:?}",
+            answer.findings
+        );
+        assert!(
+            answer
+                .findings
+                .iter()
+                .any(|d| d.message.contains("start_url")),
+            "{:?}",
+            answer.findings
+        );
+        assert!(!answer
+            .findings
+            .iter()
+            .any(|d| d.message.starts_with("Export `articles`")));
     }
 }

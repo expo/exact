@@ -157,7 +157,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     // tests/updates.rs compiles the host with updates.
     full_kt.retain(|path| !path.to_str().unwrap().contains("android/delivery/"));
-    full_kt.retain(|p| !p.ends_with("RustSources.kt"));
+    full_kt.retain(|p| !p.ends_with("RustSources.kt") && !p.ends_with("QueryFolders.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {
         !p.ends_with("world/SurfaceKeyboard.kt")
@@ -245,6 +245,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
     let surface_classes = stage.0.join("surface-classes");
+    assert!(!full_classes
+        .join("exact/android/QueryFolders.class")
+        .exists());
     let mut surfaces = full_kt
         .iter()
         .filter(|file| {
