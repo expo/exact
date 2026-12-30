@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn a_syntax_refusal_in_one_file_keeps_the_symbols_of_what_parsed() {
-    let f = Fixture::new("partial-syntax");
+    let f = Fixture::new();
     let app = "use Row from \"./row.contract\"\ncomponent App\n  state count = 0\n  view\n    column\n      text `${count}`\n      Row(label=\"x\")\n";
     let row = "component Row\n  props\n    label: string\n  state taps = 0\n  action tap\n    taps = = 1\n  action reset\n    taps = 0\n  view\n    button press=reset\n      text label\n";
     f.write("row.contract", row);
@@ -40,7 +40,7 @@ fn a_syntax_refusal_in_one_file_keeps_the_symbols_of_what_parsed() {
 
 #[test]
 fn a_program_that_does_not_load_keeps_each_file_that_parsed() {
-    let f = Fixture::new("partial-load");
+    let f = Fixture::new();
     // A `use` that names no file: the root and its members file still read.
     let more = f.write(
         "more.contract",
@@ -100,7 +100,7 @@ fn a_program_that_does_not_load_keeps_each_file_that_parsed() {
 
 #[test]
 fn a_name_declared_twice_in_one_scope_has_no_edge() {
-    let f = Fixture::new("partial-twice");
+    let f = Fixture::new();
     let source = "component App\n  state count = 0\n  state count = 1\n  state other = 0\n  derive shown = 1\n  action shown\n    other = 2\n  view\n    text `${count} ${shown} ${other}`\n";
     let root = f.write("app.contract", source);
     let graph = refused(&root, &[]);
@@ -116,7 +116,7 @@ fn a_name_declared_twice_in_one_scope_has_no_edge() {
 
 #[test]
 fn a_refused_member_hides_its_name_in_its_own_component_only() {
-    let f = Fixture::new("partial-scope");
+    let f = Fixture::new();
     let source = "component App\n  state count = 0\n  view\n    text `${count}`\n    Row()\n\ncomponent Row\n  state count = 0\n  state taps = 0\n  action count\n    taps = = 1\n  action go\n    let count = 5\n    taps = count\n  view\n    button press=go\n      text `${count}`\n";
     let root = f.write("app.contract", source);
     let graph = refused(&root, &[]);
@@ -130,7 +130,7 @@ fn a_refused_member_hides_its_name_in_its_own_component_only() {
 
 #[test]
 fn a_refused_shape_or_function_leaves_the_others_their_edges() {
-    let f = Fixture::new("partial-declarations");
+    let f = Fixture::new();
     let source = "type Good = {\n  x: number,\n}\ntype Bad = {\n  y: Missing,\n}\nfn add(a: number, b: number) -> number = a + b\nfn bad(a: number) -> string = a\ncomponent App:\n  derive sum = add(1, 2)\n  derive good = Good(x=1)\n  derive odd = bad(1)\n  view:\n    text `${sum}`\n";
     let root = f.write("app.contract", source);
     let graph = refused(&root, &[]);
@@ -144,7 +144,7 @@ fn a_refused_shape_or_function_leaves_the_others_their_edges() {
 
 #[test]
 fn a_fn_that_calls_t_keeps_its_edges_when_something_else_is_refused() {
-    let f = Fixture::new("partial-strings");
+    let f = Fixture::new();
     f.write("strings/en.json", r#"{ "hi": "Hello" }"#);
     let source = "fn greeting() -> string = t(\"hi\")\ncomponent App:\n  view:\n    text greeting()\n    text nope\n";
     let root = f.write("app.contract", source);
@@ -154,7 +154,7 @@ fn a_fn_that_calls_t_keeps_its_edges_when_something_else_is_refused() {
 
 #[test]
 fn a_type_refusal_keeps_what_names_alone_resolve() {
-    let f = Fixture::new("partial-types");
+    let f = Fixture::new();
     let source = "type Item = {\n  label: string,\n}\ncomponent App:\n  state count = 0\n  state item = Item(label=\"a\")\n  action bump:\n    count = \"many\"\n  view:\n    button press=bump:\n      text item.label\n";
     let root = f.write("app.contract", source);
     let graph = refused(&root, &[]);
@@ -182,7 +182,7 @@ fn a_type_refusal_keeps_what_names_alone_resolve() {
 
 #[test]
 fn an_unresolved_name_has_no_reference_and_the_rest_resolve() {
-    let f = Fixture::new("partial-unknown");
+    let f = Fixture::new();
     let source = "component App\n  state label = \"a\"\n  derive broken = missing\n  view\n    text `${label} ${broken}`\n";
     let root = f.write("app.contract", source);
     let graph = refused(&root, &["missing"]);
@@ -199,7 +199,7 @@ fn an_unresolved_name_has_no_reference_and_the_rest_resolve() {
 
 #[test]
 fn a_refusal_in_a_members_file_keeps_its_other_members() {
-    let f = Fixture::new("partial-members");
+    let f = Fixture::new();
     let more = f.write(
         "more.contract",
         "members App\n  derive doubled = count * 2\n  action broken\n    count = = 2\n",
@@ -224,7 +224,7 @@ fn a_refusal_in_a_members_file_keeps_its_other_members() {
 
 #[test]
 fn a_program_with_no_refusal_prints_exactly_its_definitions_and_references() {
-    let f = Fixture::new("whole");
+    let f = Fixture::new();
     let root = f.write("app.contract", SOURCE);
     let (code, graph, stderr) = cli(&root);
     assert_eq!((code, stderr.as_str()), (Some(0), ""));

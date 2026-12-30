@@ -1,4 +1,5 @@
 //! `color(…)` as an argument of a surface (LLP 1009 D3).
+use crate::folder::Folder;
 use contract_lower::SurfaceType;
 use exact_plan::{Plan, SurfacesId};
 use std::path::PathBuf;
@@ -11,14 +12,10 @@ theme
   space.gap = 8px
 ";
 
-struct App(PathBuf);
+struct App(Folder);
 impl App {
     fn new(design: &str, source: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = format!("exact-surface-colour-{}-{next}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = Folder::new();
         std::fs::write(dir.join("app.forma"), design).unwrap();
         std::fs::write(dir.join("app.contract"), source).unwrap();
         Self(dir)
@@ -37,12 +34,6 @@ impl App {
         contract::compile_path(&self.entry())
             .unwrap_err()
             .to_string()
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
