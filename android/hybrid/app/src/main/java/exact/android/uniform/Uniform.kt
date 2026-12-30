@@ -29,6 +29,9 @@ import kotlin.math.roundToInt
 internal const val UNIFORM = true
 private const val REST_MS = 1000L
 
+/** How often the pixels of pictures are let go while pages are drawn. A scroll brings many, and each is a megabyte. */
+private const val PIXELS_MS = 250L
+
 internal object UniformNative {
     init {
         System.loadLibrary("exact_uniform")
@@ -44,8 +47,8 @@ internal object UniformNative {
     @JvmStatic external fun forget(view: Long, source: String)
     @JvmStatic external fun face(view: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
-    /** Drops the pixels of a picture. [missing] names it when they are wanted again. */
-    @JvmStatic external fun drop(view: Long, source: String)
+    /** Drops the pixels of a picture, and says if no thread reads them. [missing] names it when they are wanted again. */
+    @JvmStatic external fun drop(view: Long, source: String): Boolean
     @JvmStatic external fun wanted(view: Long): String?
     @JvmStatic external fun letter(view: Long, bitmap: Bitmap, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
@@ -205,6 +208,8 @@ internal class UniformPage {
     private var images: ImageStore? = null
     /** When a page or dialog was drawn last. */
     private var drawn = 0L
+    /** When [givePixels] ran last. */
+    private var gave = 0L
     /** Whether [rest] is to run. */
     private var rests = false
     /** The number of the last frame that was drawn. */
@@ -220,7 +225,7 @@ internal class UniformPage {
             if (rests || view == 0L) return
             val covered = UniformNative.rest(view)
             letGo()
-            while (true) images?.give(UniformNative.letGo(view) ?: break)
+            givePixels(drawn)
             if (covered) screen?.freeWindow()
         }
     }
@@ -358,6 +363,13 @@ internal class UniformPage {
         if (news and 1 != 0) host.postInvalidateOnAnimation()
         if (news and 2 != 0) askAgain(host)
         if (news and 4 != 0) letGo()
+        if (drawn - gave >= PIXELS_MS) givePixels(drawn)
+    }
+
+    /** Has the store let go of the pixels that the renderer has made its own pictures of. */
+    private fun givePixels(now: Long) {
+        gave = now
+        while (true) images?.give(UniformNative.letGo(view) ?: break)
     }
 
     private fun letGo() {
@@ -681,10 +693,7 @@ internal class UniformPage {
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
         given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) forget(host, url) } }
-        while (true) {
-            val url = host.images.evicted() ?: break
-            if (given.remove(url) != null) UniformNative.drop(view, url)
-        }
+        host.images.evicted { url -> given.remove(url) != null && UniformNative.drop(view, url) }
         host.images.looking {
             for ((url, nodes) in scene.imageNodesByUrl) {
                 val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }

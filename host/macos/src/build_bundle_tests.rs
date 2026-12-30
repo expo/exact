@@ -992,7 +992,7 @@ component Reading:
     assert!(
         error
             .to_string()
-            .contains("Choose widgets or host.macos.widgetBundle"),
+            .contains("host.macos.widgetBundle names `Widgets`, which holds no Swift file"),
         "{error}"
     );
 }

@@ -1027,3 +1027,50 @@ const got=[run(true,[],join),run(false,[],join),run(true,[],list)];
 if (got.join(" ")!=='{{"2":"A!B!"}} {{"2":"A!"}} {{"2":"A!","4":[]}}') throw Error(got.join(" "));"#
     ));
 }
+
+/// The shared body can change what the derive reads. Up to the call one check serves every read.
+#[test]
+fn a_checked_read_after_a_shared_action_reads_again() {
+    let steps = (1..=15)
+        .map(|i| format!("    let v{i} = v{} + 1\n", i - 1))
+        .collect::<String>();
+    let compiled = contract::compile(&format!(
+        r#"component App:
+  state count = 1
+  state code = "A"
+  state before = ""
+  state after = ""
+  derive label = code + "!"
+  action add(v0: number):
+{steps}    if count > 0:
+      count = v15
+  action both:
+    before = label + label
+    add(1)
+    after = label + label
+  view:
+    column:
+      button press=both:
+        text `${{before}}${{after}}`
+      button press=add(2):
+        text `${{count}}`
+"#
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let body = crate::expr::lower(&plan, plan.actions[1].body, &scope).unwrap();
+    assert!(body.contains("_a0("), "{body}");
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, true).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+let reads=0;
+const results={{}}, k=null, d0=()=>++reads===1?"A!":"B!", _a0=()=>{{}}, write=(slot,v)=>results[slot]=v;
+{body}
+const got=JSON.stringify([reads,results]);
+if (got!=='[2,{{"2":"A!A!","3":"B!B!"}}]') throw Error(got);"#
+    ));
+}
