@@ -117,25 +117,48 @@ fn preflight_accepts_only_removals_covered_by_the_transport_archives() {
     );
 }
 
+fn release_hashes(
+    model: bool,
+    maps: bool,
+    push: bool,
+    keys: Option<&str>,
+) -> std::collections::BTreeMap<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    write_packages(&app, model, maps, push, keys);
+    crate::native_views::inspect(&app, &android_plan(&app))
+        .unwrap()
+        .implementations
+}
+
 #[test]
 fn release_pins_the_shared_project_for_each_package() {
-    let dir = tempfile::tempdir().unwrap();
-    let hashes = |name: &str, maps, push, keys| {
-        let app = dir.path().join(name);
-        write_app(&app, maps, push, keys);
-        crate::native_views::inspect(&app, &android_plan(&app))
-            .unwrap()
-            .implementations
-    };
-    let all = hashes("all", true, true, Some("signal"));
-    let without_keys = hashes("map-push", true, true, None);
-    let without_maps = hashes("push-keys", false, true, Some("signal"));
+    let all = release_hashes(true, true, true, Some("signal"));
+    let without_keys = release_hashes(true, true, true, None);
+    let without_maps = release_hashes(true, false, true, Some("signal"));
     for id in ["@exact/language-model", "@exact/maps"] {
         assert_ne!(all[id], without_keys[id], "{id}");
     }
     for id in ["@exact/notifications", "@exact/passkeys"] {
         assert_ne!(all[id], without_maps[id], "{id}");
     }
+}
+
+#[test]
+fn release_pins_map_partners_without_the_model() {
+    let maps = release_hashes(false, true, false, None);
+    let push = release_hashes(false, false, true, None);
+    let keys = release_hashes(false, false, false, Some("signal"));
+    let map_push = release_hashes(false, true, true, None);
+    let map_keys = release_hashes(false, true, false, Some("signal"));
+    assert_ne!(map_push["@exact/maps"], maps["@exact/maps"]);
+    assert_ne!(map_keys["@exact/maps"], maps["@exact/maps"]);
+    assert_ne!(map_push["@exact/maps"], map_keys["@exact/maps"]);
+    assert_ne!(
+        map_push["@exact/notifications"],
+        push["@exact/notifications"]
+    );
+    assert_ne!(map_keys["@exact/passkeys"], keys["@exact/passkeys"]);
 }
 
 #[test]
@@ -410,6 +433,18 @@ fn passkeys_and_maps_link_together() {
     if ran_with_kotlin("native_views_tests::language_model::passkeys_and_maps_link_together") {
         return;
     }
+    let project = tempfile::tempdir().unwrap();
+    prompt_project(project.path());
+    let output = std::process::Command::new("gradle")
+        .current_dir(project.path())
+        .args(["--offline", "-Ppartner=map-credentials", "help"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("map-credentials requires -Ppasskeys"),
+        "{error}"
+    );
     for (push, keys) in [
         (false, Some("signal")),
         (false, Some("immediate")),

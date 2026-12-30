@@ -9,6 +9,11 @@ plugins {
     id 'jvm-ecosystem'
 }
 
+if (findProperty('partner') == 'map-credentials' &&
+        !(findProperty('passkeys') in ['immediate', 'signal'])) {
+    throw new GradleException('map-credentials requires -Ppasskeys=immediate or -Ppasskeys=signal')
+}
+
 dependencyLocking { lockAllConfigurations() }
 
 abstract class AcceptJvm implements AttributeCompatibilityRule<String> {
