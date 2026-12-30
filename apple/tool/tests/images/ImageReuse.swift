@@ -121,6 +121,49 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     #endif
   }
 
+  @available(iOS 26, *)
+  private func moveRow(_ photo: SceneImageView, _ picture: UIImage) throws {
+    let window = scroll.window!
+    let owner = window.rootViewController!
+    let row = UIView(frame: window.bounds)
+    let page = UIViewController()
+    page.view.frame = window.bounds
+    page.additionalSafeAreaInsets.left = 30
+    owner.addChild(page)
+    owner.view.addSubview(page.view)
+    page.didMove(toParent: owner)
+    defer {
+      scroll.addSubview(photo)
+      page.willMove(toParent: nil)
+      page.view.removeFromSuperview()
+      page.removeFromParent()
+    }
+    func check(_ parent: UIView, _ inset: CGFloat) throws {
+      parent.addSubview(row)
+      window.layoutIfNeeded()
+      let band = photo.subviews.first as! UIBackgroundExtensionView
+      let sharp = band.contentView as! UIImageView
+      guard parent.safeAreaInsets.left == inset, band.frame.minX == -inset,
+        band.frame.maxX == photo.bounds.maxX, sharp.image === picture,
+        photo.convert(sharp.bounds, from: sharp) == photo.bounds
+      else {
+        throw NSError(
+          domain:
+            "expected \(inset), owner inset \(parent.safeAreaInsets.left), band \(band.frame)",
+          code: 1)
+      }
+    }
+    row.addSubview(photo)
+    photo.imageEdges = 8
+    try check(owner.view, 0)
+    try check(page.view, 30)
+    // The old owner stays an ancestor when the row moves into its scroller.
+    let scroller = UIScrollView(frame: page.view.bounds.offsetBy(dx: 10, dy: 0))
+    page.view.addSubview(scroller)
+    try check(scroller, 20)
+    try check(page.view, 30)
+  }
+
   func checkArrival(_ base: String) async throws -> [String: Any] {
     loader.setDecodedLimit(8 << 20)
     let box = CGRect(x: 0, y: 100, width: 120, height: 120)
@@ -133,7 +176,7 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       let source = base + path
       photo.prepareArrival(source, 0, name, 250)
       photo.configure(source: source, kind: 0, fit: 3, tint: nil, label: "", loader: loader) {
-        fade = photo.layer.animation(forKey: "transition")?.duration
+        fade = photo.symbolFace.layer.animation(forKey: "transition")?.duration
         if $0 == nil { failures += 1 } else { loads += 1 }
       }
     }
@@ -176,9 +219,14 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     photo.frame = box
     show("/photo", base + "/unused")
     precondition(photo.image === full && loads == 2 && fade == nil)
+    if #available(iOS 26, *) {
+      try moveRow(photo, full!)
+    }
     show("/replacement", "")
-    let retained = photo.image === full
+    let retained = photo.symbolFace.image === full
     try await wait { loads == 3 }
+    precondition(photo.symbolFace.image != nil && photo.symbolFace.image !== full)
+    photo.imageEdges = 0
     precondition(UIAccessibility.isReduceMotionEnabled ? fade == nil : fade == 0.25)
     let thumb = URL(string: base + "/detached/slow")!
     autoreleasepool {

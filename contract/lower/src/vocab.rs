@@ -51,6 +51,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "text-overflow" => Some(
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
         ),
+        "font-size" => Some(
+            r#"`font-size="-exact-scaled(20px, -exact-title2)"` starts at 20 points and follows the title2 Dynamic Type curve on iOS. On macOS it stays at 20 points. The same size applies to a fallback face. On other targets use a fixed size or a named text style."#,
+        ),
         "line-height" => Some(
             r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS, Android and Windows support it. The literal `line-height="calc(1lh + 4px)"` gives the same spacing. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
@@ -385,6 +388,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
+    ("template", r##"In a standalone iOS app, `template id="report" width=360 scale=2:` lays out a report offscreen. Use `share(files=["#report"])` or `preview="#report"`. Width is in points and scale is 1 (default), 2 or 3. Style the children."##),
     ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an app the first that its system plays: iOS and macOS no WebM or Ogg file, Android an MPEG-4 file. `alpha=\"stacked\"` marks a file whose lower half is the mask of its upper half. Android takes that file first, and no other host takes it. Linux and Windows take no `source`."),
     ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all."),
     ("datalist", "The suggestions of an `input`, which names it: `datalist id=\"goals\":` and its `option`s, then `input type=\"range\" list=\"goals\"`. It shows nothing itself. See `contract vocab list`."),

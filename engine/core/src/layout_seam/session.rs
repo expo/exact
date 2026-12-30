@@ -437,7 +437,7 @@ impl SessionInputs {
         })
     }
     pub fn session(self) -> CoreSession {
-        self.with_links(Some(read_border), Some(named::NAMED_STYLES))
+        self.with_links(Some(read_border), Some(named::SCALED_STYLES))
     }
     /// Link only the readers for the plan's borders and named text styles.
     pub fn with_links(
@@ -657,6 +657,16 @@ impl CoreSession {
     fn share_text_source(&mut self) {
         if let Some(driver) = self.layout_links.driver.as_deref_mut() {
             driver.set_text_source(&self.layout_links.text);
+        }
+    }
+
+    /// Records the layout that the host shows. Called before texts answer otherwise at the same
+    /// environment revision: the turn that measures them again would settle it with their new
+    /// answers.
+    #[cfg(exact_host_appkit)]
+    pub fn settle_layout(&mut self) {
+        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
+            driver.settle();
         }
     }
 

@@ -65,6 +65,7 @@ macro_rules! selection_flags {
             pub(crate) sound_files: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
+            pub(crate) split_preferences: Vec<(u32, String, bool)>,
             pub route_dividers: Vec<(u32, u32, u32, u32)>,
             pub route_heights: Vec<(u32, String)>,
             pub form_widths: Vec<(u32, f64)>,
@@ -282,6 +283,12 @@ selection_flags! {
         shared_labels: true from selection::shared_labels(plan),
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
         hover_look: true from exact_core_plan::hover_looks(plan),
+        focus_look: true [hint] from plan.looks.iter().any(|look| {
+            look.held() == 2 && look.up() == 0 && look.bindings.iter().any(|id| {
+                matches!(plan.binding(id).style_id(),
+                    Some(StyleId::BackgroundColor | StyleId::Opacity | StyleId::Scale))
+            })
+        }),
         scroll_zoom: true from exact_core_plan::max_zoom(plan),
         image_fade: true from exact_core_plan::image_fade(plan),
         box_edges: true from selection::box_edges(plan),
@@ -337,7 +344,7 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_priority: true [hint] from exact_core_plan::visibility_priority(plan),
         bar_axis: false,
-        bar_groups: false,
+        bar_groups: true [hint] from toolbar_groups(plan),
         bar_placement: true [hint] from plan.bindings.iter().any(|b|
             b.is_prop(PropId::ToolbarPlacement) && b.direct_text(plan) == Some("window")),
         back_display: false,
@@ -501,6 +508,7 @@ selection_flags! {
         bare_field: true from selection::bare_field(plan),
         spaced_field: true from selection::spaced_field(plan),
         markdown_editor: true [hint, standard_library] from selection::markdown_editor(plan),
+        markdown_format: true derived(base.markdown_editor && selection::markdown_format(plan)),
         block_moves: true derived(base.markdown_editor && selection::block_moves(plan)),
         field_atoms: false [hint, standard_library] from exact_core_plan::field_atoms(plan),
         block_handles: true derived(base.markdown_editor && selection::block_handles(plan)),
@@ -602,6 +610,7 @@ selection_flags! {
         menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
         embedded_routes: false from embeds_routes(plan),
+        mac_file_read: false,
         mac_file_open: false from !config.viewers.is_empty(),
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
@@ -622,6 +631,10 @@ selection_flags! {
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        fullscreen_toolbar: true derived(base.hidden_title && config.window.traffic_lights && base.hidden_bars
+            && (plan.routes.iter().any(|r| r.presentation == exact_plan::RoutePresentation::FullScreen)
+                || plan.bindings.iter().any(|b| b.is_prop(PropId::NavigationPresentation)
+                    && !exact_apple_stamp::popovers::all_closed_words(plan, &b, |s| s != "fullscreen")))),
         wordmark: true from selection::headers::controls(plan).wordmark,
         header_select: true from selection::headers::controls(plan).select,
         header_subtitle: true from selection::header_subtitle(plan),
@@ -674,6 +687,9 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        timelines: false,
+        view_timelines: false => "macViewTimelines",
+        scroll_timelines: false,
         drag_timelines: false from exact_core_link::plan_uses_drag_timelines(plan),
         press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
         press_cues: true [hint] from selection::press_haptics(plan),
@@ -945,8 +961,64 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
     })
 }
 
+// A permanent non-button rules out the whole row. An optional one can disappear.
+fn toolbar_groups(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    use exact_core_plan::{
+        button, button_box, literal_text, native_bars, node_bindings, ComponentCache, Mounts,
+    };
+    use std::collections::BTreeSet;
+    if plan.router.is_none() {
+        return false;
+    }
+    let mut index = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut index);
+    let bars = native_bars(plan, &mounts);
+    let mut actions = BTreeSet::new();
+    let mut mixed = BTreeSet::new();
+    mounts.visit_child_sites(|id, parent, _| {
+        let row = plan.node(parent);
+        if !can_have_role(plan, &row, "group") {
+            return;
+        }
+        let child = plan.node(id);
+        let display = node_bindings(plan, &child)
+            .filter(|b| b.is_style(StyleId::Display))
+            .last();
+        if display.is_some_and(|b| b.direct_text(plan) == Some("none")) {
+            return;
+        }
+        if (button(plan, &child) || button_box(plan, &child))
+            && !matches!(
+                literal_text(plan, &child, PropId::AccessibilityRole),
+                Some("menuitemradio" | "menuitemcheckbox" | "link")
+            )
+        {
+            actions.insert(parent);
+        } else if child.arm == row.arm && display.is_none_or(|b| b.direct_text(plan).is_some()) {
+            mixed.insert(parent);
+        }
+    });
+    actions.difference(&mixed).any(|&id| {
+        let row = plan.node(id);
+        let style = |key| {
+            node_bindings(plan, &row)
+                .filter(|b| b.is_style(key))
+                .last()
+                .and_then(|b| b.direct_text(plan))
+        };
+        last_prop(plan, &row, PropId::AccessibilityLabel)
+            .is_some_and(|b| b.direct_text(plan).is_none_or(|s| !s.trim().is_empty()))
+            && style(StyleId::Display).is_none_or(|s| s == "flex")
+            && style(StyleId::FlexDirection).is_none_or(|s| s == "row")
+            && mounts.ancestors(&row).iter().any(|id| bars.contains(id))
+    })
+}
+
 fn menu_groups(plan: &Plan) -> bool {
-    (selection::menu_commands(plan) || selection::native_property(plan, &[PropId::ContextPopover]))
+    (selection::menu_commands(plan)
+        || plan_uses_menu_placement(plan, "status")
+        || selection::native_property(plan, &[PropId::ContextPopover]))
         && role_inside(plan, "group", "menu")
 }
 
@@ -1090,6 +1162,13 @@ pub(crate) fn select_with_modules(
     widget_values: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
+    if s.fades {
+        let (named, view) = exact_apple_tool::build::timelines(plan);
+        s.timelines = named || view;
+        s.view_timelines = s.scroll && view;
+        s.scroll_timelines =
+            s.scroll && (view || named && has_style(plan, StyleId::ScrollTimelineName));
+    }
     // The account view posts a press. Core resolves the window target itself.
     // AppKit's href handler would send a native event this view cannot take.
     if account && s.hrefs && s.multi_window && !s.external_links && only_blank_links(plan) {
@@ -1224,6 +1303,14 @@ pub(crate) fn select_with_modules(
         images,
     );
 
+    for (index, split) in plan.route_splits.iter().enumerate() {
+        let choice = plan.pane_slots().any(|(row, _)| row == index);
+        if choice || split.max_pane > split.min_pane {
+            let route = plan.routes.get(split.route.0 as usize).unwrap();
+            s.split_preferences
+                .push((split.route.0 + 1, plan.str(route.name).to_owned(), choice));
+        }
+    }
     s.route_dividers.extend(
         plan.route_splits
             .iter()

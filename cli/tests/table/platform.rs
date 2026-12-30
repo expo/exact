@@ -1128,7 +1128,7 @@ component App:
 }
 
 #[test]
-fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
+fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant() {
     let source = r#"component App:
   state shot = ""
   action save:
@@ -1156,10 +1156,10 @@ fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
     let out = check("android", "");
     let key = "command.captureScreenshot";
     assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "windows"] {
         let drawn = source.replace("canvas id", "canvas surface=board(marks=1) id");
         let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"surfaces":{"board":"ink::Board"},"grants":["fs.write app:/tmp"]}"#;
-        let apple = |source: &str| {
+        let surface = |source: &str| {
             run(
                 &format!("exact check {host}"),
                 &[
@@ -1169,8 +1169,49 @@ fn a_picture_of_a_canvas_needs_a_drawer_and_a_grant_on_apple_hosts() {
             )
             .0
         };
-        let out = apple(&drawn);
+        let out = surface(&drawn);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        if host == "windows" {
+            let mixed = drawn
+                .replace(
+                    "canvas surface",
+                    "canvas id=\"ink\" width=10 height=10\n      canvas surface",
+                )
+                .replace("marks=1) id=\"ink\"", "marks=1)");
+            let refusal = surface(&mixed);
+            let grants = app.replace(
+                "fs.write app:/tmp",
+                r#"fs.write app:/data/picture.png","fs.write screenshots:/"#,
+            );
+            let file = drawn.replace("app:/tmp/", "app:/data/");
+            let both = run(
+                "exact check windows",
+                &[
+                    ("app.contract", file.as_bytes()),
+                    ("app.json", grants.as_bytes()),
+                ],
+            )
+            .0;
+            assert_eq!(both.exit_code, 0, "{:?}", both.findings);
+            assert!(
+                refusal
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("Windows") && f.message.contains("surfaces")),
+                "{:?}",
+                refusal.findings
+            );
+            let denied = surface(&drawn.replace("app:/tmp/", "app:/data/"));
+            assert!(
+                denied
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("fs.write app:/data")),
+                "{:?}",
+                denied.findings
+            );
+            continue;
+        }
         let collection = format!(
             r#"type Clip = {{ id: string, sort: number }}
 collection clips: Clip key id origin:
@@ -1182,14 +1223,14 @@ collection clips: Clip key id origin:
             text c.id
 "#
         );
-        let out = apple(&collection);
+        let out = surface(&collection);
         assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
         assert!(out
             .findings
             .iter()
             .any(|f| f.message.contains("standalone")));
         let outside = drawn.replace("app:/tmp/", "app:/data/");
-        let out = apple(&outside);
+        let out = surface(&outside);
         assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
         assert!(out
             .findings

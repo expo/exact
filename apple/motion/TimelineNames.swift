@@ -1,10 +1,14 @@
+import Foundation
+
 struct TimelineBinding {
   let timeline: MotionTimeline
   let specs: [MotionAnimSpec]
 }
 
-@MainActor func timelineResolver(_ rows: [UInt32: TimelineBinding], _ snapshot: Snapshot)
-  -> (UInt32, UInt32) -> UInt32?
+@MainActor func timelineResolver(
+  _ rows: [UInt32: TimelineBinding], _ snapshot: Snapshot, _ session: SessionView
+)
+  -> (UInt32, UInt32) -> (source: UInt32, view: ViewTimeline?)?
 {
   func scopes(_ id: UInt32, _ name: UInt32) -> Bool {
     guard let scope = rows[id]?.timeline.scope else { return false }
@@ -44,7 +48,15 @@ struct TimelineBinding {
     }
     return nil
   }
-  return resolve
+  return { id, name in
+    let resolved = resolve(id, name)
+    let subject = resolved ?? id
+    let timeline = rows[subject]?.timeline
+    let named = timeline?.view?.name == name && timeline?.source != name
+    let view: ViewTimeline? = .init(name, subject, named ? timeline?.view : nil, session, snapshot)
+    guard let source = view?.source ?? (named ? nil : resolved) else { return nil }
+    return (source, view)
+  }
 }
 
 extension MotionTimeline {
@@ -54,5 +66,24 @@ extension MotionTimeline {
     let (a, b) = (Double(start), Double(end))
     // A descending range runs forwards as the drag moves left or up.
     return a == b ? (at < a ? -1 : 1) : (at - a) / (b - a)
+  }
+}
+
+/// A named scroller has one offset but each animation selects its own interval.
+struct ScrollProgress {
+  private let at, extent: Double
+
+  init(_ visible: CGRect, _ content: CGSize, _ source: MotionTimeline?, _ leftward: Bool) {
+    let horizontal = source?.horizontal == true
+    extent = horizontal ? content.width - visible.width : content.height - visible.height
+    let offset = horizontal ? (leftward ? extent - visible.minX : visible.minX) : visible.minY
+    at = min(max(0, offset), extent)
+  }
+
+  func progress(_ timeline: MotionTimeline) -> Double? {
+    guard extent > 0 else { return nil }
+    let a = Double(timeline.start) * (timeline.percentMask & 1 == 0 ? 1 : extent / 100)
+    let b = Double(timeline.end) * (timeline.percentMask & 2 == 0 ? 1 : extent / 100)
+    return b > a ? (at - a) / (b - a) : (at < a ? -1 : 1)
   }
 }
