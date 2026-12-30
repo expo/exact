@@ -1195,6 +1195,18 @@ mod replacement {
     }
 
     #[test]
+    fn a_replacement_during_a_reveal_measures_back_from_its_end() {
+        let (mut s, id) = scrolled(true);
+        s.reveal_row("window", &Value::Number(0.), ["start"; 2], None, None, true)
+            .unwrap()
+            .unwrap();
+        s.publish_list(id, 0.5, false);
+        s.report_list(id, 2600., 4920., true, 0.5);
+        replace(&mut s, id, (0..1).chain(300..319), true);
+        assert_eq!(s.window_position(id).unwrap().0, 2600.);
+    }
+
+    #[test]
     fn a_short_replacement_settles_at_its_measured_end() {
         for places in [false, true] {
             let (mut s, id) = scrolled(places);

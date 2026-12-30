@@ -16,9 +16,14 @@ impl List {
             return (requested.max(-index.leading()), 0);
         }
         let steps = self.placement.steps_back;
-        let Some(first) = self.window_rows().next() else {
+        // A reveal can keep its row mounted far above the rows at the end.
+        let mut rows = self.window_rows().rev();
+        let Some(mut first) = rows.next() else {
             return (end, 0);
         };
+        while rows.next().is_some_and(|row| row + 1 == first) {
+            first -= 1;
+        }
         if first == 0 || index.range_measured(0..first) {
             return (end, 0);
         }
