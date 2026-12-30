@@ -1,6 +1,24 @@
 //! Scroll offsets, and the moves that input and focus ask for.
 use super::*;
 
+/// The saved offset of a scroller before the rows of its list are measured, and the row there.
+pub(super) struct Reading {
+    pub node: u32,
+    pub saved: f32,
+    /// The furthest offset that it can show.
+    pub most: f32,
+    row: Option<(std::rc::Rc<str>, f64)>,
+}
+
+/// The furthest offset of a scroller on one axis.
+fn furthest(scene: &Snapshot, node: u32, across: bool) -> Option<f32> {
+    let owner = &scene.item(node)?.node;
+    Some(match across {
+        true => crate::paint::scroll_width(scene, owner),
+        false => scroll_limit(scene, owner),
+    })
+}
+
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
 {
@@ -14,6 +32,58 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             self.settle()?;
         }
         Ok(())
+    }
+
+    /// The saved place in each scroller, on the axis that the engine reads.
+    pub(super) fn readings(&self) -> Vec<Reading> {
+        let reading = |across| {
+            move |(&node, &saved): (&u32, &f32)| {
+                if self.engine.reports_scroll_x(node) != across {
+                    return None;
+                }
+                Some(Reading {
+                    node,
+                    saved,
+                    most: furthest(&self.snapshot, node, across)?,
+                    row: self.engine.display_reading_row(node, saved.into()),
+                })
+            }
+        };
+        let readings = self.scroll.iter().filter_map(reading(false));
+        #[cfg(feature = "pointing")]
+        let readings = readings.chain(self.across.iter().filter_map(reading(true)));
+        readings.collect()
+    }
+
+    /// Drop the offsets of unmounted scrollers, and move that of each list with its rows.
+    pub(super) fn follow_lists(&mut self, before: &[Reading]) {
+        let (engine, scene) = (&self.engine, &self.snapshot);
+        // GTK owns its live offsets.
+        let native = self.native_aim.is_some();
+        let follow = |node: u32, offset: &mut f32, across: bool| {
+            let Some(most) = furthest(scene, node, across) else {
+                return false;
+            };
+            if native || engine.reports_scroll_x(node) != across {
+                return true;
+            }
+            // An offset past the end waits for the port to shrink again.
+            let at = if *offset <= most {
+                engine.display_list_offset(node)
+            } else {
+                let row = before.iter().find(|list| list.node == node);
+                row.and_then(|list| engine.display_reading_offset(node, list.row.as_ref()?))
+            };
+            if let Some(at) = at {
+                *offset = at as f32;
+            }
+            true
+        };
+        self.scroll
+            .retain(|&node, offset| follow(node, offset, false));
+        #[cfg(feature = "pointing")]
+        self.across
+            .retain(|&node, offset| follow(node, offset, true));
     }
 
     pub(super) fn has_scroller(&self, node: u32) -> bool {

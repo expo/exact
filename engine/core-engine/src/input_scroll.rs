@@ -176,12 +176,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The same for a host that keeps a list's offset when the end moves above it. `saved`
-    /// gives that offset for a list, and hears whether the list scrolls sideways. The rows
-    /// follow it as the end moves down again, which is no scroll and fires no handler.
+    /// gives that offset. The rows follow it as the end moves down again, which is no
+    /// scroll and fires no handler.
     #[cfg(not(exact_core_no_std))]
     pub fn prepare_list_viewports_at(
         &mut self,
-        saved: impl Fn(u32, bool) -> Option<f64>,
+        saved: impl Fn(u32) -> Option<f64>,
     ) -> Result<(), Verdict> {
         if const { SELECT & exact_core_plan::WINDOWS == 0 } {
             return Ok(());
@@ -194,8 +194,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         for id in lists {
             let session = self.session.as_ref().ok_or(Verdict::Ended)?;
-            let across = session.lists_across(id);
-            let saved = (self.view.numbers.held(id)).and_then(|node| saved(node, across));
+            let saved = self.view.numbers.held(id).and_then(&saved);
             // Start at the target. A pass at the shorter offset could rearm the end event.
             if let Some(at) = saved.and_then(|at| session.window_short_of(id, at)) {
                 let target = WindowTarget::Prepare(Some(at));
@@ -251,6 +250,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {
         let (session, id) = self.mounted_node(node)?;
         Some(session.window_position(id)?.0)
+    }
+
+    /// The row at an offset of a list, for a host that keeps an offset past the end. Rows in
+    /// front of it that are measured move it, and [`Self::display_reading_offset`] follows.
+    #[cfg(not(exact_core_no_std))]
+    pub fn display_reading_row(&self, node: u32, at: f64) -> Option<(alloc::rc::Rc<str>, f64)> {
+        let (session, id) = self.mounted_node(node)?;
+        session.reading_row(id, at)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    pub fn display_reading_offset(
+        &self,
+        node: u32,
+        row: &(alloc::rc::Rc<str>, f64),
+    ) -> Option<f64> {
+        let (session, id) = self.mounted_node(node)?;
+        session.reading_offset(id, row)
     }
 
     /// A desktop viewport may have moved since its last report. Apply the difference

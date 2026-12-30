@@ -310,3 +310,51 @@ fn a_new_row_in_front_moves_nothing_that_is_being_read() {
         assert_eq!(middle(&display, "row--2"), start, "{list}");
     }
 }
+
+#[test]
+fn a_list_returns_to_its_place_after_a_resize() {
+    let across = STRIP.replace("width=390:", r#"width="100%":"#);
+    let down = r#"component App:
+  view:
+    list virtualized=true width="100%" height="100%" estimated-item-height=100:
+      for i in range(1000) key=i:
+        button testId=`card-${i}` width=100 height=(i % 3 == 0 ? 140 : 100) flex-shrink=0:
+          text `Card ${i}`
+"#;
+    // The start and end of a card on the axis of its list.
+    let place = |display: &Display<Standard>, card: &str, sideways: bool| {
+        let node = display.host.find(card).unwrap();
+        let shown = display.host.presented().unwrap();
+        let r = shown.controls.iter().find(|c| c.node == node).unwrap().rect;
+        match sideways {
+            true => (r.x, r.x + r.w),
+            false => (r.y, r.y + r.h),
+        }
+    };
+    // A longer window shows the end of the list, and mounts cards in front that prove longer
+    // than estimated.
+    for (source, sideways) in [(across.as_str(), true), (down, false)] {
+        for back in [0., -300.] {
+            let mut display = open(source);
+            for by in [200_000., back] {
+                let input = match sideways {
+                    true => Input::Pan(200, 100, by),
+                    false => Input::Wheel(200, 100, by),
+                };
+                send(&mut display, input);
+            }
+            let read = place(&display, "card-997", sideways);
+            let size = |length| match sideways {
+                true => Input::Size(length, 400),
+                false => Input::Size(400, length),
+            };
+            for length in [1200, 800, 1200] {
+                send(&mut display, size(length));
+            }
+            assert_eq!(place(&display, "card-999", sideways).1, 1200);
+            send(&mut display, size(400));
+            let now = place(&display, "card-997", sideways);
+            assert_eq!(now, read, "sideways {sideways}, back {back}");
+        }
+    }
+}
