@@ -357,7 +357,7 @@ pub(super) fn bundle(
         fs::write(&modules, modules_source(&format!("{mark}/"))).map_err(|e| e.to_string())?;
         command
             .arg(format!("./{file}"))
-            .arg("--splitting")
+            .args(["--splitting", "--loader:.wasm=file"])
             .arg(format!("--alias:{MODULES}={}", modules.display()));
         if web::imported(&app.join("modules").join(slug))? {
             let (module, source) = super::rust::provider(&schema, slug, &app)
@@ -406,9 +406,15 @@ pub(super) fn bundle(
         .as_object()
         .ok_or("missing provider output")?;
     let mut files = BTreeMap::new();
+    let mut wasm = Vec::new();
     let mut exports = None;
     for (path, out) in outputs {
         let name = path.rsplit('/').next().unwrap();
+        if name.ends_with(".wasm") {
+            let bytes = fs::read(output.join(name)).map_err(|e| e.to_string())?;
+            wasm.push((name, bytes));
+            continue;
+        }
         if !name.ends_with(".mjs") {
             return Err(format!("{file}: package styles and assets separately").into());
         }
@@ -496,6 +502,11 @@ pub(super) fn bundle(
         assets.insert(name.clone(), bytes);
         (name, Vec::new())
     };
+    // The provider names each file by an address beside its own.
+    let (beside, _) = path.rsplit_once('/').unwrap();
+    for (name, bytes) in wasm {
+        assets.insert(format!("{beside}/{name}"), bytes);
+    }
     let free = schema.operations.iter();
     let free = free.filter(|op| !op.requires_user_activation);
     Ok(Bundle {

@@ -544,6 +544,45 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         built: &Built,
     ) -> bool {
+        #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+        if self.custom_sidebar() && !self.drawn_bars() {
+            use crate::viewport::owner::is_custom_sidebar_aside;
+            let reader = core.reader();
+            let current = |node: u32| {
+                last.tables
+                    .sides
+                    .tab_bar_items
+                    .get(&u64::from(node))
+                    .is_some_and(|(item, _)| item.flags == crate::tab_bar::CUSTOM_SIDEBAR_FLAG)
+            };
+            // Hiding an ancestor can promote a different aside even when both asides survive.
+            let changed = |node: u32| {
+                let hidden = last
+                    .tables
+                    .sides
+                    .roles
+                    .get(&u64::from(node))
+                    .is_some_and(|(r, _)| r.state & exact_scene::state::DISPLAYNONE != 0);
+                current(node)
+                    || numbers
+                        .id(node)
+                        .and_then(|slot| reader.get(slot))
+                        .is_some_and(|row| {
+                            row.layout.is_some_and(|l| l.display == Display::None) != hidden
+                                || is_custom_sidebar_aside(&row)
+                        })
+            };
+            if built.removed.iter().any(|&(_, node, _)| current(node))
+                || built.rebuilt.iter().any(|&(_, node, _, _)| changed(node))
+                || built.fresh.iter().any(|f| {
+                    reader
+                        .get(f.id)
+                        .is_some_and(|row| is_custom_sidebar_aside(&row))
+                })
+            {
+                return false;
+            }
+        }
         let (items, rows, removals) = (&built.items, &built.rows, &built.rebuilt_removals);
         (!self.reorder || !built.list_changed && self.keeps_lists(core, numbers, last))
             && (!self.snap || self.keeps_snap(core, numbers, last, items, rows, removals))

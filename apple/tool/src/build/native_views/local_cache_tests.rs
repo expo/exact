@@ -272,7 +272,12 @@ fn editor_refresh_survives_a_broken_first_provider_and_deselection() {
     let alias = app.join("shared");
     std::os::unix::fs::symlink(&module, &alias).unwrap();
     let source = alias.join("Stock.swift");
-    fs::copy(stock.join("apple/Stock.swift"), &source).unwrap();
+    let swift = fs::read_to_string(stock.join("apple/Stock.swift")).unwrap();
+    fs::write(
+        &source,
+        format!("{swift}\nextension StockModule {{ var db: OpaquePointer? {{ context.previewDatabase }} }}\n"),
+    )
+    .unwrap();
     let mut packages = Packages::default();
     packages.providers.push(Provider {
         directory: module.clone(),

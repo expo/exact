@@ -208,3 +208,28 @@ fn seeded_window_reports_a_scroller_first_and_after_a_window_resize() {
         },
     );
 }
+
+#[cfg(feature = "custom-sidebar")]
+#[test]
+fn seeded_the_same_size_beside_a_pane_draws_no_frame() {
+    let plan =
+        contract::compile(include_str!("../../../../apps/custom-sidebar/app.contract")).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (860, 480)).unwrap();
+    host.set_custom_sidebar(Some(paint::SidebarHost {
+        width: 221,
+        height: 480,
+        separated: true,
+    }))
+    .unwrap();
+    let sizes = |width| Action::Size(width, 480);
+    let actions = [
+        Action::Presented(1),
+        sizes(860),
+        sizes(900),
+        Action::Presented(2),
+        sizes(900),
+        Action::End,
+    ];
+    let widths: Vec<_> = replies(host, actions).iter().map(|f| f.size.0).collect();
+    assert_eq!(widths, [639, 679]);
+}
