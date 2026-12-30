@@ -99,6 +99,8 @@ impl HybridTools for MockTools {
     fn resource_table(&self) -> Result<String> {
         Ok("    resource 0x7f010000 xml/exact_locales
       () (file) res/xml/exact_locales.xml type=XML
+    resource 0x7f010001 xml/automotive_app_desc
+      () (file) res/xml/automotive_app_desc.xml type=XML
 "
         .into())
     }
@@ -108,6 +110,13 @@ impl HybridTools for MockTools {
             if let Some(xml) = &self.languages {
                 return Ok(xml.clone());
             }
+        }
+        if file == crate::native_views::car::FILE {
+            return Ok(r#"E: automotiveApp (line=1)
+    E: uses (line=1)
+      A: name="notification" (Raw: "notification")
+"#
+            .into());
         }
         Err(format!("no test reads {file}"))
     }
@@ -211,6 +220,61 @@ pub(crate) fn valid_shader_bundle() -> Vec<u8> {
     out.extend_from_slice(&1u64.to_le_bytes()); // 1 entry
     out.extend_from_slice(&0x0723_0203u32.to_le_bytes()); // payload
     out
+}
+
+#[test]
+fn car_messaging_matches_dex_without_a_module() {
+    let exp = HybridExpectation {
+        manifest: None,
+        package: "com.exact.hello".into(),
+        world: None,
+        surfaces: false,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    let verify = |declared: bool, class| {
+        let mut tools = MockTools::plain(&exp.package, false);
+        let dex = minimal_dex(class);
+        let so = elf(PAGE);
+        let mut entries = vec![
+            ("AndroidManifest.xml", b"manifest".as_slice(), 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ];
+        if declared {
+            tools.tree.push_str(r#"          E: service (line=26)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="dev.exact.car.CarMessagingService" (Raw: "dev.exact.car.CarMessagingService")
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
+              E: intent-filter (line=26)
+                  E: action (line=26)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING" (Raw: "androidx.car.app.messaging.action.HANDLE_CAR_MESSAGING")
+          E: meta-data (line=26)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.google.android.gms.car.application" (Raw: "com.google.android.gms.car.application")
+            A: http://schemas.android.com/apk/res/android:resource(0x01010025)=@0x7f010001
+"#);
+            entries.push((crate::native_views::car::FILE, b"xml", 0));
+        }
+        verify_hybrid_with(
+            &build_zip(&entries, true),
+            &HybridVerifyOptions::default(),
+            &exp,
+            &tools,
+        )
+    };
+    let service = "Ldev/exact/car/CarMessagingService;";
+    verify(true, service).unwrap();
+    for result in [
+        verify(true, "Lexact/android/ExactActivity;"),
+        verify(false, service),
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("messaging service must match the DEX"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

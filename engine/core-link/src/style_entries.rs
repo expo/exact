@@ -804,6 +804,9 @@ pub(super) fn style_entries<const EMIT: bool>(
     if !EMIT {
         return Some((String::new(), false));
     }
+    // A canvas passes its surface a token as a text reads it.
+    #[cfg(exact_theme_modes)]
+    inks.extend(exact_core_plan::modes::surface_tokens(p));
     #[cfg(exact_theme_modes)]
     for ink in inks {
         use exact_core_plan::modes::{slices, INK};

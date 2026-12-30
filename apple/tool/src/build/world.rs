@@ -115,8 +115,12 @@ pub(super) fn motion_stub(worlds: &BTreeMap<String, String>) -> &'static str {
     if worlds.is_empty() || has_game(worlds) {
         ""
     } else {
-        "struct WorldMotion { func listen(_ generation: UInt32, shaken: @escaping (Double) -> Void) {} }\n"
+        "struct WorldMotion { var available: Bool { false }\n  func listen(_ generation: UInt32, shaken: @escaping (Double) -> Void) {} }\n"
     }
+}
+
+pub(super) fn motion_header(prefix: &str) -> String {
+    format!("bool {prefix}motion_target(void *, uint32_t *);\nbool {prefix}answer_motion(void *, bool, bool);\n")
 }
 
 pub(super) fn attach(
@@ -130,6 +134,7 @@ pub(super) fn attach(
     return_if!(worlds.is_empty());
     *bridge += header();
     if !captured {
+        *bridge += &motion_header("exact_session_");
         *bridge += "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n";
     }
     if two_contacts {
@@ -252,8 +257,13 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     }
     let world_type = format!("{world_type}.self");
     // A game beside the surfaces keeps the view that its world hears.
+    let surface = if selection.surface_editor {
+        "WritingSurface"
+    } else {
+        "SurfaceView"
+    };
     let drawn = format!(
-        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : {world_type}"
+        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? {surface}.self : {world_type}"
     );
     let canvas_type = if selection.surfaces {
         &drawn
@@ -364,6 +374,22 @@ pub(super) fn emit_swift_hooks(
           _ = world.postMessage(text)
         }
       }
+    }
+    var node: UInt32 = 0
+    var answered = false
+    while exact_session_motion_target(s, &node) {
+      var available: Bool?
+      if let world = views[node] as? WorldView, let handle = world.handle, !world.isShader {
+        var enabled = false
+        if exact_world_gamepad_ready(handle, &enabled) {
+          available = world.accelerometerAvailable
+        }
+      }
+      _ = exact_session_answer_motion(s, available != nil, available == true)
+      answered = true
+    }
+    if answered {
+      DispatchQueue.main.async { [weak self] in self?.take() }
     }
   }
 "#,
@@ -999,6 +1025,10 @@ pub(super) fn build_archive_with_options(
         target,
         "--message-format=json-render-diagnostics",
     ]);
+    let editor = given.editor && surface::has_drawer(worlds);
+    if editor {
+        cargo_args.extend(strings(&["--features", "exact-apple-world/editor"]));
+    }
     if given.capture {
         cargo_args.extend(strings(&["--features", "exact-apple-world/capture"]));
     }
@@ -1034,6 +1064,7 @@ pub(super) fn build_archive_with_options(
         (two_contacts, contact_header()),
         (surface::has_drawer(worlds), surface::header()),
         (given.capture, surface::CAPTURE_HEADER),
+        (editor, surface::EDITOR_HEADER),
     ]
     .into_iter()
     .filter_map(|(selected, header)| selected.then_some(header))

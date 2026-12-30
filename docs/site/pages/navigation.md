@@ -515,9 +515,9 @@ On the web, Back and Forward put the page and each `scroll`, `list` or `overflow
 
 Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.
 
-To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. For a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
+To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. In an app with an `outlet`, one of its links must also name the part in full, as here. For a computed name, such as `` `/guide#${name}` ``, or a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
 
-Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it then goes to the part again.
+Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it can then go to the part again.
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
@@ -654,7 +654,7 @@ The web, Android, Linux and Windows refuse `sidebar-adaptable`, so an app for th
 
 A page can hide its own copy of these links while the sidebar shows the sections. Give an element in the tab's page an `id`, and read the bar from there:
 
-```text
+```contract
 type Bars = { tabBarPlacement: string?, isTabBarShowingSections: bool? }
 
 component Library:
@@ -822,6 +822,25 @@ component Compose:
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
+
+If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS and macOS the editor can keep the draft in its own state. For example, give the deck above a title field.
+
+```text
+component Deck(name: string):
+  state draft = ""
+  view:
+    column -exact-confirm-leave=(draft != ""):
+      text name
+      input bind=draft aria-label="Title" placeholder="Title"
+```
+
+With a draft in Birds, picking Trees leaves Birds selected and asks before replacing it. **Keep Editing** leaves the text and history alone. **Discard** opens Trees once. Back asks the same question when it would remove the editor. Resizing the window preserves the visit and asks nothing.
+
+Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
+
+On a Mac, Escape chooses **Keep Editing**. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
+
+See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). For an iOS app with a GPU world, a custom Canvas drawer or a collection session, keep the requested move in root state and apply it on **Discard**. Use the same approach on other platforms.
 
 ### Hide the list
 

@@ -151,8 +151,9 @@ pub(crate) fn collection_product(
         || selected.video
         || selected.audio
         || selected.menus
-        || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads.");
+        || selected.needs_window_geometry(plan)
+        || selected.reads_window_preferences() =>
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands other than scrolling, navigation bars, embedded pages, audio, video, menus and viewport reads other than size, orientation and Liquid Glass availability.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -577,6 +578,12 @@ pub(super) fn plan_refusals(
                 out.push(keyed(key, format_refusal_guidance(key).1.unwrap()));
             }
         }
+    }
+    if is_origin && exact_core_plan::confirms_leave(plan) {
+        out.push(keyed(
+            "prop.confirmLeave",
+            "`-exact-confirm-leave` needs a standalone Mac app. Keep the pending move in root state and apply it on Discard.",
+        ));
     }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(

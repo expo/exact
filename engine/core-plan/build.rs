@@ -519,7 +519,6 @@ fn main() {
         println!("cargo:rustc-cfg=exact_list_selection");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    println!("cargo:rustc-check-cfg=cfg(exact_text_root_admission)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
     let native = env::var_os("CARGO_CFG_EXACT_NATIVE").is_some();

@@ -383,9 +383,12 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
+    #[cfg(not(exact_core_product))]
+    let desktop =
+        host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display();
     let presents = match host {
         #[cfg(not(exact_core_product))]
-        AdmissionHost::Gtk => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        _ if desktop => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
         _ => has_placement(host),
     };
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
@@ -1129,9 +1132,9 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
-        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux and macOS report a failed import to the app."),
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux, macOS and Windows report a failed import to the app."),
         #[cfg(not(exact_core_product))]
-        ("handlers.drop-error", "Remove `error` from this drop target. On Android and macOS, use `error` with a file filter such as `dropAccept=\"text/csv,.csv\"`."),
+        ("handlers.drop-error", "Remove `error` from this drop target. On Android, Linux and macOS, use `error` with a file filter such as `dropAccept=\"text/csv,.csv\"`."),
         #[cfg(not(exact_core_product))]
         ("prop.keyboardContext", "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         #[cfg(not(exact_core_product))]

@@ -34,7 +34,7 @@ component Card:
 | `opacity` | Yes | Yes | Yes | Yes | Yes |
 | `background-color` | Yes | Yes | Yes | Not yet | Yes |
 | `translate` | Yes | Yes | Yes | Yes | Yes |
-| `transform` | Yes | Yes | Yes | Refused | Yes |
+| `transform` | Yes | Yes | Yes | On a canvas box | Yes |
 | `visibility` | Yes | Refused | Refused | Refused | Yes |
 | `height` | Yes | Yes | Yes | Not yet | On a [sheet](#resize-a-sheet) |
 | A bound `rotate` | Yes | Yes | Yes | Yes | Yes |
@@ -103,10 +103,26 @@ component Drawer:
 
 - The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
 - With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
-- The web and Linux play both. iOS, macOS, Android and Windows refuse both, and a `visibility` that changes: put the panel under an `if` there. An [exit animation](#exit-and-layout-animations) moves it away on every host except Windows.
-- An element with `visibility="visible"` stays on the screen when the box around it hides. An element with its own `transition` of `visibility`, also through `all`, starts it when the box around it hides, so it leaves later.
+- The web and Linux play both. iOS, macOS and Windows refuse both and a `visibility` that changes. Put the panel under an `if` there. An [exit animation](#exit-and-layout-animations) moves it away on every host except Windows.
+- On the web and Linux an element with `visibility="visible"` stays on the screen when the box around it hides. An element with its own `transition` of `visibility`, also through `all`, starts it when the box around it hides, so it leaves later.
 - On Linux both need plain boxes between the element and the hidden box. A button, a list, a scroller or a hint hides all of its content at once, and `exact check linux` refuses `visibility="visible"` in one that can be hidden: write `"unset"` there, or put the element beside the hidden one. It also refuses `visibility` on three elements. Close a `dialog`, or hide a box inside it. Set the `fill` and the `stroke` of a shape inside an `svg` to `"none"`. Put text inside a paragraph under an `if`, or give it `color="transparent"` to keep its room; a screen reader still reads transparent text. A sticky box, a row that a drag reorders, an `svg` and a box with a `gesture` take `visibility`, but no transition of it.
 - An open popover hides with the box around it, and by its own `visibility`. A menu stays open while it is hidden: Escape or a press outside closes it. Escape also reaches what is behind a hidden hint. The arrow keys of a menu go past an item that is hidden. A dialog that `showModal` opens shows, also from inside a hidden box.
+
+On Android a canvas panel can hide and show, but at once and without a transition:
+
+```contract
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column gap=12:
+      button "Menu" press=toggle
+      column visibility=(open ? "visible" : "hidden"):
+        button "Settings" press=toggle
+```
+
+Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses delays and keyframes of `visibility`.
 
 Keyframes can hold a popover back after it opens. This menu shows 300 ms after the press, on the web and on Linux:
 
@@ -1206,7 +1222,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `command.motion.then` | Windows, iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
-| `host.android.animation.transform` | Android | [`transform` keyframes](#play-a-sequence-with-keyframes) that stay a list move a form control other than a `button` or `progress`, a video, an `iframe` or a native view. Place it outside the animated box. |
+| `host.android.animation.transform` | Android | [`transform` keyframes](#play-a-sequence-with-keyframes) that stay a list, or a `transform` transition, move a form control other than a `button` or `progress`, a video, an `iframe` or a native view. Place it outside the animated box. |
 | `host.android.animation.transform-origin` | Android | `rotate` or `translate` keyframes share a box with `transform-origin` and no list to carry it. Move the keyframes to a surrounding box. |
 | `host.android.exit-animation.transform` | Android | `-exact-exit-animation` uses [`transform` keyframes](#play-a-sequence-with-keyframes) that stay a list. Write `translate`, `rotate` and `scale` separately. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate`, `scale`, `translate`, `visibility` or `all` but [Android cannot play it](#animate-a-change-with-transition). |

@@ -43,7 +43,8 @@ pub(crate) fn web_page(src: &str) -> bool {
 pub(crate) fn check(tag: &str, positional: &[Expr], attrs: &[Attr]) -> Result<(), LowerError> {
     if tag != "iframe" {
         let frame_only = |a: &&Attr| {
-            FRAME_ONLY.contains(&a.name.as_str()) && !(tag == "canvas" && a.name == "capture")
+            crate::style_names::contains!(FRAME_ONLY, a.name.as_str())
+                && !(tag == "canvas" && a.name == "capture")
         };
         return match attrs.iter().find(frame_only) {
             Some(a) => err(

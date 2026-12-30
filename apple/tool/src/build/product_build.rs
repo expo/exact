@@ -396,6 +396,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_editor = hooks.surfaces && given.editor;
+        hooks.canvas_keyboard |= hooks.surface_editor;
+        sources.swift(hooks.surface_editor, "surface/swift/SurfaceDraft");
+        sources.swift(hooks.surface_editor, "surface/swift/TouchEditor");
         hooks.surface_colours = reloadable || plan.has_surface_colors();
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
@@ -729,6 +733,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             && origin.is_none()
             && !main_thread_host
             && !flags.nav_chrome
+            && !own.config.confirm_leave
             && !owner.element_scroll
             && !canvas
             && !companion
@@ -764,6 +769,10 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             registry += &format!("\nlet readsFirstSectionTop = {opening}\n");
             sources.sdk_swift(opening, "swift/ControllerBar", &sdk)?;
             sources.swift(owner.samples_bands(), "swift/NativeChain");
+        }
+        if own.config.confirm_leave {
+            header += "uint64_t exact_session_departure(void *);\nbool exact_session_answer_departure(void *, uint64_t, bool);\n";
+            sources.swift(true, "departure/Departure");
         }
         if worker_engine {
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
@@ -825,7 +834,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
-        let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
+        let placement = list_placement::select(&plan, captured, reloadable, &mut sources)?;
         if let Some(selected) = captured_inputs {
             if !app_worlds.is_empty() {
                 selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);

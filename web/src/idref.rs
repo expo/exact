@@ -105,6 +105,17 @@ pub(crate) fn repeated_id(plan: &Plan, site: usize) -> Option<String> {
         })
 }
 
+/// Whether a link of the app names this part of a page in an outlet, as `/guide#install` does.
+pub(crate) fn linked_part(plan: &Plan, site: usize) -> bool {
+    use crate::route_scroll::{router_tabs, visits};
+    repeated_id(plan, site).is_some_and(|name| {
+        let mut loops = plan.repeat_regions(plan.node(NodesId(site as u32)).arm);
+        let names = |text: &str| text.strip_suffix(&name).is_some_and(|s| s.ends_with('#'));
+        loops.all(|id| visits(plan, id).is_some() || router_tabs(plan, id))
+            && plan.strings.iter().any(names)
+    })
+}
+
 // Each call replaces 28 bytes. The shared encoder and stack cost about five calls.
 pub(crate) fn shared_suffix(plan: &Plan) -> bool {
     declarations(plan).row_ids >= 5

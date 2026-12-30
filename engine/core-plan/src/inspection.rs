@@ -40,7 +40,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let preview = links.preview(host);
     let file_targets = match host {
         AndroidCanvas => cfg!(any(not(exact_core_product), exact_android_file_drops)),
-        AppKit | UIKit => cfg!(any(
+        AppKit | UIKit | AdmissionHost::Gtk => cfg!(any(
             not(exact_core_product),
             exact_core_dynamic,
             exact_mac_file_drops
@@ -67,7 +67,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         );
     };
     let mut a = Admission::default();
-    let text_only = cfg!(any(exact_text_root, exact_text_root_admission));
+    let text_only = cfg!(exact_text_root);
     let text_driver = links.property_mask & TEXT_ROOT != 0
         && (!const { links::positions(SELECT) } || styles.is_none());
     if (text_only || text_driver) && !plain_text_root(p) {
@@ -658,6 +658,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         apple,
         preview,
         file_targets,
+        file_errors: host != AdmissionHost::Portable || preview || links.windows_forms(),
         reports,
         surfaces,
         no_images,

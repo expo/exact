@@ -140,6 +140,10 @@ class WorldView: UIView, WorldGamepadHost {
   private var lifecycleObservers: LifecycleObservers?
   private var gamepads = WorldGamepadMount()
   private var devices: WorldDevices?
+  var accelerometerAvailable: Bool {
+    if devices == nil { devices = WorldDevices() }
+    return devices!.motion.available
+  }
   private var sceneFocused = true
   private var suspended = false
   var acceptsInput: Bool { window != nil && sceneFocused && !suspended }
