@@ -67,9 +67,16 @@ pub(super) fn check_standalone(
             let sdk = if has_products && request.verb == "build" {
                 exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?
             } else {
-                SdkTarget::parse(arg("sdk").unwrap_or("simulator")).map_err(|e| e.message)?
+                let default = if arg("host-pack").is_some() {
+                    "device"
+                } else {
+                    "simulator"
+                };
+                SdkTarget::parse(arg("sdk").unwrap_or(default)).map_err(|e| e.message)?
             };
-            let id = plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+            let id = arg("bundle-id")
+                .or_else(|| plist::bundle_id_override(manifest))
+                .unwrap_or(&manifest.id);
             let compiled = if has_products {
                 let id = plist::declared_bundle_id(manifest)
                     .ok_or("Set app.id before using host.ios.extensions.")?;

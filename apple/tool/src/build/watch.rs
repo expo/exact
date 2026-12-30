@@ -73,13 +73,14 @@ fn bundle_info(phone: &Path) -> Result<Value> {
 
 pub(super) fn requirements(
     product: &Product,
+    entry: &contract::WatchEntry,
     phone: &PlistOptions,
     manifest: &contract::Manifest,
     simulator: bool,
     entitlements: &mut exact_apple_stamp::plist::Entitlements,
 ) -> (Value, std::collections::BTreeSet<String>) {
     let platform = platform(simulator);
-    let properties = product.properties(phone, &platform, manifest);
+    let properties = product.properties(phone, &platform, manifest, Some(entry));
     apply_health(&properties, entitlements);
     let mut grants = exact_apple_stamp::plist::derive_plan_grants(&product.plan);
     for grant in product.modules.grants() {
@@ -236,7 +237,7 @@ impl Product {
         phone: &PlistOptions,
         manifest: &contract::Manifest,
     ) -> Value {
-        self.properties(phone, &platform(true), manifest)
+        self.properties(phone, &platform(true), manifest, None)
     }
 
     fn properties(
@@ -244,9 +245,15 @@ impl Product {
         phone: &PlistOptions,
         platform: &Platform,
         manifest: &contract::Manifest,
+        entry: Option<&contract::WatchEntry>,
     ) -> Value {
         let mut properties = info(phone, platform, self.independent, manifest);
         self.modules.properties(&mut properties);
+        if let Some(entry) = entry.filter(|entry| entry.syncs()) {
+            properties["ExactSend"] = json!(entry.watch_state);
+            properties["ExactReceive"] = json!(entry.sync);
+            properties["ExactApp"] = json!(self.plan.app_id);
+        }
         properties
     }
 
@@ -380,12 +387,7 @@ impl Watch<'_> {
             Some(path) => path,
             None => session(&platform, product)?,
         };
-        let mut properties = product.properties(phone, &platform, self.manifest);
-        if entry.syncs() {
-            properties["ExactSend"] = json!(entry.watch_state);
-            properties["ExactReceive"] = json!(entry.sync);
-            properties["ExactApp"] = json!(plan.app_id);
-        }
+        let mut properties = product.properties(phone, &platform, self.manifest, Some(entry));
         if let Some(app) = self.artwork {
             compile_icon(app, self.manifest, &platform, bundle, &mut properties)?;
         }

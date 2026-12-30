@@ -921,12 +921,19 @@ impl Entitlements {
     }
 
     pub fn compiled_extension(
+        &self,
         manifest: &contract::Manifest,
         id: &str,
         sdk: SdkTarget,
-        development: bool,
     ) -> Self {
-        let mut extension = Self::new(&Default::default(), id, sdk, development, false, false);
+        let mut extension = Self::new(
+            &Default::default(),
+            id,
+            sdk,
+            self.get_task_allow,
+            false,
+            false,
+        );
         extension.application_groups = declared_app_groups(manifest, Some(id), false)
             .map(str::to_owned)
             .collect();

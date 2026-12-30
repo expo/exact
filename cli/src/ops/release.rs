@@ -266,6 +266,17 @@ fn link_whole(request: &Request) -> Outcome {
     })
 }
 
+pub(super) fn ios_overrides(request: &Request) -> BundleOverrides<'_> {
+    if request.verb != "build" {
+        return BundleOverrides::default();
+    }
+    BundleOverrides {
+        bundle_id: request.string("bundle-id"),
+        version: request.string("version"),
+        build_number: request.string("build-number"),
+    }
+}
+
 fn build_ios(
     request: &Request,
     profile: DistributionProfile,
@@ -320,11 +331,7 @@ fn build_ios(
 
     let compiled = match classify_and_compile(&ClassifyRequest {
         app_dir: &request.cwd,
-        overrides: BundleOverrides {
-            bundle_id: request.string("bundle-id"),
-            version: request.string("version"),
-            build_number: request.string("build-number"),
-        },
+        overrides: ios_overrides(request),
         sdk,
         host_target,
         host_env: env,
@@ -355,9 +362,9 @@ fn build_ios(
         );
     let archive = sdk == SdkTarget::Device && profile == DistributionProfile::AppDrop;
     use exact_apple_tool::build::extensions;
-    let requirements = if request.flag("plan") || extensions::scoped_groups(manifest) {
-        match extensions::Bundles::classified(&compiled) {
-            Ok(rows) => Some(rows),
+    let requirements = if !release && (planning || extensions::scoped_groups(manifest)) {
+        match extensions::Bundles::for_host(&compiled, planning) {
+            Ok(rows) => rows,
             Err(error) => {
                 return refuse(
                     error.to_string(),
@@ -1116,6 +1123,10 @@ fn build_mobile(
     };
     if !outcome.findings.is_empty() {
         return outcome;
+    }
+    // A release links the checked product, including its account and selected push providers.
+    if ios && request.flag("plan") && check.result["bundle_requirements"].is_object() {
+        outcome.result["bundle_requirements"] = check.result["bundle_requirements"].take();
     }
     let format = match (platform, profile) {
         (ReleasePlatform::Ios, _) => "ipa",

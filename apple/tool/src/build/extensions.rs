@@ -271,11 +271,11 @@ impl Bundles {
         watch: Option<&watch::Product>,
         account: bool,
         development: bool,
+        overrides: signing::BundleOverrides<'_>,
     ) -> Result<Json> {
         let manifest = &self.manifest;
         let root = map.compiled_app_root();
         let id = &self.modules.app_id;
-        let overrides = signing::BundleOverrides::default();
         let mut opts = if self.alarm {
             // Only the module SDK can build a countdown, even when the check names no pack.
             let sdk = exact_apple_stamp::host_manifest::SdkMetadata::default_for(self.sdk);
@@ -304,7 +304,11 @@ impl Bundles {
         self.report(map, plan, watch, account, development, &app, opts)
     }
 
-    pub fn classified(compiled: &exact_apple_stamp::classify::ClassifiedCompiled) -> Result<Json> {
+    /// Only a development pack uses the stamper's plist and entitlement templates.
+    pub fn for_host(
+        compiled: &exact_apple_stamp::classify::ClassifiedCompiled,
+        report: bool,
+    ) -> Result<Option<Json>> {
         use exact_module_schema::{local, Target};
         let manifest = &compiled.manifest;
         let plan = &compiled.plan;
@@ -332,27 +336,87 @@ impl Bundles {
             Some(&mut bundles.modules),
         )
         .map_err(|errors| errors[0].message.clone())?;
-        let development = compiled.classification.flavor == exact_apple_stamp::Flavor::Development;
-        let opts = if !development {
-            let versions = (
-                compiled.plist.short_version.clone(),
-                compiled.plist.build_version.clone(),
-            );
-            bundles.linked_plist(root, plan, versions)?
-        } else if compiled.classification.module_link {
-            compiled.plist.clone().with_module_link(manifest)
-        } else {
-            compiled.plist.clone()
-        };
-        bundles.report(
-            &compiled.map,
-            plan,
-            None,
+        if !report {
+            return bundles.validate_groups().map(|()| None);
+        }
+        let mut opts = compiled.plist.clone();
+        if compiled.classification.module_link {
+            opts = opts.with_module_link(manifest);
+        }
+        bundles
+            .report(
+                &compiled.map,
+                plan,
+                None,
+                false,
+                true,
+                &compiled.entitlements,
+                opts,
+            )
+            .map(Some)
+    }
+
+    /// Validate a link without rendering plists or compiling the watch and app again.
+    pub fn validate_groups(mut self) -> Result<()> {
+        let app = Entitlements::new(
+            &self.manifest,
+            &self.modules.app_id,
+            self.sdk,
             false,
-            development,
-            &compiled.entitlements,
-            opts,
+            false,
+            false,
+        );
+        self.signing(&app, false).map(drop)
+    }
+
+    fn signing(
+        &mut self,
+        app: &Entitlements,
+        reads: bool,
+    ) -> Result<BTreeMap<String, Entitlements>> {
+        let manifest = &self.manifest;
+        let id = app.bundle_id();
+        let mut signing = BTreeMap::new();
+        for extension in publication::declared_extensions(
+            app,
+            manifest,
+            reads,
+            std::mem::take(&mut self.compiled),
+            self.sdk,
         )
+        .into_values()
+        {
+            let e = extension.entitlements;
+            signing.insert(e.bundle_id().to_owned(), e);
+        }
+        if self.alarm {
+            signing.insert(format!("{id}.widgets"), app.alarm_extension(manifest));
+        }
+        if manifest.json.get("watch").is_some() {
+            signing.insert(manifest.watch_bundle_id(id), app.watch_app(manifest));
+        }
+        signing.insert(id.into(), app.clone());
+        for row in &self.modules.requirements {
+            let id = &row.artifact_id;
+            let e = signing
+                .get(id)
+                .ok_or_else(|| format!("No signing inputs for {id}."))?;
+            for group in manifest.json["host"]["ios"]["appGroups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["id"].as_str())
+            {
+                let granted = row.grants.contains(&GrantSpec::Capability {
+                    name: format!("group:{group}/"),
+                });
+                let signed = e.application_groups.iter().any(|g| g == group);
+                if granted != signed {
+                    return Err(format!("{id} cannot use the requested scope of {group}. Choose a separate group for the module or change its extensions in host.ios.appGroups.").into());
+                }
+            }
+        }
+        Ok(signing)
     }
 
     fn report(
@@ -377,32 +441,19 @@ impl Bundles {
                 self.check_module(plan, map, !development)?;
             }
         }
-        let manifest = &self.manifest;
-        let simulator = self.sdk == SdkTarget::Simulator;
-        let handler = share_target::handler(&manifest.json, map)?;
+        let handler = share_target::handler(&self.manifest.json, map)?;
         let reads = handler.as_ref().is_some_and(|h| !h.secrets.is_empty());
-        self.packages.apply_plist(&mut opts);
-        if self.alarm {
-            widgets::alarms::declare(&mut opts);
-        }
         let mut info = BTreeMap::new();
-        let mut grants = BTreeMap::new();
         for product in &self.compiled {
             info.insert(product.id.clone(), serde_json::to_value(&product.info)?);
         }
-        let mut signing = BTreeMap::new();
-        for extension in publication::declared_extensions(
-            app,
-            manifest,
-            reads,
-            self.compiled,
-            self.sdk,
-            development,
-        )
-        .into_values()
-        {
-            let e = extension.entitlements;
-            signing.insert(e.bundle_id().to_owned(), e);
+        let mut signing = self.signing(app, reads)?;
+        let manifest = &self.manifest;
+        let simulator = self.sdk == SdkTarget::Simulator;
+        let mut grants = BTreeMap::new();
+        self.packages.apply_plist(&mut opts);
+        if self.alarm {
+            widgets::alarms::declare(&mut opts);
         }
         let id = &opts.bundle_id;
         if let Some(target) = manifest.json.get("share_target") {
@@ -417,16 +468,15 @@ impl Bundles {
         }
         if actor::has_widget_bundle(manifest) || self.alarm {
             let widget = format!("{id}.widgets");
-            if self.alarm {
-                signing.insert(widget.clone(), app.alarm_extension(manifest));
-            }
             let declared = widgets::declared::options(manifest, &opts);
             let widget_opts = declared.as_ref().unwrap_or(&opts);
             info.insert(widget, widgets::extension_info(widget_opts, simulator));
         }
         if let Some(entry) = manifest.watch()? {
-            let mut e = app.watch_app(manifest);
             let key = manifest.watch_bundle_id(id);
+            let e = signing
+                .get_mut(&key)
+                .ok_or_else(|| format!("No signing inputs for {key}."))?;
             let product;
             let watch = match watch {
                 Some(watch) => watch,
@@ -437,10 +487,9 @@ impl Bundles {
                 }
             };
             let (properties, required) =
-                watch::requirements(watch, &opts, manifest, simulator, &mut e);
+                watch::requirements(watch, &entry, &opts, manifest, simulator, e);
             grants.insert(key.clone(), required);
-            info.insert(key.clone(), properties);
-            signing.insert(key, e);
+            info.insert(key, properties);
         }
         let properties = |xml: String| -> Result<Json> {
             let plist = Value::from_reader_xml(xml.as_bytes()).map_err(|e| e.to_string())?;
@@ -450,7 +499,6 @@ impl Bundles {
         let mut app_grants = signing::derive_plan_grants(plan);
         app_grants.extend(self.bytecode_grants.into_iter().flatten());
         grants.insert(id.clone(), app_grants);
-        signing.insert(id.clone(), app.clone());
         let mut rows = BTreeMap::new();
         for required in self.modules.requirements {
             let id = required.artifact_id;
@@ -471,18 +519,6 @@ impl Bundles {
             } else {
                 serde_json::to_value(&e)?
             };
-            for group in manifest.json["host"]["ios"]["appGroups"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|row| row["id"].as_str())
-            {
-                let granted = names.contains(&format!("group:{group}/"));
-                let signed = e.application_groups.iter().any(|g| g == group);
-                if granted != signed {
-                    return Err(format!("{id} cannot use the requested scope of {group}. Choose a separate group for the module or change its extensions in host.ios.appGroups.").into());
-                }
-            }
             let mut info_plist = info
                 .remove(&id)
                 .ok_or_else(|| format!("No Info.plist for {id}."))?;

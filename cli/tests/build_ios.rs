@@ -824,13 +824,16 @@ fn ios_app_groups_follow_the_planned_bundle_id() {
         "{text}"
     );
 
-    fs::write(
-        dir.join("watch.contract"),
-        "component Wrist\n  view\n    text \"Notes\"\n",
-    )
-    .unwrap();
-    manifest["watch"] =
-        serde_json::json!({"source":"watch.contract","component":"Wrist","bundleIdSuffix":"wrist"});
+    for (file, component) in [("app.contract", "Editor"), ("watch.contract", "Wrist")] {
+        let source = format!(
+            "component {component}:\n  state count = 0 persist\n  view:\n    text `${{count}}`\n"
+        );
+        fs::write(dir.join(file), source).unwrap();
+    }
+    manifest["watch"] = serde_json::json!({
+        "source":"watch.contract","component":"Wrist","bundleIdSuffix":"wrist",
+        "sync":{"state":["count"]}
+    });
     write(&manifest);
     for args in [
         "check ios",
@@ -850,7 +853,13 @@ fn ios_app_groups_follow_the_planned_bundle_id() {
             watch["info_plist"]["WKCompanionAppBundleIdentifier"],
             "org.example.editor"
         );
-        assert_eq!(watch["grants"], serde_json::json!([]));
+        assert_eq!(watch["grants"], serde_json::json!(["storage.persist"]));
+        assert_eq!(watch["info_plist"]["ExactSend"], serde_json::json!([]));
+        assert_eq!(
+            watch["info_plist"]["ExactReceive"],
+            serde_json::json!(["count"])
+        );
+        assert_eq!(watch["info_plist"]["ExactApp"], "org.example.editor");
         let lines: Vec<_> = text
             .lines()
             .filter(|line| line.starts_with("App Groups for "))
@@ -1003,6 +1012,7 @@ component Practice:
     let mut expected = None;
     for args in [
         check,
+        "check ios --host-pack pack",
         "check ios --sdk device --host-pack pack",
         "build ios --sdk device --unsigned --plan --host-pack pack --allow-unpinned-host-pack",
     ] {
@@ -1037,6 +1047,28 @@ component Practice:
             .get("keychain-access-groups")
             .is_none());
     }
+    let module = root.join("modules/alarms/module.contract");
+    let source = fs::read_to_string(&module).unwrap();
+    fs::write(
+        module,
+        source.replace(
+            "module:",
+            "module:\n  requires group:group.org.example.practice/",
+        ),
+    )
+    .unwrap();
+    let mut doc = doc;
+    doc["grants"] = json!(["device.alarms", "group:group.org.example.practice/"]);
+    doc["host"]["ios"]["appGroups"] = json!([{
+        "id":"group.org.example.practice","module":"local/alarms","extensions":[widget]
+    }]);
+    fs::write(root.join("app.json"), doc.to_string()).unwrap();
+    let refused = mobile(root, check, false);
+    assert_ne!(refused["exit_code"], 0);
+    assert!(
+        refused["findings"].to_string().contains(widget),
+        "{refused}"
+    );
 }
 
 fn module_group_moves_between_extensions(dir: &Path, mut manifest: serde_json::Value) {
@@ -1170,4 +1202,102 @@ component App:
     doc["host"]["ios"]["appGroups"][0]["module"] = json!("local/group-storage");
     doc["grants"] = json!([]);
     refuses(&doc, grant);
+    let watch = "org.example.editor.wrist";
+    doc["grants"] = json!([grant]);
+    doc["host"]["ios"]["appGroups"][0]["extensions"] = json!([watch]);
+    doc["watch"] = json!({"source":"watch.contract","component":"Wrist","bundleIdSuffix":"wrist"});
+    fs::write(
+        dir.join("watch.contract"),
+        "component Wrist:\n  view:\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    fs::write(&path, doc.to_string()).unwrap();
+    for args in [
+        "build ios --sdk device --unsigned --plan",
+        "build ios --sdk device --unsigned",
+    ] {
+        let refused = mobile(dir, args, false);
+        assert_ne!(refused["exit_code"], 0);
+        let reason = refused["findings"].to_string();
+        assert!(
+            reason.contains(watch) && reason.contains(group),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn release_plans_keep_the_linked_push_entitlements() {
+    use serde_json::json;
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let id = "dev.exact.fast";
+    let run = |args| {
+        let output = mobile(dir, args, false);
+        assert_eq!(output["exit_code"], 0, "{args}: {output}");
+        output["result"]["bundle_requirements"].clone()
+    };
+    for activities in [false, true] {
+        let mut doc = json!({"app":{"id":id,"name":"Fast"}});
+        let source = if activities {
+            doc["live_activities"] = json!([{
+                "kind":"fast", "state":"Fast","component":"Clock",
+                "push":true,"frequent":true,"preview":{"left":3}
+            }]);
+            r#"type Facts = { pushToStartToken: string? }
+type Fast = { left: number }
+component App:
+  resource facts = exactActivities() as shape Facts
+  view:
+    text `${facts.pushToStartToken ?? ""}`
+component Clock:
+  props:
+    left: number
+  view:
+    view slot="lockScreen":
+      text `${left}`
+    view slot="compactLeading":
+      text `${left}`
+    view slot="compactTrailing":
+      text `${left}`
+    view slot="minimal":
+      text `${left}`
+    view slot="expanded":
+      view slot="leading":
+        text `${left}`
+      view slot="trailing":
+        text `${left}`
+      view slot="center":
+        text `${left}`
+      view slot="bottom":
+        text `${left}`
+"#
+        } else {
+            doc["packages"] = json!(["@exact/notifications"]);
+            doc["grants"] = json!(["notifications.push"]);
+            r#"use PushSubscription, subscribePush from "@exact/notifications"
+component App:
+  mutation token as shape PushSubscription
+  action enable:
+    send token = subscribePush()
+  view:
+    button "Enable" press=enable
+"#
+        };
+        fs::write(dir.join("app.json"), doc.to_string()).unwrap();
+        fs::write(dir.join("app.contract"), source).unwrap();
+        let checked = run("check ios --sdk device --release");
+        assert_eq!(checked[id]["entitlements"]["aps-environment"], "production");
+        if activities {
+            assert_eq!(checked[id]["info_plist"]["NSSupportsLiveActivities"], true);
+            assert_eq!(
+                checked[id]["info_plist"]["NSSupportsLiveActivitiesFrequentUpdates"],
+                true
+            );
+        }
+        assert_eq!(
+            run("build ios --release --plan --profile app-store"),
+            checked
+        );
+    }
 }

@@ -940,7 +940,19 @@ pub(super) fn check_report(
                 &mut requirements,
             ));
         } else if let Some(bundles) = bundles.filter(|_| admitted && from_source) {
-            match bundles.checked(map, &plan, watch.as_ref(), account, !release) {
+            let report = if request.verb == "build" && !request.flag("plan") {
+                bundles.validate_groups().map(|()| Value::Null)
+            } else {
+                bundles.checked(
+                    map,
+                    &plan,
+                    watch.as_ref(),
+                    account,
+                    !release,
+                    release::ios_overrides(request),
+                )
+            };
+            match report {
                 Ok(rows) => requirements = rows,
                 Err(error) => findings.push(Diagnostic::new(ids::CHECK_FINDING, error.to_string())),
             }

@@ -530,6 +530,8 @@ exact build ios --sdk device --profile direct \
 
 Omit the widget profile for the keyboard alone. Exact uses the keyboard’s `CFBundleIdentifier` to select its profile and signs the copy with its application identifier, team identifier, `get-task-allow` and any [App Groups selected for the keyboard](#share-files-between-ios-apps). If the keyboard needs other entitlements, run `exact build ios --sdk device --unsigned` and sign the extensions yourself before signing the app. Add `--release` for an unsigned release. Rebuild the app to ship changes to the keyboard or its dictionary.
 
+For an unsigned device build, read the keyboard’s entitlement dictionary from `signing_inputs.extensions["PlugIns/Keyboard.appex"]` in `product.json`. Use the path of the copy in the app. Fill in the team and App ID prefix from the keyboard’s profile before signing it.
+
 ### Your own WidgetKit extension
 
 To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle), point `host.ios.widgetBundle` at its source folder relative to `app.json`. The [Shelf example](../../apple/tool/tests/fixtures/widget-bundle) uses these settings for two widget kinds.

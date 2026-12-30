@@ -454,7 +454,6 @@ pub(super) fn declared_extensions(
     share_reads_secrets: bool,
     compiled: Vec<super::extensions::Compiled>,
     sdk: exact_apple_stamp::SdkTarget,
-    development: bool,
 ) -> crate::sign::Extensions {
     use crate::sign::Extension;
     let mut extensions = BTreeMap::new();
@@ -483,8 +482,7 @@ pub(super) fn declared_extensions(
         generated(widgets::EXTENSION, app.widget_extension(manifest));
     }
     for product in compiled {
-        let entitlements =
-            Entitlements::compiled_extension(manifest, &product.id, sdk, development);
+        let entitlements = app.compiled_extension(manifest, &product.id, sdk);
         extensions.insert(
             product.path,
             Extension {
@@ -503,9 +501,26 @@ pub(super) fn signing_inputs(
     share_reads_secrets: bool,
 ) -> Result<BTreeMap<PathBuf, Entitlements>> {
     let mut inputs = BTreeMap::new();
+    for name in extensions::paths(manifest, false) {
+        let file = Path::new(name)
+            .file_name()
+            .ok_or("Missing extension name")?;
+        let path = Path::new("PlugIns").join(file);
+        let info = ::plist::Value::from_file(bundle.join(&path).join("Info.plist"))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let id = info
+            .as_dictionary()
+            .and_then(|dict| dict.get("CFBundleIdentifier"))
+            .and_then(::plist::Value::as_string)
+            .ok_or_else(|| format!("Set CFBundleIdentifier in {name}/Info.plist."))?;
+        inputs.insert(
+            path,
+            app.compiled_extension(manifest, id, exact_apple_stamp::SdkTarget::Device),
+        );
+    }
     for (path, name, derive) in extensions(bundle) {
         let file = bundle.with_file_name(name);
-        if bundle.join(&path).is_dir() {
+        if !inputs.contains_key(&path) && bundle.join(&path).is_dir() {
             let mut extension = derive(app, manifest);
             if path == watch::path(bundle) {
                 watch::sign_health(&bundle.join(&path), &mut extension)?;
@@ -527,7 +542,7 @@ pub(super) fn signing_artifacts(outcome: &mut Outcome, product: &Product) -> Res
     if app.exists() {
         outcome.artifacts.push(artifact(&app)?);
         for (path, name, _) in extensions(&product.bundle) {
-            if product.bundle.join(path).is_dir() {
+            if product.bundle.join(path).is_dir() && app.with_file_name(name).is_file() {
                 outcome.artifacts.push(artifact(&app.with_file_name(name))?);
             }
         }

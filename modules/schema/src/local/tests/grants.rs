@@ -1034,3 +1034,70 @@ fn face_tracking_requires_an_ios_camera_purpose() {
         assert!(error.contains("startFaceTracking"), "{target:?}: {error}");
     }
 }
+
+#[test]
+fn sharing_a_group_keeps_the_app_receipt_and_the_other_grants_private() {
+    let app = App::new();
+    let id = "org.example.editor";
+    let provider = "local/scanner";
+    let widget = "org.example.editor.widgets";
+    let group = "group:group.example.editor/";
+    app.file(
+        "modules/scanner/module.contract",
+        &format!("module:\n  requires {group}\n  requires device.midi\n  async save() -> bool\n"),
+    );
+    let mut builder = exact_plan::builder::PlanBuilder::new(0, 0);
+    let ty = builder.primitive(exact_plan::TypeKind::Bool);
+    let source = builder.source("save", &[], ty);
+    builder.module(
+        source,
+        ("scanner", provider),
+        "save",
+        true,
+        false,
+        "",
+        "",
+        "",
+    );
+    let mut bundles = IosBundles {
+        app_id: id.into(),
+        extensions: BTreeSet::from([widget.into()]),
+        requirements: vec![],
+    };
+    let mut prior = None;
+    for extensions in [vec![], vec![widget]] {
+        let doc = serde_json::json!({
+            "app":{"id":id}, "packages":[provider], "grants":[group, "device.midi"],
+            "host":{"ios":{"appGroups":[{
+                "id":"group.example.editor","module":provider,"extensions":extensions
+            }]}}
+        });
+        app.file("app.json", &doc.to_string());
+        let receipt = release_with_bundles(
+            &app.0,
+            builder.plan(),
+            Target::Ios,
+            vec![],
+            Some(&mut bundles),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(receipt.surface.artifact_id, id);
+        assert_eq!(receipt.grants.len(), 2);
+        assert_eq!(
+            receipt,
+            release_for(&app.0, Target::Ios, id, &[provider]).unwrap()
+        );
+        assert_eq!(&receipt, prior.get_or_insert_with(|| receipt.clone()));
+        let row = bundles
+            .requirements
+            .iter()
+            .find(|r| r.artifact_id == widget)
+            .unwrap();
+        let only_group = extensions
+            .iter()
+            .map(|_| GrantSpec::Capability { name: group.into() })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(row.grants, only_group);
+    }
+}

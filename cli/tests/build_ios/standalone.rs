@@ -198,6 +198,41 @@ fn an_account_collection_needs_a_standalone_ios_link() {
         assert!(message.contains("auth needs a standalone iOS"), "{message}");
     }
 
+    // The share handler reads the session of the account that owns the notes.
+    let mut shared: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("app.json")).unwrap()).unwrap();
+    shared["share_target"] =
+        serde_json::json!({"action":"/","params":{"text":"draft"},"handle":"validate"});
+    fs::write(dir.join("app.json"), shared.to_string()).unwrap();
+    let original = fs::read_to_string(dir.join("app.contract")).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        original.replace(
+            "  state draftText",
+            "  derive shared = searchParam(top(nav), \"draft\")\n  state draftText",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("share.ts"),
+        r#"export const grants = `net.fetch https://a.example
+secret.keep auth.access_token`;
+export function validate({draft}: {draft: string}) {
+  const headers = [{name: "authorization", value: "Bearer {secret:auth.access_token}"}]
+  return {outcome: "send", request: {url: "https://a.example", headers, body: draft}} as const
+}"#,
+    )
+    .unwrap();
+    let report = plan("--release --profile direct");
+    assert_eq!(
+        report["result"]["bundle_requirements"]["com.exact.notebookauth.share"]["info_plist"]
+            ["ExactShareSession"][0],
+        "auth.access_token",
+        "{report}"
+    );
+    fs::write(dir.join("app.contract"), original).unwrap();
+    fs::copy(notes.join("app.json"), dir.join("app.json")).unwrap();
+
     // The app can carry a watch app, which gets no state from it.
     let manifest = fs::read_to_string(dir.join("app.json")).unwrap();
     let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
