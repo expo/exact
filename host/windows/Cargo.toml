@@ -155,6 +155,8 @@ modules = [
     "windows-sys/Win32_UI_Input",
     "windows-sys/Win32_UI_Shell",
 ]
+# Local reminders as toasts (LLP 1271.008 D14).
+reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows/Data_Xml_Dom", "windows/Foundation", "windows/UI_Notifications"]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
 own-pictures = ["artwork", "dep:exact-fs"]
 # Boxes with a `scale` (LLP 1271.005 D5).
@@ -353,6 +355,7 @@ exact-windows-editor = { path = "editor", optional = true }
 exact-windows-raster = { path = "raster", optional = true }
 exact-vector = { path = "../../vector", optional = true }
 serde_json = { version = "1", optional = true }
+sha2 = { version = "0.10", optional = true }
 exact-fs = { path = "../../fs", optional = true }
 exact-grants = { path = "../../grants", optional = true }
 getrandom = { version = "0.4", optional = true }

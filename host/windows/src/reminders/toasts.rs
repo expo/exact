@@ -1,0 +1,222 @@
+//! The toasts of an app that has no installer.
+use super::{Click, Context, Notifier};
+use std::{collections::VecDeque, fs, path::Path, sync::Mutex};
+use windows::{
+    core::{Error, HRESULT, HSTRING},
+    Data::Xml::Dom::XmlDocument,
+    Foundation::TypedEventHandler,
+    UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
+    System::Registry::*,
+};
+
+const GROUP: &str = "exact";
+/// How many toasts can still hear their click. Older ones stay on screen without one.
+const KEPT: usize = 128;
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: Windows has no toast of this app.
+const NOT_FOUND: HRESULT = HRESULT(0x8007_0490_u32 as i32);
+
+pub struct Toasts {
+    /// The app's AppUserModelID.
+    id: &'static str,
+    name: &'static str,
+    icon: Option<&'static [u8]>,
+    registered: bool,
+    /// A toast reports its click only while the program holds it.
+    shown: VecDeque<(String, ToastNotification)>,
+}
+
+fn failed(error: Error) -> String {
+    format!("Unavailable: Windows could not show the reminder. {error}")
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+fn check(code: u32) -> Result<(), String> {
+    if code == ERROR_SUCCESS {
+        return Ok(());
+    }
+    let error = std::io::Error::from_raw_os_error(code as i32);
+    Err(format!("Unavailable: Register the app for toasts: {error}"))
+}
+
+/// Name the sender of the toasts for this user, in place of what an earlier version wrote.
+fn register(key: &str, name: &str, icon: Option<&Path>) -> Result<(), String> {
+    let key = wide(key);
+    let icon = icon.map(Path::to_string_lossy);
+    for (field, value) in [("DisplayName", Some(name)), ("IconUri", icon.as_deref())] {
+        let field = wide(field);
+        // SAFETY: The strings are terminated and live through each call.
+        let code = unsafe {
+            match value.map(wide) {
+                Some(value) => RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    key.as_ptr(),
+                    field.as_ptr(),
+                    REG_SZ,
+                    value.as_ptr().cast(),
+                    size_of_val(&value[..]) as u32,
+                ),
+                None => RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), field.as_ptr()),
+            }
+        };
+        if value.is_some() || code != ERROR_FILE_NOT_FOUND {
+            check(code)?;
+        }
+    }
+    Ok(())
+}
+
+impl Toasts {
+    pub fn new(id: &'static str, name: &'static str, icon: Option<&'static [u8]>) -> Self {
+        Self {
+            id,
+            name,
+            icon,
+            registered: false,
+            shown: VecDeque::new(),
+        }
+    }
+
+    /// `exact build windows` makes no installer, so the first reminder of a run registers the app.
+    fn register(&mut self, context: &Context) -> Result<(), String> {
+        if self.registered {
+            return Ok(());
+        }
+        let folder = context.data_dir()?;
+        let icon = self.icon.map(|bytes| (folder.join("toast.png"), bytes));
+        if let Some((file, bytes)) = &icon {
+            if fs::read(file).ok().as_deref() != Some(*bytes) {
+                fs::create_dir_all(folder)
+                    .and_then(|()| fs::write(file, bytes))
+                    .map_err(|e| format!("Unavailable: {}: {e}", file.display()))?;
+            }
+        }
+        let key = format!(r"Software\Classes\AppUserModelId\{}", self.id);
+        register(&key, self.name, icon.as_ref().map(|(file, _)| &**file))?;
+        self.registered = true;
+        Ok(())
+    }
+}
+
+fn toast(tag: &str, xml: &str, click: Click) -> windows::core::Result<ToastNotification> {
+    let document = XmlDocument::new()?;
+    document.LoadXml(&HSTRING::from(xml))?;
+    let toast = ToastNotification::CreateToastNotification(&document)?;
+    toast.SetTag(&HSTRING::from(tag))?;
+    toast.SetGroup(&HSTRING::from(GROUP))?;
+    let click = Mutex::new(Some(click));
+    toast.Activated(&TypedEventHandler::new(move |_, _| {
+        if let Some(click) = click.lock().unwrap().take() {
+            click();
+        }
+        Ok(())
+    }))?;
+    Ok(toast)
+}
+
+impl Notifier for Toasts {
+    fn show(
+        &mut self,
+        context: &Context,
+        tag: &str,
+        xml: &str,
+        click: Click,
+    ) -> Result<(), String> {
+        let toast = toast(tag, xml, click).map_err(failed)?;
+        // `exact test` keeps its windows off the person's desktop, and its reminders too.
+        if cfg!(feature = "authored-tests") {
+            return Ok(());
+        }
+        self.register(context)?;
+        let id = HSTRING::from(self.id);
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id).map_err(failed)?;
+        // Windows can have no setting for an app before its first toast.
+        if notifier
+            .Setting()
+            .is_ok_and(|setting| setting != NotificationSetting::Enabled)
+        {
+            return Err(
+                "PermissionDenied: Allow notifications from this app in Windows Settings.".into(),
+            );
+        }
+        notifier.Show(&toast).map_err(failed)?;
+        self.shown.retain(|(shown, _)| shown != tag);
+        self.shown.truncate(KEPT - 1);
+        self.shown.push_front((tag.to_owned(), toast));
+        Ok(())
+    }
+
+    /// The toast can be from an earlier run of the app.
+    fn remove(&mut self, tag: &str) -> Result<(), String> {
+        self.shown.retain(|(shown, _)| shown != tag);
+        if cfg!(feature = "authored-tests") {
+            return Ok(());
+        }
+        let [tag, group, id] = [tag, GROUP, self.id].map(HSTRING::from);
+        let removed = ToastNotificationManager::History()
+            .and_then(|history| history.RemoveGroupedTagWithId(&tag, &group, &id));
+        match removed {
+            Err(error) if error.code() != NOT_FOUND => Err(format!(
+                "Unavailable: Windows could not remove the reminder. {error}"
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(key: &str, field: &str) -> Option<String> {
+        let mut value = [0u16; 261];
+        let mut bytes = size_of_val(&value) as u32;
+        let code = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                wide(key).as_ptr(),
+                wide(field).as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                value.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        (code == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&value[..bytes as usize / 2 - 1]))
+    }
+
+    #[test]
+    fn registration_follows_the_program_and_leaves_no_stale_icon() {
+        struct Cleanup(String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(&self.0).as_ptr()) };
+            }
+        }
+        let key = Cleanup(format!(r"Software\ExactToastTest-{}", std::process::id()));
+        let icon = Path::new(r"C:\My tools\画像.png");
+        register(&key.0, "Notes", Some(icon)).unwrap();
+        assert_eq!(read(&key.0, "DisplayName").as_deref(), Some("Notes"));
+        assert_eq!(read(&key.0, "IconUri").as_deref(), icon.to_str());
+        for _ in 0..2 {
+            register(&key.0, "Notes 2", None).unwrap();
+        }
+        assert_eq!(read(&key.0, "DisplayName").as_deref(), Some("Notes 2"));
+        assert_eq!(read(&key.0, "IconUri"), None);
+    }
+
+    /// The system parses the document. Nothing is shown.
+    #[test]
+    fn windows_reads_the_document_and_the_tag() {
+        let xml = crate::reminders::xml("Tea & <b>milk</b>\u{1}", Some("at 5\nor 6"));
+        let toast = toast("review", &xml, Box::new(|| ())).unwrap();
+        assert_eq!(toast.Tag().unwrap(), "review");
+        let text = toast.Content().unwrap().InnerText().unwrap().to_string();
+        assert_eq!(text, "Tea & <b>milk</b> at 5\nor 6");
+    }
+}

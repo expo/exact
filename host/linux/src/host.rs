@@ -149,7 +149,7 @@ pub trait Calls {
         None
     }
 
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {}
 
     #[cfg(feature = "clipboard")]
@@ -840,7 +840,7 @@ impl<
                 // A completion in the next turn cannot reuse the initiating press.
                 self.ask(call, press && turn == 0);
             }
-            #[cfg(feature = "notifications")]
+            #[cfg(feature = "reminders")]
             self.calls.flush_reminders();
             // What a function answered at once is here already; the rest arrives later.
             // A stream can send faster than the page settles, so each settling takes its
@@ -880,6 +880,8 @@ impl<
                     Mail::Reread => {
                         self.engine.refresh_app_sources();
                     }
+                    #[cfg(feature = "reminder-clicks")]
+                    Mail::Reminder(path) => self.open_reminder(path),
                     Mail::Typed(text) => {
                         self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
                             asked.reply = Some(text);

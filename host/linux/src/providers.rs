@@ -38,9 +38,19 @@ pub struct Context {
     /// The session and the key of a call that can answer later.
     owner: Option<(Arc<Mutex<Session>>, u64)>,
     answers_later: AtomicBool,
+    #[cfg(feature = "reminder-clicks")]
+    opener: Option<Opener>,
 }
 
 impl Context {
+    /// Where a click on the reminder that this call posts goes.
+    #[cfg(feature = "reminder-clicks")]
+    pub fn opener(&self) -> Result<Opener, String> {
+        self.opener
+            .clone()
+            .ok_or_else(|| "this call has no window".into())
+    }
+
     fn folders(&self) -> Result<&Folders, String> {
         self.folders
             .as_deref()
@@ -135,6 +145,10 @@ mod nearby;
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
+#[cfg(feature = "reminders")]
+mod reminders;
+#[cfg(feature = "reminder-clicks")]
+pub use reminders::Opener;
 #[cfg(feature = "script-worker")]
 mod script;
 mod stream;
@@ -317,6 +331,8 @@ impl Session {
                 output: None,
                 owner: None,
                 answers_later: AtomicBool::new(false),
+                #[cfg(feature = "reminder-clicks")]
+                opener: None,
             },
             operation: export.operation.clone(),
             arguments,
@@ -513,7 +529,7 @@ struct Gate {
     shared: Arc<Mutex<Session>>,
     exports: BTreeMap<String, Export>,
     workers: Mutex<BTreeMap<String, Worker>>,
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     destinations: Option<Box<Plan>>,
 }
 
@@ -530,7 +546,7 @@ pub struct Services {
     pub(crate) mounts: Mounts,
     pub foreground: Arc<Foreground>,
     gate: Arc<Gate>,
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     reminders: Vec<Job>,
     #[cfg(feature = "notifications")]
     badge: Option<futures_channel::mpsc::UnboundedSender<u32>>,
@@ -760,11 +776,11 @@ impl Services {
                 shared,
                 exports,
                 workers: Mutex::new(workers),
-                #[cfg(feature = "notifications")]
+                #[cfg(feature = "reminders")]
                 destinations: exact_module_schema::local::routed_reminders(plan)
                     .then(|| Box::new(plan.clone())),
             }),
-            #[cfg(feature = "notifications")]
+            #[cfg(feature = "reminders")]
             reminders: Vec::new(),
             #[cfg(feature = "notifications")]
             badge: None,
@@ -814,9 +830,9 @@ impl Gate {
             } else {
                 Bytes::new()
             };
-            #[cfg(feature = "notifications")]
+            #[cfg(feature = "reminders")]
             if export.package == NOTIFICATIONS {
-                notifications::validate(&fields, self.destinations.as_deref())?;
+                reminders::validate(&fields, self.destinations.as_deref())?;
             }
             // The lock stays until the call is in `pending`: the end of the session on another
             // thread cancels only what it finds there.
@@ -833,6 +849,10 @@ impl Gate {
                 return None;
             }
         };
+        #[cfg(feature = "reminder-clicks")]
+        {
+            job.context.opener = Some(Opener(Arc::downgrade(answer.mailbox())));
+        }
         let line = export
             .stream
             .map(|policy| Arc::new(Line::new(policy, export.result.clone())));
@@ -953,7 +973,7 @@ impl Calls for Services {
         let Some((package, job)) = self.gate.admit(export, args, Vec::new(), answer) else {
             return;
         };
-        #[cfg(feature = "notifications")]
+        #[cfg(feature = "reminders")]
         if package == NOTIFICATIONS {
             // The portal may acknowledge a post before the desktop assigns it
             // an id. Send only the last valid post or cancellation per id this turn.
@@ -969,11 +989,15 @@ impl Calls for Services {
         self.gate.dispatch(package, job);
     }
 
-    #[cfg(feature = "notifications")]
+    #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {
+        #[cfg_attr(not(feature = "notifications"), allow(unused_mut))]
         for mut job in self.reminders.drain(..) {
-            job.badge =
-                notifications::badge(&job.operation, &job.arguments).zip(self.badge.clone());
+            #[cfg(feature = "notifications")]
+            {
+                job.badge =
+                    notifications::badge(&job.operation, &job.arguments).zip(self.badge.clone());
+            }
             self.gate.dispatch(NOTIFICATIONS, job);
         }
     }

@@ -237,7 +237,11 @@ clipboard-rich = ["clipboard-read", "dep:exact-pkg-clipboard"]
 clipboard-image = ["clipboard-rich", "exact-linux-api/photos"]
 # `readImage`, whose pictures the window shows.
 clipboard-paste = ["clipboard-read", "dep:exact-pkg-clipboard", "exact-linux-api/pasted", "exact-linux-api/photos"]
-notifications = ["providers"]
+notifications = ["providers", "reminders"]
+# Check local reminders and send the last one of each id in a turn, for a window on any system.
+reminders = ["services", "dep:exact-linux-api"]
+# A click on a reminder brings back the window at the reminder's page.
+reminder-clicks = ["reminders", "kept-window"]
 nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "services", "dep:exact-fs", "dep:qrcodegen", "exact-linux-api/providers"]

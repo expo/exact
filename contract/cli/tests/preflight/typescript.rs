@@ -139,7 +139,7 @@ fn an_apple_host_refuses_a_recording_started_from_typescript() {
 }
 
 #[test]
-fn a_linux_host_refuses_a_reminder_sent_from_typescript() {
+fn linux_and_windows_refuse_a_reminder_sent_from_typescript() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -155,8 +155,10 @@ fn a_linux_host_refuses_a_reminder_sent_from_typescript() {
         "import * as n from '@exact/notifications';\nexport const go = () => n.scheduleLocal({ id: 'a', title: 'b' });\n",
     ] {
         app.write("app.ts", source);
-        let error = refusal(&app, "linux").expect(source);
-        assert!(error.contains("runs only from Contract"), "{error}");
+        for host in ["linux", "windows"] {
+            let error = refusal(&app, host).expect(source);
+            assert!(error.contains("runs only from Contract"), "{error}");
+        }
     }
     app.write(
         "app.ts",

@@ -417,7 +417,7 @@ export const sections: NavSection[] = [
         route: 'platformWindows',
         path: '/docs/platforms/windows',
         source: 'site/pages/platforms/windows.md',
-        description: 'Run an app in a Win32 window, package it for Windows and save files to the user’s Screenshots folder.',
+        description: 'Run an app in a Win32 window, package it for Windows, show reminders and save files to the user’s Screenshots folder.',
       },
       {
         route: 'platformTerminal',

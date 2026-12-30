@@ -709,18 +709,16 @@ component App:
     assert_eq!(plan.module_events.len(), 1);
     assert_eq!(refusals(&app, Some("web")), []);
     contract::check_plan_target(&plan, "web", Some(&map), &path).unwrap();
-    for target in ["windows", "tvos"] {
-        let errors = contract::check_plan_target(&plan, target, Some(&map), &path).unwrap_err();
-        assert_eq!(errors.len(), 2, "{target}: {errors:?}");
-        assert!(errors[0].message.contains("notificationshow"));
-        assert!(errors[1].message.contains("scheduleLocal"), "{errors:?}");
-    }
+    let errors = contract::check_plan_target(&plan, "tvos", Some(&map), &path).unwrap_err();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[0].message.contains("notificationshow"));
+    assert!(errors[1].message.contains("scheduleLocal"), "{errors:?}");
     for host in ["ios", "macos"] {
         assert_eq!(refusals(&app, Some(host)), []);
         contract::check_plan_target(&plan, host, Some(&map), &path).unwrap();
     }
     let does = "iOS, macOS and the web report when a reminder appears.";
-    for host in ["android", "linux"] {
+    for host in ["android", "linux", "windows"] {
         let remedy =
             format!("Remove `notificationshow` from `@exact/notifications` on `{host}`. {does}");
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
@@ -732,8 +730,6 @@ component App:
         let errors = contract::check_plan_target(&plan, host, Some(&map), &path).unwrap_err();
         assert!(errors[0].message.starts_with(&remedy), "{host}: {errors:?}");
     }
-    let errors = contract::preflight(&app.0, Some("windows")).unwrap_err();
-    assert!(errors[0].remedy.contains("notificationshow"), "{errors:?}");
 }
 
 #[test]

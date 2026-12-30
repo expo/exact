@@ -84,6 +84,8 @@ pub use playlist::PlaylistNames;
 mod backdrop;
 #[cfg(feature = "canvas-capture")]
 mod canvas_capture;
+#[cfg(feature = "reminders")]
+pub mod reminders;
 #[cfg(feature = "modules")]
 pub mod shape;
 #[cfg(feature = "surfaces")]

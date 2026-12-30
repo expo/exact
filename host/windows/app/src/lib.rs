@@ -167,6 +167,13 @@ impl Calls for Standard {
         }
     }
 
+    #[cfg(feature = "reminders")]
+    fn flush_reminders(&mut self) {
+        if let Some(modules) = &mut self.modules {
+            modules.flush_reminders();
+        }
+    }
+
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {
         #[cfg(feature = "modules")]
         if let Some(modules) = self.modules.as_mut().filter(|m| {

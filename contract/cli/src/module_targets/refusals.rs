@@ -386,7 +386,7 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let clicks = local::notification_clicks(plan);
     let message = if clicks && !matches!(target, "ios" | "macos" | "web") {
-        format!("Remove notificationclick on {target}. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.")
+        format!("Remove notificationclick on {target}. Use tapUrl on Android, Linux and Windows. iOS, macOS and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
         && !plan.modules.iter().any(|m| {
@@ -400,13 +400,15 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
             local::NOTIFICATION_SHOW
         };
         format!("Use {name} with scheduleLocal in the same app.")
-    } else if !matches!(target, "ios" | "macos" | "android" | "linux" | "web")
-        && local::routed_reminders(plan)
+    } else if !matches!(
+        target,
+        "ios" | "macos" | "android" | "linux" | "windows" | "web"
+    ) && local::routed_reminders(plan)
     {
-        format!("Remove tapUrl from scheduleLocal on {target}. Use iOS, macOS, Android, Linux or the web to open reminder paths.")
+        format!("Remove tapUrl from scheduleLocal on {target}. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
-        let shows_at_once = matches!(target, "linux" | "web");
+        let shows_at_once = matches!(target, "linux" | "windows" | "web");
         let mut times = local::REMINDER_TIMES.iter();
         let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
         format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform == \"ios\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")

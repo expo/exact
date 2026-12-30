@@ -91,6 +91,8 @@ package.
 On **Windows**, `writeImage` [copies a picture](#copy-a-picture-by-its-address).
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
+`scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
+while the app runs.
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -190,8 +192,8 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
-dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
+Android, macOS and Linux, call `writeText` in Contract. On Linux and Windows,
+send and dismiss reminders there too, and on Linux set the number on the icon. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
 `sensitive`, `expiresIn` and `localOnly` are Contract options.
@@ -2981,11 +2983,14 @@ images and other native modules or views. They can use the
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
+Windows apps support `scheduleLocal` and `cancelLocal`, called from Contract. See
+[Show a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder) for
+what Windows needs and what a click does after the app ends.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
-| `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
+| `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
 | `notificationStatus` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
 | `requestNotificationPermission` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
 | `pushSubscription` | none (iOS, Android and web) | `PushSubscription?` | `notifications.push` |
@@ -2998,8 +3003,8 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
 decision, `"granted"` when the app may notify and `"denied"` when it may not.
 Hide the control when `available` is false, for example in a browser without
-the Notifications API. Linux lets the desktop decide what appears and has
-no equivalent permission call.
+the Notifications API. Linux and Windows have no equivalent permission call:
+the desktop decides what appears.
 
 The [status example](packages/notifications/tests/status/app.contract) checks
 again on return from Settings. Only a press asks for permission. It posts
@@ -3142,8 +3147,8 @@ also shows while the app is in front.
   shows no request. After a person force-stops the app in Settings, its
   reminders wait until the app next calls `scheduleLocal` or `cancelLocal`.
 
-`exact check` refuses `at` and `daily` for Linux and the web, where a reminder
-shows when the call runs. Windows has no `scheduleLocal`. An app that also ships
+`exact check` refuses `at` and `daily` for Linux, Windows and the web, where a
+reminder shows when the call runs. An app that also ships
 for one of them makes the call under
 `if page.platform == "ios" || page.platform == "macos" || page.platform == "android":`,
 as [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
@@ -3320,7 +3325,7 @@ does not run the action.
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
 the action. `exact check` refuses `notificationclick` on Android, Linux and
-Windows. On Android and Linux, use `tapUrl` to open a page instead.
+Windows. There, use `tapUrl` to open a page instead.
 
 #### Hear that a reminder appeared
 
@@ -3362,7 +3367,7 @@ press anything, so the action cannot do what a browser
 such as asking for permission.
 
 `exact check` refuses `notificationshow` for Android, Linux and Windows.
-On Android and Linux, to open a page when the person taps the reminder, pass
+There, to open a page when the person taps the reminder, pass
 `tapUrl` to `scheduleLocal`.
 
 `exact test` without a target also accepts `at`, and shows the reminder when

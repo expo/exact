@@ -259,6 +259,47 @@ The setting tracks registration for this user and executable. Turn it off
 before moving the executable. Windows can also block a registered app in
 **Settings → Apps → Startup**. Call `openLoginItemSettings()` to open that page.
 
+## Show a reminder
+
+`scheduleLocal` from `@exact/notifications` shows a Windows notification, called a toast. Add the package and its grant to `app.json`:
+
+```json
+{
+  "app": { "id": "com.example.notes", "name": "Notes" },
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"],
+  "host": { "windows": { "window": { "keepRunning": true } } }
+}
+```
+
+```contract
+use scheduleLocal, cancelLocal from "@exact/notifications"
+routes nav:
+  home "/":
+    note "/notes/:id"
+component App:
+  action remind:
+    scheduleLocal(id="note-42", title="Review the draft", body="It is due today", tapUrl="/notes/42")
+  action clear:
+    cancelLocal(id="note-42")
+  view:
+    column gap=8:
+      if top(nav).name == "note":
+        text `Note ${top(nav).params.id}`
+      button "Remind me" press=remind
+      button "Clear" press=clear
+```
+
+The toast appears when the call runs. A second call with the same `id` replaces it, and `cancelLocal` removes it. A click opens `tapUrl` in the running app and brings its window forward, also when [the window is hidden](#keep-running-without-a-window). Without `tapUrl`, a click only brings the window forward. If the app no longer has the page, the start page opens.
+
+Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
+
+The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
+
+Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. Call both functions from Contract, since the check refuses them in `app.ts`. `exact test --target windows` shows no toast.
+
+The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
+
 ## Hear a shortcut in any program
 
 A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:
@@ -484,7 +525,7 @@ $to.Dispose(); $copy.Dispose()
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture` |
 | Canvas | [Save a Rust surface as a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot`. The `capture` event reports the path and pixel dimensions or an error. |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). A Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) from `@exact/clipboard`, and [`scheduleLocal`](#show-a-reminder) from `@exact/notifications`. | Native views and other `@exact/` package operations |
 
 To hang an awning from its top edge, set the origin there. The stretch and shear leave that edge in place and move the bottom edge about 4.4 pixels to the left.
 
