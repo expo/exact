@@ -191,3 +191,35 @@ fn an_ios_file_preview_needs_quick_look_and_the_read_table() {
     ));
     check(&update).unwrap();
 }
+
+#[test]
+fn an_ios_update_needs_the_share_template_renderer() {
+    let source = r##"component App:
+  action send:
+    share(files=["#report"])
+  view:
+    column:
+      template id="report" width=360:
+        text "Today"
+      button "Share" press=send
+"##;
+    let (prior, installed) = drawing(&source.replace("template", "column"));
+    let (plan, update) = drawing(source);
+    let why = check_ios_update(Some(&prior), &plan, &installed).unwrap_err();
+    assert!(why.contains("template") && why.contains("binary"), "{why}");
+    check_ios_update(None, &plan, &update).unwrap();
+
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.linked_capabilities = installed.linked_capabilities;
+    let mut manifest = fixture.manifest(&[("hello.plan", &plan.encode())]);
+    manifest.linked_capabilities = update.linked_capabilities;
+    let candidate = fixture.signed(1, &manifest);
+    let staged = fixture
+        .open()
+        .stage_update(candidate.input(), signed::SCHEMA);
+    assert!(
+        matches!(staged, Err(exact_delivery::Error::Envelope(ref reason))
+        if reason == "capability host.ios.v1.share_template"),
+        "{staged:?}"
+    );
+}
