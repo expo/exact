@@ -505,44 +505,47 @@ fn style_disclosure(tag: &str, children: &mut [Node]) -> bool {
 
 /// LLP 1263.004 D1. Only the title is a heading. Its sibling keeps its own role.
 fn style_header_row(tag: &str, children: &mut [Node]) -> bool {
+    let Some(Node::Element { attrs, span, .. }) = header_title(tag, children) else {
+        return false;
+    };
+    attrs.push(s("grouped-heading", "true", *span));
+    true
+}
+
+pub(super) fn header_title<'a>(tag: &str, children: &'a mut [Node]) -> Option<&'a mut Node> {
     let [Node::Element {
         tag: row, children, ..
     }] = children
     else {
-        return false;
+        return None;
     };
     if tag != "header" || row != "row" {
-        return false;
+        return None;
     }
-    let [Node::Element {
-        tag: title,
-        attrs,
-        span,
-        ..
-    }, spacer, end] = children.as_mut_slice()
-    else {
-        return false;
+    let [title, spacer, end] = children.as_mut_slice() else {
+        return None;
     };
-    if title != "text" || !(is(end, "text") || is(end, "select") || is(end, "button")) {
-        return false;
+    if !is(title, "text") || !(is(end, "text") || is(end, "select") || is(end, "button")) {
+        return None;
     }
     let Node::Element {
         tag,
-        attrs: flex,
+        attrs,
         children,
         positional,
         ..
     } = spacer
     else {
-        return false;
+        return None;
     };
-    if tag != "box"
-        || !children.is_empty()
-        || !positional.is_empty()
-        || !matches!(flex.as_slice(), [Attr { name, value: Expr::Number(1.0, _), .. }] if name == "flex")
-    {
-        return false;
+    if tag != "box" || !children.is_empty() || !positional.is_empty() {
+        return None;
     }
-    attrs.push(s("grouped-heading", "true", *span));
-    true
+    let mut layout = attrs
+        .iter()
+        .filter(|a| !matches!(a.name.as_str(), "aria-hidden" | "testId"));
+    let flex = layout.next()?;
+    let one = matches!(flex.value, Expr::Number(1.0, _))
+        || matches!(&flex.value, Expr::Str(v, _) if v=="1");
+    (flex.name == "flex" && one && layout.next().is_none()).then_some(title)
 }

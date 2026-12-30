@@ -294,15 +294,12 @@ fn computed_heading_takes_and_releases_its_text_style() {
     }
 }
 
-#[test]
-fn grouped_header_row_keeps_the_title_style_and_heading_role() {
-    use exact_kernel_style::PropId::AccessibilityRole;
-    let source = r#"component App:
+const HEADER_ROW: &str = r#"component App:
   state filter = "all"
   action pick(value: string):
     filter = value
   action clear:
-    filter = "all"
+    filter = "cleared"
   view:
     list listStyle="inset-grouped" width=390 height=600:
       section:
@@ -317,19 +314,26 @@ fn grouped_header_row_keeps_the_title_style_and_heading_role() {
             box flex=1
             TRAILING
         row:
-          text "Two"
+          text filter testId="result"
 "#;
+
+#[test]
+fn grouped_header_row_keeps_the_title_style_and_heading_role() {
+    use crate::exact_runner::Event;
+    use exact_kernel_style::PropId::{AccessibilityLabel, AccessibilityRole, Text};
+    let source = HEADER_ROW;
     for (trailing, expected) in [
         (r#"text "3 of 8" font-size=11 testId="end""#, None),
         (
             r#"select value=filter change=pick aria-label="Filter" testId="end":
-              option "All" value="all""#,
+              option "All" value="all"
+              option "New" value="new""#,
             Some("combobox"),
         ),
         (r#"button "Clear" press=clear testId="end""#, Some("button")),
     ] {
         let plan = contract::compile(&source.replace("TRAILING", trailing)).unwrap();
-        let r = Runner::boot(
+        let mut r = Runner::boot(
             plan,
             NoData,
             Kernel::with_monospace(),
@@ -349,6 +353,28 @@ fn grouped_header_row_keeps_the_title_style_and_heading_role() {
         };
         assert_eq!(role("title"), Some("heading"));
         assert_eq!(role("end"), expected);
+        let end = r.kernel().find_by_test_id("end")[0];
+        let (event, result) = match expected {
+            Some("combobox") => {
+                assert_eq!(
+                    r.kernel()
+                        .node_by_key(end)
+                        .unwrap()
+                        .props
+                        .str(AccessibilityLabel),
+                    Some("Filter")
+                );
+                (Event::Change("new".into()), "new")
+            }
+            Some("button") => (Event::Press, "cleared"),
+            _ => continue,
+        };
+        r.dispatch(end, event).unwrap();
+        let row = r.kernel().find_by_test_id("result")[0];
+        assert_eq!(
+            r.kernel().node_by_key(row).unwrap().props.str(Text),
+            Some(result)
+        );
     }
     let count = source.replace("TRAILING", "text \"3 of 8\"");
     for bad in [
@@ -361,4 +387,58 @@ fn grouped_header_row_keeps_the_title_style_and_heading_role() {
         assert_eq!(error.id, "lower-grouped-list");
         assert!(error.message.contains("box flex=1"));
     }
+}
+
+#[test]
+fn grouped_header_explicit_heading() {
+    for (attrs, size, weight) in [
+        ("", None, None),
+        ("font-size=21 font-weight=800", Some(21.), Some(800.)),
+    ] {
+        let src = HEADER_ROW.replace("TRAILING", "text \"Count\"").replace(
+            "testId=\"title\"",
+            &format!("testId=\"title\" role=\"heading\" {attrs}"),
+        );
+        let r = Runner::boot(
+            contract::compile(&src).unwrap(),
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        for (style, expected) in [(StyleId::FontSize, size), (StyleId::FontWeight, weight)] {
+            assert_eq!(
+                number(&r, "title", style),
+                expected.unwrap_or_else(|| number(&r, "plain", style))
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_header_spacer() {
+    let src = HEADER_ROW
+        .replace("TRAILING", "text \"Count\"")
+        .replace("flex=1", r#"flex="1" aria-hidden=true testId="space""#);
+    contract::compile(&src).unwrap();
+}
+
+#[test]
+fn grouped_header_conditional() {
+    let src = r#"component App:
+  state shown = true
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          if shown:
+            row:
+              text "Books"
+              box flex=1
+              text "3 of 8"
+        row:
+          text "One"
+"#;
+    contract::compile(src).unwrap();
 }

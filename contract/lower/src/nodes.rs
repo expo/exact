@@ -129,11 +129,13 @@ impl Lowerer<'_> {
         let (mut button_context, mut separated, mut acting, mut shadow_part) =
             (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
+        let mut grouped_heading = false;
         if attrs
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
-            if attrs.iter().any(|a| a.name == grouped::HEADING) {
+            grouped_heading = attrs.iter().any(|a| a.name == grouped::HEADING);
+            if grouped_heading {
                 // The section supplies the font even when the title is a heading.
                 match tag.as_str() {
                     "strong" => t.fixed_styles = &[],
@@ -889,7 +891,9 @@ impl Lowerer<'_> {
             locals,
             &mut bindings,
         );
-        self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        if !grouped_heading {
+            self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        }
         // UIKit presents the options inside the field. Keep their control out of the flow.
         if self.cx.ios_target && kind == Some("select multiple") {
             use exact_kernel_style::StyleId;

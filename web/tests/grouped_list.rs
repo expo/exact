@@ -210,7 +210,7 @@ fn grouped_header_title_inherits_the_section_font_on_the_web() {
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(html.contains(">Books</h2>"));
-    assert!(html.contains("header>div>h2:first-child){font:inherit}"));
+    assert!(html.contains("header>div>:is(h1,h2,h3,h4,h5,h6):first-child){font:inherit}"));
 }
 
 #[test]
@@ -289,6 +289,38 @@ fn grouped_list_browser_products() {
                 }),
             );
         };
+        emit(
+            format!("header-controls-{development}"),
+            r#"component App:
+  state filter = "all"
+  action pick(value: string):
+    filter = value
+  action clear:
+    filter = "all"
+  view:
+    list listStyle="inset-grouped" width=390 height=600:
+      section:
+        header:
+          if filter == "all":
+            row:
+              text "Books" aria-level=3
+              box flex=1
+              button "Clear" press=clear
+        row:
+          text "One"
+      section:
+        header:
+          row:
+            text "Authors" font-size=21 font-weight=800
+            box flex=1
+            select value=filter change=pick aria-label="Filter":
+              option "All" value="all"
+              option "New" value="new"
+        row:
+          text "Two"
+"#
+            .into(),
+        );
         let window = r#"component App:
   state listed = true
   state groups = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]

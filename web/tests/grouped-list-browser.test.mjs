@@ -1422,3 +1422,19 @@ test('the opening inset moves the next slot even when the ordinary height stays 
     await page.evaluate("document.querySelector('[data-testid=toggle]').click()");
   }
 });
+
+test('grouped cards take only the title as their name and preserve title styles', async () => {
+  for (const tab of [cold, page]) {
+    await navigate(tab, 'header-controls-false', tab === cold);
+    const { nodes } = await tab.send('Accessibility.getFullAXTree');
+    const names = role => nodes.filter(n => n.role?.value === role).map(n => n.name.value);
+    const fonts = await tab.evaluate(`Array.from(document.querySelectorAll('header'), h => {
+      const font = getComputedStyle(h.querySelector('h3,h2'));
+      return [font.fontSize, font.fontWeight];
+    })`);
+    expect({ cards: names('list'), buttons: names('button'), pickers: names('combobox'), fonts }).toEqual({
+      cards: ['Books', 'Authors'], buttons: ['Clear'], pickers: ['Filter'],
+      fonts: [['16px', '600'], ['21px', '800']],
+    });
+  }
+});

@@ -289,10 +289,12 @@ pub(super) fn conditional_label(
             Some(chain) => vec![chain],
             None => {
                 let label = fold_label(&inner, declaration_arms).or_else(|| {
-                    let Node::Element { children, .. } = &inner else {
+                    let Node::Element { children, .. } = &mut inner else {
                         return None;
                     };
-                    text_label(tag, children).then(|| inner.clone())
+                    (text_label(tag, children)
+                        || super::section::header_title(tag, children).is_some())
+                    .then(|| inner.clone())
                 })?;
                 std::iter::once(label).chain(below).collect()
             }
