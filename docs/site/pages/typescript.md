@@ -924,7 +924,7 @@ To allow a single device with a fixed address, grant its origin instead, such as
 - The URL needs a private or link-local address, or a name that ends in `.local`, and the name must lead to such an address. Anything else fails with `Use HTTPS for …`.
 - A redirect from the device to anything outside the local network fails, and so does one from outside to a device in plain HTTP.
 - The request carries the headers that you write and general ones such as `User-Agent`, but no cookies and no saved password. Anyone on the same network can read it, so do not send a password or a token of your service.
-- Exact adds no setting that opens plain HTTP to pictures, web views or modules.
+- For requests from `app.ts`, Exact adds no setting that opens plain HTTP to pictures, web views or modules. An Android app with [compiled code](rust.md#send-a-request) (`app.rs`, `app.c` or `app.kt`) differs: `net.fetch local-network` under `grants` in `app.json` makes Android allow plain HTTP for the whole app. To open plain HTTP to only one device's address, grant its IP address there instead, as in `net.fetch http://[fd00::7]:1400`.
 - iOS and macOS ask the person before the first connection. The request can fail while they ask, for example with `No route to host`. It fails the same way when they refuse. Send it again after a press.
 - The question shows the reason that you write for `@exact/local-network`. An iOS app without that package writes it in `host.ios.localNetworking`. That setting also opens plain HTTP to local hosts for the rest of the app, unless you set `host.ios.appTransportSecurity.allowsLocalNetworking` to `false`.
 - An Android update cannot add this grant to an app that was built without it. Build a new version of the app.
@@ -965,7 +965,9 @@ While an ordinary function sends a file, the other functions in `app.ts` wait fo
 
 In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
-In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It supports file uploads from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache` and has no upload progress counter. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
+
+On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop.
 
 ### Save a reply to an app file
 

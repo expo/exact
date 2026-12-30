@@ -5,6 +5,9 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
     for (classes, selected) in [(full_classes, true), (stub_classes, false)] {
         let host = classes.join("exact/android");
         for class in [
+            "ListMotion.class",
+            "MotionProgram.class",
+            "ListNative.class",
             "ProgressKt.class",
             "ToggleOwner.class",
             "ToggleHit.class",

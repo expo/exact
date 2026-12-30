@@ -258,8 +258,14 @@ pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
 }
 
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    swift_sources!(swift; selected.native_chain => [include_str!("../swift/SheetChain.swift")]
-        else include_str!("../swift/PlainSheet.swift"));
+    if selected.native_chain {
+        swift.push_str(include_str!("../swift/SheetChain.swift"));
+        swift_sources!(swift; selected.tab_sidebar && selected.archive_plan.mac_sidebar_content => [
+            include_str!("../swift/SidebarGeometry.swift")
+        ] else "private typealias RouteSource = SheetSource\n");
+    } else {
+        swift.push_str(include_str!("../swift/PlainSheet.swift"));
+    }
     swift.push_str(include_str!("../swift/RouteOwners.swift"));
     swift_sources!(swift; selected.field => [r#"extension AppRoutePane {
   override func mouseDown(with event: NSEvent) {

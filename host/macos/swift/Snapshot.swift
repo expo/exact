@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func macSidebarRoot<T>(_: T, _: UInt32) -> Bool { false }
+
 extension Snapshot {
   /// Whether a page that no entry names is on the screen. It can stay mounted and hidden.
   func showsOutsideStack(_ page: UInt32) -> Bool {
@@ -61,6 +63,7 @@ extension Snapshot {
     let live = seenTables
     let base = baseTier(n, live)
     if base != .view && isBox {
+      if macSidebarRoot(self, n.node) { return .view }
       if live & SceneTable.authoredBit != 0 {
         let role = role(n.node)
         // The compiler hides the texts it joins into a name, so only this box can say them.

@@ -461,6 +461,16 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    let copy = selection::list_copy(plan);
+    sources.swift(copy, "list-selection/ListCopy");
+    sources.swift(
+        copy || exact_core_plan::lists::uses_paste(plan),
+        "list-selection/ListClipboard",
+    );
+    sources.swift(
+        native_views::local::pastes_private_items(plan),
+        "scene/PrivatePaste",
+    );
     sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
@@ -1058,6 +1068,10 @@ pub(super) fn compile_and_link(
         bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
+    if ctx.resident.is_some_and(|recipe| recipe.preview) {
+        sources.push(root().join("apple/preview/PreviewDisplay.swift"));
+        sources.push(root().join("apple/preview/PreviewFrame.swift"));
+    }
     if ctx.resident.is_some() {
         bridge += &format!(
             "#include \"{}\"\n",

@@ -1416,7 +1416,7 @@ component App:
 }
 
 #[test]
-fn a_moving_transform_names_the_same_functions_at_each_stop() {
+fn an_explicit_transform_transition_can_mix_different_lists() {
     let rule = |to: &str| {
         format!("keyframes k:\n  from transform=\"skewX(5deg)\"\n  to transform=\"{to}\"\ncomponent App:\n  view:\n    box animation=\"k 1s\"\n")
     };
@@ -1429,13 +1429,13 @@ fn a_moving_transform_names_the_same_functions_at_each_stop() {
         choice("none", "transform"),
         choice("skewX(9deg)", "all"),
         choice("skewY(5deg)", "opacity"),
+        choice("skewY(5deg)", "transform"),
     ] {
         contract::compile(&source).unwrap();
     }
     for source in [
         rule("skewY(0deg)"),
         rule("skewX(0deg) scaleY(1)"),
-        choice("skewY(5deg)", "transform"),
         choice("scaleY(2)", "all"),
     ] {
         let error = contract::compile(&source).unwrap_err().to_string();
