@@ -599,9 +599,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       session.mount(releasedAccessory, ordering: true, framing: true)
     }
     let restoreNav: (UINavigationController) -> Void = { nav in
-      if let session, session.isDescendant(of: nav.view) { return }
       Self.detachController(nav)
-      guard let session else { return }
+      guard let session, !session.isDescendant(of: nav.view) else { return }
       let owner = session.hostViewController()
       owner?.addChild(nav)
       session.addSubview(nav.view)
@@ -1271,7 +1270,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       }
       // A tab that this revision adds has no slot yet. `sync` puts its stack there.
       if let slot, nav.parent !== slot {
-        guard !slot.view.isDescendant(of: nav.view) else { return }
         slot.addChild(nav)
         fitPage(nav.view, in: slot.view)
         nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

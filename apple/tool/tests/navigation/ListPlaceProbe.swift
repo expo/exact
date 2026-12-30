@@ -332,6 +332,21 @@ struct ListPlaceProbe {
         "the scroll mask moved the tabs at \(offset)")
     }
 
+    let host = TabBarHost.ensure(on: session)
+    let slot = nav.parent!
+    let incoming = UINavigationController()
+    incoming.view.addSubview(slot.view)
+    session.navigation[1] = incoming
+    session.syncTabBarHost()
+    check(incoming.parent == nil && nav.parent === slot, "a cyclic adoption replaced the stack")
+    session.navigation[1] = nav
+    slot.view.removeFromSuperview()
+    nav.view.addSubview(session)
+    host.slotControllers.removeAll()
+    host.teardown(restoringSession: session)
+    check(nav.parent == nil && session.superview === nav.view, "cyclic restoration kept the slot")
+    session.removeFromSuperview()
+
     if failures.isEmpty {
       print("LIST_PLACE_PASSED")
       exit(0)

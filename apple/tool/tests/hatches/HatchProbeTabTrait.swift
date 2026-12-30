@@ -94,16 +94,34 @@ func runTabBarAccessoryProbes() {
   do {
     let session = SessionView()
     let host = TabBarHost.ensure(on: session)
-    let controller = UITabBarController()
+    let old = UIView()
+    configureTabAccessorySession(
+      session, accId: 50, view: old, layer: CALayer(), origin: CGPoint(x: 12, y: 40), hatch: nil)
+    session.syncTabBarHost()
+    let controller = host.tabController!
+    check(
+      old.superview != nil && old.superview === host.accessoryWrapper, "missing initial accessory")
+    controller.view.removeFromSuperview()
+    controller.view.addSubview(session)
+    session.syncTabBarHost()
+    check(session.superview === controller.view, "tabs mounted inside their own session")
+    session.removeFromSuperview()
     let box = UIView()
     session.views[3] = box
     session.addSubview(box)
     box.addSubview(controller.view)
     host.syncAccessory(accessoryId: 3, tbc: controller, on: session)
+    check(old.frame.origin.x == 12, "previous accessory was not remounted")
     check(box.superview === session && host.accessoryWrapper == nil, "cyclic accessory adopted")
     controller.view.removeFromSuperview()
     host.syncAccessory(accessoryId: 3, tbc: controller, on: session)
     check(box.superview === host.accessoryWrapper && box.superview != nil, "safe accessory refused")
+    let wrapper = host.accessoryWrapper!
+    box.removeFromSuperview()
+    box.addSubview(wrapper)
+    host.syncAccessory(accessoryId: 3, tbc: controller, on: session)
+    check(wrapper.superview === box, "accessory mounted inside its own wrapper")
+    wrapper.removeFromSuperview()
     host.releaseAccessory()
     session.dispose()
   }

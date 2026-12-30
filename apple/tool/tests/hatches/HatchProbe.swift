@@ -799,6 +799,7 @@ struct HatchProbeMain {
       "a pooled view must leave the screen before its paint is cleared")
     for paired in [false, true] {
       let box = UIView()
+      check(sRecy.views[4] == nil, "recycle destination already occupied")
       let kept = UIView()
       let internalView = UIView()
       kept.tag = 3
@@ -823,6 +824,7 @@ struct HatchProbeMain {
       check(kept.superview == nil, "the reused box still contains its new parent")
       kept.addSubview(box)
       check(box.layer.superlayer === kept.layer, "the reused box did not mount")
+      sRecy.views.removeAll()
     }
     let outCtrl = UIControl()
     outCtrl.tag = 10

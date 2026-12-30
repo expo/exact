@@ -471,15 +471,16 @@ extension SessionView {
     }
     #if APPEARANCE
       if let layer = layers[id], !groupedPaint(self, id) {
-        guard !wouldCycle(layer, under: target.layer) else {
+        if wouldCycle(layer, under: target.layer) {
           NSLog("Refusing to mount paint for node \(id) inside itself")
-          return nil
+          if view == nil { return nil }
+        } else {
+          if layer.superlayer !== target.layer { joinsLayout = false }
+          stackLayer(
+            layer, for: view, in: target, ordering: ordering, tail: tail,
+            previous: &lastLayer[key], moved: &moved)
+          frameLayer(layer, frame)
         }
-        if layer.superlayer !== target.layer { joinsLayout = false }
-        stackLayer(
-          layer, for: view, in: target, ordering: ordering, tail: tail,
-          previous: &lastLayer[key], moved: &moved)
-        frameLayer(layer, frame)
       }
       // Updates may precede their parent. At mount all view boundaries
       // are known, including a wrapper that just changed tier or rank.
