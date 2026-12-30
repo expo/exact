@@ -9,6 +9,7 @@ use providers::{
 pub(crate) mod activities;
 pub(crate) mod car;
 use crate::Result;
+use exact_grants::PlainHttp;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::local::bluetooth;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
@@ -495,8 +496,11 @@ pub(crate) fn stage_or_check_with_cleartext(
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
     }
-    let plain_http =
-        network::sends(module)? || (!allow_cleartext && crate::app_code::plain_http(app, &config)?);
+    let app_code_plain_http = match allow_cleartext {
+        true => PlainHttp::NONE,
+        false => crate::app_code::plain_http(app, &config)?,
+    };
+    let plain_http = network::config(network::sends(module)?, &app_code_plain_http);
     let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
@@ -508,7 +512,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || open_url.is_some()
         || captures.is_some()
         || folds
-        || plain_http
+        || plain_http.is_some()
         || picture
         || rtl
         || car.is_some()
@@ -1194,8 +1198,8 @@ pub(crate) fn stage_or_check_with_cleartext(
         )?;
     }
     let mut manifest = protocol::stage(dir, manifest, &routes, &web, document, pushes)?;
-    if plain_http {
-        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
+    if let Some(config) = &plain_http {
+        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest, config)?;
     }
     if pushes {
         manifest = channels::name_icon(&root, &manifest)?;
