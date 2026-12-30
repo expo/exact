@@ -1353,16 +1353,17 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
 accept `disablepictureinpicture` and `poster`.
 
-On Android, the floating video window includes a Play or Pause button.
-To float a playing video when the viewer presses Home or switches apps, set
-`canStartPictureInPictureAutomaticallyFromInline=true`. The default is
-`false`, and `exact check` refuses the attribute for the web, iOS and macOS.
-Leave it out there and [float the video from a
-press](../web/INTERACTIONS.md#float-a-video). On Android, a video behind an
-open dialog stays on the page. The same enter and leave events tell you
-when the window opens and closes, whether Home or your button started it.
-If Android refuses to open the window, only a request from your app sends
-`pictureinpictureerror`.
+On Android and in standalone iOS apps, set
+`canStartPictureInPictureAutomaticallyFromInline=true` on the main video
+to let it float when the viewer goes Home or switches apps. The video must
+be visible and playing. Leave the attribute out to keep entry manual.
+`disablepictureinpicture=true` prevents both ways of entering.
+The same enter and leave events tell you when the window opens and closes.
+
+On iOS, include `"host": { "ios": { "backgroundModes": ["audio"] } }` in
+`app.json`. The viewer can turn off automatic entry in system settings.
+On macOS and the web, omit the attribute and
+[float the video from a press](../web/INTERACTIONS.md#float-a-video).
 
 ```contract
 component App
@@ -1375,15 +1376,19 @@ component App
     status = "Stopped"
   view
     column
-      video "assets/film.mp4" id="clip" controls=true loop=true autoplay=true canStartPictureInPictureAutomaticallyFromInline=true width=320 height=180 enterpictureinpicture=entered leavepictureinpicture=left
+      video "assets/film.mp4" id="clip" controls=true playsinline=true loop=true autoplay=true canStartPictureInPictureAutomaticallyFromInline=true width=320 height=180 enterpictureinpicture=entered leavepictureinpicture=left
       button "Float" press=start
       text status
 ```
 
-Put the film in `assets/film.mp4`. If several visible videos opt in and
-are playing, the frontmost one floats. `disablepictureinpicture=true`
-prevents both ways of entering. Expand the window to keep watching on
-the page. Close it to stop playback and save the position for your return.
+Put the film in `assets/film.mp4`. On iOS, use the window's return button
+to keep watching on the page.
+
+On Android, a video behind a dialog stays on the page. If several visible
+videos opt in and are playing, the frontmost one floats. Only a request
+from your app sends `pictureinpictureerror` if Android refuses entry.
+The window has a Play or Pause button. Expand it to keep watching on the
+page. Close it to stop playback and save the position for your return.
 If you paused in the window, the video stays paused when you return or
 scroll it out of view and back, even without inline controls.
 
