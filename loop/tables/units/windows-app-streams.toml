@@ -1,5 +1,8 @@
 check = "cargo test -p exact-windows-app --features provider-images --test own_pictures -- --include-ignored && cargo test -p exact-windows-app --features sockets --test streams"
 
+builds = "The saved-picture test links the picture provider, and the stream test links the sockets."
+exclusive = ["build-directory"]
+
 gate = false
 
 package = "exact-windows-app"
