@@ -27,6 +27,7 @@ gate = true
 package = "exact-macos"
 paths = [
     "modules/packages/vision/tests/corners.png",
+    "modules/packages/vision/tests/visitor/app.ts",
     "modules/schema/src/local/install/fit-actions/row.contract",
     "host/macos",
     "docs/site/pages/platforms/macos.md",
