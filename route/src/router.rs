@@ -578,9 +578,9 @@ pub fn replace_entity(
     })
 }
 
-/// Replace a visit below the top of the selected native stack. A late completion
-/// for a visit that has left that position in history does nothing. Entity and
-/// tab root rules are the same as for [`replace_entity`].
+/// Replace `visit` anywhere below the top of the selected stack. If it is
+/// absent or on top, leave the stack alone. Entity and tab root rules are
+/// the same as for [`replace_entity`].
 pub fn replace_covered(
     table: &Table,
     r: Router,

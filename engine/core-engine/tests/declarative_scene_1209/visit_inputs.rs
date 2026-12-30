@@ -515,19 +515,18 @@ fn editor_steps_belong_to_the_visit_that_opened_them() {
     }
 }
 
-#[test]
-fn replacing_a_covered_visit_keeps_the_author_draft() {
-    let mut engine = visit_engine(
-        r#"
+const LIBRARY: &str = r#"
 routes nav:
   library "/" Library:
     preview "/preview" Preview:
       author "/author" Author
     saved "/saved" Saved
+    book "/books/:id: uint" ?q: string = "" Book
+    tag "/tags/:name" Tag
 
 component App:
   view:
-    main:
+    main navigationKey=`${top(nav).id}`:
       outlet
 
 component Library:
@@ -536,7 +535,16 @@ component Library:
 
 component Preview:
   view:
-    text "Preview"
+    column:
+      text "Preview"
+
+component Book(id: number, q: string):
+  view:
+    text q
+
+component Tag(name: string):
+  view:
+    text name
 
 component Saved:
   view:
@@ -548,8 +556,11 @@ component Author:
     scroll height=300 testId="profile":
       input bind=draft aria-label="Draft" testId="input"
       text draft testId="draft"
-"#,
-    );
+"#;
+
+#[test]
+fn replacing_a_covered_visit_keeps_the_author_draft() {
+    let mut engine = visit_engine(LIBRARY);
     engine.open("/author").unwrap();
     let initial = engine.take_revision().unwrap().unwrap();
     let [_, preview, author] = initial.entries.as_slice() else {
@@ -590,4 +601,49 @@ component Author:
         assert_eq!(engine.back_top_visit(), visit);
         present(&mut engine);
     }
+}
+
+#[test]
+fn refused_covered_destination_keeps_back_available() {
+    for url in ["/books/abc", "/books/1?q=a&q=b", "/tags/a%2Fb"] {
+        let mut engine = visit_engine(LIBRARY);
+        engine.open("/author").unwrap();
+        let initial = engine.take_revision().unwrap().unwrap();
+        let preview = initial.entries[1].visit;
+        ack(&mut engine, &initial);
+        assert_eq!(
+            engine.replace_covered(preview, url),
+            Verdict::CommitRefused,
+            "{url}"
+        );
+        assert_eq!(engine.url(), "/author");
+        assert_eq!(engine.back_top_visit(), Some(initial.entries[2].visit));
+        assert!(engine.take_revision().unwrap().is_none());
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert_eq!(engine.url(), "/preview");
+        assert_eq!(engine.back_top_visit(), Some(preview));
+    }
+}
+
+#[cfg(exact_confirm_leave)]
+#[test]
+fn replacing_a_dirty_covered_visit_reports_refusal() {
+    let source = LIBRARY.replace("column:", "column -exact-confirm-leave=true:");
+    let mut engine = visit_engine(&source);
+    engine.open("/author").unwrap();
+    let initial = engine.take_revision().unwrap().unwrap();
+    let preview = initial.entries[1].visit;
+    ack(&mut engine, &initial);
+    assert_eq!(
+        engine.replace_covered(preview, "/saved"),
+        Verdict::CommitRefused
+    );
+    assert_eq!(engine.departing_visits(), &[preview]);
+    assert_eq!(engine.url(), "/author");
+    assert!(engine.take_revision().unwrap().is_none());
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.back_top_visit(), Some(preview));
+    assert_eq!(engine.url(), "/preview");
 }

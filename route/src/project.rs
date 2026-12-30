@@ -814,9 +814,10 @@ mod tests {
         let (r, _) = push(&t, r, "/notes/1");
         let current = crate::top(&r).unwrap().id;
         let (r, _) = push(&t, r, "/compose");
+        let (r, _) = push(&t, r, "/notes/1");
         let stack = crate::stack(&r);
         let replace = |visit, url| crate::replace_covered(&t, r.clone(), visit, url, &["edition"]);
-        for id in [original, stack[2].id] {
+        for id in [original, stack[3].id] {
             assert_eq!(replace(id, "/notes/2"), (r.clone(), None));
         }
         for (id, url) in [(stack[0].id, "/notes/2"), (current, "/missing")] {
@@ -832,7 +833,7 @@ mod tests {
             assert_eq!(refusal, None);
             let after = crate::stack(&changed);
             assert_eq!(after[0], stack[0]);
-            assert_eq!(after[2], stack[2]);
+            assert_eq!(after[2..], stack[2..]);
             assert_eq!(after[1].id, expected);
             assert_eq!(after[1].url, crate::canonical(url));
             assert_eq!(after[1].fragment, crate::fragment_of(url));
