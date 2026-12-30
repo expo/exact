@@ -40,6 +40,7 @@ read_plan_features() {
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
         has_field_sizing:--has-field-sizing \
+        has_set_range_text:--has-set-range-text \
         has_file_drops:--has-file-drops \
         has_file_folders:--has-file-folders \
         has_file_input:--has-file-input \
@@ -190,6 +191,8 @@ read_plan_features() {
 }
 
 read_plan_features
+has_field_toolbar=$has_markdown_field
+if [ "$has_set_range_text" = 1 ]; then has_field_toolbar=1; fi
 # The paragraph's measurer takes the language of a plain text too.
 if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi
 # A font file in the app counts, whether or not a style names its family.
