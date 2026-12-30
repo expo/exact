@@ -235,11 +235,10 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
             result.router_reads(plan, router, &live);
             if live.len() != ops.len() {
                 // Resource inputs are already roots of this walk.
-                pending.extend(
-                    live.iter()
-                        .filter(|i| i.op == Opcode::LoadDerive)
-                        .map(|i| plan.derives[i.args[0] as usize].body),
-                );
+                pending.extend(live.iter().filter_map(|i| match i.op {
+                    Opcode::LoadDerive => Some(plan.derives[i.args[0] as usize].body),
+                    _ => plan.direct_call(i).map(|id| plan.action(id).body),
+                }));
                 return;
             }
         }

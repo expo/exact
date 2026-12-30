@@ -28,10 +28,18 @@ fn corpus_plan_bytes_and_digest_do_not_move() {
         let bytes = plan.encode();
         let (mapped, _) = contract::compile_path_mapped(&path).unwrap();
         assert_eq!(bytes, mapped.encode(), "{}", path.display());
+        // The web expands a component that a native host shares when its page needs each
+        // caller's text colors.
+        let web = contract::CompileSession::for_target(Some("web"))
+            .compile_path_captured(&path, contract_lower::CaptureSites::Verification);
+        let Ok(contract::PortCompiled::Ordinary(web, _)) = web else {
+            panic!("{}: no web plan", path.display());
+        };
+        let web = web.encode();
         for development in [false, true] {
             let (publication, _) =
                 contract::compile_path_mapped_with_omissions(&path, development).unwrap();
-            assert_eq!(bytes, publication.encode(), "{}", path.display());
+            assert_eq!(web, publication.encode(), "{}", path.display());
         }
         rows.push_str(&format!(
             "{} {}\n",

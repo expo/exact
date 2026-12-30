@@ -75,7 +75,6 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? { nil }
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func accessibleContent(_ root: UInt32?) -> [Any] { [] }
-  func framePage(_ id: UInt32) -> Bool { true }
   func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController
     .Detent]?
   { nil }
@@ -1449,4 +1448,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 @MainActor func layoutSearchPanes(_ host: SessionView) {}
 @MainActor func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect {
   frame
+}
+
+extension SceneContent {
+  func followOrigin(_ host: SessionView) {}
 }

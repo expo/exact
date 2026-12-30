@@ -258,6 +258,9 @@ impl ColdContext<'_> {
         space: &ConstraintSpace,
         children: &dyn Fn() -> usize,
     ) -> Option<u64> {
+        // `leaves_containing_blocks` marks boxes for `prev_serial` below, and passes over a table
+        // that contains a box for its row. No one-pass solver takes a table.
+        debug_assert!(info.style.display != crate::Display::Table);
         let prev = self.prev?;
         let same = ctx.arena.with_space(prev, |f, kept| {
             f.node == node

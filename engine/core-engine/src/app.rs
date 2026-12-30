@@ -1141,6 +1141,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let text = format!("EXWS1 {} {record}", self.window.seen_auth_epoch);
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
+                #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+                eprintln!("Exact could not save the window because its state exceeds 16 KiB.");
                 return None;
             }
             let mut bytes = text.into_bytes();

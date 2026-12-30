@@ -129,3 +129,13 @@ fn the_linker_lists_the_queries_the_build_uses() {
     }
     assert!(names.contains(&"--has-tier2"));
 }
+
+#[test]
+fn only_focus_groups_link_recovery() {
+    for (role, linked) in [("group", false), ("grid", true), ("toolbar", true)] {
+        let flags = features(&format!(
+            "column role=\"{role}\" aria-label=\"Tools\":\n        button \"Cut\" press=go"
+        ));
+        assert_eq!(flags.iter().any(|f| f == "--has-focus-groups"), linked);
+    }
+}
