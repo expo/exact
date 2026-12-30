@@ -260,3 +260,37 @@ component App:
     let error = link().err().expect("a game world must refuse the build");
     assert!(error.to_string().contains("share_target"), "{error}");
 }
+
+#[test]
+fn a_surface_selects_the_apps_text_and_orientation_readers() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let source = include_str!("../../tests/appearance/SurfaceText.contract");
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.meter", "name": "Meter"},
+        "surfaces": {"meter": "meter_view::Meter"}
+    });
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let (plan, _) = contract::compile_path_source_mapped(&entry, source).unwrap();
+    crate::admit_ios_plan(&plan, app.path(), false).unwrap();
+    let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    own.set_worlds(true);
+    own.select_plan_providers(&plan, &manifest, app.path(), (false, false, false))
+        .unwrap();
+    let archive = own.ios_plan(
+        false,
+        ("rust-native", "aarch64-apple-ios", "session"),
+        false,
+    );
+    let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+    for flag in [
+        "exact_core_product",
+        "exact_apple_world",
+        "exact_orientationlock",
+        "exact_field_decorations",
+        "exact_inline_atoms",
+        "EXACT_CORE_LINKS",
+    ] {
+        assert!(args.iter().any(|arg| arg.contains(flag)), "{flag}");
+    }
+}
