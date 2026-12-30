@@ -1944,18 +1944,42 @@ the selection without submitting. Pasting drops line breaks.
 With the default `returnKey="newline"`, Return inserts a line break
 and the editor scrolls within its height.
 
-Save the document revision and UTF-16 range when the reading prompt
-opens. After inserting 今, the second 生 spans `[7,8)`. Use
-`removeReading` to clear its reading and `addReading` to annotate it
-again. Use `correctReading` to change it in one step.
+To put Edit Reading beside Copy, import `ReadingSelection` from
+`"local/reading-editor"` and set `editReadingTitle="Edit Reading"` and
+`editReading=ask` on the editor. Leave the title empty to omit the command.
+It appears when one selection covers exactly one existing reading and
+the input method has no marked text. Moving the selection cancels the
+open menu's action, even if the text stays the same.
+
+In `🌱生と生`, choosing the second 生 gives `ask` UTF-16 offsets
+`start=4` and `end=5`. Prefill the prompt with `selection.reading` and
+send the saved offsets and revision on submit, as in the
+[complete form](schema/src/local/install/reading-editor/readings.contract).
+
+```contract
+  state prompt: ReadingSelection? = none
+  state draft = ""
+  action ask(selection: ReadingSelection):
+    prompt = some(selection)
+    draft = selection.reading
+  action correct:
+    match prompt:
+      some(saved):
+        reading-editor.correctReading(target="sentence", revision=saved.revision, start=saved.start, end=saved.end, reading=draft)
+      none:
+        draft = ""
+    prompt = none
+```
+
+To remove the reading or add one where the text has none, save the
+current revision and the UTF-16 range when the prompt opens. These
+actions target the second 生 in `🌱生と生`.
 
 ```contract
   action clearReading(savedRevision: number):
-    reading-editor.removeReading(target="sentence", revision=savedRevision, start=7, end=8)
+    reading-editor.removeReading(target="sentence", revision=savedRevision, start=4, end=5)
   action annotate(savedRevision: number, value: string):
-    reading-editor.addReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
-  action correct(savedRevision: number, value: string):
-    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+    reading-editor.addReading(target="sentence", revision=savedRevision, start=4, end=5, reading=value)
 ```
 
 Each edit preserves text and selection, sends one `changed` document

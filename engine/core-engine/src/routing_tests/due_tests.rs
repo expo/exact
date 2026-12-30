@@ -30,6 +30,9 @@ component App
     nav = push(nav, "/edit")
   action fail
     nav = go(nav, "/edit?a=1&a=2")
+  action visit
+    trace = trace + "V"
+    focus("field")
   action veil
     trace = trace + "T"
     hidden = true
@@ -44,7 +47,7 @@ component App
             button "Due" press=DUE testId="due"
             button "Off" press=act disabled=true testId="off"
             column inert=hidden
-              input type="search" aria-label="Field" blur=left focus=act keydown=typed cancel=cancel disabled=blocked testId="field"
+              input type="search" aria-label="Field" blur=left focus=act keydown=typed cancel=cancel disabled=blocked id="field" testId="field"
               input type="checkbox" aria-label="Check" change=check testId="check"
               input submit=act aria-label="Name" testId="name"
               dialog id="ask" close=left testId="ask"
@@ -296,6 +299,26 @@ fn an_input_from_an_old_canvas_reaches_no_control_at_the_equal_core_revision() {
             assert_eq!(trace(&e), seen, "{name} {revision}");
         }
     }
+}
+
+/// The canvas on the screen has a later revision than the scene that a command waits for.
+#[cfg(all(exact_canvas_draw, feature = "canvas-draw"))]
+#[test]
+fn a_command_arrives_with_the_canvas_that_shows_its_scene() {
+    let (mut e, _) = drawing("visit");
+    let due = find(&mut e, "due");
+    assert_eq!(e.post(Event::Press { node: due }), Verdict::Queued);
+    assert_eq!(e.run(), Verdict::Accepted);
+    let frame = e.take_canvas_revision().unwrap().unwrap();
+    assert_eq!(
+        e.acknowledge_canvas(&frame.acknowledgement),
+        Verdict::Accepted
+    );
+    let h = frame.scene.header;
+    let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert!(e.take_acknowledged_host_commands(shown).is_empty());
+    let core = e.core_receipt(shown);
+    assert_eq!(e.take_acknowledged_host_commands(core).len(), 1);
 }
 
 /// The pointer can leave a control in a canvas that the host then refuses, or that is no longer on

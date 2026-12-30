@@ -723,6 +723,7 @@ private let macSendSplitWidth = ";
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
+        (name == "ListCollected", "OriginStartup"),
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
         (selected.video_picture, "MacVideoPicture"),
@@ -883,13 +884,18 @@ private let macSendSplitWidth = ";
             compile.args(["-framework", framework]);
         }
     }
-    let core = if selected.tier2 {
-        "rust-core-tier2"
-    } else {
-        "rust-core"
+    // The archive of a collection has its own directory.
+    let origin = fs::read_dir(&work)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .find(|entry| entry.starts_with("rust-origin-"));
+    let (core, piece) = match (&origin, selected.tier2) {
+        (Some(origin), _) => (origin.as_str(), "origin"),
+        (_, true) => ("rust-core-tier2", product.piece.as_str()),
+        _ => ("rust-core", product.piece.as_str()),
     };
     let target = exact_macos::select::macos_target_triple();
-    let library = format!("release/libexact_apple_{}.a", product.piece);
+    let library = format!("release/libexact_apple_{piece}.a");
     let status = compile
         .arg(work.join("Clock.o"))
         .arg(work.join(core).join(target).join(library))

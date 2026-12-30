@@ -144,6 +144,9 @@ pub use win32::*;
 mod labels;
 #[cfg(all(windows, feature = "uniform"))]
 mod uniform;
+#[cfg(all(test, not(windows), feature = "uniform", feature = "provider-images"))]
+#[path = "uniform/files.rs"]
+mod uniform_files;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
 #[cfg(all(windows, feature = "directwrite"))]

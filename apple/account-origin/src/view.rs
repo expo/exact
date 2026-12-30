@@ -150,6 +150,12 @@ impl View {
         self.remember(result)
     }
 
+    fn scrolled(&mut self, record: exact_engine_api::Observation, value: Vec<u8>) -> bool {
+        let remedy = "check the displayed scroll target";
+        let event = Event::Observed { record, value };
+        self.verdict(remedy, |e| e.post(event), &[Verdict::Queued]) && self.run()
+    }
+
     /// Run the engine, forget the turns it recorded, and ask the host to pump what it
     /// released.
     fn run(&mut self) -> bool {
@@ -351,10 +357,12 @@ entry!(exact_account_view_refuse(v, ack: *const Acknowledgement) -> bool {
 entry!(exact_account_view_scrolled(v, session: u64, generation: u32, target: *const Target, offset: f64, maximum: f64, completed: bool) -> bool {
     let (record, value) =
         exact_engine_api::scroll_observation(session, generation, *target, offset, maximum, completed);
-    let remedy = "check the displayed scroll target";
-    let posted = v.verdict(remedy, |e| e.post(Event::Observed { record, value }), &[Verdict::Queued]);
-    posted && v.run()
+    v.scrolled(record, value)
 });
+
+#[cfg(exact_native)]
+exact_apple_session::list_entries!("exact_account_view_", View, |v, record, value| v
+    .scrolled(record, value));
 
 #[cfg(exact_native)]
 entry!(exact_account_view_native_decision(s, out: *mut exact_scene::NativeDecision) -> bool {
