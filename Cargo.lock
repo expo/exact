@@ -1645,6 +1645,7 @@ dependencies = [
  "exact-core-plan",
  "exact-delivery",
  "exact-engine-carrier",
+ "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-library-build",

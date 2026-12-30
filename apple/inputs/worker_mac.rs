@@ -311,6 +311,9 @@ pub(super) fn apply_window(
             core.loaded.engine.set_list_placement(true, pixel);
             return Verdict::Accepted;
         }
+        WindowEvent::WindowCorners(frame, radii) => {
+            core.loaded.engine.set_window_corners(frame, radii)
+        }
         WindowEvent::TextScale(scale) => core.loaded.engine.set_text_scale(scale),
         WindowEvent::Page {
             focused,
@@ -1244,6 +1247,27 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
     insets: SafeAreaInsets,
 ) -> i32 {
     post_viewport(raw, host_viewport(width, height, font), insets, None)
+}
+
+/// # Safety
+/// The caller owns this live worker session on the main thread.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_window_corners(
+    raw: *mut c_void,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    tl: f32,
+    tr: f32,
+    br: f32,
+    bl: f32,
+) -> i32 {
+    let session = &mut *raw.cast::<WorkerSession>();
+    session.post_window("window corners", (-1, -2), |worker| {
+        worker.set_window_corners([x, y, width, height], [tl, tr, br, bl])
+    })
 }
 
 #[cfg(exact_native)]
