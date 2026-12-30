@@ -93,6 +93,7 @@ paths = [
     "apple/gradient/NativeGradient.swift",
     "apple/selection/ParagraphLinks.swift",
     "apple/selection/NoParagraphLinks.swift",
+    "apple/selection/ParagraphRange.swift",
     "apple/selection/ParagraphStorage.swift",
     "apple/selection/Article.swift",
     "apple/surface/swift/MouseInput.swift",
