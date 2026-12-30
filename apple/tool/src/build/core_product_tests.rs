@@ -1062,6 +1062,8 @@ component App:
         let host = canvas::Host::Standalone {
             declares_activities: false,
             ibex_carrier: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -1341,7 +1343,9 @@ fn canvas_queries_use_the_drawers_archive() {
         panic!("expected an ordinary plan");
     };
     let mut product = Selected::of(&BuildAction::Link);
-    product.config.queries = queries::ios(&app, &manifest, &plan, false).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    canvas::tests::write_query_crate(data.path());
+    product.config.queries = queries::ios(data.path(), &manifest, &plan, false).unwrap();
     assert!(product.config.queries.is_some());
     product
         .configure_plan_providers(&plan, &manifest.json, (true, false, false))

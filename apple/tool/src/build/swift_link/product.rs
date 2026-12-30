@@ -374,7 +374,7 @@ pub(super) fn link_and_finalize(
         share_target::package(ctx, &opts, &entitlements)?;
     }
     extensions::package(ctx)?;
-    watch::package(ctx, &opts)?;
+    watch::package(ctx, &opts, &entitlements)?;
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
