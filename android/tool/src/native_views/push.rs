@@ -3,7 +3,8 @@
 
 use super::protocol::literal;
 use super::{
-    language_model, libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result,
+    language_model, libraries::Libraries, library, maps, scanner, sharing, vision, webkit, write,
+    Result,
 };
 use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
@@ -129,6 +130,7 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     ids.extend(exact_core_plan::show_file_required(plan).then_some(sharing::SHOWN_ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(language_model::provider(plan).map(|_| language_model::ID));
+    ids.extend(vision::provider(plan).map(|_| vision::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(passkey_manager(plan).map(|_| passkeys::PACKAGE_ID));
     ids.extend(maps::used(plan).then_some(maps::ID));
@@ -251,6 +253,19 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
     }
     if let (Some(id), Some(project)) = (model, shared) {
         linked.push(language_model::record(plan, id, project)?);
+    }
+    if let Some(id) = vision::provider(plan) {
+        let sources = vision::sources(app)?;
+        let inputs = shared
+            .unwrap_or(&vision::PROJECT)
+            .iter()
+            .map(|(_, text)| *text)
+            .chain([vision::MANIFEST])
+            .chain(sources.iter().map(|(_, text)| text.as_str()));
+        linked.push((
+            local::vision::linked(plan, id)?,
+            host_record(vision::ID, inputs).1,
+        ));
     }
     if scanner::used(plan) {
         linked.push(scanner::record(plan)?);

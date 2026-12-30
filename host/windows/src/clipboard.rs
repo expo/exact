@@ -65,13 +65,12 @@ fn lf(units: impl Iterator<Item = u16>) -> impl Iterator<Item = u16> {
 /// Copy Unicode text, including the case where a chunk ends between CR and LF.
 /// The caller owns the window and decides whether the input may write.
 pub fn write<'a>(hwnd: HWND, chunks: impl Iterator<Item = &'a str> + Clone) -> Result<()> {
-    publish(hwnd, TEXT, unicode(chunks)?, || true)
+    publish(hwnd, [(TEXT, unicode(chunks)?)], || true)
 }
 
 fn publish(
     hwnd: HWND,
-    format: u32,
-    block: Owned<HGLOBAL>,
+    blocks: impl IntoIterator<Item = (u32, Owned<HGLOBAL>)>,
     current: impl FnOnce() -> bool,
 ) -> Result<()> {
     unsafe {
@@ -81,8 +80,10 @@ fn publish(
             return Err(ERROR_CANCELLED.to_hresult().into());
         }
         EmptyClipboard()?;
-        SetClipboardData(format, Some(HANDLE(block.0)))?;
-        std::mem::forget(block);
+        for (format, block) in blocks {
+            SetClipboardData(format, Some(HANDLE(block.0)))?;
+            std::mem::forget(block);
+        }
         Ok(())
     }
 }
@@ -195,41 +196,41 @@ pub fn replacement(
     Ok((command == WM_CUT).then(String::new))
 }
 
-#[cfg(feature = "clipboard-image")]
+#[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
 const INTERVAL: windows_sys::core::PCWSTR = windows_sys::core::w!("ExactCopyInterval");
 
-#[cfg(feature = "clipboard-image")]
+#[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
 fn interval(window: HWND) -> usize {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetPropW(window.0, INTERVAL) as usize }
 }
 
 /// Invalidate copies even when the same window regains focus during decoding.
-#[cfg(feature = "clipboard-image")]
+#[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
 pub fn lost_focus(window: HWND) {
     use windows_sys::Win32::UI::WindowsAndMessaging::SetPropW;
     let next = interval(window).wrapping_add(1);
     unsafe { SetPropW(window.0, INTERVAL, next as _) };
 }
 
-#[cfg(feature = "clipboard-image")]
-fn bitmap(picture: exact_linux_api::Raster) -> Result<Owned<HGLOBAL>> {
+#[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
+fn bitmap(width: u32, height: u32, rgba: &[u8]) -> Result<Owned<HGLOBAL>> {
     use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
     let header = BITMAPINFOHEADER {
         biSize: size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: picture.width as i32,
-        biHeight: -(picture.height as i32),
+        biWidth: width as i32,
+        biHeight: -(height as i32),
         biPlanes: 1,
         biBitCount: 32,
         ..Default::default()
     };
     unsafe {
-        let len = picture.rgba.len();
+        let len = rgba.len();
         let block = Owned::new(GlobalAlloc(GMEM_MOVEABLE, size_of_val(&header) + len)?);
         locked(*block, |data| {
             let start = data.cast::<BITMAPINFOHEADER>();
             start.write(header);
             let pixels = std::slice::from_raw_parts_mut(start.add(1).cast::<u8>(), len);
-            for (dest, pixel) in pixels.chunks_exact_mut(4).zip(picture.rgba.chunks_exact(4)) {
+            for (dest, pixel) in pixels.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
                 // BI_RGB has no alpha. Composite on the white page of a plain editor.
                 let white = |v: u8| 255 - ((255 - v as u16) * pixel[3] as u16 / 255) as u8;
                 dest.copy_from_slice(&[white(pixel[2]), white(pixel[1]), white(pixel[0]), 0]);
@@ -238,6 +239,75 @@ fn bitmap(picture: exact_linux_api::Raster) -> Result<Owned<HGLOBAL>> {
         })?;
         Ok(block)
     }
+}
+
+#[cfg(feature = "clipboard-rgba")]
+pub fn write_rgba(
+    context: &crate::modules::Context,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> std::result::Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let window = crate::app_window().ok_or("No app window")?;
+    copy_rgba(HWND(window), width, height, rgba, || {
+        !context.cancelled() && unsafe { GetForegroundWindow() } == window
+    })
+}
+
+#[cfg(feature = "clipboard-rgba")]
+pub fn copy_rgba(
+    window: HWND,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    live: impl Fn() -> bool,
+) -> std::result::Result<(), String> {
+    use windows::Win32::System::Ole::CF_DIB;
+    let count = u64::from(width) * u64::from(height);
+    if !(1..=64_000_000).contains(&count) {
+        return Err("RGBA dimensions must give 1 to 64000000 pixels".into());
+    }
+    if rgba.len() != count as usize * 4 {
+        return Err(format!(
+            "RGBA length must be {} bytes for {width} × {height}",
+            count * 4
+        ));
+    }
+    let focus = interval(window);
+    let sequence = unsafe { GetClipboardSequenceNumber() };
+    if !live() {
+        return Err("write_rgba requires the active window".into());
+    }
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_compression(png::Compression::Fast);
+    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    let copy = || -> Result<()> {
+        let format = unsafe { RegisterClipboardFormatW(windows::core::w!("PNG")) };
+        if format == 0 {
+            return Err(Error::from_thread());
+        }
+        let png = unsafe {
+            let block = Owned::new(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len())?);
+            locked(*block, |data| {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), data.cast(), bytes.len());
+                Ok(())
+            })?;
+            block
+        };
+        drop(bytes);
+        let dib = bitmap(width, height, rgba)?;
+        publish(window, [(format, png), (CF_DIB.0.into(), dib)], || {
+            live()
+                && focus == interval(window)
+                && sequence == unsafe { GetClipboardSequenceNumber() }
+        })
+    };
+    copy().map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "clipboard-image")]
@@ -301,11 +371,12 @@ impl Pictures {
             return Err("PAYLOAD_TOO_LARGE".into());
         }
         let picture = exact_linux_api::copied_raster(bytes)?;
-        let block = bitmap(picture).map_err(|e| e.to_string())?;
+        let block =
+            bitmap(picture.width, picture.height, &picture.rgba).map_err(|e| e.to_string())?;
         if !live() || focus != interval(window) {
             return Err("writeImage requires the active window".into());
         }
-        publish(window, CF_DIB.0.into(), block, || {
+        publish(window, [(CF_DIB.0.into(), block)], || {
             live()
                 && focus == interval(window)
                 && sequence == unsafe { GetClipboardSequenceNumber() }

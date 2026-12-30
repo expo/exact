@@ -11,6 +11,7 @@ pub(super) fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
+    let mut groups = Value::Null;
     // Every host refuses these. The compiler only warns when it has no host.
     for d in &mut report.diagnostics {
         if contract_lower::undescribed(&d.error.id).is_some() {
@@ -327,7 +328,7 @@ pub(super) fn check_report(
                 }
             }
         }
-        match check_standalone(request, host, &plan, map) {
+        match check_standalone(request, host, &plan, map, &mut groups) {
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
@@ -393,7 +394,7 @@ pub(super) fn check_report(
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
         let widgets =
-            ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin, account));
+            ios.map(|(m, _)| widgets(app_dir, &m.clone().for_ios(), &plan, is_origin, account));
         let android = map.admitted_manifest().filter(|_| host == "android");
         let unshown = android.map(|(manifest, _)| android_activities(app_dir, manifest));
         let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
@@ -1015,6 +1016,12 @@ pub(super) fn check_report(
         result["regions"] = profile.report();
     }
     let mut out = Outcome::new(result, text);
+    if overall_ok && groups.is_object() {
+        out.result["app_groups"] = groups;
+        if request.verb == "check" {
+            super::show_app_groups(&mut out);
+        }
+    }
     out.findings = findings;
     (out, tools)
 }
