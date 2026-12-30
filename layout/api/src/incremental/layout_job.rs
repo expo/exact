@@ -272,6 +272,72 @@ impl LayoutJob {
         placed[&node]
     }
 
+    /// The layout of `node` that the host has. The one on record, `recorded`, can have another
+    /// baseline that nobody reads, where a turn laid the box out twice and one answer was of before.
+    pub(super) async fn held_by_host(
+        &self,
+        node: NodeKey,
+        recorded: FragmentId,
+        slices: &LayoutCheckpoints,
+    ) -> FragmentId {
+        if !self.tree.has_any_old_baselines() || self.tree.has_measured_leaf(node) {
+            return recorded;
+        }
+        // Each box was placed by the one that asked it, whatever its style says since.
+        let (mut path, mut at) = (alloc::vec![], node);
+        let mut held = loop {
+            let live = self.state.patched_live.get(&at).map(|p| p.0);
+            let root = || self.state.accepted_roots.get(&at).map(|root| root.2);
+            if let Some(held) = live.or_else(root) {
+                break held;
+            }
+            path.push(at);
+            if path.len() % LEVELS == 0 {
+                slices.charge().await;
+            }
+            let above = self.state.caches.observation(&at).and_then(|o| o.parent());
+            let Some(above) = above else {
+                debug_assert!(false, "no box placed {at:?}, around {node:?}");
+                return recorded;
+            };
+            at = above;
+        };
+        while let Some(next) = path.pop() {
+            if path.len() % LEVELS == LEVELS - 1 {
+                slices.charge().await;
+            }
+            let Some(found) = self.placed_in(held, next, self.tree.child_index(next)) else {
+                debug_assert!(
+                    false,
+                    "{next:?}, around {node:?}, is not where it was asked"
+                );
+                return recorded;
+            };
+            held = found;
+        }
+        held
+    }
+
+    /// The layout of `node` that the layout `above` places, looked for at `index` in its list first.
+    fn placed_in(
+        &self,
+        above: FragmentId,
+        node: NodeKey,
+        index: Option<usize>,
+    ) -> Option<FragmentId> {
+        let arena = self.arena();
+        arena.with(above, |f| {
+            let is = |placed: &PlacedChild| {
+                let child = self.published_child(placed.fragment);
+                arena.with(child, |c| c.node == node).then_some(child)
+            };
+            // Hidden boxes before it are not in the list.
+            let before = |i| (0..=i).rev().filter_map(|i| f.children.get(i));
+            let near = index.and_then(|i| before(i).find_map(is));
+            near.or_else(|| f.children.iter().find_map(is))
+        })
+    }
+
     /// Finds `node` in the layout of the nearest box above it that has one, or, if it is
     /// positioned, of any box above it: its containing block places it.
     pub(super) fn placed_above(
@@ -279,22 +345,12 @@ impl LayoutJob {
         node: NodeKey,
         placed: &crate::no_std_collections::HashMap<NodeKey, Option<FragmentId>>,
     ) -> Option<FragmentId> {
-        let arena = self.arena();
         let position = self.tree.style(node).position;
         let mut index = self.tree.child_index(node);
         let mut above = self.tree.parent(node);
         while let Some(at) = above {
             if let Some(&Some(fragment)) = placed.get(&at) {
-                let found = arena.with(fragment, |f| {
-                    let is = |placed: &PlacedChild| {
-                        let child = self.published_child(placed.fragment);
-                        arena.with(child, |c| c.node == node).then_some(child)
-                    };
-                    // Hidden boxes before it are not in the list.
-                    let before = |i| (0..=i).rev().filter_map(|i| f.children.get(i));
-                    let near = index.and_then(|i| before(i).find_map(is));
-                    near.or_else(|| f.children.iter().find_map(is))
-                });
+                let found = self.placed_in(fragment, node, index);
                 if found.is_some() || !matches!(position, Position::Absolute | Position::Fixed) {
                     return found;
                 }

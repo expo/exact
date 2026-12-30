@@ -373,37 +373,6 @@ entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_ap
     });
 });
 
-type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
-
-impl View {
-    unsafe fn commands(
-        &mut self,
-        ack: Option<Acknowledgement>,
-        context: *mut c_void,
-        emit: CommandReceiver,
-    ) -> u32 {
-        let Some(commands) = self.call(|engine| Ok(engine.take_host_commands(ack))) else {
-            return 0;
-        };
-        let count = commands.len() as u32;
-        for (kind, arg) in commands
-            .into_iter()
-            .flat_map(exact_apple_session::window::host_command_wire)
-        {
-            emit(context, kind, arg);
-        }
-        count
-    }
-}
-
-entry!(exact_account_view_take_host_commands(v, context: *mut c_void, emit: CommandReceiver) -> u32 {
-    v.commands(None, context, emit)
-});
-
-entry!(exact_account_view_acknowledge_host_commands(v, ack: *const Acknowledgement, context: *mut c_void, emit: CommandReceiver) -> u32 {
-    v.commands(Some(*ack), context, emit)
-});
-
 entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {
     v.output = v.call(|engine| Ok(engine.url())).unwrap_or_default();
     *len = v.output.len();

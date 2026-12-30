@@ -1843,7 +1843,7 @@ no explanation there.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string`, `secret?: string` | `LocalAuthResult` | `local-auth` |
+| `authenticate` | `reason: string`, `secret?: string`, `hold?: "foreground"` | `LocalAuthResult` | `local-auth` |
 
 Call `authenticate` from a press. The system shows `reason`, which can take up
 to 256 bytes. If the person cannot use biometry, the system offers the device
@@ -1890,6 +1890,14 @@ does not accept the passcode. A successful prompt allows one `read`, `write`
 or `remove` on that name in the same session within 10 seconds. Another
 prompt for the name or the end of the module session cancels an unused unlock.
 Android and macOS refuse `secret`, as does iOS for an unprotected name.
+
+When the name's grant ends with `hold=`, as
+`secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`,
+pass `hold="foreground"` as well. The unlock then serves every `read` of the
+name until that time passes, its screen goes to the background or the device
+locks. A screen that is only inactive, as under Control Center, keeps it. A
+`write` or `remove` still needs its own prompt, which leaves the hold in
+place. iOS refuses `hold` for a name without `hold=`, before any prompt.
 
 The mutation's `then` action also runs after cancellation. Check the status
 before sending the operation that uses the unlock.

@@ -308,3 +308,22 @@ fn panel_commands() {
         );
     }
 }
+
+#[test]
+#[ignore = "seeks unmounted answers in an AppKit window"]
+fn list_rotor_seeks_unmounted_rows() {
+    let source = include_str!("../../../../apple/tool/tests/accessibility/a-rotor-window.contract")
+        .replace("string[4] = [\"C\"", "string[5] = [\"Answer 900\", \"C\"")
+        .replace(
+            "testId=row",
+            "testId=row aria-hidden=(row == \"Answer 900\" || row == \"Answer 1999\")",
+        )
+        .replace(
+            "count ${rows.length}`",
+            "count ${rows.length}` testId=\"count\"",
+        )
+        .replace("text edit", "text edit testId=\"edit\"");
+    for worker in [false, true] {
+        exercise_list_fixture(worker, "FarRotor", &source, include_str!("FarRotor.swift"));
+    }
+}

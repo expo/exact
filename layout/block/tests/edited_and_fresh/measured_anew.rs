@@ -150,3 +150,40 @@ fn a_line_of_a_wrapping_row_without_a_height_is_not_the_next_one() {
         }
     }
 }
+
+/// The first card has a least or a greatest width from its content. The card beside it makes the
+/// line as low as the first one is, and then a box in the first gets another width.
+#[test]
+fn a_card_with_a_limit_from_its_content_follows_it() {
+    let [row, card] = wrapping();
+    let words = |n| text(style(Display::Block), n);
+    let inside = |width| sized(width, px(10.));
+    let work = |limit: usize, width, to| {
+        let mut first = card.clone();
+        first.size[0] = px([50., 100.][limit]);
+        [&mut first.min_size, &mut first.max_size][limit][0] = width;
+        // 0 page > 1 row > { 2 first > { 3, 4 text }, 5 card > 6 text, card > text, ... }
+        let mut cards = vec![node(first, vec![node(inside(px(60.)), vec![]), words(1)])];
+        cards.extend((0..15).map(|n| node(card.clone(), vec![words(if n == 0 { 3 } else { 1 })])));
+        let page = node(wide_column(200.), vec![node(row.clone(), cards)]);
+        let edits = [Edit::Text(6, 1), Edit::Style(3, inside(to))];
+        assert_fresh(page, &edits)[0][2]
+    };
+    for limit in [0, 1] {
+        for to in [LengthValue::Auto, px(90.), px(20.)] {
+            for keyword in [
+                SizeKeyword::MinContent,
+                SizeKeyword::MaxContent,
+                SizeKeyword::FitContent,
+            ] {
+                let from_content = work(limit, LengthValue::Keyword(keyword), to);
+                // A limit in pixels keeps the card's width, and the edit stops at a card that holds
+                // its new content.
+                let in_pixels = work(limit, px(60.), to);
+                if to != px(90.) {
+                    assert!(in_pixels < from_content);
+                }
+            }
+        }
+    }
+}
