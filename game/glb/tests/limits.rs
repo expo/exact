@@ -5,7 +5,7 @@
 mod files;
 
 use exact_game_glb::{convert, Budget, Fault, LargePictures};
-use files::encode::{png_of_stream, zlib, Deflate};
+use files::encode::{png, png_of_stream, zlib, Deflate, Png};
 use files::{models, skin};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -139,7 +139,7 @@ fn hostile() -> Vec<(&'static str, Vec<u8>, &'static str)> {
         (
             "thirty million indices without bytes",
             zeros(30_000_000),
-            "meshes[0].primitives[0]: brings `geometry_bytes` and `animation_bytes` to 120000000",
+            "meshes[0].primitives[0]: brings `geometry_bytes`, `instance_bytes` and `animation_bytes` to 120000000",
         ),
         (
             "indices read once for each of many undrawn meshes",
@@ -162,7 +162,7 @@ fn hostile() -> Vec<(&'static str, Vec<u8>, &'static str)> {
                     .replace("\"mesh\":0", "\"mesh\":5000"),
                 bin.clone(),
             ),
-            "].primitives[0]: brings `geometry_bytes` and `animation_bytes` to ",
+            "].primitives[0]: brings `geometry_bytes`, `instance_bytes` and `animation_bytes` to ",
         ),
         (
             "one mesh drawn by many nodes",
@@ -264,6 +264,48 @@ fn seeded_hostile_files_are_refused_before_a_large_allocation() {
     }
 }
 
+/// A tight field holds what it counts, however much the other fields allow.
+#[test]
+fn a_tight_field_holds_its_own_memory() {
+    let text = json(|j| {
+        let long = "a".repeat(8 << 20);
+        j.replace(
+            "\"materials\"",
+            &format!("\"extras\":\"{long}\",\"materials\""),
+        )
+    });
+    let tight = Budget {
+        document_bytes: 64 << 10,
+        ..Budget::default()
+    };
+    let (fault, held) = refused("a long string", &text, &tight);
+    assert!(fault.message.contains("`document_bytes`"), "{fault:?}");
+    assert!(held < 128 << 10, "a long string: {held}");
+
+    // A sampler no channel names, whose times have no bytes in the file.
+    let (text, bin) = skin::source();
+    let times = r#""VEC4"},{"componentType":5126,"count":2000000,"type":"SCALAR"}]"#;
+    let at = text.rfind("\"VEC4\"").unwrap();
+    let end = at + text[at..].find(']').unwrap() + 1;
+    let text = format!("{}{times}{}", &text[..at], &text[end..]);
+    let sampler = r#""LINEAR"},{"input":8,"output":7}"#;
+    let at = text.find("\"LINEAR\"").unwrap();
+    let end = at + text[at..].find('}').unwrap() + 1;
+    let text = format!("{}{sampler}{}", &text[..at], &text[end..]);
+    let tight = Budget {
+        animation_bytes: 4 << 10,
+        ..Budget::default()
+    };
+    let (fault, held) = refused("an unused sampler", &models::glb(&text, bin), &tight);
+    assert!(
+        fault
+            .message
+            .contains("samplers[1]: brings `animation_bytes` to "),
+        "{fault:?}"
+    );
+    assert!(held < 128 << 10, "an unused sampler: {held}");
+}
+
 /// Shrinking lets a large side through, so the decoder's own memory is counted.
 #[test]
 fn a_decoder_is_refused_or_holds_what_was_counted() {
@@ -282,7 +324,25 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
     );
     assert!(held < 1 << 20, "{held}");
 
+    let deep = |width: u32, height: u32| {
+        let samples: Vec<_> = (0..width * height * 4).map(|i| i as u16).collect();
+        let deep = png(&Png {
+            width,
+            height,
+            colour: 6,
+            depth: 16,
+            samples: &samples,
+            palette: &[],
+            trns: None,
+            deflate: Deflate::Dynamic,
+        });
+        ("image/png", deep)
+    };
     let mut pictures = vec![
+        // In one long row, the filter's and the resampler's rows count too.
+        files::painted(1 << 18, 1),
+        deep(1 << 18, 1),
+        deep(1024, 1024),
         files::painted(2048, 1024),
         files::painted(1, 1),
         files::painted(1024, 1024),

@@ -88,7 +88,10 @@ pub(crate) fn model(json: &Json, animated: bool, budget: &Budget) -> Result<(), 
     let whole = (budget.geometry_bytes)
         .saturating_add(budget.instance_bytes)
         .saturating_add(budget.animation_bytes);
-    let mut read = Meter::new("geometry_bytes` and `animation_bytes", whole);
+    let mut read = Meter::new(
+        "geometry_bytes`, `instance_bytes` and `animation_bytes",
+        whole,
+    );
 
     let declared = rows(json.get("nodes")).len();
     if declared > budget.nodes {
@@ -191,7 +194,12 @@ fn animations(json: &Json, nodes: u64, budget: &Budget, read: &mut Meter) -> Res
         };
         for (s, sampler) in samplers.iter().enumerate() {
             let place = || format!("animations[{a}].samplers[{s}]");
-            read.charge(&place, visited(sampler)[1] * 4)?;
+            let [keys, rows] = visited(sampler);
+            // The reader holds a sampler's times, even if no channel names it.
+            if keys * 4 > bytes.allows {
+                return Err(over(&place(), bytes.field, keys * 4, bytes.allows));
+            }
+            read.charge(&place, rows * 4)?;
         }
         for (c, channel) in rows(animation.get("channels")).iter().enumerate() {
             let place = || format!("animations[{a}].channels[{c}]");
@@ -253,7 +261,6 @@ pub(crate) fn pictures(
         .into_iter()
         .rev()
         .find(|n| *n <= budget.picture_side);
-    let most = most.unwrap_or(CLASSES[0]);
     let mut planned = Vec::with_capacity(sources.len());
     for source in sources {
         let image = source.embedded.expect("an image without a URI is embedded");
@@ -265,9 +272,13 @@ pub(crate) fn pictures(
         })?;
         let longest = header.size[0].max(header.size[1]);
         let allowed = budget.picture_side.min(picture::LARGEST);
-        let side = match picture::class(header.size) {
-            Some(side) if longest <= allowed => side,
-            _ if shrink => most,
+        let side = match (picture::class(header.size), most) {
+            (Some(side), _) if longest <= allowed => side,
+            (_, Some(most)) if shrink => most,
+            _ if shrink => {
+                let least = CLASSES[0].into();
+                return Err(over(&place, "picture_side", least, allowed.into()));
+            }
             _ => {
                 let mut fault = over(&place, "picture_side", longest.into(), allowed.into());
                 fault.fix = format!(

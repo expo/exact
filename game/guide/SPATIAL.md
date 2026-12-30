@@ -684,7 +684,7 @@ nodes[0].mesh[0]: brings `triangles` to 1, and the budget allows 0
 | `decode_bytes` | 256 MiB | Memory held for a moment to decode one picture |
 | `nodes` | 4,096 | Nodes in the file |
 | `triangles` | 500,000 | Triangles drawn, counting each instance |
-| `picture_side` | 1,024 px | The longest side of a picture |
+| `picture_side` | 1,024 px | The longest side of a picture in the file |
 
 A picture larger than `picture_side` is refused by name. With `LargePictures::Shrink` it is made smaller instead, and then the largest pictures are halved until all of them fit `picture_bytes`. The renderer keeps model pictures at 256, 512 or 1,024 pixels, so a 2,048 or 4,096 pixel picture always needs `Shrink`. `Converted::pictures` gives each original size, so you can tell the creator.
 

@@ -196,7 +196,7 @@ impl Parser<'_> {
         self.room = self.room.checked_sub(bytes).ok_or(OVER)?;
         Ok(())
     }
-    /// Adds a row, charging the space a list grows into before it is taken.
+    /// Adds a row, charging the space a list or a string grows into before it is taken.
     fn grow<T>(&mut self, rows: &mut Vec<T>, row: T) -> Result<()> {
         if rows.len() == rows.capacity() {
             let more = rows.len().max(4);
@@ -347,21 +347,18 @@ impl Parser<'_> {
             let b = *self.bytes.get(self.at).ok_or("unterminated string")?;
             self.at += 1;
             match b {
-                b'"' => {
-                    self.charge(out.capacity())?;
-                    return String::from_utf8(out).map_err(|_| "invalid UTF-8");
-                }
+                b'"' => return String::from_utf8(out).map_err(|_| "invalid UTF-8"),
                 0..=31 => return Err("control byte in JSON string"),
                 b'\\' => {
                     let e = *self.bytes.get(self.at).ok_or("truncated escape")?;
                     self.at += 1;
                     match e {
-                        b'"' | b'\\' | b'/' => out.push(e),
-                        b'b' => out.push(8),
-                        b'f' => out.push(12),
-                        b'n' => out.push(10),
-                        b'r' => out.push(13),
-                        b't' => out.push(9),
+                        b'"' | b'\\' | b'/' => self.grow(&mut out, e)?,
+                        b'b' => self.grow(&mut out, 8)?,
+                        b'f' => self.grow(&mut out, 12)?,
+                        b'n' => self.grow(&mut out, 10)?,
+                        b'r' => self.grow(&mut out, 13)?,
+                        b't' => self.grow(&mut out, 9)?,
                         b'u' => {
                             let mut c = self.hex()?;
                             if (0xd800..=0xdbff).contains(&c) {
@@ -376,12 +373,14 @@ impl Parser<'_> {
                                 c = 0x10000 + ((c - 0xd800) << 10) + low - 0xdc00;
                             }
                             let c = char::from_u32(c).ok_or("invalid unicode scalar")?;
-                            out.extend(c.encode_utf8(&mut [0; 4]).as_bytes());
+                            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                                self.grow(&mut out, byte)?;
+                            }
                         }
                         _ => return Err("invalid escape"),
                     }
                 }
-                _ => out.push(b),
+                _ => self.grow(&mut out, b)?,
             }
         }
     }

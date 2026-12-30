@@ -85,20 +85,21 @@ pub fn size(bytes: &[u8], seeds: Seeds) -> Result<[u32; 2], String> {
 }
 
 /// The size [`size`] gives, and the most bytes decoding holds at once beside
-/// the file: the rows as they inflate, then the rows with their pixels, or the
-/// pixels with the first of them resampled.
+/// the file: the rows as they inflate, then the rows with a blank one and their
+/// pixels, or the pixels with the first of them resampled.
 pub(crate) fn measure(bytes: &[u8], seeds: Seeds) -> Result<([u32; 2], u64), String> {
     let [w, h] = size(bytes, seeds)?;
     let (depth, colour) = (bytes[24], bytes[25]);
     let bits = CHANNELS[colour as usize] as u64 * u64::from(depth);
-    let raw = ((u64::from(w) * bits).div_ceil(8) + 1) * u64::from(h);
+    let stride = (u64::from(w) * bits).div_ceil(8);
+    let raw = (stride + 1) * u64::from(h);
     let pixels = u64::from(w) * u64::from(h) * 4;
-    let held = if (depth, colour) == DIRECT {
-        0
-    } else {
-        raw + pixels
-    };
-    let most = (raw + raw / 2).max(held).max(pixels + pixels / 2);
+    let apart = if (depth, colour) == DIRECT { 0 } else { pixels };
+    // The resampler holds two indices and weights for each column.
+    let columns = u64::from(w) * 32;
+    let most = (raw + raw / 2)
+        .max(raw + stride + apart)
+        .max(pixels + pixels / 2 + columns);
     Ok(([w, h], bytes.len() as u64 + most + (64 << 10)))
 }
 

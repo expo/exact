@@ -2,9 +2,9 @@
 
 mod files;
 
-use exact_game_asset::catalogue::{self, Cells};
+use exact_game_asset::catalogue::{self, Cells, Entry, Place};
 use exact_game_asset::model_picture::{Encoding, Mips};
-use exact_game_asset::{Catalogue, Kind, Model, Refused};
+use exact_game_asset::{Catalogue, Kind, Model, Rect, Refused, Sampling};
 use exact_game_asset_bake::{bake, gltf, Inputs, Memo, Named, Seeds};
 use exact_game_core::data::encode;
 use exact_game_glb::{catalogue, convert, digest, Budget, Converted, LargePictures};
@@ -337,6 +337,13 @@ fn large_pictures_are_refused_or_made_smaller_as_the_caller_asks() {
         [(2048, 256), (2048, 256), (1024, 256)]
     );
     assert!(refusal(&bytes, &fit(3 * small - 1)).contains("`picture_bytes`"));
+    // No picture is kept smaller than 256 pixels.
+    let tiny = Budget {
+        picture_side: 128,
+        ..shrink
+    };
+    assert!(refusal(&bytes, &tiny)
+        .ends_with("images[0]: brings `picture_side` to 256, and the budget allows 128"));
     let side = Budget {
         picture_side: 600,
         ..shrink
@@ -396,4 +403,59 @@ fn converted_models_join_the_games_own_catalogue() {
         catalogue(Some(&packed), &[same]),
         Err(Refused::UnsupportedEncoding)
     );
+}
+
+#[test]
+fn named_rectangles_of_the_games_catalogue_keep_their_places() {
+    let model = converted("m.glb", &files::pictured(&[files::painted(8, 8)]));
+    let handles = |c: &Catalogue| -> Vec<_> {
+        let rows = (0..c.len()).filter_map(|i| c.entry(i));
+        rows.map(|e| e.handle).collect()
+    };
+    let alone = catalogue(None, std::slice::from_ref(&model)).unwrap();
+    let added = handles(&Catalogue::read(&alone).unwrap());
+    // Sheets on each side of every converted row.
+    let mut around: Vec<_> = added.iter().flat_map(|h| [h - 1, h + 1]).collect();
+    around.sort();
+    let sheets: Vec<_> = (around.iter().zip(0..))
+        .map(|(handle, i)| Entry {
+            handle: *handle,
+            digest: i,
+            group: exact_game_asset::START,
+            bytes: 1,
+            kind: Kind::Picture,
+            place: Place::Nearest,
+            sampling: Sampling::Nearest,
+            border: 0,
+            layer: 0,
+            origin: [0, 0],
+            size: [64, 64],
+            cells: Cells::Rects {
+                first: 2 * i as u32,
+                count: 2,
+            },
+            keepers: 0,
+        })
+        .collect();
+    let rects: Vec<_> = (0..2 * sheets.len() as u32)
+        .map(|i| Rect {
+            name: i.into(),
+            x: i,
+            y: 0,
+            w: 1,
+            h: 1,
+            pivot: [0, 0],
+        })
+        .collect();
+    let base = catalogue::write(1024, [1, 0], &sheets, &rects);
+    let joined = catalogue(Some(&base), &[model]).unwrap();
+    let c = Catalogue::read(&joined).unwrap();
+    assert_eq!(c.len(), sheets.len() + added.len());
+    for (sheet, own) in sheets.iter().zip(rects.chunks(2)) {
+        let row = c.find(sheet.handle).unwrap();
+        assert_eq!(
+            [0, 1].map(|i| c.rect(&row, i)),
+            [Some(own[0]), Some(own[1])]
+        );
+    }
 }
