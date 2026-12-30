@@ -134,12 +134,13 @@ helpers! {
     ActionEach => "function $ae(s,a,f,g){const r=[];for(let i=0;i<a.length;i++){s(1);const v=g(a[i],i);if(f&&!v)continue;r.push(f?a[i]:v)}return r}",
     // A component call appends its step to the parent's key, a JSON array. The first step has no comma.
     UseKey => "function $uk(k,u){return(k?.length>2?k.slice(0,-1)+',':'[')+'[\"u\",'+u+']]'}",
+    // Each takes the counter of its turn, charges the steps of one list call and answers as the call does.
     CountedRange => "function $cr(s,a){if(Number.isInteger(a)&&a>=0)s(a);return $range(a)}",
     CountedJoin => "function $cj(s,a,b,l){s(a.length);return $checkedJoin(a,b,l)}",
     CountedSum => "function $cm(s,a){s(a.length);return a.reduce((t,x)=>t+x,0)}",
     CountedConcat => "function $cc(s,a,b){s(a.length+b.length);return a.concat(b)}",
     CountedFlat => "function $cf(s,a){s(a.length);for(const x of a)s(x.length);return a.flat()}",
-    CountedSplit => "function $cp(s,a,b,l){const p=a.split(b,l+1);s(p.length);return p.map(x=>x.toWellFormed())}",
+    CountedSplit => "function $cp(s,a,b,l){const p=a.split(b,l);s(p.length);return p.map(x=>x.toWellFormed())}",
     CountedGraphemes => "function $cg(s,a){const p=$segments(a);s(p.length);return p}",
     CountedSlice => concat!(
         "function $cs(s,a,b,c){if(typeof a==='string')return a.slice(b,c).toWellFormed();",

@@ -137,73 +137,57 @@ fn seeded_published_page_has_no_counter() {
     assert!(native < 300 && page == 2_000, "{native}, {page}");
 }
 
-/// Verifies hoisted counted-list helpers (`$cs`, `$ci`, `$cx`, `$cp`, `$cc`, `$cj`, `$cf`, `$cr`,
-/// `$cm`, `$cg`) across both development (`Helper::ListSteps` global `$step`/`$left`) and
-/// production action (`list_budget` local `$step`/`$left`):
-/// - `$cp($step,a,b,$left)` reads `$left` strictly after evaluating nested arguments (`a`, `b`),
-/// - exhausted budgets trap with `IterationLimit` and reset cleanly for fresh subsequent turns,
-/// - untaken short-circuit branches remain lazy (no premature trap),
-/// - only actually used helpers are emitted (reachability).
+/// Each helper answers as its list call does and charges the turn one step for each item it reads
+/// or lists. A text argument of `slice`, `includes` or `indexOf` costs nothing.
 #[test]
-fn hoisted_counted_helpers_preserve_nested_left_order_traps_and_reset() {
-    let nested_src = r#"component App:
-  state n = 65530
-  state sep = ","
-  state out = ""
-  action run_split:
-    let joined = range(n).map(i => "x").concat(["y"]).slice(0, 1).join(",")
-    let parts = `${joined},a,b,c,d,e,f,g,h`.split(sep)
-    out = `${parts.length}`
-  view:
-    column:
-      button "Run" press=run_split()
-      text out
-"#;
-    let compiled = contract::compile(nested_src).unwrap();
-    let mut plan = Plan::new(&compiled);
-    plan.facts.development = false;
+fn counted_helpers_charge_the_steps_of_their_calls() {
+    use crate::expr::Helper::*;
+    let compiled =
+        contract::compile("component App:\n  view:\n    column:\n      text \"\"\n").unwrap();
+    let plan = Plan::new(&compiled);
+    let mut probe = String::new();
+    let mut expected = String::new();
+    for (helper, call, answer) in [
+        (CountedRange, "$cr(s,3)", "3 [0,1,2]"),
+        (CountedJoin, "$cj(s,['a','b'],'-',9)", "2 \"a-b\""),
+        (CountedSum, "$cm(s,[1,2,3])", "3 6"),
+        (CountedConcat, "$cc(s,[1,2],[3])", "3 [1,2,3]"),
+        (CountedFlat, "$cf(s,[[1,2],[3]])", "5 [1,2,3]"),
+        (
+            CountedSplit,
+            "$cp(s,'a,b,c',',',9)",
+            "3 [\"a\",\"b\",\"c\"]",
+        ),
+        (CountedSplit, "$cp(s,'a,b,c',',',2)", "2 [\"a\",\"b\"]"),
+        (CountedGraphemes, "$cg(s,'ab')", "2 [[\"a\",0],[\"b\",1]]"),
+        (CountedSlice, "$cs(s,[1,2,3,4],-3,9)", "3 [2,3,4]"),
+        (CountedSlice, "$cs(s,[1,2],2,1)", "0 []"),
+        (CountedSlice, "$cs(s,'abc',1,2)", "0 \"b\""),
+        (CountedIncludes, "$ci(s,[1,NaN,3],NaN)", "2 true"),
+        (CountedIncludes, "$ci(s,'abc','c')", "0 true"),
+        (CountedIndexOf, "$cx(s,[1,2,3],2)", "2 1"),
+        (CountedIndexOf, "$cx(s,[1,NaN],NaN)", "2 -1"),
+        (CountedIndexOf, "$cx(s,'abc','c')", "0 2"),
+    ] {
+        helper.require(&plan);
+        probe.push_str(&format!(
+            "n=0;v={call};console.log(n+' '+JSON.stringify(v));"
+        ));
+        expected.push_str(&format!("{answer}\n"));
+    }
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, true).unwrap();
+    let script = format!("{helpers}let n,v;const s=k=>{{n+=k}};{probe}");
+    let said = String::from_utf8(crate::tests::run_js(&script)).unwrap();
+    assert_eq!(said, expected);
+}
+
+/// The counted calls of an action and of a development page's view keep their values, leave a
+/// branch not taken uncounted, stop at the limit and start the next turn with a whole budget.
+#[test]
+fn counted_calls_stop_at_the_limit_and_start_each_turn_anew() {
     let mut act_scope = Scope::default();
     act_scope.turns = true;
-    let act_js = crate::expr::lower(&plan, plan.actions[0].body, &act_scope).unwrap();
-    assert!(
-        act_js.contains("$cp($step,") && act_js.contains(",$left)"),
-        "expected hoisted $cp with trailing $left: {act_js}"
-    );
-    assert!(
-        act_js.contains("$cs($step,"),
-        "expected hoisted $cs: {act_js}"
-    );
-    assert!(
-        act_js.contains("$cj($step,"),
-        "expected hoisted $cj: {act_js}"
-    );
-    assert!(
-        crate::expr::Helper::CountedSplit.needed(&plan)
-            && crate::expr::Helper::CountedSlice.needed(&plan)
-            && crate::expr::Helper::CountedJoin.needed(&plan)
-    );
-    assert!(
-        !crate::expr::Helper::CountedIncludes.needed(&plan)
-            && !crate::expr::Helper::CountedIndexOf.needed(&plan),
-        "unused counted helpers must stay unreachable"
-    );
-    let helpers = plan
-        .facts
-        .expr_helpers
-        .get()
-        .definitions(&plan, false, true)
-        .unwrap();
-    let probe = format!(
-        "{helpers}\nlet s0=65530,s1=',',s2='';const write=(i,v)=>{{if(i===2)s2=v}};\nfunction run(){{{act_js}}}\n\
-         try{{run();console.log('NO_TRAP')}}catch(e){{console.log(e.message.split(':')[0])}}\n\
-         s0=2;run();console.log('NEXT:'+s2);"
-    );
-    let said = String::from_utf8(crate::tests::run_js(&probe)).unwrap();
-    assert_eq!(
-        said, "IterationLimit\nNEXT:9\n",
-        "nested split must read post-arg $left and reset on next turn"
-    );
-
     let multi_src = r#"component App:
   state xs = ["alpha", "beta", "gamma"]
   state flag = false
@@ -264,9 +248,8 @@ fn hoisted_counted_helpers_preserve_nested_left_order_traps_and_reset() {
     );
 }
 
-/// Verifies split-route emission (both prod and dev): every emitted split page/script that calls
-/// a hoisted counted helper carries its definition with zero dangling references, and unused
-/// counted helpers stay absent.
+/// Each script of a split release page and of a development page defines the counted helpers that
+/// it calls, or the opening document does. A helper that no route calls is in neither.
 #[test]
 fn split_route_emission_carries_reachable_counted_helpers_without_dangling_calls() {
     let source = r#"routes nav:

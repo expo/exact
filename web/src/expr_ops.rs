@@ -992,7 +992,6 @@ pub(super) fn lower_ops(
                             traps,
                             ordered,
                             budget,
-                            scope.inherits_steps,
                             known.as_ref(),
                         )?
                     };

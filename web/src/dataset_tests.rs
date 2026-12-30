@@ -26,7 +26,7 @@ impl Helper {
             Helper::Styled => ("$styled", r#"formatNumber(count, "percent")"#),
             // A development page alone reaches it.
             Helper::ListSteps => return None,
-            // Only an action or development page that counts its list steps calls them.
+            // Only an action or a development page that counts its list steps calls these.
             Helper::ActionEach
             | Helper::CountedRange
             | Helper::CountedJoin

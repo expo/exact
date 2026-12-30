@@ -591,13 +591,7 @@ pub(super) fn list_budget(plan: &Plan, ops: &[Instruction], page: bool, each: bo
     out.replace("pageSteps", &MAX_LIST_STEPS.to_string())
 }
 
-fn counted_list_call(
-    plan: &Plan,
-    f: Stdlib,
-    args: &[Entry],
-    page: bool,
-    inherits_steps: bool,
-) -> Checked<Entry> {
+fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Checked<Entry> {
     use Stdlib::*;
     let (helper, js) = match f {
         Range => (Helper::CountedRange, format!("$cr($step,{})", args[0].js)),
@@ -618,16 +612,14 @@ fn counted_list_call(
         Flat => (Helper::CountedFlat, format!("$cf($step,{})", args[0].js)),
         Split => (
             Helper::CountedSplit,
-            if inherits_steps {
-                // A shared function receives `$step` and cannot read what is left.
-                format!(
-                    "$cp($step,{},{},{})",
-                    args[0].js, args[1].js, MAX_LIST_STEPS
-                )
-            } else {
-                // Pass `$left` last so JS evaluates nested arguments before reading remaining budget.
-                format!("$cp($step,{},{},$left)", args[0].js, args[1].js)
-            },
+            // One part over the whole limit is refused, whatever the turn has left. A shared
+            // function receives `$step` and cannot read what is left.
+            format!(
+                "$cp($step,{},{},{})",
+                args[0].js,
+                args[1].js,
+                MAX_LIST_STEPS + 1
+            ),
         ),
         Graphemes => (
             Helper::CountedGraphemes,
@@ -664,13 +656,12 @@ pub(super) fn call(
     traps: &mut bool,
     ordered: bool,
     budget: Option<bool>,
-    inherits_steps: bool,
     analysed: Option<&Entry>,
 ) -> Checked<Entry> {
     let args = stack.split_off(stack.len().checked_sub(f.arity()).ok_or("call arguments")?);
     if let Some(page) = budget.filter(|_| stdlib_list_stepped(f)) {
         *traps = true;
-        return counted_list_call(plan, f, &args, page, inherits_steps);
+        return counted_list_call(plan, f, &args, page);
     }
     let folded = match analysed {
         Some(value) => value.value.clone(),
@@ -687,7 +678,7 @@ pub(super) fn call(
     let mut steps = None;
     if counted {
         Helper::ListSteps.require(plan);
-        steps = Some(counted_list_call(plan, f, &args, false, false)?.js);
+        steps = Some(counted_list_call(plan, f, &args, false)?.js);
     }
     if ordered && f == Stdlib::Join && !counted {
         Helper::CheckedJoin.require(plan);

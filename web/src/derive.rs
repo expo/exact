@@ -566,169 +566,22 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     ))
 }
 
-/// Collect every standalone JS identifier `d<id>` in `script`, skipping quoted strings
-/// ('...', "..."), regex literals, line/block comments (//, /* */), template literal text
-/// (while scanning inside ${...} expressions), property accesses (.d<id>), and object keys
-/// ({d<id>: ...} / ,d<id>: ...) while preserving ternary branches (cond ? d0 : d1).
-fn collect_derive_ident_refs(script: &str, out: &mut BTreeSet<u32>) {
-    let bytes = script.as_bytes();
-    let mut prev_sig = 0u8;
-    crate::expr::fns::scan_js_code(script, |start, end| {
-        let mut i = start;
-        while i < end {
-            let b = bytes[i];
-            if b == b'd' {
-                let prev_ok = i == start
-                    || !(bytes[i - 1].is_ascii_alphanumeric()
-                        || matches!(bytes[i - 1], b'_' | b'$' | b'.'));
-                if prev_ok {
-                    let mut j = i + 1;
-                    while j < end && bytes[j].is_ascii_digit() {
-                        j += 1;
-                    }
-                    let mut next_sig = j;
-                    while next_sig < end && bytes[next_sig].is_ascii_whitespace() {
-                        next_sig += 1;
-                    }
-                    // Exclude object property keys `{d0: 1}` / `,d0: 1` while keeping ternary `c ? d0 : d1`.
-                    let is_obj_key =
-                        bytes.get(next_sig) == Some(&b':') && matches!(prev_sig, b'{' | b',');
-                    let next_ok = j > i + 1
-                        && !is_obj_key
-                        && (j == end
-                            || !(bytes[j].is_ascii_alphanumeric()
-                                || matches!(bytes[j], b'_' | b'$')));
-                    if next_ok {
-                        if let Ok(id) = script[i + 1..j].parse::<u32>() {
-                            out.insert(id);
-                        }
-                    }
-                    prev_sig = b'd';
-                    i = j;
-                    continue;
-                }
-            }
-            if !b.is_ascii_whitespace() {
-                prev_sig = b;
-            }
-            i += 1;
-        }
-    });
-}
-
-// Finite style probes replace some calls with literal CSS. Define only the deferred
-// `pending` derives whose `d<id>` identifier actually survived in `js`.
+// Finite style probes replace some calls with literal CSS. Check the remaining
+// dN(...) calls once. A match inside quoted text can only keep an extra body.
 pub(crate) fn define_used(plan: &Plan, pending: Pending, js: &str) -> Result<(), String> {
     if pending.borrow().is_empty() {
         return Ok(());
     }
-    let mut retained = BTreeSet::new();
-    collect_derive_ident_refs(js, &mut retained);
+    let calls: BTreeSet<u32> = js
+        .split('(')
+        .filter_map(|prefix| prefix.rsplit_once('d')?.1.parse().ok())
+        .collect();
     for &id in pending.borrow().iter() {
-        if retained.contains(&id) && !plan.facts.derive_functions.borrow().contains_key(&id) {
+        if calls.contains(&id) && !plan.facts.derive_functions.borrow().contains_key(&id) {
             define(plan, id)?;
         }
     }
     Ok(())
-}
-
-fn scan_derive_refs(
-    script: &str,
-    entries: &BTreeMap<u32, String>,
-    derive_count: u32,
-    out: &mut BTreeSet<u32>,
-    missing: &mut BTreeSet<u32>,
-) {
-    let mut idents = BTreeSet::new();
-    collect_derive_ident_refs(script, &mut idents);
-    for id in idents {
-        if entries.contains_key(&id) {
-            out.insert(id);
-        } else if id < derive_count {
-            missing.insert(id);
-        }
-    }
-    let bytes = script.as_bytes();
-    let needle = "deriveCache.get(";
-    let mut pos = 0;
-    while let Some(rel) = script[pos..].find(needle) {
-        let mut i = pos + rel + needle.len();
-        pos = i;
-        if bytes.get(i) == Some(&b'\'') {
-            i += 1;
-        }
-        let start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i > start && matches!(bytes.get(i), Some(b'|' | b')' | b'\'')) {
-            if let Ok(id) = script[start..i].parse::<u32>() {
-                if entries.contains_key(&id) {
-                    out.insert(id);
-                } else if id < derive_count {
-                    missing.insert(id);
-                }
-            }
-        }
-    }
-}
-
-/// Single-pass reachability + liveness walk: scans each root script and live derive body once,
-/// collecting both reachable defined derive IDs and any referenced plan derive IDs missing
-/// from `entries`.
-fn reachable_derives_checked(
-    entries: &BTreeMap<u32, String>,
-    derive_count: u32,
-    root_scripts: &[&str],
-) -> (BTreeSet<u32>, BTreeSet<u32>) {
-    let mut live = BTreeSet::new();
-    let mut missing = BTreeSet::new();
-    for &s in root_scripts {
-        scan_derive_refs(s, entries, derive_count, &mut live, &mut missing);
-    }
-    let mut queue: VecDeque<u32> = live.iter().copied().collect();
-    while let Some(id) = queue.pop_front() {
-        let Some(body) = entries.get(&id) else {
-            continue;
-        };
-        let mut found = BTreeSet::new();
-        scan_derive_refs(body, entries, derive_count, &mut found, &mut missing);
-        for c in found {
-            if c != id && live.insert(c) {
-                queue.push_back(c);
-            }
-        }
-    }
-    (live, missing)
-}
-
-/// Single-pass reachability + liveness emission for `mutation.rs`: scans `root_scripts` once,
-/// rejects any referenced plan derive lacking a definition (including in `tx_split` route splits),
-/// and emits only live derive definitions.
-pub(crate) fn emit_reachable_definitions_checked(
-    plan: &Plan,
-    root_scripts: &[&str],
-) -> Result<String, String> {
-    let entries = plan.facts.derive_functions.borrow();
-    let derive_count = plan.derives.len() as u32;
-    if root_scripts.is_empty() {
-        return Ok(entries.values().map(String::as_str).collect());
-    }
-    let (live, missing) = reachable_derives_checked(&entries, derive_count, root_scripts);
-    if !missing.is_empty() {
-        let names: Vec<String> = missing.into_iter().map(|id| format!("d{id}")).collect();
-        return Err(format!(
-            "web derive liveness violation: referenced derives lack definitions: {}",
-            names.join(", ")
-        ));
-    }
-    if plan.facts.tx_split {
-        return Ok(entries.values().map(String::as_str).collect());
-    }
-    Ok(live
-        .iter()
-        .filter_map(|id| entries.get(id).map(String::as_str))
-        .collect())
 }
 
 // A short scalar expression can cost less than comparing its enclosing list.
