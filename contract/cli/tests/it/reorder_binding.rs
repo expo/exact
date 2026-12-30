@@ -122,7 +122,7 @@ fn numeric_keys_remain_valid_for_collections_without_reorderdrop() {
 #[test]
 fn grouped_reorder_requires_a_host_that_measures_the_section() {
     let source = include_str!("../../../tests/fixtures/section-reorder.contract");
-    let app = crate::diagnostics::App::new("grouped-reorder");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", source);
     let saved = exact_plan::Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
     let mut session = contract::CompileSession::default();
@@ -160,7 +160,7 @@ fn tile_grid() -> String {
 #[test]
 fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
     let source = tile_grid();
-    let app = crate::diagnostics::App::new("tile-order");
+    let app = crate::diagnostics::App::new();
     let path = app.write("app.contract", &source);
     for target in ["ios", "android", "web"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();

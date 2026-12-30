@@ -95,3 +95,12 @@ extension SessionView {
 
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @MainActor private func drawHover<T>(_: T, _: UIView, _: Bool) {}
+
+@MainActor func hoverTracking(
+  _: SessionView, _ view: UIView, _ press: UInt32?
+) -> (entered: Bool, pressed: UInt32) {
+  guard let sample = view.gestureRecognizers?.first(where: { $0 is SceneHover }) as? SceneHover
+  else { return (false, 0) }
+  if let press { sample.pressed = press }
+  return (sample.entered, sample.pressed)
+}

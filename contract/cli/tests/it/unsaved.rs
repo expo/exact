@@ -2,23 +2,16 @@
 //! unsaved buffer as the named file's text: their output is what the same text
 //! saved there gives.
 
+use crate::folder::Folder;
 use std::{
     io::{ErrorKind, Write},
-    path::PathBuf,
     process::{Command, Output, Stdio},
 };
 
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
-
-fn run(dir: &Dir, args: &[&str], stdin: Option<&str>) -> Output {
+fn run(dir: &Folder, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_contract"))
         .args(args)
-        .current_dir(&dir.0)
+        .current_dir(&dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -36,8 +29,7 @@ fn run(dir: &Dir, args: &[&str], stdin: Option<&str>) -> Output {
 
 #[test]
 fn a_command_that_exits_without_reading_stdin_still_reports_its_refusal() {
-    let dir = Dir(std::env::temp_dir().join(format!("exact-unread-{}", std::process::id())));
-    std::fs::create_dir_all(&dir.0).unwrap();
+    let dir = Folder::new();
     // More than a pipe holds, so the write cannot end before the command does.
     let text = "x".repeat(1 << 20);
     let refused = run(&dir, &["build", "--stdin", "--no-such-flag"], Some(&text));
@@ -48,10 +40,10 @@ fn a_command_that_exits_without_reading_stdin_still_reports_its_refusal() {
 
 #[test]
 fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
-    let dir = Dir(std::env::temp_dir().join(format!("exact-unsaved-{}", std::process::id())));
-    std::fs::create_dir_all(dir.0.join("lib")).unwrap();
+    let dir = Folder::new();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
     let row = "component Row\n  props\n    label: string\n  view\n    text label\n";
-    std::fs::write(dir.0.join("lib/row.contract"), row).unwrap();
+    std::fs::write(dir.join("lib/row.contract"), row).unwrap();
     let saved = "component App\n  view\n    text \"saved\"\n";
     // One that uses its sibling and type-checks, and one with a refusal on its fourth line.
     let clean =
@@ -60,7 +52,7 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
         "use Row from \"./lib/row.contract\"\ncomponent App\n  view\n    Row(label=nope)\n";
     // The types app.ts imports stay the saved file's: unsaved text writes none
     // (a build of the saved file rewrites them).
-    let declaration = dir.0.join("app.contract.d.ts");
+    let declaration = dir.join("app.contract.d.ts");
     for (text, code) in [(clean, 0), (refused, 1)] {
         for args in [
             &["build", "app.contract", "--json"][..],
@@ -71,7 +63,7 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
             &["check", "app.contract", "--json"],
             &["check", "app.contract"],
         ] {
-            std::fs::write(dir.0.join("app.contract"), saved).unwrap();
+            std::fs::write(dir.join("app.contract"), saved).unwrap();
             // The text form says when it rewrote them, so it runs without them.
             let declared = args != ["build", "app.contract"];
             if declared {
@@ -82,7 +74,7 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
             let with_stdin = [args, &["--stdin"]].concat();
             let unsaved = run(&dir, &with_stdin, Some(text));
             assert_eq!(
-                std::fs::read_to_string(dir.0.join("app.contract")).unwrap(),
+                std::fs::read_to_string(dir.join("app.contract")).unwrap(),
                 saved
             );
             if declared {
@@ -91,7 +83,7 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
                     "// the saved file's\n"
                 );
             }
-            std::fs::write(dir.0.join("app.contract"), text).unwrap();
+            std::fs::write(dir.join("app.contract"), text).unwrap();
             let on_disk = run(&dir, args, None);
             assert_eq!(unsaved.status.code(), Some(code), "{args:?}: {unsaved:?}");
             assert_eq!(unsaved.status.code(), on_disk.status.code(), "{args:?}");
@@ -106,7 +98,7 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
                 "{args:?}"
             );
         }
-        std::fs::write(dir.0.join("app.contract"), saved).unwrap();
+        std::fs::write(dir.join("app.contract"), saved).unwrap();
         // The refusal names the path given and the unsaved text's range; the
         // sibling the text uses resolves beside that path.
         let built: serde_json::Value = serde_json::from_slice(
@@ -196,13 +188,13 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
 /// built from disk with that one file as the editor holds it.
 #[test]
 fn unsaved_text_of_a_used_file_is_built_with_its_app() {
-    let dir = Dir(std::env::temp_dir().join(format!("exact-unsaved-as-{}", std::process::id())));
-    std::fs::create_dir_all(dir.0.join("lib")).unwrap();
+    let dir = Folder::new();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
     let row = "component Row\n  props\n    label: string\n  view\n    text label\n";
-    std::fs::write(dir.0.join("lib/row.contract"), row).unwrap();
+    std::fs::write(dir.join("lib/row.contract"), row).unwrap();
     let app =
         "use Row from \"./lib/row.contract\"\ncomponent App\n  view\n    Row(label=\"hello\")\n";
-    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    std::fs::write(dir.join("app.contract"), app).unwrap();
     let build = |text: &str| {
         let args = [
             "build",
@@ -227,7 +219,7 @@ fn unsaved_text_of_a_used_file_is_built_with_its_app() {
     );
     // And an unsaved repair of a file refused on disk builds.
     std::fs::write(
-        dir.0.join("lib/row.contract"),
+        dir.join("lib/row.contract"),
         row.replace("text label", "text nope"),
     )
     .unwrap();

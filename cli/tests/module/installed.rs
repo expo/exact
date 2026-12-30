@@ -800,7 +800,7 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
     let check = |module: &str| {
         for host in ["ios", "android", "web", "macos", "windows", "linux"] {
             let out = exact_cli::run(&["check".into(), host.into()], app);
-            if matches!(host, "ios" | "android" | "web") || (module == "audio" && host == "macos") {
+            if matches!(host, "ios" | "android" | "web" | "macos") {
                 assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
             } else {
                 assert!(
@@ -819,11 +819,57 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         include_str!("../../../modules/schema/src/local/install/audio/practice.contract"),
     );
     check("audio");
+    fs::create_dir(app.join("assets")).unwrap();
+    fs::write(
+        app.join("assets/tick.wav"),
+        include_bytes!("../../../semantics/corpus/actions/assets/tick.wav"),
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/schema/src/local/install/audio/drill.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "android", "web", "macos"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+    }
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "the declared note falls one second into the next bar":
+  answer call "loopSounds" with 1
+  tap "Start"
+  clock +250
+  answer call "transportTime" with {"take": 1, "timeMs": 220, "startClockMs": 9300, "clockMs": 9500}
+  defer call "transportTime"
+  tap "Add note"
+  clock +9
+  release call "transportTime"
+  expect sound missing "assets/tick.wav"
+  answer call "transportTime" with {"take": 1, "timeMs": 235, "startClockMs": 9300, "clockMs": 9513}
+  defer call "transportTime"
+  tap "Add note"
+  clock +8
+  release call "transportTime"
+  expect sound has "assets/tick.wav" at 3050
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["test".into()], app);
+    assert_eq!(
+        out.verdict,
+        Verdict::Pass,
+        "{:?} {}",
+        out.findings,
+        out.result
+    );
+
     install(
         "midi",
         include_str!("../../../modules/schema/src/local/install/midi/play-along.contract"),
     );
-    for host in ["ios", "android", "web"] {
+    for host in ["ios", "android", "web", "macos"] {
         let out = exact_cli::run(&["check".into(), host.into()], app);
         assert_ne!(out.verdict, Verdict::Pass, "{host}: no grant");
         assert!(
@@ -845,16 +891,17 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         r#"test "an early note gets its place in the take":
   answer call "openMidi" with "granted"
   answer call "scheduleSounds" with 1
-  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "missed": 0}
+  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null, "clockMs": 9300}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "controls": [{"input": "p", "channel": 1, "controller": 64, "value": 127, "clockMs": 9812.25, "notesBefore": 0}], "missed": 0}
   tap "Play"
   tap "Open MIDI"
   clock +50
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "missed": 0}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "controls": [], "missed": 0}
   expect tree missing "note-0"
-  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
+  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300, "clockMs": 9360}
   clock +50
   expect text "note-0" == "Note 60 at 512 ms"
+  expect text "pedal-0" == "Sustain down at 512 ms"
   expect tree missing "note-1"
   answer call "connectInput" with false
   tap "Connect Piano"
@@ -946,14 +993,14 @@ fn an_installed_microphone_checks_on_apple_android_and_web() {
         r#"test "a clap gets its place in the take":
   answer call "openMicrophone" with "granted"
   answer call "scheduleSounds" with 1
-  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
+  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null, "clockMs": 9300}
   answer call "readMicrophone" with {"samples": "AAAAAM3MTD8AAAAA", "sampleRate": 8000, "clockMs": 9812.25, "repeated": 0, "missed": 0, "state": "listening"}
   tap "Play"
   tap "Listen"
   clock +50
   expect text "status" == "listening"
   expect tree missing "clap-0"
-  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
+  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300, "clockMs": 9360}
   answer call "readMicrophone" with {"samples": "", "sampleRate": 8000, "clockMs": null, "repeated": 0, "missed": 5, "state": "paused"}
   clock +50
   expect text "clap-0" == "Clap at 512 ms"

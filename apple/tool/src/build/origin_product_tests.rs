@@ -269,6 +269,7 @@ fn origin_archive_matches_the_swift_readers() {
             box_edges: false,
             scroll_clip: false,
             hover_look: false,
+            focus_look: false,
             scroll_zoom: false,
             image_fade: false,
             inset_clip: false,

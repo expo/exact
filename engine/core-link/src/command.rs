@@ -87,7 +87,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-inline-controls", link::plan_uses_inline_controls),
     ("--has-interest", features::interest_hints),
     ("--has-invokers", native_tables::uses_invokers),
-    ("--has-key-routes", features::routes_keys),
+    ("--has-key-routes", link::android_key_routes),
     ("--has-key-shortcuts", features::key_shortcuts),
     ("--has-keyboard-dismissal", features::keyboard_dismissal),
     ("--has-keyframes", link::plan_uses_entry_keyframes),
@@ -135,7 +135,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pinch", features::pinches),
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
-    ("--has-pointer-events", features::pointer_events),
+    ("--has-pointer-events", link::android_pointer_events),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))

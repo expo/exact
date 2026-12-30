@@ -200,6 +200,7 @@ fn protocol(provider: api::Provider) -> String {
     let reader = cfg!(feature = "reader").then_some(api::READER);
     let links = cfg!(feature = "web-links").then_some(api::LINKS);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
+    let video = cfg!(feature = "videos").then_some(api::videos::PART);
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
@@ -215,6 +216,7 @@ fn protocol(provider: api::Provider) -> String {
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
         .chain(links)
+        .chain(video)
         .chain(streams)
         .chain(sockets)
         .chain(clock)
