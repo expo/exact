@@ -45,7 +45,7 @@ private final class MacMaterialView: NSView {
     return next
   }
 
-  // Only the decoration follows this mask. Children can overhang the box.
+  // Uneven corners also clip grouped children because they live inside the effect.
   func shape(_ paint: ExactScenePaint?) -> CGFloat {
     guard let border = paint.map({ MacBoxBorder(p: $0, dark: false) }), !border.sameRadius else {
       corners?.clear()
