@@ -168,8 +168,10 @@ impl Masks for Clipping {
 
 /// `mask_texel` is a sprite's fragment stage as far as a picture's texel: the layers'
 /// text patches it as it patches the sprite's, and it takes no derivative, which a
-/// loop may not. A triangle's edges are kept by a hundred-thousandth of its area, so
-/// that no pixel falls between two triangles that share one.
+/// loop may not. `MaskedOut` keeps its `meta_word` off location 3, by which the glyph
+/// pictures' text finds `VertexOut`'s to add a field at location 4. A triangle's edges
+/// are kept by a hundred-thousandth of its area, so that no pixel falls between two
+/// triangles that share one.
 #[cfg(not(exact_baked_shaders))]
 const SHADER: &str = r#"
 struct MaskedOut {
@@ -177,8 +179,8 @@ struct MaskedOut {
     @location(0) uv_or_local: vec2f,
     @location(1) colour: vec4f,
     @location(2) @interpolate(flat) payload_index: u32,
-    @location(3) @interpolate(flat) meta_word: u32,
-    @location(4) plane: vec2f,
+    @location(3) plane: vec2f,
+    @location(4) @interpolate(flat) meta_word: u32,
 }
 
 fn mask_texel(in: VertexOut) -> vec4f {

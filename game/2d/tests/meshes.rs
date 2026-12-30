@@ -622,32 +622,44 @@ fn a_refused_region_leaves_the_payloads_as_they_were() {
     );
 }
 
-/// A picture that arrives after the mesh is shown, in a layer or kept as the atlas: a
-/// part's own, or that of a mask which is not drawn.
-fn late(kept: bool, arrives: bool, mask: bool) -> Check {
-    let colour = [12, 230, 60, if mask { 100 } else { 255 }];
-    let cut = record::Cut::Grid { cols: 1, rows: 1 };
-    let data = record::write_picture([4, 4], Sampling::Nearest, 0, cut, &colour.repeat(16));
-    let mut hash = data::Hasher::new();
-    hash.bytes(&data);
-    let digest = hash.finish();
-    let entry = Entry {
+/// A picture of 4x4 pixels, in a layer or kept by its producer.
+fn picture(place: Place, sampling: Sampling, digest: u64, bytes: u32) -> Entry {
+    let kept = place == Place::Own;
+    Entry {
         handle: 42,
         digest,
         group: exact_game_asset::START,
-        bytes: data.len() as u32,
+        bytes,
         kind: Kind::Picture,
-        place: if kept { Place::Own } else { Place::Nearest },
-        sampling: Sampling::Nearest,
+        place,
+        sampling,
         border: 0,
         layer: if kept { u32::MAX } else { 0 },
         origin: [0, 0],
         size: [4, 4],
         cells: Cells::Grid([1, 1]),
         keepers: u32::from(kept),
+    }
+}
+
+/// A picture that arrives after the mesh is shown, in a layer or kept as the atlas: a
+/// part's own, or that of a mask which is not drawn.
+fn late(place: Place, arrives: bool, mask: bool) -> Check {
+    let kept = place == Place::Own;
+    let sampling = match place {
+        Place::Linear => Sampling::Linear,
+        _ => Sampling::Nearest,
     };
+    let colour = [12, 230, 60, if mask { 100 } else { 255 }];
+    let cut = record::Cut::Grid { cols: 1, rows: 1 };
+    let data = record::write_picture([4, 4], sampling, 0, cut, &colour.repeat(16));
+    let mut hash = data::Hasher::new();
+    hash.bytes(&data);
+    let digest = hash.finish();
+    let entry = picture(place, sampling, digest, data.len() as u32);
     let shelf = Shelf::default();
-    let catalogue = catalogue::write(4, [u32::from(!kept), 0], &[entry], &[]);
+    let layers = [Place::Nearest, Place::Linear].map(|p| u32::from(p == place));
+    let catalogue = catalogue::write(4, layers, &[entry], &[]);
     let mut arrival = Arrival::begin(&shelf, catalogue, 4096).unwrap();
     let sprites = if kept {
         Sprites::kept(&shelf, exact_game_asset::Texture(42))
@@ -706,10 +718,10 @@ fn late(kept: bool, arrives: bool, mask: bool) -> Check {
 
 #[test]
 fn a_late_picture_is_shown_by_a_mesh_that_does_not_change() {
-    for kept in [false, true] {
+    for place in [Place::Own, Place::Nearest, Place::Linear] {
         for mask in [false, true] {
-            late(kept, false, mask).unwrap();
-            late(kept, true, mask).unwrap();
+            late(place, false, mask).unwrap();
+            late(place, true, mask).unwrap();
         }
     }
 }
@@ -718,7 +730,9 @@ fn a_late_picture_is_shown_by_a_mesh_that_does_not_change() {
 fn the_shader_is_valid_beside_every_kind() {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     let none: &[Named] = &[];
-    for bits in 0..1u32 << 7 {
+    let letters = picture(Place::Own, Sampling::Nearest, 1, 0);
+    let letters = catalogue::write(4, [0; 2], &[letters], &[]);
+    for bits in 0..1u32 << 8 {
         let on = |bit: u32| bits & 1 << bit != 0;
         let mut sprites = Sprites::new(four());
         if on(0) {
@@ -745,6 +759,14 @@ fn the_shader_is_valid_beside_every_kind() {
         } else {
             sprites.meshes()
         };
+        if on(7) {
+            let shelf = Shelf::default();
+            Arrival::begin(&shelf, letters.clone(), 4096).unwrap();
+            let glyphs = vec![Glyph::new('?', [0, 0, 1, 1], 1.0, Vec2::ZERO)];
+            let id = GlyphSetId::new(30);
+            let set = GlyphSet::new(id, [0; 2], vec![], 8.0, 7.0, '?', glyphs);
+            sprites = sprites.glyph_picture(&shelf, exact_game_asset::Texture(42), set);
+        }
         let shader = new_renderer(sprites, 1).shaders().remove(0);
         let module = naga::front::wgsl::parse_str(&shader.text)
             .unwrap_or_else(|e| panic!("{bits:b}: {}", e.emit_to_string(&shader.text)));
