@@ -272,9 +272,7 @@ impl Prepared {
         if one_base {
             bases = Vec::new();
         }
-        let cluster_starts =
-            crate::grapheme::boundary_steps_compact(&flow.text, cells, Some(flow.is_ascii()), work)
-                .await;
+        let cluster_starts = crate::grapheme::GraphemeBounds::for_flow(&flow, work).await;
         let mut itemization =
             itemize::itemize_steps(&flow, styles, &merged, &cluster_starts, shaper, work).await?;
         // Emergency wrapping can emit a break at every grapheme. Reserve
@@ -584,12 +582,10 @@ impl Prepared {
             cells <= 1024 && !has_edges && !flow.has_place && !flow.has_paint_positions;
         let mut trim_end = prefix_table::<u32>(cells, !inline_trims);
         let mut trim_end_identity = true;
-        let mut all_text_no_shy = true;
         let mut all_at_base = resolved_default_base <= 1;
         let mut follows_space = false;
         for (i, &c) in flow.cells.iter().enumerate() {
             charge!(work);
-            all_text_no_shy &= c.is_text() && c.ch() != '\u{ad}';
             all_at_base &= resolved_default_base == 0 || merged.level(i) == Some(1);
             let c_style = flow.style(i);
             let ew = if has_edges { edge_width[i] } else { (0., 0.) };
@@ -752,7 +748,7 @@ impl Prepared {
             || (shaper_caps.unsafe_to_break
                 && shaper_caps.unsafe_to_concat
                 && owned_styles.len() == 1
-                && all_text_no_shy
+                && !flow.has_non_text
                 && all_at_base
                 && bases.is_empty()
                 && plain_measure

@@ -47,6 +47,18 @@ pub(super) fn engine<C: crate::Sources>(
         targets.clone(),
         wake.clone(),
     )?;
+    #[cfg(feature = "custom-sidebar")]
+    let mut sidebar_shown = None;
+    #[cfg(feature = "custom-sidebar")]
+    {
+        display
+            .host
+            .set_custom_sidebar(Some(display::paint::SidebarHost {
+                width: sidebar::DEFAULT_WIDTH as u32,
+                height: 0,
+                separated: false,
+            }))?;
+    }
     #[cfg(all(windows, feature = "uniform"))]
     let elsewhere = display.present_uniform(handle, wake.clone())?;
     #[cfg(not(all(windows, feature = "uniform")))]
@@ -306,6 +318,10 @@ pub(super) fn engine<C: crate::Sources>(
             if let Some((node, generation)) = input.status.take() {
                 display.host.press_placed(node, generation)?;
             }
+            #[cfg(feature = "tray")]
+            if let Some(closed) = input.popover.take() {
+                display.host.close_menu(closed.serial, closed.picked)?;
+            }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
             #[cfg(feature = "before-unload")]
@@ -336,6 +352,15 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "shell")]
             {
                 shell::point(handle, &targets, display.host.cursor());
+                #[cfg(feature = "custom-sidebar")]
+                {
+                    let active = display.host.has_custom_sidebar();
+                    if sidebar_shown.replace(active) != Some(active) {
+                        let _ = unsafe {
+                            PostMessageW(handle as HWND, sidebar::ACTIVE, usize::from(active), 0)
+                        };
+                    }
+                }
                 if let Some(opened) = opened.take() {
                     opened(shell::Window::new(handle));
                 }
@@ -424,6 +449,8 @@ pub(super) fn engine<C: crate::Sources>(
             } else {
                 options::queue(handle, &mut display, files.as_deref_mut(), &sender);
             }
+            #[cfg(feature = "tray")]
+            popover::publish(handle, &mut display, minimized)?;
             #[cfg(feature = "hints")]
             let active = !minimized && targets.look.active();
             #[cfg(feature = "hints")]

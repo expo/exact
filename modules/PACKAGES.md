@@ -846,7 +846,8 @@ component App:
 
 On Android the build of an app with the view links
 [ZXing](https://github.com/zxing/zxing), which reads the codes. It needs Gradle
-on `PATH` and downloads the library once. A device without a camera can install
+on `PATH`, as `exact check android` says when it is missing, and downloads the
+library once. A device without a camera can install
 the app, and the view then reports `missing`. The first corner of an `aztec`
 code is there the one nearest the top left of the picture.
 

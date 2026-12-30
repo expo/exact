@@ -104,7 +104,7 @@ impl Workspace {
             unit.schema.providers[0].targets.clear();
             add_sources(&root, targets, &mut unit.schema, &mut ws.consulted, bound)?;
             if let [target] = targets {
-                install::document_provider(&mut unit.schema, *target);
+                install::select_provider(&mut unit.schema, *target);
                 // Starting a monitor needs the person's action but presents no window.
                 if *target == Target::Windows && id == "local/global-pointer" {
                     for op in &mut unit.schema.operations {

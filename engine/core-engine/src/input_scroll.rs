@@ -731,6 +731,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         WindowTarget::NativeEnd { completed }
                     }
                     Some(_) if cfg!(exact_host_appkit) && !places => WindowTarget::NativeClip,
+                    Some((limit, _))
+                        if places
+                            && native.is_none()
+                            && !remeasures
+                            && matches!(axis, Along::Column)
+                            && session.jumps_past_rows(
+                                id,
+                                at.clamp(0., limit.min(maximum)) - offset.min(maximum),
+                            ) =>
+                    {
+                        WindowTarget::NativeJump(at.clamp(0., limit))
+                    }
                     _ if matches!(motion, ScrollMotion::End) => WindowTarget::End,
                     _ => WindowTarget::Anchor,
                 };

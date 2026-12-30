@@ -646,6 +646,8 @@ impl Display {
                 focus: None,
                 caret: None,
                 size,
+                #[cfg(feature = "custom-sidebar")]
+                sidebar_host: None,
             },
             nav: &self.nav,
             media: self.media.as_deref(),
