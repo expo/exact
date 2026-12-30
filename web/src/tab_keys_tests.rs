@@ -419,6 +419,37 @@ fn a_menu_button_hears_arrows_inside_keydown_and_leaves_them_to_keyup() {
 }
 
 #[test]
+fn a_grid_or_a_vertical_toolbar_with_authored_keys_keeps_both_arrows() {
+    let vertical = r#" aria-orientation="vertical""#;
+    for (role, attrs, inner, kept) in [
+        ("grid", " keyup=hear", "", true),
+        ("grid", " keycapture=hear", "", true),
+        ("grid", "", " keyup=hear", true),
+        ("grid", "", " keycapture=hear", true),
+        ("toolbar", &format!("{vertical} keycapture=hear"), "", true),
+        ("toolbar", vertical, " keyup=hear", true),
+        ("toolbar", " keycapture=hear", "", false),
+        ("group", " keyup=hear", "", false),
+        ("group", " keycapture=hear", "", false),
+    ] {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column role="{role}"{attrs}:
+        row{inner}:
+          button "Sort" popovertarget="sort"
+      column id="sort" role="menu" popover="auto":
+        button "Name""#
+        ));
+        let selection = select(&Plan::new(&compiled));
+        assert_eq!(selection.script.unwrap().keys, Some(Keys::Menus));
+        assert_eq!(
+            !selection.guarded_openers.is_empty(),
+            kept,
+            "{role}{attrs}{inner}"
+        );
+    }
+}
+
+#[test]
 fn a_group_that_keeps_both_arrows_needs_no_menu_button_listener() {
     let local = [
         ("grid", "", "gridcell"),

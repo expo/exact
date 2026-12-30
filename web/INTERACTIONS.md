@@ -122,7 +122,7 @@ When a `role="menu"` with `popover="auto"` opens from its button, focus moves to
 
 On the web, a `keydown` action around the menu button hears each arrow once, after the button handles it. To cancel opening, call `preventDefault()` in a `keydown` action on the button itself. A key handler on the menu or one of its items turns off automatic focus, so move focus yourself.
 
-A tab list, radio group or menu that uses Up and Down or has a key handler keeps those arrows. So does a grid or vertical toolbar with built-in keys or its own `keydown` action. A `keyup` action on the button or its toolbar also reserves both arrows. A grid’s `keyup` alone can leave the menu free to open. If you handle arrows in `keycapture`, call `preventDefault()` on the arrows you use.
+A tab list, radio group or menu that uses Up and Down or has a key handler keeps those arrows. So does a grid or vertical toolbar with built-in keys, or with a `keydown`, `keycapture` or `keyup` action on it or on an element between it and the button. A `keyup` action on the button or on any toolbar or grid around it also reserves both arrows. Elsewhere, such as in a horizontal toolbar, a `keycapture` action that uses an arrow needs `preventDefault()` to keep the menu closed.
 
 A `role="menu"` with `popover="auto"` closes when Tab or Shift+Tab moves focus out of it. The menu stays open when focus moves into a popover opened from it. To keep the menu open and focus in place, call `preventDefault()` for the `Tab` key in a `keydown` action. Put that action on an element around the menu to keep the built-in arrow keys.
 

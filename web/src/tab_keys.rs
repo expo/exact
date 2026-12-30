@@ -145,6 +145,7 @@ struct MemberPath {
     inherits: bool,
     wrapped: bool,
     guarded: bool,
+    heard: bool,
     enclosing_groups: Vec<u32>,
 }
 
@@ -194,8 +195,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut members = Vec::new();
     let mut automatic = BTreeSet::new();
     let mut keyup_sites = BTreeSet::new();
-    // A fixed grid or vertical toolbar reserves Up and Down for its own keydown.
-    let mut keydown_sites = BTreeMap::new();
+    let mut keydown_sites = BTreeSet::new();
+    let mut key_sites = BTreeSet::new();
+    // A fixed grid or vertical toolbar reserves Up and Down for the app's own keys.
+    let mut vertical_sites = BTreeSet::new();
     let mut authored = BTreeSet::new();
     // The toolbars and grids whose keys the app writes.
     let mut keyed = BTreeSet::new();
@@ -227,20 +230,26 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         for handler in node.handlers.iter() {
             let event = plan.handler(handler).event;
             if event == EventKind::Key {
-                let vertical = roles.len() == 1
-                    && (roles.contains("grid")
-                        || roles.contains("toolbar")
-                            && props::direct(plan, id, PropId::AccessibilityOrientation)
-                                == Some("vertical"));
-                keydown_sites.insert(id as u32, vertical);
+                keydown_sites.insert(id as u32);
             }
             if let Ok(row) = crate::active::events::admit(event) {
                 handles_keys |= matches!(row.dom, "keydown" | "keyup" | "keypress");
                 keyup |= row.dom == "keyup";
             }
         }
-        if keyup && (button || roles.contains("toolbar")) {
+        if handles_keys {
+            key_sites.insert(id as u32);
+        }
+        if keyup && (button || roles.contains("toolbar") || roles.contains("grid")) {
             keyup_sites.insert(id as u32);
+        }
+        if roles.len() == 1
+            && (roles.contains("grid")
+                || roles.contains("toolbar")
+                    && props::direct(plan, id, PropId::AccessibilityOrientation)
+                        == Some("vertical"))
+        {
+            vertical_sites.insert(id as u32);
         }
         if roles.contains("menu")
             && values(&guarded, id, PropId::Popover)
@@ -326,8 +335,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut held = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
     let mut wrapped = BTreeSet::new();
-    let check_openers =
-        !automatic.is_empty() && (!keyup_sites.is_empty() || !keydown_sites.is_empty());
+    let check_openers = !automatic.is_empty() && !key_sites.is_empty();
     let mut wrapped_openers = BTreeSet::new();
     let mut fieldset = false;
     // A single fixed menu item has no arrow destination.
@@ -373,16 +381,19 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                         !has(PropId::Href) && child.is_none_or(|id| !legends.contains(&id));
                 }
                 child = Some(parent);
-                let keydown = keydown_sites.get(&parent.0);
+                // Keys between the button and its group belong to the group too.
+                path.heard |= key_sites.contains(&parent.0);
                 if opener
                     && (keyup_sites.contains(&parent.0)
-                        || path.owners.is_empty() && keydown == Some(&true))
+                        || path.owners.is_empty()
+                            && path.heard
+                            && vertical_sites.contains(&parent.0))
                 {
                     path.guarded = true;
                     // A shared button can also appear outside this group.
                     guarded_openers.insert(if arm == node.arm { id as u32 } else { parent.0 });
                 }
-                if keydown.is_some() {
+                if keydown_sites.contains(&parent.0) {
                     path.wrapped = opener;
                     wrapped.extend(path.owners.iter().map(|&index| owners[index].site.0));
                 }

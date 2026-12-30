@@ -1395,6 +1395,7 @@ pub(crate) fn runtime_for(
     controls: bool,
     embed: bool,
     app_id: Option<&str>,
+    windows: crate::list_window::Selection,
 ) -> String {
     if !selected(plan) {
         return String::new();
@@ -1456,6 +1457,9 @@ pub(crate) fn runtime_for(
         ("field-modal", field && pane_modal),
         // A retained range adds comment boundaries but no element to the focus path.
         ("field-ranges", field && crate::viewport_list::enabled(plan)),
+        // A windowed list puts a rail and a slot around each row, and can leave a row unbuilt.
+        ("field-windows", field && windows.enabled()),
+        ("field-lazy", field && windows.lazy),
         // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
         // a column it finds hidden, so showing one takes another turn.
         ("split-asks", asks),

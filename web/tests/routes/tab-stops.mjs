@@ -1328,6 +1328,20 @@ export function tabStopTests({test,tab,afterAll}) {
       }
       await key(p,'ArrowDown','First');
     }),300000);
+    test(`tab lists a group with authored keys keeps Up and Down/${mode}`,()=>serve('local-kept-arrows',mode,async p=>{
+      const kept=['grid-keyup','grid-capture','row-capture','vertical-capture','toolbar-keyup'];
+      for(const [name,item] of [['ArrowDown','name'],['ArrowUp','date']]){
+        const seen={};
+        for(const id of [...kept,'toolbar-capture']){
+          await keyFrom(p,id,name);
+          await settle(p);
+          seen[id]=[await active(p),await p.evaluate(`${node('heard')}.textContent`)];
+          await p.evaluate("document.getElementById('sort').hidePopover()");
+        }
+        assert.deepEqual(seen,Object.fromEntries([...kept.map(id=>[id,[id,name]]),['toolbar-capture',[item,name]]]));
+      }
+      await menuKey(p,'grid-keyup','Enter','name','Enter still opens the menu');
+    }),300000);
     test(`tab lists a menu leaves its arrows to a shared item that hears them/${mode}`,()=>serve('local-menus',mode,async p=>{
       await keyFrom(p,'custom-button','ArrowDown','custom-button');
       await settle(p);

@@ -107,6 +107,7 @@ fn tab_stop_publications() {
         ),
         ("local-late", LATE.into()),
         ("local-menus", MENUS.into()),
+        ("local-kept-arrows", KEPT_ARROWS.into()),
         ("local-static", standalone(8)),
         ("local-static-large", standalone(64)),
         ("local-plain", PLAIN.into()),
@@ -449,6 +450,40 @@ component Keyed(name: string, hears: action(value: string)):
 component KeyedTab(name: string, hears: action(value: string)):
   view:
     button name role="tab" keyup=hears testId=name
+"#;
+
+// `watch` takes the event, so its keys go on to the button. No action hears `keydown`,
+// which would add the script's own check of the group.
+const KEPT_ARROWS: &str = r#"component App:
+  state heard = ""
+  action hear(key: string):
+    heard = key
+  action watch(key: string, e: KeyboardEvent):
+    heard = key
+  view:
+    main:
+      column role="grid" aria-label="Released" keyup=hear:
+        row role="row":
+          button "A" role="gridcell" popovertarget="sort" testId="grid-keyup"
+      column role="grid" aria-label="Captured" keycapture=watch:
+        row role="row":
+          Tool(name="grid-capture")
+      column role="grid" aria-label="Row":
+        row role="row" keycapture=watch:
+          button "C" role="gridcell" popovertarget="sort" testId="row-capture"
+      column role="toolbar" aria-label="Side" aria-orientation="vertical" keycapture=watch:
+        button "D" popovertarget="sort" testId="vertical-capture"
+      row role="toolbar" aria-label="Top" keyup=hear:
+        button "E" popovertarget="sort" testId="toolbar-keyup"
+      row role="toolbar" aria-label="Bottom" keycapture=watch:
+        button "F" popovertarget="sort" testId="toolbar-capture"
+      column id="sort" role="menu" popover="auto":
+        button "Name" testId="name"
+        button "Date" testId="date"
+      text heard testId="heard"
+component Tool(name: string):
+  view:
+    button name popovertarget="sort" testId=name
 "#;
 
 const PLAIN: &str = r#"component App
