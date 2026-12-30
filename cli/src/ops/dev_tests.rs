@@ -738,12 +738,12 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
     }
 
-    // Refused: host pack, non-direct profile, signed device build.
+    // A device build needs a signing choice.
     let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
     for (args, expected) in [
         (
             &["check", "ios", "--host-pack", "pack"][..],
-            ios_standalone.as_str(),
+            "--sign-identity",
         ),
         (
             &["build", "ios", "--host-pack", "pack", "--plan"][..],

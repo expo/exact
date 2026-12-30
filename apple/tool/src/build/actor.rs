@@ -73,15 +73,7 @@ pub fn link(
     return_if!(request.flag("plan") => Ok(outcome));
     let simulator = sdk == SdkTarget::Simulator;
     let signing = request.string("sign-identity").is_some();
-    let destination = if signing {
-        "device-signed"
-    } else {
-        sdk.as_str()
-    };
-    let out = request
-        .string("out")
-        .map(|p| request.cwd.join(p))
-        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination));
+    let out = crate::sign::ios_output(request, sdk);
     let options = if request.flag("release") {
         Options::release(simulator)
     } else {
