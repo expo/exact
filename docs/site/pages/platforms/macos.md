@@ -54,7 +54,32 @@ preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
 
 The window centres the row in a 320 × 400 point viewport with a visible edge. Save a different width, height, scheme or text scale to update the open preview. Large examples scale down to fit after layout. A scale of 1.5 sets the root font to 24 points. Omitted options follow the window, and the Mac’s settings stay unchanged.
 
-Use `reduced-motion=true` to test a reduced motion media query. The window uses the live clock. For a fixed `now`, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
+Use `reduced-motion=true` to test a reduced motion media query. The `w` and `i` shortcuts still open the full app.
+
+To compare a row one millisecond before its deadline and at the deadline, run `exact dev macos --preview "Before"` and then `exact dev macos --preview "Due"` with this app.
+
+```contract
+type Clock = { epochAtZero: number }
+
+component ReviewRow:
+  resource clock = exactTime() as shape Clock
+  view:
+    text (clock.epochAtZero + performanceNow() >= 1800000000000 ? "Due" : "Later")
+
+component App:
+  view:
+    ReviewRow()
+
+preview "Before"(now=1799999999999):
+  ReviewRow()
+
+preview "Due"(now=1800000000000):
+  ReviewRow()
+```
+
+The first preview stays on “Later” and the second stays on “Due” across layout edits. `now` fixes the date in Unix milliseconds. Timers, animations and `performanceNow()` keep running. Changing `now` reopens the sample. Omit it to use the live clock.
+
+Read `clock.epochAtZero + performanceNow()` together for the date. In a fixed preview, `epochAtZero` moves backward as elapsed time increases. Using it alone near midnight can show the previous day.
 
 By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
 
@@ -331,6 +356,7 @@ component App:
 
 - Give the row a literal `id` and each button its own. AppKit saves the arrangement under them, so keep them the same in later versions.
 - Put only buttons with a `press` directly in the row, without an `if` or `for` around them. To hide a button for a while, set its `display`, as in `display=(last == "Archived" ? "none" : "flex")`.
+- The default set in **Customize Toolbar** shows the toolbar that dragging it leaves on the current page, with its Back button, header actions and search. Those stay in place. A person can move or remove only the buttons of this row.
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
@@ -372,7 +398,7 @@ component App:
                 text `Message ${i}`
 ```
 
-Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it stays in place when you restore the toolbar's default set.
+Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it keeps its text and caret when you restore the toolbar's default set.
 
 ## Lay out a window with panes and a table
 
