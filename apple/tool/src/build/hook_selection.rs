@@ -477,6 +477,7 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "sidebar-disclosure"
                 | "collection-items"
+                | "radio-size"
                 | "system-actions"
                 | "page-turn"
                 | "page-turn-manual"

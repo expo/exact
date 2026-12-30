@@ -3,6 +3,8 @@ package exact.android
 
 internal const val RUST_SOURCES = false
 
+internal inline fun queryOwner(context: android.content.Context, waker: AuthFenceWaker) = waker
+
 internal fun wake(handle: Long, nowMs: Long): Boolean = false
 
 internal inline fun createStandalone(
