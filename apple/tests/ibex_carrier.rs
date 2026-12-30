@@ -1475,3 +1475,7 @@ fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
         .values()
         .any(|(_, text)| text == "gateVisitorHere{}"));
 }
+
+#[cfg(feature = "app-modules")]
+#[path = "ibex_carrier/push.rs"]
+mod push;

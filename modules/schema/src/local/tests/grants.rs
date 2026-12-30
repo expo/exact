@@ -956,14 +956,9 @@ fn remote_notification_is_fixed_in_the_signed_app() {
     assert_ne!(plain.delivery_capabilities(), sync.delivery_capabilities());
     sync.check(&plain).unwrap();
     let mut builder = exact_plan::builder::PlanBuilder::from_plan(exact_plan::Plan::default());
-    builder.module_event(
-        ("", NOTIFICATIONS),
-        PUSH_MESSAGE,
-        exact_plan::ActionsId(0),
-        "wake",
-        1,
-        25_000,
-    );
+    let body = builder.code(exact_plan::asm::Asm::new());
+    let action = builder.action("receive", &[], &[], body);
+    builder.module_event(("", NOTIFICATIONS), PUSH_MESSAGE, action, "wake", 1, 25_000);
     let wake = inspect(&app.0, builder.plan(), Target::Ios).unwrap();
     assert!(sync.check(&wake).unwrap_err().contains(PUSH_MESSAGE));
     assert_ne!(sync.delivery_capabilities(), wake.delivery_capabilities());

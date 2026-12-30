@@ -3585,10 +3585,15 @@ Omit the alert, badge and sound.
 `e.data` is the JSON text of `data`, here `{"visitor":"arrived"}`. A missing
 value gives the text `null`. The action runs without user activation. If iOS
 starts the app in the background, the first window takes over the same session
-and shows the updated state. The [example app](packages/notifications/tests/wake/app.contract)
-also sends a POST to a local server. Exact waits for the action's sends to
-finish for up to 25 seconds before answering iOS. Delivery is best effort,
-so refresh when the app opens too.
+and shows the updated state.
+
+Use a declared HTTP source to send a request before the window opens. The
+[example app](packages/notifications/tests/wake/app.contract) queues a POST
+to a local server for each delivery. Exact waits up to 25 seconds for that
+delivery's sends, including time spent in the queue, before answering iOS.
+A push handler cannot send to an app source such as an `app.ts` function.
+Its worker starts with the window. Other actions can still use it.
+Delivery is best effort, so refresh when the app opens too.
 
 #### Exchange a native token for an Expo push token
 

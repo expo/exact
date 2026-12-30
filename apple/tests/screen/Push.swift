@@ -1,25 +1,76 @@
+import CoreGraphics
 import Foundation
 
 enum UIBackgroundFetchResult { case noData, newData, failed }
 @MainActor final class UIApplication {
   static let shared = UIApplication()
   var delegate: AnyObject? = AppDelegate()
+  var connectedScenes = [SceneDelegate]()
 }
-@MainActor final class AppDelegate {
-  var pendingSession: SessionView?
+class UIResponder: NSObject {}
+class UIViewController: UIResponder {}
+@MainActor final class AppDelegate: TransportAppDelegate {
+  func allocateSessionId() -> UInt64 { 1 }
+  func sharedExactApp() -> Int { 1 }
 }
-@MainActor final class SessionView {
+enum UIScreen {
+  static let main = (bounds: CGRect.zero, scale: 1)
+}
+final class SceneDelegate {
+  var delegate: AnyObject? { self }
+  var window: SceneDelegate? { self }
+  let rootViewController: AnyObject? = ScreenController()
+}
+final class ScreenController: TransportScreen {
+  let isPrimaryScene = true
+  var rootedLaunch = false
+  var location = "/"
+  var restorationActivity: String?
+  var sessions = [SessionView]()
+  var soleSession: SessionView? { sessions.first }
+  func shouldAttachTransport() -> Bool { true }
+}
+final class SessionView: NSObject {
   let session = UnsafeMutableRawPointer(bitPattern: 1)
+  let identity: UInt64 = 1
+  var frame = CGRect.zero
+  var viewport = CGSize.zero
+  let font: Float = 17
+  var transport: TransportOwner?
   var bodies = [String]()
   var pending = Set<UInt64>()
-  func take() { fatalError("published before adoption") }
+  var frames = 0
+  var turns = 0
+  init(frame: CGRect, identity: UInt64, openAtCreation: Bool, exactApp: Int) {}
+  func sessionError() -> String { "" }
+  func dispose() {}
+  func setNeedsLayout() {}
+  func take() { frames += 1 }
 }
-@MainActor func wakeSession(start: Bool) -> SessionView? {
-  let app = UIApplication.shared.delegate as! AppDelegate
-  if start && app.pendingSession == nil { app.pendingSession = SessionView() }
-  return app.pendingSession
+func pumpWindowlessModules(_ view: SessionView) { view.turns += 1 }
+func exact_session_open(_: UnsafeMutableRawPointer, _: UnsafePointer<UInt8>?, _: Int) -> Bool {
+  true
 }
-@MainActor func finishWindowlessTurn(_: SessionView) {}
+func exact_session_resize(_: UnsafeMutableRawPointer, _: Float, _: Float, _: Float) -> Bool { true }
+
+final class URLCarrier {
+  var pumped: (() -> Void)?
+  var changed: (() -> Void)?
+  var closed = false
+  var pumps = 0
+  init(queue: DispatchQueue) {}
+  func attach(session: UnsafeMutableRawPointer, changed: @escaping () -> Void) {
+    self.changed = changed
+  }
+  func install() {}
+  func close() { closed = true }
+  func pump() { pumps += 1 }
+  func takeKept() -> Data? { nil }
+  func openKept(location: String, kept: Data) -> Bool { true }
+  func preload(exlsURL: URL, planURL: URL?) {}
+  func preload(planURL: URL?, location: String) {}
+  func preload(planData: Data, location: String) {}
+}
 @MainActor func exact_push_wake(
   _: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ first: inout UInt64,
   _ end: inout UInt64
@@ -58,7 +109,27 @@ enum UIBackgroundFetchResult { case noData, newData, failed }
     let view = app.pendingSession!
     precondition(view.bodies == [#"{"visitor":2}"#, #"{"visitor":3}"#])
     precondition(replies[2].isEmpty && replies[3].isEmpty)
+    let carrier = view.transport!.carrier
+    precondition(carrier.pumps == 2)
     view.pending.remove(2)
+    carrier.changed!()
+    guard view.frames == 0 && view.turns == 3 else {
+      print("published before adoption")
+      exit(1)
+    }
+    let scene = SceneDelegate()
+    ui.connectedScenes = [scene]
+    let screen = scene.rootViewController as! ScreenController
+    prepareAppTransport(screen)
+    let unused = screen.launchTransports[0].carrier
+    screen.sessions = [adoptPendingSession(app, .zero)!]
+    installAppTransport(screen, screen.sessions[0])
+    guard view.transport?.carrier === carrier && !carrier.closed && unused.closed else {
+      print("lost transport")
+      exit(1)
+    }
+    carrier.changed!()
+    precondition(view.frames == 1)
     let limit = Date().addingTimeInterval(5)
     while replies[2].isEmpty && Date() < limit {
       RunLoop.main.run(mode: .default, before: limit)

@@ -569,26 +569,26 @@ pub unsafe extern "C" fn exact_app_module_emit(
 }
 
 /// # Safety
-/// The caller owns the session and lends a JSON record and two ticket bounds for this turn.
+/// The caller owns the session and lends a JSON record and two send counts for this turn.
 #[cfg(any(not(exact_core_product), exact_push_wakes))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_push_wake(
     raw: *mut c_void,
     body: *const u8,
     len: usize,
-    first: &mut u64,
-    end: &mut u64,
+    before: &mut u64,
+    after: &mut u64,
 ) -> bool {
     let_or_return!(Some(session) = raw.cast::<Session>().as_mut() => false);
     let settle = session.settler();
     let_or_return!(Some(loaded) = session.engine.as_mut() => false);
-    *first = loaded.engine.next_ticket();
+    *before = loaded.engine.send_count();
     let result = loaded.engine.module_wake(
         exact_core_plan::NOTIFICATIONS_PACKAGE,
         "pushmessage",
         |plan, ty| event_value(plan, ty, body, len),
     );
-    *end = loaded.engine.next_ticket();
+    *after = loaded.engine.send_count();
     settle(loaded);
     result == Verdict::Accepted
 }
@@ -597,12 +597,12 @@ pub unsafe extern "C" fn exact_push_wake(
 /// The bounds must come from exact_push_wake on this live session.
 #[cfg(any(not(exact_core_product), exact_push_wakes))]
 #[no_mangle]
-pub unsafe extern "C" fn exact_push_pending(raw: *mut c_void, first: u64, end: u64) -> bool {
+pub unsafe extern "C" fn exact_push_pending(raw: *mut c_void, before: u64, after: u64) -> bool {
     let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
     session
         .engine
         .as_ref()
-        .is_some_and(|loaded| loaded.engine.sends_pending(first..end))
+        .is_some_and(|loaded| loaded.engine.sends_pending(before, after))
 }
 
 unsafe fn event_value(

@@ -448,14 +448,31 @@ fn background_modes(manifest: &Value) -> &[Value] {
 pub const REMOTE_NOTIFICATION: &str = "remote-notification";
 
 pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Result<bool, String> {
-    let event = super::push_messages(plan);
-    if event && !approves(manifest, "notifications.push") {
+    let Some(event) = super::notification_event(plan, PUSH_MESSAGE) else {
+        return Ok(
+            requests_remote_notification(manifest) && approves(manifest, "notifications.push")
+        );
+    };
+    if !approves(manifest, "notifications.push") {
         return Err("Add notifications.push to app.json grants or remove pushmessage.".into());
     }
-    if event && !requests_remote_notification(manifest) {
+    if !requests_remote_notification(manifest) {
         return Err("Add remote-notification to host.ios.backgroundModes in app.json or remove pushmessage.".into());
     }
-    Ok(requests_remote_notification(manifest) && approves(manifest, "notifications.push"))
+    let action = plan.action(event.action);
+    for step in exact_plan::bytecode::instructions_of(plan.code_at(action.body)).flatten() {
+        if step.op != exact_plan::Opcode::Send {
+            continue;
+        }
+        let name = plan.str(exact_plan::StrId(step.args[1] as u32));
+        if plan.fetch_named(name).is_none()
+            && plan.module_named(name).is_none()
+            && !exact_plan::host_owned_source(name)
+        {
+            return Err(format!("pushmessage cannot send to `{name}` before a window opens. Use a declared HTTP source or move this send to a window action."));
+        }
+    }
+    Ok(true)
 }
 
 pub fn requests_remote_notification(manifest: &Value) -> bool {

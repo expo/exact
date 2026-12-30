@@ -497,6 +497,46 @@ fn remote_notification_requires_the_grant_and_mode_for_a_root_wake() {
 }
 
 #[test]
+fn pushmessage_cannot_send_to_a_worker_that_needs_a_window() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let fixture = root().join("modules/packages/notifications/tests/wake");
+    fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "export function save(id: string): string { return id; }",
+    )
+    .unwrap();
+    let source = fs::read_to_string(fixture.join("app.contract"))
+        .unwrap()
+        .replace(
+            "  view:",
+            "  action manual:\n    send result = save(seen)\n  view:",
+        )
+        .replace(
+            "      text seen",
+            "      text seen\n      button \"Save\" press=manual",
+        );
+    let check = |source: &str| {
+        fs::write(&entry, source).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!()
+        };
+        crate::admit_ios_plan(&plan, app.path(), false)
+    };
+    check(&source).unwrap();
+    let errors = check(&source.replace("refresh(e.data)", "save(e.data)")).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("pushmessage")
+            && e.message.contains("save")
+            && e.message.contains("HTTP")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn reminder_listener_requires_a_standalone_host() {
     let app = root().join("modules/packages/notifications/tests/shows");
     let output = tempfile::tempdir().unwrap();
