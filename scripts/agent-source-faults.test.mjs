@@ -1,15 +1,18 @@
 // Driver plumbing for `fail source` / `pass source`: launch specs, CLI fault requests,
 // and arranged vs unarranged resource and mutation failure accounting (#2294 Phase 1).
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { faultSpecOf } from '../host/web/faults.js';
 import { main } from './agent.mjs';
 import { failureMark, faultSpec, leadingFaultStep, runFaultStep, unarranged } from './agent-launch-facts.mjs';
 import { faultRequest } from './agent-prefer.mjs';
-import { sourceHoldRefusal } from './agent-test.mjs';
+import { runTests, sourceHoldRefusal } from './agent-test.mjs';
+import { engineTests } from './coverage.mjs';
 import { ROOT, contractTool } from './tools.mjs';
+
+const engineTest = await engineTests(['chromium']);
 
 /** Runs `script`, a child that drives `runTests` on the authored tests in `file`, within 30 s. The Contract compiler
  * compiles `file` here first, so the child's deadline never includes a compiler rebuild waiting on Cargo. */
@@ -377,3 +380,56 @@ test('CLI fault operations unwrap quoted prefixes and multi-word source messages
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+engineTest.chromium('web-js fails a package send, a package read and a declared fetch before asking them, as native does', async () => {
+  mkdirSync(join(ROOT, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(ROOT, 'target/fail-package-')), file = join(dir, 'app.test.contract');
+  try {
+    mkdirSync(join(dir, 'node_modules/@exact'), { recursive: true });
+    symlinkSync(join(ROOT, 'packages/in-app-browser'), join(dir, 'node_modules/@exact/in-app-browser'), process.platform === 'win32' ? 'junction' : 'dir');
+    writeFileSync(join(dir, 'app.contract'), `use inAppBrowserStatus, openBrowser, InAppBrowserStatus, BrowserResult from "@exact/in-app-browser"
+
+shape Note
+  title: string
+
+source note(id: string) as shape Note
+  url "https://api.example.test/notes/{id}"
+
+component App
+  resource status = inAppBrowserStatus() as shape InAppBrowserStatus else empty()
+  resource first = note("1") as shape Note else empty()
+  mutation opened as shape BrowserResult
+  action open
+    send opened = openBrowser(url="https://example.test/")
+  view
+    column
+      button "Open" testId="open" press=open
+      text \`\${failed(status)} \${failed(first)} \${failed(opened)}\` testId="failed"
+`);
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'FailPackage', app: { name: 'FailPackage', id: 'dev.exact.failpackage' } }));
+    writeFileSync(file, `answer fetch "https://api.example.test/notes/" with 200 {"title": "Milk"}
+
+test "none fails unarmed"
+  clock data
+  expect text "failed" == "false false false"
+
+test "each fails when armed"
+  fail source inAppBrowserStatus
+  fail source note "offline" times 1
+  fail source openBrowser "blocked" times 1
+  clock data
+  expect text "failed" == "true true false"
+  tap "open"
+  clock data
+  expect text "failed" == "true true true"
+`);
+    const { spawnSync } = await import('node:child_process');
+    const built = spawnSync(process.execPath, ['host/web/build.mjs', '--render', 'none'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
+    expect(built.status, built.stderr + built.stdout).toBe(0);
+    const result = await runTests({ host: 'web', file, app: dir });
+    expect(result.results.flatMap(r => r.failures)).toEqual([]);
+    expect(result.passed).toBe(2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 90_000);
