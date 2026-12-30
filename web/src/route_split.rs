@@ -308,6 +308,16 @@ pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), S
     Ok(())
 }
 
+/// Give a page a new element when the width makes it a sheet or a pushed page. Its contents move
+/// into it, and keep the focus and their scroll positions where the browser has `moveBefore`.
+pub(crate) fn change_pages(dom: &mut String) -> Result<(), String> {
+    dom.patch(
+        "if(!node){node=document.createElement(row.tag);",
+        "const was=routeSheetWas(node,row);if(was)node=null;if(!node){node=document.createElement(row.tag);\
+if(was)cursor=routeSheetMove(was,node,cursor);",
+    )
+}
+
 fn has_declaration(plan: &Plan) -> bool {
     crate::plan::has_prop(plan.bindings.iter(), PropId::NavigationSplit)
 }
@@ -367,10 +377,12 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
 
 /// Whether a page that asks for its presentation or its own column names its visit. A repeated sound
 /// goes on or ends by it (`sounds.js`), and so does what `visitVisible()` says of the pages below
-/// (`route-covered.js`).
+/// (`route-covered.js`). A split finds by it the page that asks for `push` in place of a modal.
 pub(crate) fn names_visit(plan: &Plan, site: usize) -> bool {
     let covered = super::covered::enabled(plan);
-    owns_modal_presentation(plan, site) && (crate::commands::selected(plan).sound_loops || covered)
+    let split = selected(plan) && has_presentation(plan);
+    owns_modal_presentation(plan, site)
+        && (crate::commands::selected(plan).sound_loops || covered || split)
         || covered && (width(plan, site).is_some() || bound_width(plan, site))
 }
 
@@ -382,6 +394,67 @@ pub(crate) fn has_presentation(plan: &Plan) -> bool {
 
 pub(crate) fn declared_sheets(plan: &Plan) -> bool {
     !plan.facts.route_options.sheets.is_empty()
+}
+
+/// Whether the route is a sheet in a compact window and a pushed page in a wider one.
+pub(crate) fn compact_sheet(route: &exact_plan::RoutesRow) -> bool {
+    route.presentation == exact_plan::RoutePresentation::ModalOnCompact
+}
+
+/// Whether the width of the window can make a declared route a sheet.
+pub(crate) fn compact_sheets(plan: &Plan) -> bool {
+    declared_sheets(plan) && plan.routes.iter().any(|route| compact_sheet(&route))
+}
+
+/// The pages that can ask to open over the page below, which then still shows.
+fn overlay_sites<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
+    (0..plan.nodes.len()).filter(|&site| {
+        plan.router.is_some()
+            && owns_modal_presentation(plan, site)
+            && props::binding(plan, site, PropId::NavigationPresentation).is_some_and(|b| {
+                literal_value(plan, b.expr).is_none_or(|v| matches!(v, "modal" | "sheet"))
+            })
+    })
+}
+
+pub(crate) fn asks_overlay(plan: &Plan) -> bool {
+    overlay_sites(plan).next().is_some()
+}
+
+/// Whether the page on top can be one that asks to open over the page below. Only the commit tells
+/// what it asks for. With `alone`, a page that the runtime of declared sheets presents is none.
+fn asks_on_top(plan: &Plan, alone: bool) -> Option<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for site in overlay_sites(plan) {
+        let node = plan.node(exact_plan::NodesId(site as u32));
+        let routes = exact_core_plan::native_tables::page_routes(plan, &node, |_| true);
+        if routes.is_empty() {
+            return Some("true".into());
+        }
+        let declared = alone && presents_declared(plan, site);
+        let sheets = &plan.facts.route_options.sheets;
+        let names_of = routes.iter().map(|route| plan.str(route.name));
+        names.extend(names_of.filter(|&name| !declared || !sheets.contains(name)));
+    }
+    let names = serde_json::to_string(&names).expect("route names are strings");
+    (names != "[]").then(|| format!("{names}.includes(routeTop()[1])"))
+}
+
+/// Whether `visit`, a page that is not on top, shows below a modal, in a document that keeps it. A
+/// declared sheet that opened as a whole page shows nothing below.
+pub(crate) fn beneath(plan: &Plan, visit: &str) -> Option<String> {
+    if top_only(plan) {
+        return None;
+    }
+    let asks = asks_on_top(plan, true).map(|asks| match asks.as_str() {
+        "true" => format!("nav.stack.at(-2)?.[0]==={visit}[0]"),
+        _ => format!("nav.stack.at(-2)?.[0]==={visit}[0]&&{asks}"),
+    });
+    // A split places its own columns, and `routeSplitUnder` answers there.
+    let sheets = declared_sheets(plan) && plan.route_splits.is_empty();
+    let under = sheets.then(|| format!("routeUnder({visit})"));
+    let tests: Vec<_> = asks.into_iter().chain(under).collect();
+    (!tests.is_empty()).then(|| format!("({})", tests.join("||")))
 }
 
 /// Whether the runtime of declared sheets can present this page. A page that computes its
@@ -467,6 +540,9 @@ pub(crate) fn sheet_notes(
         if !plan.facts.route_options.sheets.contains(name) {
             continue;
         }
+        // A page that asks for a modal is one in a wide window too.
+        let compact = |r: &exact_plan::RoutesRow| compact_sheet(r) && plan.str(r.name) == name;
+        let mode = mode && !plan.routes.iter().any(|r| compact(&r));
         let same = stops.is_some_and(|value| {
             plan.routes.iter().any(|r| {
                 plan.str(r.name) == name && value.split_ascii_whitespace().eq(plan.sheet_stops(r))
@@ -500,16 +576,26 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
             && plan.sheet_stops(r).nth(1).is_some()
     });
     // `showModal()` moves the focus to the first control. A command can have focused another one.
-    let claims = crate::commands::selected(plan).claims_focus;
+    // So can the person have, in a page that the width makes a sheet.
+    let claims = crate::commands::selected(plan).claims_focus || compact_sheets(plan);
     let source =
         super::select_template(source, "placement", !plan.route_sheet_placements.is_empty());
+    let split = !plan.route_splits.is_empty();
+    let source = super::select_template(&source, "compact-split", split);
+    let source = super::select_template(&source, "compact", compact_sheets(plan));
     let source = super::select_template(&source, "focus-claim", claims);
+    let source = super::select_template(&source, "asks", asks_overlay(plan));
+    let under = !split && !top_only(plan);
+    let under = under && (plan.facts.binding_graph.get() || selected(plan));
+    let source = super::select_template(&source, "under", under);
     let fades = plan.facts.route_options.page_fade;
     let source = super::select_template(&source, "page-fade", fades);
     let source = limit_template(plan, &source);
     super::select_template(&source, "resize", resize)
 }
 
+/// The specs of the declared sheets and their script. `routeSheetSpec` gives none for a visit that
+/// the browser draws as a whole page.
 pub(crate) fn sheet_runtime(plan: &Plan) -> String {
     let mut sizes = plan.route_form_widths.iter().peekable();
     let sheets: serde_json::Map<_, _> = plan
@@ -527,8 +613,14 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
             let stops: Vec<_> = plan.sheet_stops(route).collect();
             // Prefix names so a route cannot match an inherited property.
             let mut spec = serde_json::json!([stops, width]);
-            if let Some(word) = plan.sheet_placement(i) {
-                spec.as_array_mut().unwrap().push(word.into());
+            let word = plan.sheet_placement(i);
+            let compact = compact_sheet(&route);
+            let spec_row = spec.as_array_mut().unwrap();
+            if word.is_some() || compact {
+                spec_row.push(word.into());
+            }
+            if compact {
+                spec_row.push(1.into());
             }
             Some((format!("${name}"), spec))
         })
@@ -981,10 +1073,20 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
     // An explicitly visible child can paint and take focus inside a hidden ancestor.
     let covered = format!("[data-route-list][data-route-top=false]{sheet_not}");
     let width_ex = pick(bound(plan), "[data-route-width],");
+    // A page that covers the window covers the list too.
+    let opens_over = has_route_modal(plan) || has_presentation(plan);
+    let beside = pick(opens_over, ":not([data-route-over])");
+    let over = pick(
+        opens_over,
+        format!(
+            "[data-route-over]{{{LIST_COVER}}}{}",
+            cover("[data-route-over]")
+        ),
+    );
     let mut style = format!(
         "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
 [data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}\
-@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}{}}}}}\
+@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}{}}}{over}}}\
 [data-route-top=false]{{visibility:hidden}}",
         cover(&format!("[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex})")),
         cover(&covered),
@@ -996,7 +1098,7 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
     widths.dedup();
     style.push_str(&format!("@media {}{{", min_query(plan)));
     for width in widths {
-        let list = format!("[data-route-list=\"{width}\"][data-route-top=false]");
+        let list = format!("[data-route-list=\"{width}\"][data-route-top=false]{beside}");
         let detail = format!("{list}~[data-route-top=true]:not([data-route-modal])");
         style.push_str(&format!(
             concat!(
@@ -1015,11 +1117,14 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
     }
     style.push('}');
     if bound(plan) {
-        style.push_str(concat!(
-            "[data-route-width]{visibility:visible;position:absolute!important;box-sizing:border-box;inline-size:var(--route-width)!important;inset-inline-end:auto!important}",
-            "[data-route-width]~[data-route-top=true]:not([data-route-modal]){position:absolute!important;inset-inline-start:var(--route-width)!important}",
-            "[data-route-split-empty]{display:none!important}",
-            "[data-route-width][data-route-top=true]>[data-route-split-empty]{display:flex!important;position:absolute!important;box-sizing:border-box;inset-block:0;inset-inline-start:100%;inline-size:calc(100vw - var(--route-width))}"
+        style.push_str(&format!(
+            concat!(
+                "[data-route-width]{beside}{{visibility:visible;position:absolute!important;box-sizing:border-box;inline-size:var(--route-width)!important;inset-inline-end:auto!important}}",
+                "[data-route-width]{beside}~[data-route-top=true]:not([data-route-modal]){{position:absolute!important;inset-inline-start:var(--route-width)!important}}",
+                "[data-route-split-empty]{{display:none!important}}",
+                "[data-route-width][data-route-top=true]>[data-route-split-empty]{{display:flex!important;position:absolute!important;box-sizing:border-box;inset-block:0;inset-inline-start:100%;inline-size:calc(100vw - var(--route-width))}}"
+            ),
+            beside = beside,
         ));
     }
     style
@@ -1200,6 +1305,7 @@ pub(crate) fn append_cold_split_attrs(
     collapsed: &[String],
     empty: bool,
     modal: Option<usize>,
+    over: bool,
     attrs: &mut String,
 ) -> bool {
     use std::fmt::Write;
@@ -1226,8 +1332,9 @@ pub(crate) fn append_cold_split_attrs(
     }
     if let Some(width) = list {
         let _ = write!(attrs, " data-route-list=\"{width}\"");
+        attrs.push_if(over, " data-route-over=\"\"");
     }
-    list.is_some()
+    list.is_some() && !over
 }
 
 pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String> {
@@ -1308,6 +1415,31 @@ pub(crate) fn scripted_width(plan: &Plan, page: &DevStyleSnapshot) -> Option<Rea
         })
 }
 
+/// What the pages beside `node` ask for in place of their declared presentation, by visit.
+fn cold_modes<'a>(
+    plan: &Plan,
+    node: &SsrNode<'_>,
+    runner: &'a DevStyleSnapshot,
+) -> std::collections::HashMap<String, &'a str> {
+    let parent = node.parent.and_then(|id| runner.view_node(id));
+    (parent.into_iter())
+        .flat_map(|parent| parent.child_nodes())
+        .filter_map(|pane| {
+            let mode = pane.props.str(PropId::NavigationPresentation)?;
+            Some((cold_pane_key(plan, runner, &pane)?, mode))
+        })
+        .collect()
+}
+
+/// Whether the page on top covers the list below it, as in `routeSplitCommit`: a modal is open, and
+/// the top page asks for no overlay that leaves the list in view.
+pub(crate) fn cold_over(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
+    let top = selected_stack(plan, runner).and_then(|stack| visit_key(stack.last()?));
+    let modes = cold_modes(plan, node, runner);
+    let mode = top.and_then(|top| modes.get(&top).copied());
+    !matches!(mode, Some("modal" | "sheet")) && cold_modal(plan, node, runner).is_some()
+}
+
 /// Where the stack's first modal is. As in `routeSplitModal`, the root is none.
 pub(crate) fn cold_modal(
     plan: &Plan,
@@ -1315,15 +1447,7 @@ pub(crate) fn cold_modal(
     runner: &DevStyleSnapshot,
 ) -> Option<usize> {
     use exact_plan::RoutePresentation::{FullScreen, Sheet};
-    let parent = node.parent.and_then(|id| runner.view_node(id));
-    let presented: std::collections::HashSet<_> = (parent.iter())
-        .flat_map(|parent| parent.child_nodes())
-        .filter(|pane| {
-            let mode = pane.props.str(PropId::NavigationPresentation);
-            matches!(mode, Some("modal" | "sheet" | "fullscreen"))
-        })
-        .filter_map(|pane| cold_pane_key(plan, runner, &pane))
-        .collect();
+    let modes = cold_modes(plan, node, runner);
     let declared = |visit| {
         let name = visit_route_name(visit);
         plan.routes.iter().any(|route| {
@@ -1332,9 +1456,13 @@ pub(crate) fn cold_modal(
     };
     let stack = selected_stack(plan, runner)?;
     (stack.iter().enumerate().skip(1))
-        .find(|(_, visit)| {
-            declared(visit) || visit_key(visit).is_some_and(|key| presented.contains(&key))
-        })
+        .find(
+            |(_, visit)| match visit_key(visit).and_then(|key| modes.get(&key).copied()) {
+                Some("push") => false,
+                Some("modal" | "sheet" | "fullscreen") => true,
+                _ => declared(visit),
+            },
+        )
         .map(|(at, _)| at)
 }
 
@@ -1414,6 +1542,9 @@ pub(crate) fn runtime_for(
     }
     let pane_modal = has_route_modal(plan);
     let has_modal = pane_modal || has_presentation(plan);
+    // `routeSplitAskedModes` reads what each mounted page asks for in place of its declared
+    // presentation. `routeSplitUnder` tells whether a visit shows below a modal. Only the commit
+    // tells what a page that opens asks for, so with `split-late` the page below one that can ask counts.
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
@@ -1450,6 +1581,10 @@ pub(crate) fn runtime_for(
                     .any(|(_, node)| crate::active::events::form(plan, &node)),
         ),
         ("split-overlay", has_modal),
+        ("split-late", asks_overlay(plan)),
+        ("split-under", decl_split && has_modal && watched(plan)),
+        ("split-over", has_modal && !decl_split),
+        ("split-compact", decl_split && compact_sheets(plan)),
         ("split-tabs", super::tab_contexts(plan)),
         // `Number` reads `0x10`, `0o10` and `0b10`. Rust, and so the engine, does not.
         ("split-width", asks || bound(plan)),
@@ -1474,6 +1609,7 @@ pub(crate) fn runtime_for(
     ] {
         source = super::select_template(&source, choice, selected);
     }
-    js.push_script(&source);
+    let asks = asks_on_top(plan, false).unwrap_or_default();
+    js.push_script(&source.replace("$asksOnTop", &asks));
     js
 }

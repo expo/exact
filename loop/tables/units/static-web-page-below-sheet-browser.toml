@@ -1,0 +1,18 @@
+check = "bun test web/tests/page-below-sheet-browser.test.mjs"
+measured_ms = 13000
+budget_ms = 30000
+linux_budget_ms = 30000
+
+builds = "The script publishes each page through Cargo."
+
+exclusive = ["build-directory", "browser"]
+
+gate = false
+
+platform = "linux"
+
+package = "exact-static-web"
+
+paths = ["web", "engine", "contract", "plan", "tools/browser/launch.mjs"]
+
+reason = "A real browser changes what the page below a sheet shows, resizes the window across the compact width and measures where each declared or requested presentation puts its page."

@@ -1100,8 +1100,12 @@ impl<'a> NodeContext<'a> {
                         let media = split_width
                             .as_ref()
                             .map_or("&&routeSplitMedia.matches", |_| "");
+                        let entry = split::visit_entry(plan, scope, node.arm);
+                        let entry = entry.unwrap_or_else(|| split::visit_by_key(plan, key, false));
+                        let below = split::beneath(plan, "v")
+                            .map_or_else(String::new, |test| format!("||(v=>v&&{test})({entry})"));
                         format!(
-                            "...routeSplitView('s{id}'+k,{key}==={outlet}||splitActive{media},shown=>{children})"
+                            "...routeSplitView('s{id}'+k,{key}==={outlet}||splitActive{media}{below},shown=>{children})"
                         )
                     } else {
                         format!("children:{children}")

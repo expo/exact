@@ -532,7 +532,11 @@ fn prepare_inner(
         plan.facts.route_options.restored = drop;
     }
     if standalone {
-        plan.facts.route_options.sheets = map.declared_modals().iter().cloned().collect();
+        let compact = (plan.routes.iter())
+            .filter(|route| routes::split::compact_sheet(route))
+            .map(|route| plan.str(route.name).to_owned());
+        let sheets = map.declared_modals().iter().cloned().chain(compact);
+        plan.facts.route_options.sheets = sheets.collect();
     }
     census.read_settings(manifest, &plan)?;
     plan.facts.mounted_refs = census.mounted_refs;

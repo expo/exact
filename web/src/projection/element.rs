@@ -533,6 +533,7 @@ pub(super) fn open(
                             &split::cold_collapsed(plan, runner, &node),
                             split::cold_empty(runner, &node),
                             modal,
+                            list.is_some() && covered && split::cold_over(plan, &node, runner),
                             attrs,
                         );
                     split::append_cold_modal_attrs(plan, runner, site.0 as usize, &node, id, attrs);

@@ -1014,6 +1014,11 @@ pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
         .then(|| "routeSplitRevision".into())
 }
 
+/// The input that changes when the width of the window makes a page a sheet or a pushed page.
+pub(crate) fn compact_width(plan: &Plan) -> Option<String> {
+    crate::routes::split::compact_sheets(plan).then(|| "routeCompact()".into())
+}
+
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
 /// components in the row take as arguments, because they read them when the row is drawn.
 fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
@@ -1069,6 +1074,7 @@ pub(crate) fn row_plan(plan: &Plan, id: usize, scope: &Scope) -> Result<RowInput
         };
         deps.push(visibility);
         deps.extend(split_revision(plan));
+        deps.extend(compact_width(plan));
     }
     Ok(RowInputs { deps, fast })
 }
