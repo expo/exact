@@ -3,17 +3,23 @@
 //! Each call is a future on the library's one thread. A turn runs the futures that can go on, and
 //! ends when none can.
 pub mod http;
+#[doc(hidden)]
+pub mod join;
 pub mod json;
 mod runtime;
 pub mod slab;
+mod spawn;
 mod state;
 mod table;
+mod timeout;
 mod value;
 
 pub use exact_library_abi as abi;
+pub use join::join_all;
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::thread;
 pub use slab::{Row, Rows};
+pub use spawn::spawn;
 pub use state::State;
 pub use table::{Kept, Table};
 

@@ -885,13 +885,7 @@ pub fn apple_provider(
                 include_bytes!("../../../registry/declarations/calls.json"),
             ),
             login_item::PACKAGE_ID => login_item::provider(plan, id),
-            vision::PACKAGE_ID => linked_slice(
-                plan,
-                id,
-                vision::schema(),
-                vision::CALLS,
-                include_bytes!("../../../registry/declarations/vision.json"),
-            ),
+            vision::PACKAGE_ID => vision::linked(plan, id),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
@@ -1083,21 +1077,8 @@ pub fn apple_provider(
     }
     let mut access = apple_access(app, &schema.package_id, target, &grants)?;
     if schema.package_id == vision::PACKAGE_ID {
-        use exact_grants::{Grant, GrantSet};
-        let manifest = release::read_manifest(app)?;
-        for line in grant_lines(&manifest).filter(|line| !line.contains(['\r', '\n'])) {
-            let Ok(set) = GrantSet::parse(line) else {
-                continue;
-            };
-            for grant in set.iter() {
-                let Grant::FsRead(prefix) = grant else {
-                    continue;
-                };
-                let parts = prefix.components();
-                if parts[0] == "app:" {
-                    access.names.push(format!("fs.read {}", parts.join("/")));
-                }
-            }
+        for folder in vision::folders(app)? {
+            access.names.push(format!("fs.read {folder}"));
         }
         access.names.sort_unstable();
         access.names.dedup();

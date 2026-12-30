@@ -1,5 +1,5 @@
 //! The on-device prompt client and its locked ML Kit libraries (LLP 1133.016).
-use super::{libraries::Libraries, maps, push, push::Credentials, Result};
+use super::{libraries::Libraries, maps, push, push::Credentials, vision, Result};
 use exact_module_schema::{
     local::{self, language_model},
     ModuleSchema, Target,
@@ -157,30 +157,57 @@ pub(super) fn project<'a>(
     credentials: Option<Credentials>,
     shared: Option<&'a SharedLock>,
 ) -> Option<[(&'static str, &'a str); 5]> {
+    let faces = vision::provider(plan).is_some();
     macro_rules! variant {
-        ($partner:literal $(, $lock:literal)?) => {{
-            let [immediate, signal, plain @ ..] = files!["prompt/":
+        ($folder:literal, $prefix:literal, $partner:literal $(, $lock:literal)?) => {{
+            let [immediate, signal, plain @ ..] = files![$folder:
                 concat!($partner, "-immediate.lockfile"), concat!($partner, "-signal.lockfile")
                 $(, $lock)?];
             match credentials {
-                None => (concat!("partner=", $partner), plain.first()?.1),
-                Some(Credentials::Immediate) => (concat!("partner=", $partner, "\npasskeys=immediate"), immediate.1),
-                Some(Credentials::Signal | Credentials::Google) => (concat!("partner=", $partner, "\npasskeys=signal"), signal.1),
+                None => (concat!($prefix, "partner=", $partner), plain.first()?.1),
+                Some(Credentials::Immediate) => (concat!($prefix, "partner=", $partner, "\npasskeys=immediate"), immediate.1),
+                Some(Credentials::Signal | Credentials::Google) => (concat!($prefix, "partner=", $partner, "\npasskeys=signal"), signal.1),
             }
         }};
     }
+    macro_rules! partners {
+        ($($args:literal),+) => {
+            if faces {
+                variant!("prompt/faces/", "faces=true\n", $($args),+)
+            } else {
+                variant!("prompt/", "", $($args),+)
+            }
+        };
+    }
     let (options, lock) = match (provider(plan).is_some(), maps::used(plan), push::used(plan)) {
-        (true, false, false) => variant!("model", "gradle.lockfile"),
-        (true, true, false) => variant!("maps", "maps.lockfile"),
-        (true, false, true) => variant!("push", "push.lockfile"),
-        (true, true, true) => variant!("both", "both.lockfile"),
-        (false, true, true) => variant!("map-push", "map-push.lockfile"),
-        (false, true, false) => variant!("map-credentials"),
+        (true, false, false) => partners!("model", "gradle.lockfile"),
+        (true, true, false) => partners!("maps", "maps.lockfile"),
+        (true, false, true) => partners!("push", "push.lockfile"),
+        (true, true, true) => partners!("both", "both.lockfile"),
+        (false, true, true) => partners!("map-push", "map-push.lockfile"),
+        (false, true, false) if faces => variant!(
+            "prompt/faces/",
+            "faces=true\n",
+            "map-credentials",
+            "map-credentials.lockfile"
+        ),
+        (false, true, false) => variant!("prompt/", "", "map-credentials"),
+        (false, false, true) if faces => variant!(
+            "prompt/faces/",
+            "faces=true\n",
+            "face-push",
+            "face-push.lockfile"
+        ),
+        (false, false, false) if faces => variant!("prompt/faces/", "faces=true\n", "face"),
         (false, false, _) => return None,
     };
     let [build, settings] = files!["prompt/": "build.gradle", "settings.gradle"];
     let (lock, verification) = match shared {
         Some(sdk) => (sdk.lock.as_str(), sdk.verification.as_str()),
+        None if faces => (
+            lock,
+            files!["prompt/faces/": "verification-metadata.xml"][0].1,
+        ),
         None => (lock, REVIEWED),
     };
     Some([
@@ -270,9 +297,15 @@ pub(super) fn link_shared(
     if let Some(credentials) = credentials {
         packages.push((credentials.manifest(), None));
     }
+    let faces = vision::provider(plan).is_some();
+    if faces {
+        packages.push((vision::MANIFEST, Some(vision::NATIVE)));
+    }
     let id = if model {
         packages.push((MANIFEST, None));
         ID
+    } else if faces {
+        vision::ID
     } else {
         maps::ID
     };
