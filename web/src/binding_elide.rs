@@ -319,7 +319,7 @@ pub(crate) fn enter_row(
         let node = plan.node(site);
         if node.node_type == exact_kernel_style::NodeType::Control as u8
             && crate::resource::range_rows::sole_text(plan, site, &node)
-                .and_then(|text| crate::plan::literal_string(plan, plan.binding(text).expr))
+                .and_then(|(_, text)| crate::plan::literal_string(plan, plan.binding(text).expr))
                 .is_some()
         {
             let mut inner = scope.clone();

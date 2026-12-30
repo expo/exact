@@ -242,6 +242,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             send_keys: mask & 262144 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
+            app_direct: false,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
             app_download: mask & 64 != 0,
@@ -1098,4 +1099,17 @@ fn app_code_selects_the_library_flag_without_javascript_and_leaves_plain_apps_un
     assert!(core_plain
         .product_rustflags()
         .contains(&"exact_app_library"));
+
+    // 4.1: app.rs + app.ts without direct imports must NOT link exact_app_direct.
+    let mut mixed_no_direct = SessionArchive::for_plan_with_code(&plan, true, true, None).unwrap();
+    let (_, _, args) = mixed_no_direct.recipe("out", "aarch64-apple-ios", "rust", "session");
+    assert!(!args.iter().any(|arg| arg.contains("exact_app_direct")));
+    mixed_no_direct.app_direct = true;
+    let (_, _, args) = mixed_no_direct.recipe("out", "aarch64-apple-ios", "rust", "session");
+    assert!(args.iter().any(|arg| arg.contains("exact_app_direct")));
+
+    core_plain.ibex_carrier = true;
+    assert!(!core_plain.product_rustflags().contains(&"exact_app_direct"));
+    core_plain.app_direct = true;
+    assert!(core_plain.product_rustflags().contains(&"exact_app_direct"));
 }

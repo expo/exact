@@ -2,7 +2,7 @@
 
 use crate::gltf::model_fault;
 use crate::gltf_accessor::Accessor;
-use crate::gltf_json::Json;
+use crate::gltf_json::{Json, Within};
 use crate::gltf_motion::no;
 use crate::Fault;
 use exact_game_asset::animation::clip_id;
@@ -33,6 +33,7 @@ pub(crate) fn read(
     let rows = json
         .get("animations")
         .optional_list()
+        .within("animations")
         .map_err(model_fault)?;
     if !rows.is_empty() && hz == 0 {
         return Err(no(
@@ -48,7 +49,7 @@ pub(crate) fn read(
         let name = a
             .get("name")
             .text()
-            .map_err(|w| no("A-model-clip-name", &context, w))?;
+            .map_err(|w| no("A-model-clip-name", &format!("{context}.name"), w))?;
         if name.is_empty() || out.iter().any(|a| clip_id(&a.name) == clip_id(name)) {
             return Err(no(
                 "A-model-clip-name",
@@ -56,7 +57,11 @@ pub(crate) fn read(
                 "clip names must be nonempty with distinct name hashes",
             ));
         }
-        let samplers = a.get("samplers").list().map_err(model_fault)?;
+        let samplers = a
+            .get("samplers")
+            .list()
+            .within(format_args!("{context}.samplers"))
+            .map_err(model_fault)?;
         let mut curves = vec![Vec::new(); nodes.len() * 3];
         #[cfg(debug_assertions)]
         {
@@ -71,9 +76,9 @@ pub(crate) fn read(
             let index = sampler
                 .get("output")
                 .index()
-                .map_err(|w| no("A-model-keys", &location, w))?;
+                .map_err(|w| no("A-model-keys", &format!("{location}.output"), w))?;
             let output = Accessor::read(json, bin, index)
-                .map_err(|w| no("A-model-keys", &format!("{location}.accessors[{index}]"), w))?;
+                .map_err(|w| no("A-model-keys", &format!("{location}.output"), w))?;
             if !output_kind(output) || ![3, 4].contains(&output.components) {
                 return Err(no(
                     "A-model-keys",
@@ -94,6 +99,7 @@ pub(crate) fn read(
         for (c, channel) in a
             .get("channels")
             .list()
+            .within(format_args!("{context}.channels"))
             .map_err(model_fault)?
             .iter()
             .enumerate()
@@ -103,7 +109,7 @@ pub(crate) fn read(
             let source = target
                 .get("node")
                 .index()
-                .map_err(|w| no("A-model-target", &location, w))?;
+                .map_err(|w| no("A-model-target", &format!("{location}.target.node"), w))?;
             let node = nodes
                 .iter()
                 .position(|n| n.source as usize == source)
@@ -114,7 +120,11 @@ pub(crate) fn read(
                         "channel is outside the selected model",
                     )
                 })?;
-            let path = target.get("path").text().map_err(model_fault)?;
+            let path = target
+                .get("path")
+                .text()
+                .within(format_args!("{location}.target.path"))
+                .map_err(model_fault)?;
             let track = match path {
                 "translation" => 0,
                 "rotation" => 1,
@@ -141,7 +151,11 @@ pub(crate) fn read(
                     "duplicate channel for one node and path",
                 ));
             }
-            let sampler = channel.get("sampler").index().map_err(model_fault)?;
+            let sampler = channel
+                .get("sampler")
+                .index()
+                .within(format_args!("{location}.sampler"))
+                .map_err(model_fault)?;
             let s = samplers.get(sampler).ok_or_else(|| {
                 no(
                     "A-model-sampler",
@@ -154,7 +168,10 @@ pub(crate) fn read(
             let interpolation = if s.get("interpolation").absent() {
                 "LINEAR"
             } else {
-                s.get("interpolation").text().map_err(model_fault)?
+                s.get("interpolation")
+                    .text()
+                    .within(format_args!("{location}.interpolation"))
+                    .map_err(model_fault)?
             };
             let interpolation = match interpolation {
                 "STEP" => 0,
@@ -162,14 +179,13 @@ pub(crate) fn read(
                 "CUBICSPLINE" => 2,
                 _ => return Err(no("A-model-sampler", &location, "unknown interpolation")),
             };
-            let output_index = s.get("output").index().map_err(model_fault)?;
-            let output = Accessor::read(json, bin, output_index).map_err(|w| {
-                no(
-                    "A-model-keys",
-                    &format!("{location}.accessors[{output_index}]"),
-                    w,
-                )
-            })?;
+            let output_index = s
+                .get("output")
+                .index()
+                .within(format_args!("{location}.output"))
+                .map_err(model_fault)?;
+            let output = Accessor::read(json, bin, output_index)
+                .map_err(|w| no("A-model-keys", &format!("{location}.output"), w))?;
             let factor = if interpolation == 2 { 3 } else { 1 };
             if !(output.kind == 5126 || (track == 1 && output_kind(output)))
                 || output.components != if track == 1 { 4 } else { 3 }
@@ -252,14 +268,18 @@ pub(crate) fn read(
         let extras = a.get("extras").get("exact");
         let mut sim = Clip::build(name, length);
         if !extras.get("rootMotion").absent() {
-            let source = extras.get("rootMotion").index().map_err(model_fault)?;
+            let source = extras
+                .get("rootMotion")
+                .index()
+                .within(format_args!("{context}.extras.exact.rootMotion"))
+                .map_err(model_fault)?;
             let node = nodes
                 .iter()
                 .position(|n| n.source as usize == source)
                 .ok_or_else(|| {
                     no(
                         "A-model-root",
-                        &format!("{context}.rootMotion nodes[{source}]"),
+                        &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                         "root is outside the selected model",
                     )
                 })?;
@@ -274,14 +294,14 @@ pub(crate) fn read(
             if root.parent != NONE || keys.first().is_none_or(|k| k.tick != 0 || k.value != rest) {
                 return Err(no(
                     "A-model-root",
-                    &format!("{context}.rootMotion nodes[{source}]"),
+                    &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                     "root motion needs a scene root translation starting at rest at tick zero",
                 ));
             }
             if node as u32 != common_root {
                 return Err(no(
                     "A-model-root-scope",
-                    &format!("{context}.rootMotion nodes[{source}]"),
+                    &format!("{context}.extras.exact.rootMotion nodes[{source}]"),
                     "place every drawable node and influencing joint under one common root before extracting motion",
                 ));
             }
@@ -301,15 +321,16 @@ pub(crate) fn read(
         for (m, marker) in extras
             .get("markers")
             .optional_list()
+            .within(format_args!("{context}.extras.exact.markers"))
             .map_err(model_fault)?
             .iter()
             .enumerate()
         {
-            let location = format!("{context}.markers[{m}]");
+            let location = format!("{context}.extras.exact.markers[{m}]");
             let time = marker
                 .get("time")
                 .float()
-                .map_err(|w| no("A-model-marker", &location, w))?;
+                .map_err(|w| no("A-model-marker", &format!("{location}.time"), w))?;
             let tick = quantize(time, hz).ok_or_else(|| {
                 no(
                     "A-model-marker",
@@ -320,7 +341,7 @@ pub(crate) fn read(
             let name = marker
                 .get("name")
                 .text()
-                .map_err(|w| no("A-model-marker", &location, w))?;
+                .map_err(|w| no("A-model-marker", &format!("{location}.name"), w))?;
             if tick > length || name.is_empty() {
                 return Err(no(
                     "A-model-marker",
@@ -361,9 +382,10 @@ fn times(
     let index = sampler
         .get("input")
         .index()
-        .map_err(|w| no("A-model-keys", location, w))?;
+        .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
+    let input = Accessor::read(json, bin, index)
+        .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
     let location = format!("{location}.accessors[{index}]");
-    let input = Accessor::read(json, bin, index).map_err(|w| no("A-model-keys", &location, w))?;
     if input.kind != 5126 || input.components != 1 {
         return Err(no("A-model-keys", &location, "times must be float SCALAR"));
     }

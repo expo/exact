@@ -15,7 +15,7 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
-const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+pub(crate) const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 
 const fn crc_table() -> [u32; 256] {
     let mut table = [0u32; 256];
