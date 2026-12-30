@@ -30,6 +30,7 @@ exact-js-value = { path = "../js/value" }
 exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex", features = ["test-zone"] }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
+exact-service-http = { path = "../services/http" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-location = { path = "../location" }
 exact-plan = { path = "../plan" }

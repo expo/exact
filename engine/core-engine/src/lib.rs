@@ -34,6 +34,7 @@ mod page_motion;
     not(exact_core_product),
     exact_mac_key_groups,
     exact_control_focus,
+    exact_focus_groups,
     target_os = "linux"
 ))]
 pub mod recovery;

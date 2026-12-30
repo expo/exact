@@ -511,6 +511,7 @@ mod tests {
             "js/ibex",
             "painted",
             "plan",
+            "services/http",
             "session",
             "web",
         ] {
