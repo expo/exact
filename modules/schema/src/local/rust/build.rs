@@ -175,26 +175,15 @@ impl Provider {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<String, String> {
         let sources = home(&self.directory, &self.inputs)?;
-        let cache = cargo_home(&self.directory, variables);
-        let mut folders = vec![
-            (Some(target_dir.to_owned()), "target"),
-            (Some(rust.into()), "rust"),
-            (
-                cache.as_ref().and_then(|dir| dunce::canonicalize(dir).ok()),
-                "cargo",
-            ),
-            (cache, "cargo"),
-            (user_home(variables), "~"),
-            (Some(sources), ""),
-        ];
-        // Rust uses the last match. Keep the source mapping last when the roots coincide.
-        folders.sort_by(|a, b| a.0.cmp(&b.0));
-        folders.dedup();
-        let flags = folders.iter().filter_map(|(from, to)| {
-            let from = from.as_ref()?.display();
-            Some(format!("--remap-path-prefix={from}={to}"))
-        });
-        Ok(flags.collect::<Vec<_>>().join("\u{1f}"))
+        Ok(remap_paths(
+            &self.directory,
+            variables,
+            [
+                (target_dir.to_owned(), "target"),
+                (rust.into(), "rust"),
+                (sources, ""),
+            ],
+        ))
     }
 
     /// The app's release records what the provider builds from, so Cargo may read nothing else.
@@ -326,6 +315,30 @@ fn records<'a>(messages: &'a str, reason: &'static str) -> impl Iterator<Item = 
         .filter(move |line| line.contains(reason))
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(move |row| row["reason"] == reason)
+}
+
+/// Cargo's encoded flags for source locations in a program or a provider.
+/// Rust takes the last matching prefix. Order parents before their children
+/// and prefer the caller's source name when two roots coincide.
+pub fn remap_paths(
+    workspace: &Path,
+    variables: &BTreeMap<OsString, OsString>,
+    roots: impl IntoIterator<Item = (PathBuf, &'static str)>,
+) -> String {
+    let mut folders = BTreeMap::new();
+    let home = user_home(variables).map(|path| (path, "~"));
+    let cache = cargo_home(workspace, variables).map(|path| (path, "cargo"));
+    for (path, name) in home.into_iter().chain(cache).chain(roots) {
+        if let Ok(real) = dunce::canonicalize(&path) {
+            folders.insert(real, name);
+        }
+        folders.insert(path, name);
+    }
+    folders
+        .into_iter()
+        .map(|(path, name)| format!("--remap-path-prefix={}={name}", path.display()))
+        .collect::<Vec<_>>()
+        .join("\u{1f}")
 }
 
 pub fn cargo_home(workspace: &Path, env: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {

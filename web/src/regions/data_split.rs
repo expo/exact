@@ -357,7 +357,7 @@ fn boot(
 /// long each time up to 32 seconds. The boot declares `t` and `w`, half of the first wait, and its
 /// `go` starts the wait over when an event calls it. The boot also listens for the browser to be
 /// back online. No `<` stands here, because an inline script escapes it.
-pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=3e4>w?2:1),";
+pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=w>3e4||2),";
 
 /// One attempt runs at a time. Activation removes the boot's script before it changes the page,
 /// so an error after that is the app's and is not tried again.
@@ -393,20 +393,21 @@ fn capture(
             "<script>{{{setup}let s=document.currentScript,{named}w,o,t,d=e=>{{",
             "if(e){{if({closed})return;",
             "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}])}}",
-            "o||={open}.catch(e=>{{{refuse};console.error(e);s.isConnected&&(o=0,{retry}",
-            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}})))}})}},",
-            "go=e=>{{w=e?250:w;d()}};",
+            "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected)o=0,{retry}",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}},",
+            "go=e=>{{if(e)w=250;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];{root}.addEventListener('click',d,1);go(1)}}",
             "</script>"
         ),
         named = pick(named, "r=s.parentNode,"),
         root = choose(named, "r", "s.parentNode"),
-        // Activation removes a form that is not the app's, and a press held on it. The publisher
-        // writes no `method`.
+        // Activation removes a control that is not the app's, and a press held on it. Leave the press
+        // to the browser, which may send a form. Each control of the app has a key.
+        // The browser presses a label's control too, and that press comes here again.
         closed = cold.inert.closest(
             "e.target",
-            "a[href],[inert],:disabled:not(fieldset),[method]",
+            ":is(button,input,label):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
         ),
         refuse = if media {
             "d.held&&=d.held.filter(x=>x[2]?.call)"

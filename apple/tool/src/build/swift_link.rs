@@ -326,7 +326,7 @@ const ATOM_PRESS: [&str; 2] = [
     "apple/fonts/AtomPress.swift",
 ];
 
-fn link_label_layout(sources: &mut Vec<PathBuf>) {
+pub(super) fn link_label_layout(sources: &mut Vec<PathBuf>) {
     let layout = root().join("apple/swift/TextSelectionLayout.swift");
     if !sources.contains(&layout) {
         sources.push(layout);
@@ -1306,7 +1306,7 @@ pub(super) fn compile_and_link(
     )]));
     args.extend(swift_defines(captured_defines(captured)));
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
-    if simulator && !ctx.own.module_host {
+    if ctx.own.simulator_checks(ctx.options) {
         if hooks.nested_paging_fixture {
             sources.group("tool/tests/nested_paging", &["Witness", "PlacementWitness"]);
         }

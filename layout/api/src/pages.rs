@@ -100,15 +100,19 @@ impl<V> Page<V> {
 
     #[inline(always)]
     fn set_tag(&mut self, at: usize, tag: u64) {
-        if tag != 0 {
-            if at >= self.tags.len() {
-                self.tags.resize(at + 1, 0);
-            }
-            self.tags[at] = tag;
-        } else if at < self.tags.len() {
-            self.tags[at] = 0;
+        if tag != 0 || at < self.tags.len() {
+            write_tag(&mut self.tags, at, tag);
         }
     }
+}
+
+/// One body for every table.
+#[inline(never)]
+fn write_tag(tags: &mut Vec<u64>, at: usize, tag: u64) {
+    if at >= tags.len() {
+        tags.resize(at + 1, 0);
+    }
+    tags[at] = tag;
 }
 
 /// A table of the pages that have a live slot. A page keeps its place in memory as the
@@ -165,9 +169,17 @@ struct DenseChunk {
 }
 
 impl PageIndex {
+    /// The place of a key on an overflow page.
     #[inline(always)]
     fn place(&self, slot: u128) -> Option<(usize, usize)> {
-        Some((self.get(slot >> 8)?, (slot & 255) as usize))
+        Some((self.get_apart(slot >> 8)?, (slot & 255) as usize))
+    }
+
+    /// `get` for the few keys on overflow pages, as one body.
+    #[cold]
+    #[inline(never)]
+    fn get_apart(&self, number: u128) -> Option<usize> {
+        self.get(number)
     }
 }
 
@@ -248,13 +260,28 @@ impl<V> Pages<V> {
         self.pages.get_mut(i)?.slots.get_mut(at)?.as_mut()
     }
 
+    /// `locate` for a key that may stand on an overflow page.
+    #[cold]
+    #[inline(never)]
+    fn locate_overflow(&self, slot: u128) -> Option<(usize, usize)> {
+        let primary = split_primary(slot).and_then(|(number, at, tag)| {
+            let i = self.index.get_apart(number)?;
+            let page = self.page(i);
+            (page.slots.get(at).is_some_and(Option::is_some) && page.tag_at(at) == tag)
+                .then_some((i, at))
+        });
+        primary.or_else(|| self.index.place(slot))
+    }
+
     #[cold]
     #[inline(never)]
     fn get_overflow(&self, slot: u128) -> Option<&V> {
-        let (i, at) = self.locate(slot)?;
+        let (i, at) = self.locate_overflow(slot)?;
         self.page(i).slots.get(at)?.as_ref()
     }
 
+    /// `locate` notes the page. Where nothing is written here, the compiler loads the table's
+    /// fields ahead of each loop with a `get_mut`, and saves them around the loop's calls.
     #[cold]
     #[inline(never)]
     fn get_mut_overflow(&mut self, slot: u128) -> Option<&mut V> {
@@ -324,7 +351,7 @@ impl<V> Pages<V> {
         debug_assert!(number >= PRIMARY_LIMIT);
         let i = self
             .index
-            .get(number)
+            .get_apart(number)
             .unwrap_or_else(|| self.push_page(number));
         let page = &mut *self.pages[i];
         let at = (slot & 255) as usize;
@@ -647,7 +674,6 @@ impl NodeMarks {
         }
     }
 
-    #[inline]
     pub fn insert(&mut self, key: NodeKey) -> bool {
         if self.inline_len != INLINE_SPILLED {
             let len = usize::from(self.inline_len);
@@ -754,7 +780,6 @@ impl NodeMarks {
         );
     }
 
-    #[inline]
     pub fn contains(&self, key: &NodeKey) -> bool {
         if self.inline_len != INLINE_SPILLED {
             return self.inline[..usize::from(self.inline_len)].contains(key);
@@ -881,6 +906,7 @@ impl<V> Pages<V> {
         index
     }
 
+    #[inline(never)]
     fn remove_page(&mut self, index: usize, number: u128) {
         self.recent.set(NO_RECENT);
         self.index.remove(number);

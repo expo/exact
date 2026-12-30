@@ -25,27 +25,32 @@ private struct Part {
 }
 
 private struct Document {
-  var text = ""
+  let text: String
   var bases: [Part] = []
   var spans: [Part] = []
   var readings: [(Part, String)] = []
 
   init(_ runs: [ReadingRun]) throws {
+    text = runs.map(\.base).joined()
+    var edges = Set(text.indices.map { $0.utf16Offset(in: text) })
+    edges.insert(text.utf16.count)
     var start = 0
     for run in runs {
       let length = run.base.utf16.count
-      text += run.base
+      guard edges.contains(start + length) else {
+        throw ModuleCallError.invalidArgument(
+          field: "runs",
+          detail: "Run \(run.id) ends inside a character. Keep the whole character in one run.")
+      }
       let base = Part(id: run.id, range: NSRange(location: start, length: length))
       bases.append(base)
       if let ruby = run.reading, !ruby.isEmpty, length > 0 { readings.append((base, ruby)) }
       defer { start += length }
       guard !run.spans.isEmpty else { continue }
-      var edges = Set(run.base.indices.map { $0.utf16Offset(in: run.base) })
-      edges.insert(length)
       var last = 0
       for span in run.spans.sorted(by: { $0.start < $1.start }) {
         guard let a = Int(exactly: span.start), let b = Int(exactly: span.end),
-          a >= last, b > a, edges.contains(a), edges.contains(b)
+          a >= last, b > a, b <= length, edges.contains(start + a), edges.contains(start + b)
         else {
           throw ModuleCallError.invalidArgument(
             field: "spans",
@@ -85,7 +90,11 @@ final class Sentence: LocalReadingText_ReadingText {
         field: "scale", detail: "Use a number above 0 and up to 1.")
     }
     let fill = try next.highlightColor.map(highlight)
-    let replace = props?.runs != next.runs || props?.singleLine != next.singleLine
+    // Canonically equivalent bases can have different span offsets.
+    let sameRuns = props?.runs.elementsEqual(next.runs) {
+      $0 == $1 && $0.base.utf16.elementsEqual($1.base.utf16)
+    }
+    let replace = sameRuns != true || props?.singleLine != next.singleLine
     if replace { document = try Document(next.runs) }
     let restyle = replace || props?.scale != next.scale
     let reveal = restyle || props?.revealed != next.revealed

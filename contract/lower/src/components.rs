@@ -872,6 +872,7 @@ impl<'a> Lowerer<'a> {
             let outer = std::mem::replace(&mut self.parents, parents);
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
+            let outer_radio = std::mem::take(&mut self.in_radio_row);
             self.fills.push((fill_arm, (parent, arm)));
             let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);
@@ -888,6 +889,7 @@ impl<'a> Lowerer<'a> {
             self.fills.pop();
             self.parents = outer;
             self.parent_horizontal_flex = outer_flex;
+            self.in_radio_row = outer_radio;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();
             }

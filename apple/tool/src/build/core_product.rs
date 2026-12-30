@@ -42,6 +42,7 @@ impl Own {
 #[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
+    pub(super) phone: bool,
     pub(super) embedded: bool,
     /// The module host stays on this machine ([`push_quick`]).
     pub(super) quick: bool,
@@ -195,7 +196,7 @@ impl Selected {
 
     pub(super) fn of(action: &BuildAction<'_>) -> Self {
         let (own, observed) = match action {
-            BuildAction::ModuleHost(..) => (Some(Own::DynamicCore), false),
+            BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkPath { core: true, .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
@@ -207,6 +208,7 @@ impl Selected {
         };
         Self {
             own,
+            phone: matches!(action, BuildAction::PhoneHost),
             module_host: matches!(action, BuildAction::ModuleHost(..)),
             embedded: matches!(action, BuildAction::Embed { .. }),
             observed,
@@ -272,6 +274,7 @@ impl Selected {
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.uikit.window_rotors = exact_core_plan::window_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
@@ -439,6 +442,8 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.glass_availability =
+            self.links_every_reader(resident) || selection::glass_availability(plan);
         self.config.screen_turn = self.links_every_reader(resident) || selection::screen_turn(plan);
         self.config.uikit.resource_usage =
             self.links_every_reader(resident) || selection::resource_usage(plan);
@@ -622,7 +627,7 @@ impl Selected {
     }
 
     pub(super) fn simulator_checks(&self, options: Options) -> bool {
-        options.simulator && !self.module_host
+        options.simulator && !self.module_host && !self.phone
     }
 
     pub(super) fn is_shared_host(&self) -> bool {
@@ -677,6 +682,9 @@ impl Selected {
 
     /// What names the product apart from the default one; nothing for the default.
     pub(super) fn suffix(&self) -> &'static str {
+        if self.phone {
+            return "-dev-phone";
+        }
         self.own.map_or("", |own| own.suffix(self.observed))
     }
 

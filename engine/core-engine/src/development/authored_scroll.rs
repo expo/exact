@@ -54,12 +54,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(error) => dev.list_error = Some(format!("list placement failed: {error:?}")),
             }
         }
+        moved |= Self::settle_drags(session, &mut self.view, &mut dev.drag_axes);
         if let Some(held) = dev.scroll_requests.take() {
-            let (requests, scrolled) = Self::settle_scrollers(held, session, &mut self.view);
+            let (requests, scrolled) =
+                Self::settle_scrollers(held, session, &mut self.view, &mut dev.drag_axes);
             dev.scroll_requests = Some(requests);
             moved |= scrolled;
         }
-        moved |= Self::settle_drags(session, &mut self.view);
         if moved {
             self.view.forget_frames();
         }
@@ -177,6 +178,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         held: Requests,
         session: &Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
+        axes: &mut BTreeMap<SlotId, bool>,
     ) -> (Requests, bool) {
         let (core, reader) = (session.core(), session.reader());
         let (mut requests, mut moved) = (Requests::new(), false);
@@ -200,7 +202,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 _ => None,
             };
             let [horizontal, left] = core.computed_style(id).map_or([false; 2], |style| {
-                [style.horizontal_scroll(), style.scrolls_left()]
+                [style.report_across(bounds.travel()), style.scrolls_left()]
             });
             let mut asked = [request(PropId::ScrollLeft), request(PropId::ScrollTop)];
             if bounds.travel().0 > 0.
@@ -230,6 +232,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             let next = requested.unwrap_or(offset).clamp(0., maximum);
             if next != offset {
+                axes.insert(id, horizontal);
                 view.numbers.remember_offset(id, next);
                 moved = true;
             }
@@ -239,10 +242,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Keep each offset that a drag left inside its range on its own axis, as a platform does
     /// when content shrinks. A scroller that is not laid out keeps its offsets.
-    fn settle_drags(session: &Session<DATA, SELECT>, view: &mut PublicationState<SELECT>) -> bool {
+    fn settle_drags(
+        session: &Session<DATA, SELECT>,
+        view: &mut PublicationState<SELECT>,
+        axes: &mut BTreeMap<SlotId, bool>,
+    ) -> bool {
         let core = session.core();
         let mut moved = false;
-        for id in view.numbers.scrolled() {
+        let scrolled = view.numbers.scrolled();
+        axes.retain(|id, _| scrolled.contains(id));
+        for id in scrolled {
             let bounds = core.layout_extended(id).and_then(|e| e.scroll());
             let laid = bounds.is_some() || !core.is_scroller(id);
             let Some(style) = core.computed_style(id).filter(|_| laid) else {
@@ -252,17 +261,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 continue;
             }
             let (x, y) = bounds.map_or((0., 0.), |bounds| bounds.travel());
-            let (along, across) = if style.horizontal_scroll() {
-                (x, y)
-            } else {
-                (y, x)
-            };
-            if view.numbers.scroll_offset(id) > along {
-                view.numbers.remember_offset(id, along);
+            let horizontal = style.report_across((x, y));
+            let (along, across) = if horizontal { (x, y) } else { (y, x) };
+            let offset = view.numbers.scroll_offset(id);
+            let cross = view.numbers.crossed(id);
+            // On a change of reporting axis, keep each distance on its physical axis.
+            let swapped = axes
+                .insert(id, horizontal)
+                .is_some_and(|old| old != horizontal);
+            let next = if swapped { cross } else { offset }.min(along);
+            let other = if swapped { offset } else { cross }.min(across);
+            if offset != next {
+                view.numbers.remember_offset(id, next);
                 moved = true;
             }
-            if view.numbers.crossed(id) > across {
-                view.numbers.cross(id, across);
+            if cross != other {
+                view.numbers.cross(id, other);
                 moved = true;
             }
         }

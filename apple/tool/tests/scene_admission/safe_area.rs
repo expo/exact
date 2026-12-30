@@ -998,3 +998,90 @@ fn resident_opening_child_reads_the_window_insets() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "compare routed opening heights in the resident UIKit host"]
+fn resident_routed_glass_opening() -> Result<()> {
+    build::prebuild_resident()?;
+    let mut heights = Vec::new();
+    for (name, field, glass) in [
+        ("plain", "", "false"),
+        (
+            "glass",
+            ", liquidGlassAvailable: bool",
+            "vp.liquidGlassAvailable",
+        ),
+    ] {
+        let source = contract_source(
+            name,
+            &format!(
+                r#"routes nav
+  home "/"
+type Window = {{ height: number{field} }}
+component App:
+  resource vp = exactViewport() as shape Window
+  state shown = true
+  view:
+    column:
+      if shown:
+        Reading(size=vp.height, glass={glass})
+component Reading:
+  props:
+    size: number
+    glass: bool
+  state first = size
+  state available = glass
+  view:
+    text `${{round(first)}} / ${{available}}` testId="reading"
+"#
+            ),
+        )?;
+        let dir = source.parent().unwrap();
+        let product = build::build_resident_from(name, &dir.join("resident"), &source)?;
+        let mut device = pool::Device::lease(
+            Holder::current(name, dir)?,
+            &product.identifier,
+            true,
+            |_| Ok(()),
+        )?;
+        device.install(&product)?;
+        let (row, _) = launch(&mut device, &product, name, &["--interactive"], None)?;
+        let session = &row["sessions"][0];
+        let label = session["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|node| node["text"].as_str().filter(|s| !s.is_empty()))
+            .unwrap();
+        eprintln!(
+            "{name}: {label}, area {}, viewport {}",
+            row["contentArea"], session["viewport"]
+        );
+        let (height, available) = label.split_once(" / ").unwrap();
+        let runtime = run(
+            "xcrun",
+            &strings(&["simctl", "getenv", &device.id, "SIMULATOR_RUNTIME_VERSION"]),
+        )?;
+        let major = runtime
+            .trim()
+            .split('.')
+            .next()
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        assert_eq!(
+            available.parse::<bool>().unwrap(),
+            name == "glass" && major >= 26
+        );
+        let (reply, shown) = resident_opening(&mut device, &product, dir, "", "reading")?;
+        assert_eq!(reply["at"]["presented"], 1);
+        assert_eq!(shown["result"]["Ok"]["texts"], json!([label]));
+        heights.push((
+            height.parse::<f64>().unwrap(),
+            row["contentArea"][3].as_f64().unwrap(),
+        ));
+    }
+    assert_eq!(heights[0], heights[1]);
+    assert!(heights[0].0 > 0.0 && heights[0].0 < heights[0].1);
+    Ok(())
+}

@@ -81,7 +81,7 @@ impl SourceHost for Nothing {
             Need::Storage(_) => "has no storage",
         };
         Given::Refused(format!(
-            "this host {what} for a Rust data source; use `exact test`, or a Linux, iOS or macOS build of the app"
+            "this host {what} for a Rust data source; use `exact test`, or an Android, Linux, iOS or macOS build of the app"
         ))
     }
 }
