@@ -1178,7 +1178,8 @@ internal class ExactVideoHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            if (!mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
+            val best = VIDEO_START && spec.flags and 2048 != 0 && !spec.bundled && !spec.src.startsWith("app:/")
+            if (!best && !mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
                 mp.release()
                 if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
                 return
@@ -1267,7 +1268,20 @@ internal class ExactVideoHost(
                 true
             }
             binding.player = mp
-            mp.prepareAsync()
+            if (VIDEO_START && best) {
+                startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
+                    if (binding.player !== mp || destroyed) return@startVideo
+                    try {
+                        mp.setDataSource(context, android.net.Uri.parse(url))
+                        mp.prepareAsync()
+                    } catch (_: Exception) {
+                        releasePlayer(binding)
+                        if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
+                    }
+                }
+            } else {
+                mp.prepareAsync()
+            }
         } catch (e: Throwable) {
             android.util.Log.w("Exact", formatVideoSetupErrorLog(binding.nodeId, spec.bundled, e))
             if (binding.player === mp) {

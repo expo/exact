@@ -153,6 +153,7 @@ read_plan_features() {
         has_video_alpha:--has-video-alpha \
         has_video_controls:--has-video-controls \
         has_video_part:--has-video-part \
+        has_video_start:--has-video-start \
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
         has_video_poster:--has-video-poster \

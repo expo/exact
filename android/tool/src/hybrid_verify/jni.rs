@@ -252,6 +252,7 @@ fn bridge_classes(
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
         ("VideoPartStubKt", false, &[]),
+        ("VideoStartStubKt", false, &[]),
         ("PictureNative", picture, &["unavailable"]),
         ("VideoPictureStubKt", false, &[]),
         ("VideoPosterStubKt", false, &[]),

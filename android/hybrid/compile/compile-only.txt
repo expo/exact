@@ -158,6 +158,7 @@ VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
 VideoPartStubKt.class
+VideoStartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class
 VirtualHitTestStubKt.class
