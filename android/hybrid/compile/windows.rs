@@ -20,7 +20,6 @@ pub(crate) struct Features {
     field_length: bool,
     field_decorations: bool,
     field_commands: bool,
-    field_toolbar: bool,
     markdown_field: bool,
     field_scheme: bool,
     field_sizing: bool,
@@ -152,6 +151,7 @@ impl Features {
                 .then_some("--cfg=exact_event_facts"),
         );
         flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
+        flags.extend(link::plan_uses_set_range_text(plan).then_some("--cfg=exact_set_range_text"));
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
@@ -236,7 +236,6 @@ impl Features {
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             field_decorations: exact_core_plan::field_decorations(plan),
             field_commands: link::plan_uses_field_commands(plan),
-            field_toolbar: link::plan_uses_field_toolbar(plan),
             markdown_field: link::plan_uses_markdown_field(plan),
             keyboard,
             keyboard_dismissal,
@@ -541,7 +540,11 @@ impl Features {
             (self.field_length, "fields", "FieldLength"),
             (self.field_decorations, "fields", "FieldDecorations"),
             (self.field_commands, "fields", "FieldCommands"),
-            (self.field_toolbar, "fields", "FieldToolbar"),
+            (
+                self.markdown_field || self.link_flags.contains(&"--cfg=exact_set_range_text"),
+                "fields",
+                "FieldToolbar",
+            ),
             (self.markdown_field, "fields", "MarkdownField"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.field_sizing, "fields", "GrowingField"),

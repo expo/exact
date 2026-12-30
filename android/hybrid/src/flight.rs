@@ -155,8 +155,11 @@ impl Session {
                 #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
                 RevealTicket(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
-                Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..)
-                | ReplaceText(..) => self.host_commands.push(command),
+                Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => {
+                    self.host_commands.push(command)
+                }
+                #[cfg(all(exact_field_commands, exact_set_range_text))]
+                ReplaceText(..) => self.host_commands.push(command),
                 #[cfg(all(exact_field_commands, exact_markdown_field))]
                 Format(..) => self.host_commands.push(command),
                 // The scene of an acknowledged revision has already carried its tickets.

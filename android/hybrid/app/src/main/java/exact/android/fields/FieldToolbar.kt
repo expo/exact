@@ -47,7 +47,7 @@ internal open class MarkdownEditText(context: Context) : ExactFieldHost.ExactEdi
     fun replaceFromToolbar(step: ToolbarStep) {
         val steps = history ?: ArrayDeque<ToolbarStep>()
         while (steps.size > applied) steps.removeLast()
-        text!!.replace(step.start, step.start + step.removed.length, step.inserted)
+        withoutKeyFilter { text!!.replace(step.start, step.start + step.removed.length, step.inserted) }
         steps.addLast(step)
         // Match the platform editor's history limit.
         if (steps.size > 100) steps.removeFirst()
@@ -75,7 +75,7 @@ internal open class MarkdownEditText(context: Context) : ExactFieldHost.ExactEdi
         val suppressed = field.suppressWatch
         field.suppressWatch = true
         try {
-            val handled = super.onTextContextMenuItem(id)
+            val handled = withoutKeyFilter { super.onTextContextMenuItem(id) }
             if (handled && matches(new)) {
                 history = steps
                 applied = if (undo) index - 1 else index + 1
@@ -164,7 +164,7 @@ internal fun ExactFieldHost.replaceRange(id: Int, value: String, first: Int, las
     val high = maxOf(anchor, edge)
     val start = if (first < 0) low else ExactFieldHost.clampSelectionUtf16(text, first)
     val end = if (last < 0) high else ExactFieldHost.clampSelectionUtf16(text, last)
-    val insert = if (binding.isMultiline) value.replace("\r\n", "\n").replace('\r', '\n')
+    val insert = if (node.isFieldMultiline) value.replace("\r\n", "\n").replace('\r', '\n')
         else value.replace("\r", "").replace("\n", "")
     val limit = (edit.filters.lastOrNull() as? InputFilter.LengthFilter)?.max ?: Int.MAX_VALUE
     if (insert.length > limit - (text.length - (end - start))) {
@@ -186,7 +186,7 @@ internal fun ExactFieldHost.replaceRange(id: Int, value: String, first: Int, las
     }
     if (end - start != insert.length || !text.regionMatches(start, insert, 0, insert.length)) {
         if (binding.fieldHints and SECURE_BIT != 0) {
-            text.replace(start, end, insert)
+            edit.withoutKeyFilter { text.replace(start, end, insert) }
         } else {
             val removed = text.substring(start, end)
             edit.replaceFromToolbar(ToolbarStep(start, text.length, removed, insert, anchor to edge, after))

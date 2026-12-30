@@ -433,6 +433,33 @@ class MarkdownFieldTest {
         assertEquals("A", edit.text.toString())
     }
 
+    @Test fun replaceInWrappingInput() {
+        checkInputReplacement(1 shl 19, "abcd", "X\nY", "aXYcd", 3)
+    }
+
+    @Test fun replaceWithNumericKeyboard() {
+        checkInputReplacement(2 shl 3, "1234", "1,200", "11,20034", 6)
+    }
+
+    private fun checkInputReplacement(hints: Int, original: String, value: String, result: String, end: Int) {
+        field.flags = WRITABLE and FLAG_FIELD_MULTILINE.inv()
+        field.fieldHints = FieldHints(hints, 0)
+        answer(original)
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(2, 1)
+        fields.replaceRange(field.id, value, 1, 2, 1)
+        fun checkResult() {
+            assertEquals(result, edit.text.toString())
+            assertEquals(1 to end, edit.selectionStart to edit.selectionEnd)
+        }
+        checkResult()
+        assertTrue(edit.onTextContextMenuItem(android.R.id.undo))
+        assertEquals(original, edit.text.toString())
+        assertEquals(2 to 1, edit.selectionStart to edit.selectionEnd)
+        assertTrue(edit.onTextContextMenuItem(android.R.id.redo))
+        checkResult()
+    }
+
     @Test fun replaceInPlainField() {
         field.fieldHints = FieldHints(0, 0)
         answer("Hello world")

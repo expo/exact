@@ -10,7 +10,7 @@ pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
     push_u32(buf, 0x4558_5256); // EXRV
     push_u32(buf, commands.len() as u32);
     // Field commands point into the UTF-8 tail relative to the first row.
-    #[cfg(exact_field_commands)]
+    #[cfg(all(exact_field_commands, any(exact_markdown_field, exact_set_range_text)))]
     let (rows, mut texts) = (commands.len() * 24, Vec::new());
     for command in commands.drain(..) {
         let words = match command {
@@ -49,7 +49,7 @@ pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
                 };
                 [id, 5, anchor, focus, 0, 0]
             }
-            #[cfg(exact_field_commands)]
+            #[cfg(all(exact_field_commands, exact_set_range_text))]
             Command::ReplaceText(id, edit) => {
                 let [start, end] = edit.range.map_or([u32::MAX; 2], |range| {
                     range.map(|at| at.min(i32::MAX as u32))
@@ -76,6 +76,6 @@ pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
         };
         buf.extend(words.into_iter().flat_map(u32::to_le_bytes));
     }
-    #[cfg(exact_field_commands)]
+    #[cfg(all(exact_field_commands, any(exact_markdown_field, exact_set_range_text)))]
     buf.append(&mut texts);
 }
