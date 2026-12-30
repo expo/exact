@@ -103,7 +103,7 @@ pub struct Info {
 }
 
 pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
-    if !present(app) {
+    let Some((lang, _)) = detect_for(app, Host::Android)? else {
         return Ok(Info {
             has_app_code: false,
             is_kotlin: false,
@@ -111,9 +111,8 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
             sends_http: false,
             plain_http: false,
         });
-    }
+    };
     check_android(app, plan, has_collection, has_pack)?;
-    let lang = detect_for(app, Host::Android)?.map(|(lang, _)| lang);
     let config = crate::hybrid_verify::app_config(app)?;
     let exported = sources(app)?;
     let has_app_code = !exported.is_empty();
@@ -121,7 +120,7 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     Ok(Info {
         has_app_code,
-        is_kotlin: has_app_code && lang == Some(Language::Kotlin),
+        is_kotlin: has_app_code && lang == Language::Kotlin,
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
         plain_http: has_app_code && exact_library_build::sends_plain_http(&config)?,

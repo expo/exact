@@ -48,34 +48,24 @@ internal class ChildFirstDexParent(
 internal fun dexClassNames(bytes: ByteArray): Set<String> {
     if (bytes.size < 112) return emptySet()
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-    val stringIdsSize = buf.getInt(56)
-    val stringIdsOff = buf.getInt(60)
-    val typeIdsSize = buf.getInt(64)
-    val typeIdsOff = buf.getInt(68)
-    val classDefsSize = buf.getInt(96)
-    val classDefsOff = buf.getInt(100)
-    val names = HashSet<String>(classDefsSize)
-    for (i in 0 until classDefsSize) {
-        val typeIdx = buf.getInt(classDefsOff + i * 32)
-        if (typeIdx < 0 || typeIdx >= typeIdsSize) continue
-        val strIdx = buf.getInt(typeIdsOff + typeIdx * 4)
-        if (strIdx < 0 || strIdx >= stringIdsSize) continue
-        val strDataOff = buf.getInt(stringIdsOff + strIdx * 4)
-        val desc = readMutf8(bytes, strDataOff) ?: continue
-        if (desc.startsWith("L") && desc.endsWith(";")) {
-            names.add(desc.substring(1, desc.length - 1).replace('/', '.'))
+    val (strCount, strOff, typeCount, typeOff) =
+        intArrayOf(buf.getInt(56), buf.getInt(60), buf.getInt(64), buf.getInt(68))
+    val (clsCount, clsOff) = buf.getInt(96) to buf.getInt(100)
+    val names = HashSet<String>(clsCount)
+    for (i in 0 until clsCount) {
+        val typeIdx = buf.getInt(clsOff + i * 32)
+        if (typeIdx !in 0 until typeCount) continue
+        val strIdx = buf.getInt(typeOff + typeIdx * 4)
+        if (strIdx !in 0 until strCount) continue
+        var pos = buf.getInt(strOff + strIdx * 4)
+        if (pos !in bytes.indices) continue
+        while (pos < bytes.size && (bytes[pos].toInt() and 0x80) != 0) pos++
+        if (++pos >= bytes.size) continue
+        var end = pos
+        while (end < bytes.size && bytes[end] != 0.toByte()) end++
+        if (end - pos >= 2 && bytes[pos] == 'L'.code.toByte() && bytes[end - 1] == ';'.code.toByte()) {
+            names.add(String(bytes, pos + 1, end - pos - 2, Charsets.UTF_8).replace('/', '.'))
         }
     }
     return names
-}
-
-private fun readMutf8(bytes: ByteArray, offset: Int): String? {
-    var pos = offset
-    if (pos < 0 || pos >= bytes.size) return null
-    while (pos < bytes.size && (bytes[pos].toInt() and 0x80) != 0) pos++
-    pos++
-    if (pos >= bytes.size) return null
-    var end = pos
-    while (end < bytes.size && bytes[end] != 0.toByte()) end++
-    return String(bytes, pos, end - pos, Charsets.UTF_8)
 }

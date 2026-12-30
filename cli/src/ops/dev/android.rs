@@ -112,6 +112,24 @@ impl AndroidRunner {
         dev_cache(&self.app, "dev-android").join(serial)
     }
 
+    fn ensure_kotlin_compiler(
+        &mut self,
+        code_work: &Path,
+    ) -> Result<&mut app_code::KotlinDevCompiler, String> {
+        if self.kotlin_compiler.is_none() {
+            let d8 = app_code::find_d8_jar()?;
+            let android_jar = app_code::find_android_jar()?;
+            let worker = app_code::KotlinDevCompiler::start(
+                &contract::root::checkout(),
+                code_work,
+                &d8,
+                &android_jar,
+            )?;
+            self.kotlin_compiler = Some(worker);
+        }
+        Ok(self.kotlin_compiler.as_mut().expect("initialized above"))
+    }
+
     /// `None` means that the edit needs a whole build.
     fn reload_app_code(&mut self) -> Option<Result<(), String>> {
         let (device, installed) = (self.device.clone()?, self.installed.as_ref()?);
@@ -131,62 +149,36 @@ impl AndroidRunner {
         let package = installed.package.clone();
         let minimum = installed.minimum;
 
-        if lang == app_code::Language::Kotlin {
+        let (artifact, ext) = if lang == app_code::Language::Kotlin {
             match app_code::kotlin_entry_class(&self.app) {
                 Ok(class) if installed.entry_class.as_deref() == Some(class.as_str()) => {}
                 Ok(_) => return None,
                 Err(why) => return Some(Err(why)),
             }
-            if self.kotlin_compiler.is_none() {
-                let d8 = match app_code::find_d8_jar() {
-                    Ok(jar) => jar,
-                    Err(why) => return Some(Err(why)),
-                };
-                let android_jar = match app_code::find_android_jar() {
-                    Ok(jar) => jar,
-                    Err(why) => return Some(Err(why)),
-                };
-                match app_code::KotlinDevCompiler::start(
-                    &contract::root::checkout(),
-                    &code,
-                    &d8,
-                    &android_jar,
-                ) {
-                    Ok(worker) => self.kotlin_compiler = Some(worker),
-                    Err(why) => return Some(Err(why)),
-                }
-            }
-            let dex_dir = work.join("kotlin-dex");
+            let app = self.app.clone();
             let compiled = self
-                .kotlin_compiler
-                .as_mut()
-                .expect("initialized above")
-                .compile_dex(&self.app, minimum, &dex_dir);
-            let dex = match compiled {
+                .ensure_kotlin_compiler(&code)
+                .and_then(|worker| worker.compile_dex(&app, minimum, &work.join("kotlin-dex")));
+            match compiled {
                 Ok((dex, files)) => {
                     self.code_files = files;
-                    dex
+                    (dex, "dex")
                 }
                 Err(why) => return Some(Err(why)),
-            };
-            self.generation += 1;
-            let name = format!("{}-{}.dex", std::process::id(), self.generation);
-            let sent = device.send(&package, &dex, &name, file);
-            if sent.is_ok() {
-                eprintln!("exact dev (Android): reloaded {file} on {}", device.serial);
             }
-            return Some(sent);
-        }
-
-        let library = work.join("libexact_app_code.so");
-        let built = app_code::build(&self.app, &code, device.target(), minimum, false, &library);
-        match built {
-            Ok(files) => self.code_files = files,
-            Err(why) => return Some(Err(why)),
-        }
+        } else {
+            let library = work.join("libexact_app_code.so");
+            match app_code::build(&self.app, &code, device.target(), minimum, false, &library) {
+                Ok(files) => {
+                    self.code_files = files;
+                    (library, "so")
+                }
+                Err(why) => return Some(Err(why)),
+            }
+        };
         self.generation += 1;
-        let name = format!("{}-{}.so", std::process::id(), self.generation);
-        let sent = device.send(&package, &library, &name, file);
+        let name = format!("{}-{}.{ext}", std::process::id(), self.generation);
+        let sent = device.send(&package, &artifact, &name, file);
         if sent.is_ok() {
             eprintln!("exact dev (Android): reloaded {file} on {}", device.serial);
         }
@@ -228,25 +220,10 @@ impl AndroidRunner {
             let code_work = work.join("app-code");
             self.code_files = app_code::files(&self.app, &code_work, device.target());
             let entry_class = if language == app_code::Language::Kotlin {
-                if self.kotlin_compiler.is_none() {
-                    if let (Ok(d8), Ok(android_jar)) =
-                        (app_code::find_d8_jar(), app_code::find_android_jar())
-                    {
-                        if let Ok(mut worker) = app_code::KotlinDevCompiler::start(
-                            &contract::root::checkout(),
-                            &code_work,
-                            &d8,
-                            &android_jar,
-                        ) {
-                            // Warm the JIT once so the first edit stays well under 2 s.
-                            let _ = worker.compile_dex(
-                                &self.app,
-                                minimum,
-                                &work.join("kotlin-dex-warm"),
-                            );
-                            self.kotlin_compiler = Some(worker);
-                        }
-                    }
+                let app = self.app.clone();
+                if let Ok(worker) = self.ensure_kotlin_compiler(&code_work) {
+                    // Warm the JIT once so the first edit stays well under 2 s.
+                    let _ = worker.compile_dex(&app, minimum, &work.join("kotlin-dex-warm"));
                 }
                 Some(app_code::kotlin_entry_class(&self.app).map_err(refusal)?)
             } else {

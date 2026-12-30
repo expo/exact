@@ -228,18 +228,36 @@ impl Language {
 }
 
 /// Reads the body of one export call up to its closing `)`, stripping `//` and `/* ... */`
-/// comments inside the call so wrapped export lists may carry inline comments.
+/// comments so wrapped export lists may carry inline comments.
 fn read_call_body(rest: &str) -> Option<String> {
     let bytes = rest.as_bytes();
-    let mut out = String::new();
-    let mut i = 0;
-    let mut depth = 1usize;
-    let mut in_str = false;
+    let (mut out, mut i, mut depth, mut in_str) = (String::new(), 0, 1usize, false);
     while i < bytes.len() {
+        if !in_str && bytes[i] == b'/' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    i += 1;
+                }
+                if i + 1 >= bytes.len() {
+                    return None;
+                }
+                i += 2;
+                out.push(' ');
+                continue;
+            }
+        }
+        let ch = rest[i..].chars().next()?;
+        i += ch.len_utf8();
         if in_str {
-            let ch = rest[i..].chars().next()?;
             out.push(ch);
-            i += ch.len_utf8();
             if ch == '\\' && i < bytes.len() {
                 let esc = rest[i..].chars().next()?;
                 out.push(esc);
@@ -249,58 +267,28 @@ fn read_call_body(rest: &str) -> Option<String> {
             }
             continue;
         }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            if i + 1 >= bytes.len() {
-                return None;
-            }
-            i += 2;
-            out.push(' ');
-            continue;
-        }
-        let ch = rest[i..].chars().next()?;
-        i += ch.len_utf8();
         match ch {
-            '"' => {
-                in_str = true;
-                out.push(ch);
-            }
-            '(' => {
-                depth += 1;
-                out.push(ch);
-            }
+            '"' => in_str = true,
+            '(' => depth += 1,
             ')' => {
                 depth -= 1;
                 if depth == 0 {
                     return Some(out);
                 }
-                out.push(ch);
             }
-            _ => out.push(ch),
+            _ => {}
         }
+        out.push(ch);
     }
     None
 }
 
 fn split_call_items(body: &str) -> Vec<String> {
-    let mut items = Vec::new();
-    let mut current = String::new();
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut esc = false;
+    let (mut items, mut cur, mut depth, mut in_str, mut esc) =
+        (Vec::new(), String::new(), 0usize, false, false);
     for ch in body.chars() {
         if in_str {
-            current.push(ch);
+            cur.push(ch);
             if esc {
                 esc = false;
             } else if ch == '\\' {
@@ -311,26 +299,19 @@ fn split_call_items(body: &str) -> Vec<String> {
             continue;
         }
         match ch {
-            '"' => {
-                in_str = true;
-                current.push(ch);
-            }
-            '(' | '[' | '{' => {
-                depth += 1;
-                current.push(ch);
-            }
-            ')' | ']' | '}' => {
-                depth = depth.saturating_sub(1);
-                current.push(ch);
-            }
             ',' if depth == 0 => {
-                items.push(current.trim().to_owned());
-                current.clear();
+                items.push(cur.trim().to_owned());
+                cur.clear();
+                continue;
             }
-            _ => current.push(ch),
+            '"' => in_str = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
         }
+        cur.push(ch);
     }
-    items.push(current.trim().to_owned());
+    items.push(cur.trim().to_owned());
     items
 }
 
@@ -690,26 +671,85 @@ pub(crate) fn sibling_temp(target: &Path, label: &str) -> PathBuf {
 pub(crate) fn write_atomic(file: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = sibling_temp(file, "w");
     fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    if let Err(e) = fs::rename(&tmp, file) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!(
-            "rename {} -> {}: {e}",
-            tmp.display(),
-            file.display()
-        ));
-    }
-    Ok(())
+    rename_or_remove(&tmp, file)
 }
 
 pub(crate) fn copy_atomic(from: &Path, to: &Path) -> Result<(), String> {
     let tmp = sibling_temp(to, "cp");
     fs::copy(from, &tmp)
         .map_err(|e| format!("copy {} -> {}: {e}", from.display(), tmp.display()))?;
-    if let Err(e) = fs::rename(&tmp, to) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("rename {} -> {}: {e}", tmp.display(), to.display()));
+    rename_or_remove(&tmp, to)
+}
+
+pub(crate) fn rename_or_remove(tmp: &Path, dest: &Path) -> Result<(), String> {
+    if let Err(e) = fs::rename(tmp, dest) {
+        let _ = fs::remove_file(tmp);
+        return Err(format!(
+            "rename {} -> {}: {e}",
+            tmp.display(),
+            dest.display()
+        ));
     }
     Ok(())
+}
+
+pub(crate) fn run_atomic_file(
+    cmd: Command,
+    what: &str,
+    tmp: &Path,
+    dest: &Path,
+) -> Result<(), String> {
+    if let Err(err) = run(cmd, what) {
+        let _ = fs::remove_file(tmp);
+        return Err(err);
+    }
+    rename_or_remove(tmp, dest)
+}
+
+pub(crate) fn rename_dir_contents(from: &Path, to: &Path) -> Result<(), String> {
+    if let Ok(entries) = fs::read_dir(from) {
+        for entry in entries.flatten() {
+            let src = entry.path();
+            let dst = to.join(entry.file_name());
+            if let Err(err) = fs::rename(&src, &dst) {
+                let _ = fs::remove_dir_all(from);
+                return Err(format!(
+                    "rename {} -> {}: {err}",
+                    src.display(),
+                    dst.display()
+                ));
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(from);
+    Ok(())
+}
+
+pub(crate) fn collect_ext(dir: &Path, ext: &str) -> Result<Vec<PathBuf>, String> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some(ext))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        return Err(format!("no .{ext} sources in {}", dir.display()));
+    }
+    Ok(files)
+}
+
+pub(crate) fn write_depfile<'a>(
+    library: &Path,
+    files: impl IntoIterator<Item = &'a Path>,
+) -> Result<(), String> {
+    let esc = |p: &Path| p.to_string_lossy().replace(' ', "\\ ");
+    let mut line = format!("{}:", esc(library));
+    for path in files {
+        line.push(' ');
+        line.push_str(&esc(path));
+    }
+    line.push('\n');
+    write_atomic(&library.with_extension("d"), line.as_bytes())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

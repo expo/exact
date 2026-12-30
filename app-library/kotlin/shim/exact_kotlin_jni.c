@@ -321,15 +321,15 @@ static void put_str(uint8_t *buf, size_t *pos, const char *s) {
 }
 
 static void *open_notes(const exact_host *host) {
-    return kotlin_open_impl(&g_notes_slot, host, "exact.notes.Notes", false, false);
+    return kotlin_open_impl(&g_notes_slot, host, "exact.notes.Notes", false);
 }
 
 static void *open_careless(const exact_host *host) {
-    return kotlin_open_impl(&g_careless_slot, host, "exact.notes.Careless", false, false);
+    return kotlin_open_impl(&g_careless_slot, host, "exact.notes.Careless", false);
 }
 
 static void *open_waiting(const exact_host *host) {
-    return kotlin_open_impl(&g_waiting_slot, host, "exact.notes.Waiting", false, false);
+    return kotlin_open_impl(&g_waiting_slot, host, "exact.notes.Waiting", false);
 }
 
 static uint8_t g_notes_exports[1024];
@@ -417,15 +417,16 @@ static jclass find_test_probes(JNIEnv *env) {
     return find_app_class(env, NULL, "exact/notes/TestProbes", "exact.notes.TestProbes");
 }
 
-int32_t kotlin_careless_take_read_at_close(void) {
+static int32_t call_probe_int(const char *method, const char *sig, bool has_arg, jint arg, int32_t fallback) {
     JNIEnv *env = probe_env();
-    if (env == NULL) return -2;
-    int32_t res = -2;
+    if (env == NULL) return fallback;
+    int32_t res = fallback;
     if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jclass cls = find_test_probes(env);
-        jmethodID mid = get_static_method_id(env, cls, "takeReadAtClose", "()I");
+        jmethodID mid = get_static_method_id(env, find_test_probes(env), method, sig);
         if (mid != NULL) {
-            jint v = (*env)->CallStaticIntMethod(env, cls, mid);
+            jint v = has_arg
+                ? (*env)->CallStaticIntMethod(env, find_test_probes(env), mid, arg)
+                : (*env)->CallStaticIntMethod(env, find_test_probes(env), mid);
             if (!clear_if_exception(env)) res = (int32_t)v;
         }
         (*env)->PopLocalFrame(env, NULL);
@@ -433,6 +434,18 @@ int32_t kotlin_careless_take_read_at_close(void) {
         clear_if_exception(env);
     }
     return res;
+}
+
+static ptrdiff_t copy_probe_bytes(JNIEnv *env, jbyteArray res, uint8_t *out, size_t out_cap) {
+    if (clear_if_exception(env) || res == NULL) return -1;
+    jsize len = (*env)->GetArrayLength(env, res);
+    if (len < 0 || (size_t)len > out_cap) return -1;
+    if (len > 0 && out != NULL) (*env)->GetByteArrayRegion(env, res, 0, len, (jbyte *)out);
+    return clear_if_exception(env) ? -1 : (ptrdiff_t)len;
+}
+
+int32_t kotlin_careless_take_read_at_close(void) {
+    return call_probe_int("takeReadAtClose", "()I", false, 0, -2);
 }
 
 void kotlin_careless_reset_bg_status(void) {
@@ -452,21 +465,7 @@ void kotlin_careless_reset_bg_status(void) {
 }
 
 int32_t kotlin_careless_load_bg_status(void) {
-    JNIEnv *env = probe_env();
-    if (env == NULL) return -1;
-    int32_t res = -1;
-    if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jclass cls = find_test_probes(env);
-        jmethodID mid = get_static_method_id(env, cls, "loadBgStatus", "()I");
-        if (mid != NULL) {
-            jint v = (*env)->CallStaticIntMethod(env, cls, mid);
-            if (!clear_if_exception(env)) res = (int32_t)v;
-        }
-        (*env)->PopLocalFrame(env, NULL);
-    } else {
-        clear_if_exception(env);
-    }
-    return res;
+    return call_probe_int("loadBgStatus", "()I", false, 0, -1);
 }
 
 ptrdiff_t kotlin_value_roundtrip(
@@ -478,26 +477,14 @@ ptrdiff_t kotlin_value_roundtrip(
     if ((*env)->PushLocalFrame(env, 16) == 0) {
         jclass cls = find_test_probes(env);
         jmethodID mid = get_static_method_id(env, cls, "valueRoundtrip", "([B)[B");
-        if (mid != NULL) {
-            jbyteArray in_arr = (*env)->NewByteArray(env, (jsize)input_len);
-            if (!clear_if_exception(env) && in_arr != NULL) {
-                bool copied = true;
-                if (input_len > 0 && input != NULL) {
-                    (*env)->SetByteArrayRegion(env, in_arr, 0, (jsize)input_len, (const jbyte *)input);
-                    copied = !clear_if_exception(env);
-                }
-                if (copied) {
-                    jbyteArray res = (jbyteArray)(*env)->CallStaticObjectMethod(env, cls, mid, in_arr);
-                    if (!clear_if_exception(env) && res != NULL) {
-                        jsize len = (*env)->GetArrayLength(env, res);
-                        if (len >= 0 && (size_t)len <= out_cap) {
-                            if (len > 0 && out != NULL) {
-                                (*env)->GetByteArrayRegion(env, res, 0, len, (jbyte *)out);
-                            }
-                            if (!clear_if_exception(env)) written = (ptrdiff_t)len;
-                        }
-                    }
-                }
+        jbyteArray in_arr = mid ? (*env)->NewByteArray(env, (jsize)input_len) : NULL;
+        if (!clear_if_exception(env) && in_arr != NULL) {
+            if (input_len > 0 && input != NULL) {
+                (*env)->SetByteArrayRegion(env, in_arr, 0, (jsize)input_len, (const jbyte *)input);
+            }
+            if (!clear_if_exception(env)) {
+                jbyteArray res = (jbyteArray)(*env)->CallStaticObjectMethod(env, cls, mid, in_arr);
+                written = copy_probe_bytes(env, res, out, out_cap);
             }
         }
         (*env)->PopLocalFrame(env, NULL);
@@ -516,15 +503,7 @@ ptrdiff_t kotlin_value_encode_sample(uint8_t *out, size_t out_cap) {
         jmethodID mid = get_static_method_id(env, cls, "valueEncodeSample", "()[B");
         if (mid != NULL) {
             jbyteArray res = (jbyteArray)(*env)->CallStaticObjectMethod(env, cls, mid);
-            if (!clear_if_exception(env) && res != NULL) {
-                jsize len = (*env)->GetArrayLength(env, res);
-                if (len >= 0 && (size_t)len <= out_cap) {
-                    if (len > 0 && out != NULL) {
-                        (*env)->GetByteArrayRegion(env, res, 0, len, (jbyte *)out);
-                    }
-                    if (!clear_if_exception(env)) written = (ptrdiff_t)len;
-                }
-            }
+            written = copy_probe_bytes(env, res, out, out_cap);
         }
         (*env)->PopLocalFrame(env, NULL);
     } else {
@@ -534,39 +513,11 @@ ptrdiff_t kotlin_value_encode_sample(uint8_t *out, size_t out_cap) {
 }
 
 int32_t kotlin_recover_faults(int32_t warmup_iterations) {
-    JNIEnv *env = probe_env();
-    if (env == NULL) return -1;
-    int32_t rc = -1;
-    if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jclass cls = find_test_probes(env);
-        jmethodID mid = get_static_method_id(env, cls, "recoverFaults", "(I)I");
-        if (mid != NULL) {
-            jint v = (*env)->CallStaticIntMethod(env, cls, mid, (jint)warmup_iterations);
-            if (!clear_if_exception(env)) rc = (int32_t)v;
-        }
-        (*env)->PopLocalFrame(env, NULL);
-    } else {
-        clear_if_exception(env);
-    }
-    return rc;
+    return call_probe_int("recoverFaults", "(I)I", true, (jint)warmup_iterations, -1);
 }
 
 int32_t kotlin_test_check_jni_bridge_private(void) {
-    JNIEnv *env = probe_env();
-    if (env == NULL) return -1;
-    int32_t rc = -1;
-    if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jclass cls = find_test_probes(env);
-        jmethodID mid = get_static_method_id(env, cls, "checkJniBridgePrivate", "()I");
-        if (mid != NULL) {
-            jint v = (*env)->CallStaticIntMethod(env, cls, mid);
-            if (!clear_if_exception(env)) rc = (int32_t)v;
-        }
-        (*env)->PopLocalFrame(env, NULL);
-    } else {
-        clear_if_exception(env);
-    }
-    return rc;
+    return call_probe_int("checkJniBridgePrivate", "()I", false, 0, -1);
 }
 
 void *kotlin_test_get_java_vm(void) {
@@ -582,12 +533,10 @@ void *kotlin_test_make_counting_loader(void) {
         jmethodID mid = get_static_method_id(
             env, cls, "makeCountingClassLoader", "()Ljava/lang/ClassLoader;"
         );
-        if (mid != NULL) {
-            jobject local_loader = (*env)->CallStaticObjectMethod(env, cls, mid);
-            if (!clear_if_exception(env) && local_loader != NULL) {
-                global_loader = (*env)->NewGlobalRef(env, local_loader);
-                if (clear_if_exception(env)) global_loader = NULL;
-            }
+        jobject local = mid ? (*env)->CallStaticObjectMethod(env, cls, mid) : NULL;
+        if (!clear_if_exception(env) && local != NULL) {
+            global_loader = (*env)->NewGlobalRef(env, local);
+            if (clear_if_exception(env)) global_loader = NULL;
         }
         (*env)->PopLocalFrame(env, NULL);
     } else {
@@ -597,27 +546,13 @@ void *kotlin_test_make_counting_loader(void) {
 }
 
 int32_t kotlin_test_counting_loader_hits(void) {
-    JNIEnv *env = probe_env();
-    if (env == NULL) return -1;
-    int32_t rc = -1;
-    if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jclass cls = find_test_probes(env);
-        jmethodID mid = get_static_method_id(env, cls, "countingClassLoaderHits", "()I");
-        if (mid != NULL) {
-            jint v = (*env)->CallStaticIntMethod(env, cls, mid);
-            if (!clear_if_exception(env)) rc = (int32_t)v;
-        }
-        (*env)->PopLocalFrame(env, NULL);
-    } else {
-        clear_if_exception(env);
-    }
-    return rc;
+    return call_probe_int("countingClassLoaderHits", "()I", false, 0, -1);
 }
 
 /* Exercises mid-open failure cleanup: `open` succeeds in Java then aborts before returning. */
 int32_t kotlin_test_open_mid_failure_closes(const exact_host *host) {
     atomic_store_explicit(&g_last_mid_open_closed, -1, memory_order_release);
-    void *res = kotlin_open_impl(&g_careless_slot, host, "exact.notes.Careless", false, true);
+    void *res = kotlin_open_impl(&g_careless_slot, host, "exact.notes.Careless", true);
     int32_t closed = atomic_load_explicit(&g_last_mid_open_closed, memory_order_acquire);
     return (res == NULL && closed == 1) ? 0 : 1;
 }

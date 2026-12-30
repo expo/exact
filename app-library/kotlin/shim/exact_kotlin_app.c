@@ -230,7 +230,6 @@ static void *kotlin_open_impl(
     kotlin_library_slot_t *slot,
     const exact_host *host,
     const char *app_class_dot_name,
-    bool pass_loader,
     bool force_mid_open_fail
 ) {
     if (host == NULL || app_class_dot_name == NULL) return NULL;
@@ -254,39 +253,23 @@ static void *kotlin_open_impl(
     jstring cls_name = (*env)->NewStringUTF(env, app_class_dot_name);
     if (clear_if_exception(env) || cls_name == NULL) goto done;
 
-    if (pass_loader) {
-        jmethodID open_mid = get_static_method_id(
-            env,
-            bridge_cls,
-            "openWithLoader",
-            "(Ljava/lang/String;Ljava/lang/ClassLoader;JJJ)Lexact/app/JniSession;"
-        );
-        if (open_mid == NULL) goto done;
-        session = (*env)->CallStaticObjectMethod(
-            env,
-            bridge_cls,
-            open_mid,
-            cls_name,
-            loader,
-            (jlong)host->opening,
-            (jlong)(uintptr_t)host->context,
-            (jlong)(uintptr_t)host->wake
-        );
-    } else {
-        jmethodID open_mid = get_static_method_id(
-            env, bridge_cls, "open", "(Ljava/lang/String;JJJ)Lexact/app/JniSession;"
-        );
-        if (open_mid == NULL) goto done;
-        session = (*env)->CallStaticObjectMethod(
-            env,
-            bridge_cls,
-            open_mid,
-            cls_name,
-            (jlong)host->opening,
-            (jlong)(uintptr_t)host->context,
-            (jlong)(uintptr_t)host->wake
-        );
-    }
+    jmethodID open_mid = get_static_method_id(
+        env,
+        bridge_cls,
+        "openWithLoader",
+        "(Ljava/lang/String;Ljava/lang/ClassLoader;JJJ)Lexact/app/JniSession;"
+    );
+    if (open_mid == NULL) goto done;
+    session = (*env)->CallStaticObjectMethod(
+        env,
+        bridge_cls,
+        open_mid,
+        cls_name,
+        loader,
+        (jlong)host->opening,
+        (jlong)(uintptr_t)host->context,
+        (jlong)(uintptr_t)host->wake
+    );
     if (clear_if_exception(env) || session == NULL) goto done;
 
     jclass session_cls = (*env)->GetObjectClass(env, session);
@@ -518,7 +501,7 @@ static kotlin_library_slot_t g_app_slot = KOTLIN_LIBRARY_SLOT_INIT;
 static const uint8_t g_empty_exports[5] = {EXACT_LIST, 0, 0, 0, 0};
 
 static void *kotlin_open(const exact_host *host) {
-    return kotlin_open_impl(&g_app_slot, host, exact_kotlin_app_class, true, false);
+    return kotlin_open_impl(&g_app_slot, host, exact_kotlin_app_class, false);
 }
 
 static exact_library g_library = {
@@ -534,8 +517,7 @@ static exact_library g_library = {
 };
 
 static bool load_compiled_exports(kotlin_library_slot_t *slot, exact_bytes *out) {
-    JavaVM *vm = kotlin_slot_vm(slot);
-    JNIEnv *env = ensure_thread_attached(vm);
+    JNIEnv *env = ensure_thread_attached(kotlin_slot_vm(slot));
     if (env == NULL || (*env)->ExceptionCheck(env)) return false;
     if ((*env)->PushLocalFrame(env, 16) < 0) {
         clear_if_exception(env);
@@ -553,21 +535,19 @@ static bool load_compiled_exports(kotlin_library_slot_t *slot, exact_bytes *out)
         jclass entry_cls = find_app_class(env, loader, slash, exact_kotlin_app_class);
         free(slash);
         jmethodID mid = get_static_method_id(env, entry_cls, "encodedExports", "()[B");
-        if (mid != NULL) {
-            jbyteArray arr = (jbyteArray)(*env)->CallStaticObjectMethod(env, entry_cls, mid);
-            if (!clear_if_exception(env) && arr != NULL) {
-                jsize len = (*env)->GetArrayLength(env, arr);
-                if (len > 0 && (size_t)len <= EXACT_BYTES) {
-                    uint8_t *copy = (uint8_t *)malloc((size_t)len);
-                    if (copy != NULL) {
-                        (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)copy);
-                        if (!clear_if_exception(env)) {
-                            out->data = copy;
-                            out->length = (size_t)len;
-                            ok = true;
-                        } else {
-                            free(copy);
-                        }
+        jbyteArray arr = mid ? (jbyteArray)(*env)->CallStaticObjectMethod(env, entry_cls, mid) : NULL;
+        if (!clear_if_exception(env) && arr != NULL) {
+            jsize len = (*env)->GetArrayLength(env, arr);
+            if (len > 0 && (size_t)len <= EXACT_BYTES) {
+                uint8_t *copy = (uint8_t *)malloc((size_t)len);
+                if (copy != NULL) {
+                    (*env)->GetByteArrayRegion(env, arr, 0, len, (jbyte *)copy);
+                    if (!clear_if_exception(env)) {
+                        out->data = copy;
+                        out->length = (size_t)len;
+                        ok = true;
+                    } else {
+                        free(copy);
                     }
                 }
             }
@@ -579,12 +559,11 @@ static bool load_compiled_exports(kotlin_library_slot_t *slot, exact_bytes *out)
 
 const exact_library *exact_library_app(const exact_platform *platform) {
     kotlin_slot_take_platform(&g_app_slot, platform);
-    exact_bytes loaded = {NULL, 0};
-    if (load_compiled_exports(&g_app_slot, &loaded)) {
-        pthread_mutex_lock(&g_app_slot.lock);
-        g_library.exports = loaded;
-        pthread_mutex_unlock(&g_app_slot.lock);
-    }
+    exact_bytes loaded = {g_empty_exports, sizeof(g_empty_exports)};
+    (void)load_compiled_exports(&g_app_slot, &loaded);
+    pthread_mutex_lock(&g_app_slot.lock);
+    g_library.exports = loaded;
+    pthread_mutex_unlock(&g_app_slot.lock);
     return &g_library;
 }
 
