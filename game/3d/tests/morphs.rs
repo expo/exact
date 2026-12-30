@@ -1,5 +1,5 @@
 //! Morph targets as drawn, judged against a mesh whose vertices were moved by hand.
-use crate::{animation_scene, device};
+use crate::{animation_scene, device, model_scene::files as models};
 use exact_game_3d::{
     Animate, AnimationState, AtJoint, JointTurn, JointTurns, ModelLook, MorphWeights, Morphed,
     Solids, Turned,
@@ -15,8 +15,6 @@ use face::Face;
 
 #[path = "../../asset-bake/tests/models/morph.rs"]
 mod face;
-#[path = "../../asset-bake/tests/models/mod.rs"]
-mod models;
 
 /// What the scene's one face shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
