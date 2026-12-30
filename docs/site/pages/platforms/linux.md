@@ -242,6 +242,16 @@ For an app with a collection, add `origin` to the features, and for one with an 
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
 
+## Show a sidebar
+
+An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `aside toolbarPlacement="sidebar"` needs presenters with the `custom-sidebar` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,custom-sidebar,wayland-desktop --bins
+```
+
+An app with native modules or `copyText` needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps has such a sidebar.
+
 ## Start a command-line tool
 
 An app can run a program that is installed on the computer, such as `git`, and show its output line by line. Install the `process` module and [name the programs in `app.json`](../../../@main/modules/AUTHORING.md#run-a-command-line-tool).

@@ -622,6 +622,7 @@ dependencies = [
  "exact-game-clips-indexed",
  "exact-game-core",
  "exact-game-glb",
+ "exact-game-hosted",
  "exact-game-post",
  "exact-game-render-core",
  "exact-game-session",

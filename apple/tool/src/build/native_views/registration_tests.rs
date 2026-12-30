@@ -536,3 +536,75 @@ fn a_hinge_reader_names_the_sdk_it_needs() {
         assert_eq!(named, refused, "{version}: {error}");
     }
 }
+
+#[test]
+fn memory_preview_checks_provider_identity_and_snapshot_limits() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("Probe.swift");
+    let template = include_str!("../../../../native-views/PreviewDatabase.swift");
+    let probe = r#"
+@MainActor public class ExactModuleContext { var developmentDataDirectory: URL? }
+@MainActor public class ExactModule {}
+final class PROVIDER: ExactModule {}
+func SEED(_ db: OpaquePointer) {}
+
+extension PreviewDatabase {
+  func expectRefusal(_ peer: FileHandle, _ reason: String) throws {
+    try peer.write(contentsOf: Data([1]))
+    // Read concurrently so a mistakenly accepted image cannot fill the socket.
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+      let size = try! peer.receive(8).reduce(Int64(0)) { ($0 << 8) | Int64($1) }
+      guard (-1024..<0).contains(size) else {
+        print("Expected \(reason), got \(size) bytes")
+        exit(1)
+      }
+      let message = String(decoding: try! peer.receive(Int(-size)), as: UTF8.self)
+      guard message.contains(reason) else {
+        print(message)
+        exit(1)
+      }
+      done.signal()
+    }
+    snapshot()
+    precondition(done.wait(timeout: .now() + 30) == .success)
+  }
+}
+
+var pair = [Int32](repeating: -1, count: 2)
+precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+let peer = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+private let store = try PreviewDatabase(FileHandle(fileDescriptor: pair[1], closeOnDealloc: true))
+let host = NSObject()
+objc_setAssociatedObject(host, PreviewDatabase.key, store, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+let other = ExactModuleContext()
+let selected = ExactModuleContext()
+preparePreviewDatabase(host, other, ExactModule.self)
+preparePreviewDatabase(host, selected, PROVIDER.self)
+guard other.previewDatabase == nil, selected.previewDatabase == store.db else {
+  print("Only the selected provider may borrow the connection")
+  exit(1)
+}
+let flags = UInt32(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE)
+precondition(sqlite3_deserialize(store.db, "main", nil, 0, 0, flags) == SQLITE_OK)
+try store.expectRefusal(peer, "Create its schema")
+@MainActor func execute(_ sql: String) {
+  precondition(sqlite3_exec(store.db, sql, nil, nil, nil) == SQLITE_OK)
+}
+execute("CREATE TABLE t(x); BEGIN; INSERT INTO t VALUES(1)")
+try store.expectRefusal(peer, "open SQLite transaction")
+execute("ROLLBACK; INSERT INTO t VALUES(zeroblob(67108864))")
+try store.expectRefusal(peer, "64 MiB")
+var oversized = Int64(64 * 1024 * 1024 + 1).bigEndian
+try peer.write(contentsOf: withUnsafeBytes(of: &oversized) { Data($0) })
+precondition(shutdown(peer.fileDescriptor, SHUT_WR) == 0)
+do {
+  try store.prepare(SEED)
+  exit(1)
+} catch CocoaError.fileReadTooLarge {}
+print("refused")
+"#;
+    fs::write(&script, format!("{template}{probe}")).unwrap();
+    let args = strings(&["swift", "-swift-version", "6", script.to_str().unwrap()]);
+    assert_eq!(crate::run("xcrun", &args).unwrap(), "refused");
+}

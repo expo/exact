@@ -111,7 +111,8 @@ pub(crate) fn emit_router_and_href_links(
     if captured
         && (selected.route_sheets
             || selected.dialog_sheets
-            || selected.archive_plan.mac_sidebar_content)
+            || selected.archive_plan.mac_sidebar_content
+            || selected.custom_sidebar)
     {
         crate::links_desktop::emit_route_owners(selected, header, swift);
         swift_sources!(swift; selected.tab_sidebar && selected.archive_plan.mac_sidebar_content => [
