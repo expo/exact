@@ -8,7 +8,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple", "engine", "js", "apps/hello"]
+paths = ["apple", "engine", "js", "services/authority", "services/http", "apps/hello"]
 requires = [
     "xcrun --find simctl",
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',

@@ -5,6 +5,7 @@ package exact.android.images
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.util.LruCache
+import android.util.Size
 import exact.android.OwnerGate
 import exact.android.SceneState
 
@@ -36,6 +37,8 @@ internal class ImageSizesStub {
     fun demand(id: Int, key: ImageCacheKey) {}
     fun endScene() = false
     fun decoded(key: ImageCacheKey, image: Decoded) {}
+    fun found(key: ImageCacheKey, natural: Size) {}
+    fun again(key: ImageCacheKey) {}
     fun reuse(
         key: ImageCacheKey,
         widthPx: Int,
