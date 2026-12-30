@@ -7,6 +7,9 @@ import java.nio.ByteBuffer
 internal const val POINTER_EVENTS = true
 
 // NativeEvent tags from scene/tables/scene.json.
+private const val NATIVE_HOVER = 1 shl 15
+private const val HOVER_ENTER = 7
+private const val HOVER_LEAVE = 8
 private const val POINTER_DOWN = 25
 private const val POINTER_MOVE = 26
 private const val POINTER_UP = 27
@@ -57,6 +60,38 @@ internal class PointerHold(private val view: PointerCanvas) {
     private val canvas get() = view as ExactCanvasView
     private val scene get() = canvas.scene
     private var press: Press? = null
+
+    private var over = emptyMap<Int, Any>()
+
+    fun hover(event: MotionEvent): Boolean {
+        val facts = event.pressFacts(0)
+        if (facts and 16 != 0) return false
+        val next = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) emptyMap() else {
+            val path = linkedSetOf<Int>()
+            canvas.run {
+                hitTestScene(
+                    scene, renderRootOverride, ::restingTransform, event.x / density, event.y / density,
+                    nativeViewsEnabled, hiddenReorderRowId(), over = path,
+                )
+            }
+            path.mapNotNull { id ->
+                val node = scene.nodes[id] ?: return@mapNotNull null
+                if (node.flags and NATIVE_HOVER == 0 || node.isDisabled) null else id to node.inputIdentity()
+            }.toMap()
+        }
+        val previous = over
+        over = next
+        fun send(id: Int, token: Any, kind: Int) {
+            if (scene.nodes[id]?.inputToken !== token) return
+            val place = canvas.pointerPlace(id, event.x, event.y)
+            val buttons = event.buttonState and 31
+            val pressure = if (buttons == 0) "0" else event.contactPressure(0).toString()
+            canvas.commitGesture(id, kind, "|$place,$pressure,$buttons,${facts or event.heldKeys}")
+        }
+        for ((id, token) in previous) if (next[id] !== token) send(id, token, HOVER_LEAVE)
+        for ((id, token) in next.entries.reversed()) if (previous[id] !== token) send(id, token, HOVER_ENTER)
+        return next.isNotEmpty() || previous.isNotEmpty()
+    }
 
     fun began(id: Int, event: MotionEvent) {
         val node = scene.nodes[id] ?: return

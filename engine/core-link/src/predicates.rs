@@ -887,6 +887,19 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// The canvas uses the same coordinate conversion on contact and on hover.
+pub fn android_pointer_events(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || hover_pointer(plan)
+}
+
+pub fn android_event_facts(plan: &Plan) -> bool {
+    plan.reads_event_facts() || hover_pointer(plan)
+}
+
+fn hover_pointer(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| plan.hover_pointer(h))
+}
+
 /// Whether a long press or a right click does something: an action, or a menu it opens.
 pub fn plan_uses_context_menus(p: &Plan) -> bool {
     p.handlers

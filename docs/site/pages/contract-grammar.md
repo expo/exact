@@ -1981,7 +1981,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
-| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All five, Windows. The web, macOS and Linux accept `PointerEvent`. The web, iOS, macOS and Linux accept `HoverEvent`, including on text inside other text. Elsewhere, take just the boolean. Windows sends `hover` on text inside other text. On Android, only a module's view can send the event. |
+| `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All five, Windows. The web, macOS, Android and Linux accept `PointerEvent`. The web, iOS, macOS and Linux accept `HoverEvent`, including on text inside other text. Elsewhere, take just the boolean. Windows sends `hover` on text inside other text. On Android, take the pointer on a canvas element. A module’s native view can send the boolean alone. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS, macOS and Android need a matching `gesture`. macOS sends it from a button, a box, a text or an image. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"` on a container. |
@@ -2546,14 +2546,14 @@ Three records have more fields. An app that reads none of them sends no more tha
 | Field | On | Meaning | Hosts |
 | --- | --- | --- | --- |
 | `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS and iOS, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux |
-| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before such a hold starts, a finger on the web and Linux keeps the target of its press. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | `MouseEvent`: web, macOS, iOS, Android, Linux. `PointerEvent`: web, macOS, Linux |
+| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before such a hold starts, a finger on the web and Linux keeps the target of its press. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | `MouseEvent`: web, macOS, iOS, Android, Linux. `PointerEvent`: web, macOS, Linux, Android on `hover` |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. Only the nearest `press` action runs, so for a press it is true only if other code in the web page prevented the click. | Web, macOS, iOS, Android, Linux |
 | `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, macOS, iOS, Android, Linux |
-| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, Linux |
+| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, Linux, Android on `hover` |
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
-| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, Linux |
+| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, Linux, Android on `hover` |
 
-On the web, macOS and Linux, write `action over(inside: bool, e: PointerEvent)` for
+On the web, macOS, Android and Linux, write `action over(inside: bool, e: PointerEvent)` for
 `hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
 tells whether Shift is down and `e.target` names the element entered or left
 or its nearest ancestor with an ID. On entry and exit, `movementX` and
@@ -2565,6 +2565,10 @@ samples. On macOS, hover follows left, right and other mouse drags. `buttons`
 reports the held buttons and `pressure` is zero with none held. While a button
 is held, a device that supplies no pressure gives 0.5.
 
+On Android, a mouse or a hovering pen sends `"mouse"` or `"pen"` on entry and exit.
+The contact measures 1 by 1. A finger on the screen does not hover.
+For a word inside a paragraph, put the handler on the outer `text`.
+
 On Linux, `pointerType` on `hover` is always `"mouse"`. While a mouse button is
 held, `hover` waits for its release, and an element that the pointer only passed
 over hears nothing. When the pointer leaves the window, the coordinates are its
@@ -2573,7 +2577,7 @@ last place over the element.
 For the element's size, take a `HoverEvent` instead. The width and height of a
 `PointerEvent` measure the contact.
 
-`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, macOS, iOS, Android and Linux, and on `PointerEvent` on the web, macOS and Linux. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
+`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, macOS, iOS, Android and Linux, and on `PointerEvent` on the web, macOS and Linux and in Android hover actions. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
 `exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`. Not every element sends keys. On Android, a keyboard sends keys only to a focused text field, `canvas` or `view`. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
 

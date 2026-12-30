@@ -145,10 +145,7 @@ impl Features {
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
-        flags.extend(
-            plan.reads_event_facts()
-                .then_some("--cfg=exact_event_facts"),
-        );
+        flags.extend(link::android_event_facts(plan).then_some("--cfg=exact_event_facts"));
         flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
@@ -213,7 +210,7 @@ impl Features {
         flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
         let pinch = exact_core_plan::pinches(plan);
         flags.extend(pinch.then_some("--cfg=exact_pinch"));
-        let pointer_events = exact_core_plan::pointer_events(plan);
+        let pointer_events = link::android_pointer_events(plan);
         flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let focus_groups = link::plan_uses_focus_groups(plan);
         flags.extend(focus_groups.then_some("--cfg=exact_focus_groups"));

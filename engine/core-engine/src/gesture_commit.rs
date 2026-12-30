@@ -147,7 +147,12 @@ fn parse_commit(
             Vec::new()
         }
         #[cfg(any(exact_host_appkit, exact_context_events, exact_pointer_events))]
-        PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
+        PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu | HoverEnter
+        | HoverLeave => {
+            let crossing = matches!(kind, HoverEnter | HoverLeave);
+            if crossing && (!cfg!(exact_android_canvas) || value.matches(',').count() != 6) {
+                return None;
+            }
             let mut moved = [0.; 2];
             let mut holder = None;
             let mut value = value;
@@ -211,7 +216,7 @@ fn parse_commit(
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
-            let at = if cfg!(exact_pointer_samples) && contact {
+            let at = if crossing || cfg!(exact_pointer_samples) && contact {
                 [x - edge[0], y - edge[1]]
             } else {
                 [x, y]
@@ -225,7 +230,7 @@ fn parse_commit(
             }
             // The modifiers take four bits, and the next two name a finger or a pen.
             let flags = flags as u8;
-            if !cfg!(exact_host_appkit) && flags > 47 {
+            if !cfg!(exact_host_appkit) && !crossing && flags > 47 {
                 return None;
             }
             let device = (flags >> 4) & 3;
@@ -239,6 +244,9 @@ fn parse_commit(
                     return None
                 }
                 (PointerDown | Contextmenu, 1.0) | (PointerUp | PointerCancel, 0.0) => 0.0,
+                (HoverEnter | HoverLeave, mask) if device != 1 && mask == mask as u16 as f64 => {
+                    -1.0
+                }
                 (PointerMove, mask) if mask == mask as u16 as f64 => -1.0,
                 (Contextmenu, 2.0) => 2.0,
                 _ => return None,
@@ -525,6 +533,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         ));
         let samples = cfg!(exact_pointer_samples) && self.plan.names_samples();
         [sends, measures && self.plan.names_character(), samples]
+    }
+
+    #[cfg(all(exact_android_canvas, exact_pointer_events))]
+    pub(super) fn canvas_crossing(
+        &self,
+        target: Target,
+        id: exact_core::SlotId,
+        kind: NativeEvent,
+        sample: &str,
+    ) -> Option<Vec<Value>> {
+        let session = self.session.as_ref()?;
+        let edge = self.view.scene.snapshot().padding_edge(target.node);
+        parse_commit(
+            kind,
+            sample,
+            edge,
+            self.pointer_names(),
+            false,
+            |_, _, _, flags| {
+                self.plan
+                    .optional_fields("PointerEvent")
+                    .filter(|name| *name != "isPrimary")
+                    .map(|name| session.pointer_field(name, || Some(id), [0.; 2], flags))
+                    .collect()
+            },
+        )
     }
 
     pub(super) fn gesture_args(

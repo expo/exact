@@ -943,8 +943,9 @@ class ExactCanvasView(
         }
         if (ax.dispatchHoverEvent(event)) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.lastHoverWasNativePassthrough) return false
+        val crossing = POINTER_EVENTS && pointers.hover(event)
         if (INTEREST) hoverHint(event)
-        if (super.dispatchHoverEvent(event) || INTEREST && hintAnchor != null) return true
+        if (super.dispatchHoverEvent(event) || crossing || INTEREST && hintAnchor != null) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.isTouchExplorationActive() && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
         return EXACT_NATIVE_VIEWS_ENABLED && isPointOverContractOverlay(event)
     }

@@ -7,7 +7,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     pub(super) fn dispatch_hover(
         &mut self,
-        #[cfg_attr(not(exact_host_appkit), allow(unused_variables))] target: Target,
+        #[cfg_attr(
+            not(any(exact_host_appkit, all(exact_android_canvas, exact_pointer_events))),
+            allow(unused_variables)
+        )]
+        target: Target,
         id: SlotId,
         kind: exact_scene::NativeEvent,
         value: &str,
@@ -16,7 +20,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent;
         let event_kind = EventKind::Hover;
         let entered = kind == NativeEvent::HoverEnter;
-        #[cfg(exact_host_appkit)]
+        #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_pointer_events)))]
         let value = if exact_core_plan::EVENT_FACTS {
             let (bounds, pointer) = value
                 .split_once('|')
@@ -27,7 +31,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .is_some_and(|h| self.plan.hover_pointer(&h))
             {
                 let Some(mut args) = pointer.and_then(|sample| {
-                    self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2])
+                    #[cfg(exact_host_appkit)]
+                    return self.gesture_args(target, NativeEvent::PointerMove, sample, [0.; 2]);
+                    #[cfg(not(exact_host_appkit))]
+                    self.canvas_crossing(target, id, kind, sample)
                 }) else {
                     return Verdict::AppRefused;
                 };

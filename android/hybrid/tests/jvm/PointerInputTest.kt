@@ -37,7 +37,7 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
     }
 
     val canvas = create(scene, { told += "press $it" }) { id, kind, value ->
-        if (kind in listOf(DOWN, MOVE, UP, CANCEL, PAN, CONTEXTMENU, INPUT, CHANGE)) told += "$id $kind $value"
+        if (kind in listOf(7, 8, DOWN, MOVE, UP, CANCEL, PAN, CONTEXTMENU, INPUT, CHANGE)) told += "$id $kind $value"
     }
 
     fun show(talk: Int = FLAG_PRESSABLE, card: Boolean = true) {
@@ -70,12 +70,12 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
         canvas.onSceneUpdated()
     }
 
-    private fun MotionEvent.set(name: String, vararg values: Pair<Class<*>, Any>) {
+    fun MotionEvent.set(name: String, vararg values: Pair<Class<*>, Any>) {
         javaClass.getMethod(name, *values.map { it.first }.toTypedArray()).invoke(this, *values.map { it.second }.toTypedArray())
     }
 
-    private val int = Int::class.java
-    private val float = Float::class.java
+    val int = Int::class.java
+    val float = Float::class.java
 
     /** [second] is the place of a finger with the id 1. [first] is the id of the finger at [x], [y]. */
     fun touch(
@@ -114,6 +114,18 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
 }
 
 internal fun testPointerInput(create: (SceneState, (Int) -> Unit, PointerReport) -> ExactCanvasView) = PointerRig(create).run {
+    show(FLAG_PRESSABLE or (1 shl 15))
+    for (tool in listOf(MotionEvent.TOOL_TYPE_MOUSE, MotionEvent.TOOL_TYPE_STYLUS)) {
+        val flags = if (tool == MotionEvent.TOOL_TYPE_MOUSE) 1 else 33
+        for (action in listOf(MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT)) {
+            val event = MotionEvent.obtain(1L, 2L, action, 80f, 260f, android.view.KeyEvent.META_SHIFT_ON)
+            event.set("setToolForTest", int to tool, float to 0f)
+            canvas.dispatchGenericMotionEvent(event)
+            event.recycle()
+        }
+        expect("hover tool $tool", "$TALK 7 |20.0,20.0,40.0,130.0,0,0,$flags", "$TALK 8 |20.0,20.0,40.0,130.0,0,0,$flags")
+    }
+    show()
     val held = "$TALK $DOWN 20.0,20.0,40.0,130.0,0.5,1,16"
     val taken = "$TALK $CANCEL 20.0,20.0,40.0,130.0,0,0,16"
     holds(held)

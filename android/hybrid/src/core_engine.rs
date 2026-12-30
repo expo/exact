@@ -216,7 +216,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "contextmenu and contextPopover require --cfg exact_context_events"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_pointer_events))
-        && exact_core_plan::pointer_events(plan)
+        && link::android_pointer_events(plan)
     {
         "pointer events require --cfg exact_native --cfg exact_pointer_events"
     } else if cfg!(target_os = "android")
@@ -312,7 +312,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "An action that takes a FocusEvent requires --cfg exact_native --cfg exact_focus_pairs"
     } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_event_facts))
-        && plan.reads_event_facts()
+        && link::android_event_facts(plan)
     {
         "This action reads a field of its event that requires --cfg exact_native --cfg exact_event_facts"
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
@@ -414,7 +414,10 @@ fn from_plan(
         any(exact_native_views, exact_own_spinbutton, exact_key_routes)
     ))]
     engine.install_key_receiver();
-    #[cfg(all(exact_native, exact_native_views))]
+    #[cfg(all(
+        exact_native,
+        any(exact_native_views, exact_pointer_events, not(target_os = "android"))
+    ))]
     engine.install_hover_receiver();
     Ok(engine)
 }

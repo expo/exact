@@ -50,7 +50,11 @@ struct App {
 
 impl App {
     fn open() -> Self {
-        let plan = contract::compile(TALKS).unwrap();
+        Self::from_source(TALKS)
+    }
+
+    fn from_source(source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut session = Session::boot(
             &plan.encode(),
             1,
@@ -183,4 +187,36 @@ fn an_element_that_left_hears_nothing_and_a_broken_record_is_refused() {
     app.press("remove");
     assert!(!app.send(talk, CANCEL, LIFTED));
     assert_eq!(app.heard(""), "");
+}
+
+#[test]
+fn hover_reports_the_crossing_pointer() {
+    let mut app = App::from_source(
+        r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = `${inside} ${e.pointerType} ${e.target} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.shiftKey} ${e.isPrimary} ${e.button} ${e.movementX} ${e.width} ${e.getModifierState("CapsLock")}`
+  view:
+    column id="row":
+      box testId="pad" width=160 height=80 border="4px solid red" hover=over
+      text log testId="log"
+"#,
+    );
+    let pad = app.node("pad");
+    assert_ne!(app.scene.nodes[&pad.0].flags & flag::NATIVEHOVER, 0);
+    for bad in ["", "|20,20,40,130,0,0,16", "|20,20,40,130,0,0,1,2"] {
+        assert!(!app.send(pad, NativeEvent::HoverEnter, bad));
+    }
+    for (kind, flags, expected, caps) in [
+        (NativeEvent::HoverEnter, 1, "true mouse", false),
+        (NativeEvent::HoverLeave, 1, "false mouse", false),
+        (NativeEvent::HoverEnter, 33, "true pen", false),
+        (NativeEvent::HoverLeave, 97, "false pen", true),
+    ] {
+        assert!(app.send(pad, kind, &format!("|20,20,40,130,0,0,{flags}")));
+        assert_eq!(
+            app.heard(""),
+            format!("{expected} row 16,16 40,130 true true -1 0 1 {caps}")
+        );
+    }
 }
