@@ -732,7 +732,7 @@ struct MacFades {
         include_str!("../swift/BoxList.swift")
     ]);
     swift_sources!(swift; selected.archive_plan.box_transforms && selected.list_transitions => [
-        include_str!("../../../apple/transform/ListTransition.swift")
+        exact_apple_tool::build::appkit::LIST_TRANSITION
     ]);
     swift_sources!(swift; selected.transform => [include_str!("../swift/Transform.swift")]
         else r#"

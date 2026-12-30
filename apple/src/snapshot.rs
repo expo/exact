@@ -788,8 +788,9 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             Table::Hatch => read::<exact_scene::Hatch>(scene, node),
             Table::TabBarItem => read::<exact_scene::TabBarItem>(scene, node),
             Table::BoxShadow => read::<exact_scene::BoxShadow>(scene, node),
-            #[cfg(exact_box_transforms)]
-            Table::Transform => read::<exact_scene::Transform>(scene, node),
+            Table::Transform if exact_scene::Transform::HAS_TEXT => {
+                read::<exact_scene::Transform>(scene, node)
+            }
             Table::KeyframeAnim => read::<exact_scene::KeyframeAnim>(scene, node),
             Table::Shortcut => read::<exact_scene::Shortcut>(scene, node),
             _ => None,
