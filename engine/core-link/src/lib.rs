@@ -259,8 +259,9 @@ fn authored_swipes(plan: &Plan) -> bool {
         .any(|b| exact_core_plan::swipes::authored_swipe_group(plan, &b))
 }
 
-/// File sizes and times. The style of formatNumber precedes its code and locale.
-/// Set an answer on entry to skip looking for it.
+/// Whether any code prints a file size, and whether any prints a time or a day.
+/// `formatNumber` takes its style three instructions before the call, then a code and a locale.
+/// An answer that is `true` on entry is not looked for.
 fn formats(p: &Plan, mut files: bool, mut times: bool) -> (bool, bool) {
     use exact_plan::{Opcode, Stdlib, StrId};
     let mut prior = [None; 3];
@@ -492,9 +493,11 @@ fn link_product<const EMIT: bool>(
     if any || p.has_full_dates() {
         out.push_str(exact_plan::code_links::FULL_DATES);
     }
-    let (files, times) = (!any)
-        .then(|| formats(p, false, false))
-        .unwrap_or((true, true));
+    let (files, times) = if any {
+        (true, true)
+    } else {
+        formats(p, false, false)
+    };
     if files {
         out.push_str(exact_plan::code_links::FILE_SIZES);
     }
