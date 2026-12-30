@@ -268,23 +268,9 @@ mod tests {
         }
     }
 
-    /// Shows the window and gives it the focus. A display without a window manager gives a new
-    /// window none once another test has moved the focus.
     fn focus(window: &Window) {
-        let title = format!("Clipboard-{}-{:p}", std::process::id(), window.as_ptr());
-        window.set_title(Some(&title));
         window.present();
-        until("the window", || window.is_mapped());
-        if !gdk::Display::default().unwrap().backend().is_wayland() {
-            let mut xdotool = std::process::Command::new("xdotool");
-            let window = ["search", "--sync", "--onlyvisible", "--name", &title];
-            let mut xdotool = xdotool.args(window).arg("windowfocus").spawn().unwrap();
-            until("xdotool", || {
-                let ended = xdotool.try_wait().unwrap();
-                ended.inspect(|status| assert!(status.success())).is_some()
-            });
-        }
-        until("the focus", || window.is_active());
+        crate::desktop::worker::tests::semantics::wait_for_focus(window);
     }
 
     fn edit(_: &str, _: &str, _: &Fields) -> Result<editor::Action, String> {

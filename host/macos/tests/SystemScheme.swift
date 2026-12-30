@@ -46,6 +46,14 @@ struct ExactWindowFrames {
   return exact_session_resize_with_insets(raw, width, height, font, insets)
 }
 
+@MainActor private func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
+
+extension SessionView {
+  func resizeViewport(_ session: UnsafeMutableRawPointer) {
+    _ = viewport.resize(self, session)
+  }
+}
+
 MainActor.assumeIsolated {
   _ = NSApplication.shared
   let wide = CGSize(width: 1920, height: 1080)
@@ -85,9 +93,9 @@ MainActor.assumeIsolated {
     host.layoutSubtreeIfNeeded()
   }
   host.result = -2
+  host.mountPreparedOriginSession(host.raw)
+  precondition(host.samples.count == 1 && host.openings == 0, "collection opened before sample")
   host.ready = true
-  host.needsLayout = true
-  host.layoutSubtreeIfNeeded()
   precondition(host.schemes == [true] && host.openings == 0, "missing system dark before open")
   acceptRetry()
   precondition(host.schemes == [true, true] && host.openings == 1)
