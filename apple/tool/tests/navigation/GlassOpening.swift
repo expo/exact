@@ -22,9 +22,13 @@ struct GlassOpening {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let screen = ScreenController()
     window.rootViewController = screen
-    screen.openSessions(in: window.bounds)
+    screen.view.frame = window.bounds
+    window.addSubview(screen.view)
+    screen.view.setNeedsLayout()
+    screen.view.layoutIfNeeded()
     let view = screen.sessions.first!
-    precondition(view.takes == 1 && view.refusals.isEmpty)
+    precondition(view.refusals.isEmpty, view.refusals.joined())
+    precondition(view.takes == 1, "expected one presentation, got \(view.takes)")
     print("Glass opening passed")
   }
 }
