@@ -10,6 +10,7 @@ mod auth;
 mod canvas;
 pub mod clipboard;
 pub mod delivery;
+pub mod extensions;
 pub mod haptics;
 mod motion;
 pub use motion::{motion_wire, timelines, NO_VIEW_TIMELINE};
@@ -143,3 +144,6 @@ pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
+
+#[cfg(all(test, target_os = "macos"))]
+mod extension_tests;

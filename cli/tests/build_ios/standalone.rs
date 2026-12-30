@@ -1090,3 +1090,40 @@ component App:
         assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  view:\n    text \"Editor\"\n",
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app":{"name":"Editor","id":"org.example.editor"},
+        "host":{"ios":{"extensions":[{"simulator":"sim/Keyboard.appex","device":"ios/Keyboard.appex"}]}}
+    });
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for (args, why) in [
+        ("check ios", "sim/Keyboard.appex"),
+        (
+            "build ios --sdk device --unsigned --plan",
+            "ios/Keyboard.appex",
+        ),
+        (
+            "build ios --host-pack pack --plan",
+            "host.ios.extensions needs a standalone",
+        ),
+    ] {
+        let result = mobile(dir, args, false);
+        assert_eq!(result["exit_code"], 1, "{result}");
+        assert!(
+            result["findings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(why),
+            "{result}"
+        );
+    }
+}

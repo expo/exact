@@ -167,6 +167,7 @@ impl Manifest {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
                     // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or module background task.
+                    || (host == "ios" && m.json.pointer("/host/ios/extensions").is_some())
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()

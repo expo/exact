@@ -444,6 +444,25 @@ answer source "placedWidgets" with {"readAt": 1798761600000, "placements": [{"fa
 
 ### Your own WidgetKit extension
 
+To include a keyboard written in Swift, compile the extension for each SDK and point `host.ios.extensions` at the products relative to `app.json`.
+
+```json
+{
+  "app": { "name": "Editor", "id": "org.example.editor" },
+  "host": {
+    "ios": {
+      "extensions": [
+        { "simulator": "build/sim/Keyboard.appex", "device": "build/ios/Keyboard.appex" }
+      ]
+    }
+  }
+}
+```
+
+Give the keyboard a unique bundle ID such as `org.example.editor.keyboard`. Keep its dictionary in `Keyboard.appex` and set `NSExtension.NSExtensionPointIdentifier` to `com.apple.keyboard-service` in its `Info.plist`. Use regular files and folders throughout the product. The keyboard runs independently of the app and needs no Exact session.
+
+Run `exact build ios --sdk simulator` from source on a Mac. Exact checks the selected executable's arm64 platform, copies the product to `PlugIns/Keyboard.appex` and signs the copy before signing the app. For a device, run `exact build ios --sdk device --unsigned`. Supply the keyboard's own profile and entitlements when you sign it, then sign the containing app. Rebuild the app to ship changes to the keyboard or its dictionary.
+
 To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle), point `host.ios.widgetBundle` at its source folder relative to `app.json`. The [Shelf example](../../apple/tool/tests/fixtures/widget-bundle) uses these settings for two widget kinds.
 
 ```json
