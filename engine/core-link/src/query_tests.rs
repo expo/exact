@@ -342,3 +342,28 @@ fn android_visibility_alert_dialog() {
     .unwrap();
     assert!(crate::emit_android(&plan).unwrap_err().contains("dialog"));
 }
+
+#[test]
+fn android_visibility_uses_the_last_matching_time() {
+    for (tail, immediate) in [
+        ("visibility 0s", true),
+        ("visibility 600ms, visibility 0s", true),
+        ("visibility 0s, visibility 600ms", false),
+        ("visibility 0s 600ms", false),
+        ("all 600ms", false),
+    ] {
+        let plan = contract::compile(&format!(r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden") translate=(open ? "0 0" : "100px 0") transition="translate 600ms, {tail}"
+"#)).unwrap();
+        if immediate {
+            crate::emit_android(&plan).unwrap();
+        } else {
+            let refusal = crate::android_presenter_refusals(&plan)
+                .find(|r| r.key == "host.android.transition.visibility")
+                .unwrap();
+            assert!(refusal.repair.contains("after"), "{}", refusal.repair);
+        }
+    }
+}

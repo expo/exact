@@ -127,19 +127,27 @@ component Drawer:
           button "Settings" press=toggle
 ```
 
-On Android a canvas panel can hide and show, but at once and without a transition:
+On Android, use a [task](contract.md#timers) to hide the drawer 600 ms after the close starts. The button inside still accepts presses while the drawer moves. Reopening it cancels the task, so the old deadline cannot hide it.
 
 ```contract
-component App:
-  state open = false
+component Drawer:
+  state open = true
+  state hidden = false
+  task closing when !open:
+    after(600, hide)
+  action hide:
+    hidden = true
   action toggle:
     open = !open
+    hidden = false
   view:
     column gap=12:
       button "Menu" press=toggle
-      column visibility=(open ? "visible" : "hidden"):
+      column(width="15rem", visibility=(hidden ? "hidden" : "visible"), translate=(open ? "0 0" : "100px 0"), transition="translate 600ms, visibility 0s"):
         button "Settings" press=toggle
 ```
+
+The task and the slide use separate clocks. If you change the duration or turn off motion, adjust the task too. The explicit `visibility 0s` changes visibility as soon as `hidden` changes. You can also omit it.
 
 Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses delays and keyframes of `visibility`.
 

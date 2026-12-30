@@ -89,9 +89,21 @@ fn is_svg_transition(property: TransitionProperty) -> bool {
     matches!(property, TransitionProperty::Property(p) if p.is_svg())
 }
 
+// An immediate visibility change needs no clock. A later declaration can cancel
+// an earlier delay without cancelling the other properties in the list.
+fn timed_rows(value: &Value) -> Option<impl Iterator<Item = Transition>> {
+    let list = transitions(transition_text(value)?)?;
+    let immediate = list
+        .matching(Property::Visibility)
+        .is_some_and(|row| !row.starts());
+    Some(list.0.into_iter().filter(move |row| {
+        !immediate || row.property != TransitionProperty::Property(Property::Visibility)
+    }))
+}
+
 pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
     let mut timings = BTreeMap::new();
-    for row in transitions(transition_text(value)?)?.0 {
+    for row in timed_rows(value)? {
         // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
         if is_svg_transition(row.property) {
             continue;
@@ -109,7 +121,7 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
 pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
     let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
     crate::binding_closed_values(plan, binding, |value| {
-        for row in transitions(transition_text(&value)?)?.0 {
+        for row in timed_rows(&value)? {
             timed &= Presentation::timing(&row).is_some();
             let names = match row.property {
                 p if is_svg_transition(p) => &mut drawing,

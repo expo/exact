@@ -609,6 +609,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "Android hides a canvas box and all its contents together.".into(),
                 repair,
             ),
+            Gap::Transition(Property::Visibility) => (
+                "host.android.transition.visibility".into(),
+                "Android changes `visibility` immediately.".into(),
+                "Remove the visibility timing or end the list with `visibility 0s`. To hide a sliding panel later, use `after` in a task that runs while the panel is closing.".into(),
+            ),
             Gap::Transition(property) => {
                 let name = property.name();
                 (
