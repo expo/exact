@@ -6,13 +6,14 @@ struct ReaderTaps {
   @MainActor static func main() {
     NSApplication.shared.setActivationPolicy(.prohibited)
     Task {
-      await check()
+      await check(scripted: true)
+      await check(scripted: false)
       exit(0)
     }
     NSApplication.shared.run()
   }
 
-  @MainActor static func check() async {
+  @MainActor static func check(scripted: Bool) async {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [],
       backing: .buffered, defer: true)
@@ -22,7 +23,8 @@ struct ReaderTaps {
     let html = try! Data(
       contentsOf: URL(fileURLWithPath: "../../apple/tool/tests/reader/taps.html"))
     var loads = 0
-    var links: [String] = []
+    var reports: [String] = []
+    let receive: @MainActor (String?) -> Bool = { _ in true }
     reader.present(
       session: 1, node: 1, generation: 1, document: .max,
       source: "data:text/html;base64," + html.base64EncodedString(),
@@ -31,11 +33,14 @@ struct ReaderTaps {
         loads += 1
         return true
       },
-      receive: { _ in true },
+      receive: scripted ? receive : nil,
       makeGate: { policy, height in
-        let gate = ReaderTapGate(localPolicy: policy, height: height)
+        let gate =
+          scripted
+          ? ReaderTapGate(localPolicy: policy, height: height)
+          : ReaderLinkGate(localPolicy: policy, height: height)
         gate.report = { _, url in
-          links.append(url)
+          reports.append(url)
           return true
         }
         return gate
@@ -43,7 +48,7 @@ struct ReaderTaps {
     func expect(_ what: String, _ ready: () async -> Bool) async {
       let end = Date(timeIntervalSinceNow: 10)
       while !(await ready()) {
-        precondition(Date() < end, "\(what), got \(links)")
+        precondition(Date() < end, "\(what), got \(reports)")
         try? await Task.sleep(nanoseconds: 50_000_000)
       }
     }
@@ -60,21 +65,31 @@ struct ReaderTaps {
             pressure: 1)!)
       }
     }
-    precondition(links.isEmpty, "script on load: \(links)")
-    click(90)
-    await expect("delayed click") {
-      let text = try? await web.evaluateJavaScript("document.querySelector('button').textContent")
-      return text as? String == "Turned"
+    precondition(reports.isEmpty, "script on load: \(reports)")
+    if scripted {
+      click(90)
+      await expect("delayed click") {
+        let text = try? await web.evaluateJavaScript("document.querySelector('button').textContent")
+        return text as? String == "Turned"
+      }
+      precondition(reports.isEmpty, "delayed click: \(reports)")
     }
-    precondition(links.isEmpty, "delayed click: \(links)")
+    click(150)
+    await expect("pressed form") { !reports.isEmpty }
+    precondition(reports == ["form\nhttps://example.com/send"])
+    click(210)
+    await expect("button action") { reports.count >= 2 }
+    precondition(reports == ["form\nhttps://example.com/send", "form\nhttps://example.com/save"])
+    reports.removeAll()
     click(20)
-    await expect("pressed link") { !links.isEmpty }
-    precondition(links == ["https://example.com/notes"] && loads == 1)
-    precondition(web.url?.absoluteString == "exact:document")
+    await expect("pressed link") { !reports.isEmpty }
+    precondition(reports == ["https://example.com/notes"] && loads == 1)
+    precondition(web.url?.absoluteString == (scripted ? "exact:document" : "about:blank"))
+    guard scripted else { return }
     let gate = web.navigationDelegate as! ReaderTapGate
     let second = await gate.decision(
-      URL(string: links[0]), .linkActivated, fromMain: true, toMain: true, current: web.url)
+      URL(string: reports[0]), .linkActivated, fromMain: true, toMain: true, current: web.url)
     await gate.retry?.value
-    precondition(second == .cancel && links.count == 1, "reused press: \(links)")
+    precondition(second == .cancel && reports.count == 1, "reused press: \(reports)")
   }
 }

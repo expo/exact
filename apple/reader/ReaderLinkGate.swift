@@ -2,13 +2,57 @@ import Foundation
 import WebKit
 
 /// A local document never waits for the app to decide whether it can leave.
-@MainActor class ReaderLinkGate: ExactWebViewNavigationGate {
+@MainActor class ReaderLinkGate: ExactWebViewNavigationGate, WKScriptMessageHandler {
   var report: ((UInt64, String) -> Bool)?
   private(set) var waiting: [String] = []
   private(set) var retry: Task<Void, Never>?
   private var sent: UInt64 = 0
 
   func takePress() -> Bool { true }
+
+  // Read the action before WebKit builds a GET query or a POST body. Keep the
+  // handler in a separate world so the document cannot call it directly.
+  override func observeForms(in view: WKWebView) {
+    let controller = view.configuration.userContentController
+    let world = WKContentWorld.world(name: "exact.reader.forms")
+    controller.add(self, contentWorld: world, name: "submission")
+    controller.addUserScript(
+      WKUserScript(
+        source: """
+          addEventListener("submit", event => {
+            if (!event.isTrusted) return
+            const form = event.target, button = event.submitter
+            const attr = name => button?.getAttribute("form" + name)
+              ?? Element.prototype.getAttribute.call(form, name)
+            const target = attr("target") ?? document.querySelector("base[target]")?.target
+            const action = attr("action")
+            const same = !target || target.toLowerCase() === "_self"
+            const navigates = same && attr("method")?.toLowerCase() !== "dialog"
+            let address = ""
+            if (navigates && action) {
+              try { address = new URL(action, document.baseURI).href } catch {}
+            }
+            window.webkit.messageHandlers.submission.postMessage(address)
+          }, true)
+          """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+  }
+
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard !detached, message.frameInfo.isMainFrame, takePress(),
+      let action = message.body as? String, let url = URL(string: action),
+      eligible(url)
+    else { return }
+    enqueue("form\n" + url.absoluteString)
+  }
+
+  private func eligible(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+      let host = url.host, !host.isEmpty
+    else { return false }
+    return waiting.count < 64
+  }
 
   override func decision(
     _ url: URL?, _ type: WKNavigationType, fromMain: Bool, toMain: Bool?, current: URL?
@@ -17,9 +61,7 @@ import WebKit
     let policy = await super.decision(
       url, type, fromMain: fromMain, toMain: toMain, current: current)
     if pressed, policy == .cancel, !detached, type == .linkActivated, fromMain, toMain == true,
-      fragment(current) != nil, let url, let scheme = url.scheme?.lowercased(),
-      scheme == "http" || scheme == "https",
-      let host = url.host, !host.isEmpty, waiting.count < 64
+      fragment(current) != nil, let url, eligible(url)
     {
       enqueue(url.absoluteString)
     }
