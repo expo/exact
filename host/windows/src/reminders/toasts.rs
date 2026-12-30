@@ -5,7 +5,7 @@ use windows::{
     core::{Error, HRESULT, HSTRING},
     Data::Xml::Dom::XmlDocument,
     Foundation::TypedEventHandler,
-    UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
+    UI::Notifications::{ToastNotification, ToastNotificationManager},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
@@ -85,7 +85,7 @@ fn known(key: &str) -> bool {
             null_mut(),
         )
     };
-    code != ERROR_FILE_NOT_FOUND
+    code == ERROR_SUCCESS
 }
 
 impl Toasts {
@@ -160,15 +160,6 @@ impl Notifier for Toasts {
         self.register(context)?;
         let id = HSTRING::from(self.id);
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id).map_err(failed)?;
-        // Windows can have no setting for an app before its first toast.
-        if notifier
-            .Setting()
-            .is_ok_and(|setting| setting != NotificationSetting::Enabled)
-        {
-            return Err(
-                "PermissionDenied: Allow notifications from this app in Windows Settings.".into(),
-            );
-        }
         notifier.Show(&toast).map_err(failed)?;
         self.shown.retain(|(shown, _)| shown != tag);
         self.shown.truncate(KEPT - 1);
@@ -226,6 +217,8 @@ mod tests {
         let key = Cleanup(format!(r"Software\ExactToastTest-{}", std::process::id()));
         let icon = Path::new(r"C:\My tools\画像.png");
         assert!(!known(&key.0));
+        // A new profile has no key for any sender.
+        assert!(!known(&format!(r"{}\sender", key.0)));
         register(&key.0, "Notes", Some(icon)).unwrap();
         assert!(known(&key.0));
         assert_eq!(read(&key.0, "DisplayName").as_deref(), Some("Notes"));
