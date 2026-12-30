@@ -45,6 +45,13 @@ pub fn package() -> Result<Package, String> {
 
 const IMAGE: &str = "src/clipboard.json";
 
+const REMINDERS: &str = r#"
+use exact_windows_app::modules::{reminders::{Reminders, Toasts}, Package};
+pub fn package() -> Result<Package, String> {
+    Package::linked(include_bytes!("schema.json"), || Box::new(Reminders(Toasts::new(ID, NAME, ICON))))
+}
+"#;
+
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -145,6 +152,8 @@ pub(super) fn stage(
                     stage.files.insert(format!("src/login_item/{file}"), bytes);
                 }
                 stage.packages.push("login_item".into());
+            } else if local::provider_interface(id) == exact_pkg_notifications::PACKAGE_ID {
+                reminders(&mut stage, (root, plan, id), app)?;
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -245,6 +254,40 @@ pub(super) fn stage(
     }
     app.providers = Some(stamp);
     Ok(Some(stage))
+}
+
+/// Link the toasts of `scheduleLocal`, under the name and the icon of the app.
+fn reminders(
+    stage: &mut Stage,
+    (root, plan, id): (&Path, &Plan, &str),
+    app: &api::App,
+) -> Result<(), String> {
+    let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
+    local::finish_selection(id, &mut schema)?;
+    // Development sends its toasts apart from the built app's. An AppUserModelID has at most
+    // 128 characters, as an app.id has.
+    let sender = match app.dev {
+        true => format!("{:.124}-dev", app.id),
+        false => app.id.clone(),
+    };
+    let icon = contract::Manifest::read(root)?.square_png_icon(root)?;
+    let picture = match icon {
+        Some((_, bytes)) => {
+            stage.files.insert("src/reminders/icon.png".into(), bytes);
+            "Some(include_bytes!(\"icon.png\"))"
+        }
+        None => "None",
+    };
+    let source = format!(
+        "{REMINDERS}const ID: &str = {sender:?};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
+        app.name
+    );
+    let schema = serde_json::to_vec(&schema).map_err(|e| e.to_string())?;
+    for (file, bytes) in [("mod.rs", source.into_bytes()), ("schema.json", schema)] {
+        stage.files.insert(format!("src/reminders/{file}"), bytes);
+    }
+    stage.packages.push("reminders".into());
+    Ok(())
 }
 
 fn queries(
@@ -445,7 +488,7 @@ pub(super) fn link(
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
     let mut libraries = Vec::new();
-    for library in &stage.libraries {
+    for (_, library) in &stage.libraries {
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();
@@ -703,6 +746,9 @@ fn program_for(
     }
     if stage.files.contains_key("src/login_item/mod.rs") {
         feature.push_str(r#", "login-item""#);
+    }
+    if stage.files.contains_key("src/reminders/mod.rs") {
+        feature.push_str(r#", "reminders""#);
     }
     if stage.clipboard_rgba {
         feature.push_str(r#", "clipboard-rgba""#);
