@@ -440,6 +440,11 @@ internal class ScrollRequest(
     @JvmField var writeX = left != null && left != previous?.left
     var writeY = top != null && top != previous?.top
     var reportDue: Boolean = previous != null && previous.across == across && previous.reportDue
+        set(value) {
+            field = value
+            layoutOnly = false
+        }
+    var layoutOnly: Boolean = reportDue && previous?.layoutOnly == true
 }
 
 internal fun SceneState.wroteScroll(id: Int, across: Boolean): Boolean {
@@ -464,17 +469,19 @@ internal inline fun SceneState.interruptScroll(id: Int, across: Boolean, glide: 
     }
 }
 
-internal fun SceneState.oweScrollReport(node: SceneNode) {
+internal fun SceneState.oweScrollReport(node: SceneNode, layoutOnly: Boolean) {
     val requests = scrollRequests ?: HashMap<Int, ScrollRequest>().also { scrollRequests = it }
-    requests.getOrPut(node.id) {
+    val request = requests.getOrPut(node.id) {
         ScrollRequest(node.generation, null, null, applyStamp, node.reportsScrollX, null)
-    }.reportDue = true
+    }
+    request.reportDue = true
+    request.layoutOnly = layoutOnly
 }
 
 internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: ByteBuffer): ScrollRequest? {
     if (geometry and 12 == 0) {
         val last = scrollRequests?.remove(node.id)
-        if (last?.reportDue == true && last.generation == node.generation) oweScrollReport(node)
+        if (last?.reportDue == true && last.generation == node.generation) oweScrollReport(node, last.layoutOnly)
         return null
     }
     val left = if (geometry and 4 != 0) buf.float else null
@@ -548,15 +555,16 @@ internal fun SceneState.queueScrollWrites(
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue
         if (node.generation != request.generation || !canReplayScroll(node, root)) continue
+        val layoutOnly = request.layoutOnly
         request.reportDue = false
         // Placement reports authored writes along its rows when it commits the mount.
         if (LIST_PLACEMENT && (LIST_STRIP || !node.reportsScrollX) && placements.owns(node)) {
-            if (SNAP_CHANGES) onWrite(node)
+            if (SNAP_CHANGES && !layoutOnly) onWrite(node)
             continue
         }
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
-        onWrite(node)
+        if (!layoutOnly) onWrite(node)
     }
     return reports
 }

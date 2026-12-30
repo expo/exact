@@ -149,12 +149,11 @@ internal fun sceneOverflowFinishDelta(
 internal fun sceneOverflowIsAncestor(scene: SceneState, id: Int): Boolean =
     ensureOverflowIndex(scene).isOverflowAncestor(scene, id)
 
-internal class ReadingRow(port: SceneNode, row: SceneNode) {
+internal class ReadingRow(port: SceneNode, row: SceneNode, val offset: Float) {
     val owner = ScrollOwner(port)
     val width = port.width
     val id = row.id
     val token = row.inputIdentity()
-    val offset = port.scrollY - row.y
 }
 
 internal fun SceneState.trackScrollMotion(moving: (SceneNode) -> Boolean) {
@@ -172,14 +171,20 @@ internal fun SceneState.rememberReadingRow(node: SceneNode, width: Float) {
     if (scrollableIds.isEmpty()) return
     val index = overflowState as? SceneOverflowIndex ?: return
     if (node.isScrollable && node.width != width) index.remember(this, node)
-    val parent = nodeById(node.parentId) ?: return
-    if (parent.isScrollable && parent.lastApplyStamp != applyStamp) {
-        index.remember(this, parent)
+    var parentId = node.parentId
+    repeat(MAX_SCENE_DEPTH) {
+        val parent = nodeById(parentId) ?: return
+        if (parent.isScrollable) {
+            if (parent.lastApplyStamp != applyStamp) index.remember(this, parent)
+            return
+        }
+        parentId = parent.parentId
     }
 }
 
 private fun SceneState.plainList(node: SceneNode) =
-    node.kind == KIND_SCROLL && node.isScrollable && !node.reportsScrollX && node.width > 0f && node.height > 0f &&
+    (node.kind == KIND_SCROLL || node.kind == KIND_BOX) && node.isScrollable && !node.reportsScrollX &&
+        node.width > 0f && node.height > 0f &&
         !(SCROLL_ZOOM && node.zooms) && !(LIST_PLACEMENT && placements.owns(node)) &&
         !(SCROLL_SNAP && node.scrollFlags.toInt() and 32 != 0)
 
@@ -189,13 +194,38 @@ private fun SceneOverflowIndex.remember(scene: SceneState, port: SceneNode) {
     saved[port.id] = null
     if (moving?.invoke(port) == true) return
     var first: SceneNode? = null
-    for (id in port.children) {
-        val row = scene.nodeById(id) ?: continue
-        if (row.height <= 0f || row.width <= 0f || row.y + row.height <= port.scrollY ||
-            row.y >= port.scrollY + port.height) continue
-        if (first == null || row.y < first.y) first = row
+    var firstTop = port.scrollY + port.height
+    // A column can start above the viewport and span the entire document.
+    fun visit(parent: SceneNode, origin: Float, depth: Int) {
+        if (depth >= MAX_SCENE_DEPTH) return
+        for (id in parent.children) {
+            val row = scene.nodeById(id) ?: continue
+            val top = origin + row.y
+            if (top >= firstTop || top + row.height <= port.scrollY ||
+                row.height <= 0f || row.width <= 0f || row.unseen) continue
+            if (top < port.scrollY && !row.isScrollable && row.children.isNotEmpty()) {
+                visit(row, top, depth + 1)
+            } else {
+                first = row
+                firstTop = top
+            }
+        }
     }
-    if (first != null) saved[port.id] = ReadingRow(port, first)
+    visit(port, 0f, 0)
+    first?.let { saved[port.id] = ReadingRow(port, it, port.scrollY - firstTop) }
+}
+
+private fun SceneState.topInList(row: SceneNode, list: Int): Float? {
+    var top = row.y
+    var parentId = row.parentId
+    repeat(MAX_SCENE_DEPTH) {
+        if (parentId == list) return top
+        val parent = nodeById(parentId) ?: return null
+        if (parent.isScrollable) return null
+        top += parent.y
+        parentId = parent.parentId
+    }
+    return null
 }
 
 internal fun SceneState.restoreReadingRows(): Boolean {
@@ -206,12 +236,13 @@ internal fun SceneState.restoreReadingRows(): Boolean {
         if (anchor == null || port.width == anchor.width || !anchor.owner.matches(port) ||
             !plainList(port) || wroteScroll(id, false)) continue
         val row = nodes[anchor.id] ?: continue
-        if (row.inputToken !== anchor.token || row.parentId != id || row.height <= 0f || row.width <= 0f) continue
+        if (row.inputToken !== anchor.token || row.height <= 0f || row.width <= 0f || row.unseen) continue
+        val top = topInList(row, id) ?: continue
         val offset = minOf(anchor.offset, (row.height - 1f).coerceAtLeast(0f))
-        val y = (row.y + offset).coerceIn(0f, port.maxScrollY)
+        val y = (top + offset).coerceIn(0f, port.maxScrollY)
         if (y == port.scrollY) continue
         port.scrollY = y
-        oweScrollReport(port)
+        oweScrollReport(port, layoutOnly = true)
         moved = true
     }
     saved.clear()

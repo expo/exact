@@ -675,15 +675,16 @@ class SceneState : SlotOwner() {
                 check((node.flags and (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) != (FLAG_AX_EXPANDED or FLAG_AX_COLLAPSED)) {
                     "contradictory FLAG_AX_EXPANDED and FLAG_AX_COLLAPSED for node $id"
                 }
-                node.parentId = buf.int
+                val parent = buf.int
                 node.x = buf.float
                 val y = buf.float
                 val width = buf.float
                 val height = buf.float
                 if (TRACK_OVERFLOW && !isNew && generation == previousGeneration && oldGen == nextGeneration &&
-                    (oldY != y || oldW != width || oldH != height)) {
+                    (oldParent != parent || oldY != y || oldW != width || oldH != height)) {
                     rememberReadingRow(node, width)
                 }
+                node.parentId = parent
                 node.y = y
                 node.width = width
                 node.height = height
@@ -957,7 +958,7 @@ class SceneState : SlotOwner() {
             if (oldParent != node.parentId) parentsChanged = true
             val scrolled = node.isScrollable && node.applyScrollBounds(
                 savedScrolls?.get(id), request, LIST_PLACEMENT && placements.owns(node),
-            ) { oweScrollReport(node) }
+            ) { oweScrollReport(node, layoutOnly = false) }
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
                 if (scrolled) {

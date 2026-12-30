@@ -238,61 +238,129 @@ internal fun testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal() {
     requireHybridEquals(0f, nextGen.scrollY, "generation bump drops saved scrollY")
 }
 
-internal fun testReadingRowAfterResize() {
-    val scene = SceneState()
+private fun SceneState.readingLayout(
+    width: Float, whole: Boolean = false, top: Float? = null,
+    columns: Int = 0, placed: Boolean = false, kind: Int = KIND_SCROLL,
+) {
     val rows = 64
-    fun layout(width: Float, whole: Boolean = false, top: Float? = null): ByteArray {
-        val height = if (width == 320f) 20f else 40f
-        val buf = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putLong(scene.revision + 1).putInt(1).put(if (whole) 1 else 0)
-        buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(rows + 1)
-        fun port() {
-            buf.putInt(1).put((MASK_GEOM or MASK_CHILDREN or MASK_SCROLL).toByte())
-            buf.putInt(1).put(KIND_SCROLL.toByte()).put(ROLE_LIST.toByte()).putInt(FLAG_SCROLLS).putInt(0)
-            buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(200f)
-            buf.put(if (top == null) 0 else 8)
-            if (top != null) buf.putFloat(top)
-            buf.putFloat(width).putFloat(rows * height).putFloat(0f).putFloat(0f)
+    val height = if (width == 320f) 20f else 40f
+    val buf = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
+    buf.putLong(revision + 1).putInt(1).put(if (whole) 1 else 0)
+    buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(rows + 1 + columns)
+    fun children(level: Int) {
+        if (level < columns) {
+            buf.putInt(1).putInt(100 + level)
+        } else {
             buf.putInt(rows)
             repeat(rows) { buf.putInt(it + 2) }
         }
-        // The narrower layout delivers rows first.
-        if (width == 320f) port()
-        repeat(rows) { index ->
-            val text = "Row $index has enough words to wrap".toByteArray()
-            buf.putInt(index + 2).put((MASK_GEOM or MASK_TEXT_STR).toByte())
-            buf.putInt(1).put(KIND_TEXT.toByte()).put(0).putInt(0).putInt(1)
-            buf.putFloat(0f).putFloat(index * height).putFloat(width).putFloat(height).put(0)
-            buf.putInt(text.size).put(text)
-        }
-        if (width != 320f) port()
-        repeat(4) { buf.putInt(0) }
-        return buf.bytes()
     }
+    fun port() {
+        buf.putInt(1).put((MASK_GEOM or MASK_CHILDREN or MASK_SCROLL).toByte())
+        buf.putInt(1).put(kind.toByte()).put(ROLE_LIST.toByte()).putInt(FLAG_SCROLLS).putInt(0)
+        buf.putFloat(0f).putFloat(0f).putFloat(width).putFloat(200f)
+        buf.put(if (top == null) 16 else 24)
+        if (top != null) buf.putFloat(top)
+        buf.putFloat(width).putFloat(rows * height + columns * 12f).putFloat(0f).putFloat(0f)
+        children(0)
+    }
+    // The narrower layout delivers text before its columns and scroll view.
+    if (width == 320f) port()
+    fun parent(level: Int) = if (level == 0) 1 else 99 + level
+    repeat(rows) { index ->
+        val text = "Row $index has enough words to wrap".toByteArray()
+        buf.putInt(index + 2).put((MASK_GEOM or MASK_TEXT_STR).toByte())
+        buf.putInt(1).put(KIND_TEXT.toByte()).put(0).putInt(0).putInt(parent(columns))
+        buf.putFloat(0f).putFloat(index * height).putFloat(width).putFloat(height).put(0)
+        buf.putInt(text.size).put(text)
+    }
+    repeat(columns) { level ->
+        buf.putInt(100 + level).put((MASK_GEOM or MASK_CHILDREN).toByte())
+        buf.putInt(1).put(KIND_BOX.toByte()).put(0).putInt(0).putInt(parent(level))
+        buf.putFloat(0f).putFloat(12f).putFloat(width).putFloat(rows * height + (columns - level - 1) * 12f).put(0)
+        children(level + 1)
+    }
+    if (width != 320f) port()
+    repeat(4) { buf.putInt(0) }
+    if (placed) buf.put("EXLP".toByteArray()).putInt(1).putInt(1).putInt(1).putInt(0)
+    applyDelta(buf.bytes())
+}
 
-    scene.applyDelta(layout(320f, whole = true))
+internal fun testReadingRowAfterResize() {
+    val scene = SceneState()
+    scene.readingLayout(320f, whole = true)
     scene.nodes.getValue(1).scrollY = scene.nodes.getValue(42).y + 7f
-    scene.applyDelta(layout(160f))
+    scene.readingLayout(160f)
     val offset = scene.nodes.getValue(1).scrollY
     requireHybridEquals(1607f, offset, "expected row 40 at 7, saw row ${(offset / 40).toInt()} at ${offset % 40}")
-    check(scene.scrollRequests?.get(1)?.reportDue == true)
-    scene.applyDelta(layout(320f, whole = true))
+    val offsets = mutableListOf<Float>()
+    val reports = CanvasScrollReports(scene) { _, y -> offsets.add(y) }
+    reports.queueWrites(0)
+    reports.sendPending(0)
+    requireHybridEquals(listOf(1607f), offsets, "report the corrected position once")
+    check(!reports.owesEnd) { "a layout correction owes no scrollend" }
+    scene.readingLayout(320f, whole = true)
     requireHybridEquals(807f, scene.nodes.getValue(1).scrollY, "whole refresh restores the same row")
 
     scene.trackScrollMotion { it.id == 1 }
-    scene.applyDelta(layout(160f))
+    scene.readingLayout(160f)
     requireHybridEquals(807f, scene.nodes.getValue(1).scrollY, "a drag or fling keeps its offset")
     scene.trackScrollMotion { false }
-    scene.applyDelta(layout(320f, top = 123f))
+    scene.readingLayout(320f, top = 123f)
     requireHybridEquals(123f, scene.nodes.getValue(1).scrollY, "a new app position wins")
-    scene.applyDelta(layout(160f, top = 123f))
+    reports.queueWrites(0)
+    check(reports.owesEnd) { "an app write still owes scrollend" }
+    scene.readingLayout(160f, top = 123f)
     requireHybridEquals(243f, scene.nodes.getValue(1).scrollY, "an unchanged position lets row 6 move")
     scene.nodes.getValue(1).scrollY = 271f
-    scene.applyDelta(layout(320f))
+    scene.readingLayout(320f)
     requireHybridEquals(139f, scene.nodes.getValue(1).scrollY, "a shorter row keeps its last point visible")
-    scene.applyDelta(layout(160f))
+    scene.readingLayout(160f)
     requireHybridEquals(259f, scene.nodes.getValue(1).scrollY, "rows can arrive before their list")
     scene.nodes.getValue(1).scrollY = 0f
-    scene.applyDelta(layout(320f))
+    scene.readingLayout(320f)
     requireHybridEquals(0f, scene.nodes.getValue(1).scrollY, "the start stays at the start")
+}
+
+internal fun testReadingRowInColumns() {
+    // Duo Lab puts the items in a column and the document paragraphs one level deeper.
+    for (columns in 1..2) {
+        val scene = SceneState()
+        val inset = columns * 12f
+        scene.readingLayout(320f, whole = true, columns = columns)
+        scene.nodes.getValue(1).scrollY = 807f + inset
+        scene.readingLayout(160f, columns = columns)
+        requireHybridEquals(1607f + inset, scene.nodes.getValue(1).scrollY, "row 40 in $columns columns")
+        scene.readingLayout(320f, whole = true, columns = columns)
+        requireHybridEquals(807f + inset, scene.nodes.getValue(1).scrollY, "whole scene in $columns columns")
+    }
+}
+
+internal fun testReadingRowPlacedList() {
+    val scene = SceneState()
+    scene.placements.attach({}) {}
+    scene.readingLayout(320f, whole = true, placed = true)
+    scene.placements.commit(scene)
+    val list = scene.nodes.getValue(1)
+    list.scrollY = 807f
+    scene.readingLayout(160f, placed = true)
+    check(scene.placements.owns(list))
+    requireHybridEquals(807f, list.scrollY, "placement owns the offset")
+    check(scene.scrollRequests?.get(1)?.reportDue != true)
+}
+
+internal fun testReadingRowReparented() {
+    val scene = SceneState()
+    scene.readingLayout(320f, whole = true)
+    scene.nodes.getValue(1).scrollY = 807f
+    scene.readingLayout(160f, columns = 1)
+    requireHybridEquals(1619f, scene.nodes.getValue(1).scrollY, "row 40 moved inside a column")
+}
+
+internal fun testReadingRowBox() {
+    val scene = SceneState()
+    scene.readingLayout(320f, whole = true, kind = KIND_BOX)
+    scene.nodes.getValue(1).scrollY = 807f
+    scene.readingLayout(160f, kind = KIND_BOX)
+    requireHybridEquals(1607f, scene.nodes.getValue(1).scrollY, "scrollable box")
 }
