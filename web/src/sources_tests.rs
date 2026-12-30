@@ -304,6 +304,7 @@ fn each_mutation_keeps_its_own_reply_sources() {
     );
 }
 
+#[test]
 fn app_records_give_inherited_fields_and_json_gives_only_its_own() {
     let source = r#"type Row = { id: string, constructor: string, toString: string?, pin: bool = true, last: string }
 component App:
