@@ -713,7 +713,7 @@ view_worker_delta! {
         visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
         transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
         range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
-        cache_journal, command_key, scalar_decoder, array_decoder;
+        cache_journal, command_key, scalar_decoder, array_decoder, kept_site;
     maps:
         compared_rows: BTreeMap<usize, Vec<usize>>,
         display_rows: BTreeSet<usize>,
