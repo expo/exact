@@ -70,7 +70,7 @@ pub enum WindowEvent {
     #[cfg(exact_mac_split_resize)]
     SplitWidth(u32, u32),
     #[cfg(all(exact_host_appkit, exact_leave_reply))]
-    AnswerDeparture(u64, bool),
+    AnswerDeparture(u64, DepartureAnswer),
     #[cfg(any(exact_host_appkit, test))]
     Column(
         ContentOwnerId,
@@ -1025,9 +1025,9 @@ where
     }
 
     #[cfg(all(exact_host_appkit, exact_leave_reply))]
-    pub fn answer_departure(&self, ticket: u64, leave: bool) -> Enqueued {
+    pub fn answer_departure(&self, ticket: u64, answer: DepartureAnswer) -> Enqueued {
         self.window(
-            WindowEvent::AnswerDeparture(ticket, leave),
+            WindowEvent::AnswerDeparture(ticket, answer),
             Admission::ReserveSettlement,
         )
     }

@@ -1,4 +1,5 @@
 use super::*;
+use exact_engine_api::DepartureAnswer::{Discard, KeepEditing, Saved};
 
 const NOTES: &str = r#"
 routes nav:
@@ -80,21 +81,40 @@ fn a_second_move_cannot_replace_the_first_request() {
     edit(&mut engine, "Draft");
     press(&mut engine, "b");
     let first = engine.departure_ticket().unwrap();
-    assert_eq!(engine.answer_departure(first, false), Verdict::Accepted);
+    assert_eq!(
+        engine.answer_departure(first, KeepEditing),
+        Verdict::Accepted
+    );
     assert_eq!(engine.back_top_visit(), Some(visit));
     assert!(engine.departing_visits().is_empty());
     press(&mut engine, "b");
     let second = engine.departure_ticket().unwrap();
-    assert_eq!(engine.answer_departure(first, true), Verdict::Dropped);
+    assert_eq!(engine.answer_departure(first, Discard), Verdict::Dropped);
     send(&mut engine, Event::Back);
     assert_eq!(engine.departing_visits(), &[visit]);
     assert_eq!(engine.url(), "/notes/1");
     assert!(engine.take_revision().unwrap().is_none());
-    assert_eq!(engine.answer_departure(second, true), Verdict::Accepted);
+    assert_eq!(engine.answer_departure(second, Discard), Verdict::Accepted);
     assert_eq!(engine.url(), "/notes/2");
     take_and_ack(&mut engine);
-    assert_eq!(engine.answer_departure(second, true), Verdict::Dropped);
+    assert_eq!(engine.answer_departure(second, Discard), Verdict::Dropped);
     assert!(engine.take_revision().unwrap().is_none());
+}
+
+#[test]
+fn save_rechecks_the_departing_visit() {
+    let (mut engine, visit) = editor(NOTES);
+    edit(&mut engine, "Draft");
+    press(&mut engine, "b");
+    let ticket = engine.departure_ticket().unwrap();
+    assert_eq!(engine.answer_departure(ticket, Saved), Verdict::Accepted);
+    assert_eq!(engine.back_top_visit(), Some(visit));
+    let next = engine.departure_ticket().unwrap();
+    assert_ne!(ticket, next);
+    edit(&mut engine, "");
+    assert_eq!(engine.answer_departure(next, Saved), Verdict::Accepted);
+    assert_eq!(engine.url(), "/notes/2");
+    assert!(engine.departure_ticket().is_none());
 }
 
 #[test]
@@ -109,7 +129,7 @@ fn compact_back_removes_the_editor_but_resize_keeps_it() {
     assert_eq!(engine.back_top_visit(), Some(visit));
     let ticket = engine.departure_ticket().unwrap();
     assert_eq!(engine.reset("/"), Verdict::Accepted);
-    assert_eq!(engine.answer_departure(ticket, true), Verdict::Dropped);
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Dropped);
     assert!(engine.departing_visits().is_empty());
     assert_eq!(engine.url(), "/");
 }
@@ -346,7 +366,7 @@ source loadItem() -> Item:
     assert_eq!(engine.resize(host(390.).viewport), Verdict::Accepted);
     assert_eq!(engine.departing_visits(), &[visit]);
     let ticket = engine.departure_ticket().unwrap();
-    assert_eq!(engine.answer_departure(ticket, true), Verdict::Accepted);
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Accepted);
     assert_eq!(engine.url(), "/notes/2");
 }
 
@@ -523,6 +543,6 @@ fn compact_back_is_intercepted_before_the_host_pops() {
     }
     send(&mut engine, Event::Back);
     let ticket = engine.departure_ticket().unwrap();
-    assert_eq!(engine.answer_departure(ticket, true), Verdict::Accepted);
+    assert_eq!(engine.answer_departure(ticket, Discard), Verdict::Accepted);
     assert_eq!(engine.url(), "/");
 }

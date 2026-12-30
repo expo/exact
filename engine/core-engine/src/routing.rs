@@ -1005,16 +1005,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Resume just the settled move. Replaying the input could choose another
     /// destination or issue a second command after an unrelated turn.
     #[cfg(exact_confirm_leave)]
-    pub fn answer_departure(&mut self, ticket: u64, leave: bool) -> Verdict {
+    pub fn answer_departure(&mut self, ticket: u64, answer: DepartureAnswer) -> Verdict {
         let Some(target) = self.session.as_mut().and_then(|s| s.take_departure(ticket)) else {
             return Verdict::Dropped;
         };
-        if !leave {
-            return Verdict::Accepted;
-        }
+        let change = match answer {
+            DepartureAnswer::KeepEditing => return Verdict::Accepted,
+            DepartureAnswer::Discard => RouteChange::Confirmed,
+            DepartureAnswer::Saved => RouteChange::Move,
+        };
         let sample = self.sample_turn_clock();
         let mut writes = Vec::new();
-        let verdict = self.commit_router(target, sample, &mut writes, RouteChange::Confirmed);
+        let verdict = self.commit_router(target, sample, &mut writes, change);
         self.record(Cause::Open(self.url.clone()), verdict, writes)
     }
 

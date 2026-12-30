@@ -937,12 +937,16 @@ pub unsafe extern "C" fn exact_session_departure(raw: *mut c_void) -> u64 {
 pub unsafe extern "C" fn exact_session_answer_departure(
     raw: *mut c_void,
     ticket: u64,
-    leave: bool,
+    discard: bool,
+    #[cfg(exact_host_appkit)] saved: bool,
 ) -> bool {
+    #[cfg(not(exact_host_appkit))]
+    let saved = false;
+    let answer = departure_answer(discard, saved);
     let session = &mut *raw.cast::<SessionState<CoreEngine>>();
     let settle = session.settler();
     let result = session.engine().and_then(|s| {
-        let verdict = s.engine.answer_departure(ticket, leave);
+        let verdict = s.engine.answer_departure(ticket, answer);
         if verdict == Verdict::Dropped {
             return Ok(());
         }
@@ -953,6 +957,15 @@ pub unsafe extern "C" fn exact_session_answer_departure(
         }
     });
     session.record(result)
+}
+
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
+    match (discard, saved) {
+        (true, false) => DepartureAnswer::Discard,
+        (false, true) => DepartureAnswer::Saved,
+        _ => DepartureAnswer::KeepEditing,
+    }
 }
 
 #[cfg(test)]

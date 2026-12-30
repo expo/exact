@@ -216,21 +216,7 @@ extension MacWorkspace: NSWindowDelegate {
     }
     let dirty = candidates.filter { $0.window?.isDocumentEdited == true }
     guard !dirty.isEmpty else { return .terminateNow }
-    // Keep periodic saves from racing the user's choices in the modal loop.
-    let clocks = candidates.map(\.wakeStorage)
-    for workspace in workspaces { workspace.waitingForReview = true }
-    for host in candidates {
-      cancelAppClock(host)
-      pauseMacDraft(host, true)
-    }
-    func resumeEditing() {
-      for workspace in workspaces { workspace.waitingForReview = false }
-      for (host, clock) in zip(candidates, clocks) where !host.retired {
-        host.wakeStorage = clock
-        pauseMacDraft(host, false)
-        rearmAppClock(host)
-      }
-    }
+    let resumeEditing = pauseForReview(workspaces, candidates)
     func stillOpen() -> Bool {
       zip(candidates, windows).allSatisfy { !$0.retired && $0.window === $1 }
     }
@@ -287,6 +273,26 @@ extension MacWorkspace: NSWindowDelegate {
       }
     }
     return .terminateLater
+  }
+
+  private static func pauseForReview(_ workspaces: [MacWorkspace], _ candidates: [SessionView])
+    -> @MainActor () -> Void
+  {
+    // Keep periodic saves from racing the user's choices in the modal loop.
+    let clocks = candidates.map(\.wakeStorage)
+    for workspace in workspaces { workspace.waitingForReview = true }
+    for host in candidates {
+      cancelAppClock(host)
+      pauseMacDraft(host, true)
+    }
+    return {
+      for workspace in workspaces { workspace.waitingForReview = false }
+      for (host, clock) in zip(candidates, clocks) where !host.retired {
+        host.wakeStorage = clock
+        pauseMacDraft(host, false)
+        rearmAppClock(host)
+      }
+    }
   }
 
   private final class ReviewSheet: NSPanel {
@@ -357,16 +363,26 @@ extension MacWorkspace: NSWindowDelegate {
   static func saveBeforeLeaving(
     _ host: SessionView, completion: @escaping @MainActor (Bool) -> Void
   ) {
-    guard let window = host.window, host.commitActiveFieldDraft(), macDraftReady(host) else {
-      return completion(false)
+    guard let window = host.window, let workspace = host.workspace, !workspace.waitingForReview
+    else { return completion(false) }
+    func finish(_ saved: Bool, cancelled: Bool = false) {
+      if !saved && !cancelled && !host.retired && host.window === window {
+        let warning = NSAlert()
+        warning.messageText = "Couldn’t save this draft"
+        warning.informativeText = "The editor will stay open. Save your changes or try again."
+        warning.beginSheetModal(for: window)
+      }
+      completion(saved && !cancelled)
     }
+    guard host.commitActiveFieldDraft(), macDraftReady(host) else { return finish(false) }
+    let resumeEditing = pauseForReview([workspace], [host])
     let sheet = ReviewSheet(saving: true)
     window.beginSheet(sheet)
-    pauseMacDraft(host, true)
-    save([host], cancelled: { sheet.cancelled }) { saved in
+    func cancelled() -> Bool { sheet.cancelled }
+    save([host], cancelled: cancelled) { saved in
       window.endSheet(sheet)
-      pauseMacDraft(host, false)
-      completion(saved && !sheet.cancelled)
+      finish(saved, cancelled: sheet.cancelled)
+      resumeEditing()
     }
   }
 

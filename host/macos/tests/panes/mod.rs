@@ -192,3 +192,15 @@ fn only_editors_that_ask_link_the_departure_sheet() {
         assert_eq!(swift.contains("var departure: MacDeparture?"), expected);
     }
 }
+
+#[test]
+#[ignore = "saves a routed draft through its workspace button in an offscreen window"]
+fn workspace_confirm_leave() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/panes/save"),
+        &workspace_root().join("target/macos-departure-save"),
+        "Save",
+        include_str!("save/Window.swift"),
+        false,
+    );
+}

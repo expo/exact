@@ -836,7 +836,9 @@ component Deck(name: string):
 
 With a draft in Birds, picking Trees leaves Birds selected and asks before replacing it. **Keep Editing** leaves the text and history alone. **Discard** opens Trees once. Back asks the same question when it would remove the editor. Resizing the window preserves the visit and asks nothing.
 
-Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save** and waits for the write to succeed and the unsaved indicator to disappear.
+Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
+
+A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
 
 See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). On other platforms keep the requested move in root state and apply it on **Discard**.
 

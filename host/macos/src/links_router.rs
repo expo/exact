@@ -19,7 +19,7 @@ pub(crate) fn emit_router_and_href_links(
     };
     bindings! { header, swift, receiver;
         leave, "uint64_t", "departure", "void *" => "private let departureTicket";
-        leave, "bool", "answer_departure", "void *, uint64_t, bool" => "private let answerDeparture";
+        leave, "bool", "answer_departure", "void *, uint64_t, bool, bool" => "private let answerDeparture";
     }
     hooks! { swift, leave;
         @MainActor "syncMacDeparture(_ host: SessionView)" => "MacDeparture.sync(host)";

@@ -312,8 +312,8 @@ pub(super) fn apply_window(
             return Verdict::Accepted;
         }
         #[cfg(exact_leave_reply)]
-        WindowEvent::AnswerDeparture(ticket, leave) => {
-            let verdict = core.loaded.engine.answer_departure(ticket, leave);
+        WindowEvent::AnswerDeparture(ticket, answer) => {
+            let verdict = core.loaded.engine.answer_departure(ticket, answer);
             core.settle_and_forget();
             return verdict;
         }
@@ -383,8 +383,9 @@ worker_ffi! {
     /// # Safety
     /// The caller owns this live worker session on the main thread.
     #[cfg(all(exact_host_appkit, exact_leave_reply))]
-    unsafe fn exact_worker_answer_departure(&mut session, ticket: u64, leave: bool) -> bool {
-        session.post_required("departure answer", |w| w.answer_departure(ticket, leave))
+    unsafe fn exact_worker_answer_departure(&mut session, ticket: u64, discard: bool, saved: bool) -> bool {
+        let answer = exact_apple_session::departure_answer(discard, saved);
+        session.post_required("departure answer", |w| w.answer_departure(ticket, answer))
     }
 
     /// # Safety
