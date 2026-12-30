@@ -1,6 +1,7 @@
 type MidiInput = { id: string, name: string, connected: bool }
 type MidiNote = { input: string, channel: int, note: int, velocity: int, down: bool, clockMs: number }
-type MidiRead = { inputs: MidiInput[], notes: MidiNote[512], missed: int }
+type MidiControl = { input: string, channel: int, controller: int, value: int, clockMs: number, notesBefore: int }
+type MidiRead = { inputs: MidiInput[], notes: MidiNote[512], controls: MidiControl[512], missed: int }
 
 module:
   requires device.midi

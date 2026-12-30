@@ -800,7 +800,7 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
     let check = |module: &str| {
         for host in ["ios", "android", "web", "macos", "windows", "linux"] {
             let out = exact_cli::run(&["check".into(), host.into()], app);
-            if matches!(host, "ios" | "android" | "web") || (module == "audio" && host == "macos") {
+            if matches!(host, "ios" | "android" | "web" | "macos") {
                 assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
             } else {
                 assert!(
@@ -823,7 +823,7 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
         "midi",
         include_str!("../../../modules/schema/src/local/install/midi/play-along.contract"),
     );
-    for host in ["ios", "android", "web"] {
+    for host in ["ios", "android", "web", "macos"] {
         let out = exact_cli::run(&["check".into(), host.into()], app);
         assert_ne!(out.verdict, Verdict::Pass, "{host}: no grant");
         assert!(
@@ -846,15 +846,16 @@ fn installed_audio_and_midi_check_on_each_playback_host() {
   answer call "openMidi" with "granted"
   answer call "scheduleSounds" with 1
   answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "missed": 0}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "controls": [{"input": "p", "channel": 1, "controller": 64, "value": 127, "clockMs": 9812.25, "notesBefore": 0}], "missed": 0}
   tap "Play"
   tap "Open MIDI"
   clock +50
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "missed": 0}
+  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "controls": [], "missed": 0}
   expect tree missing "note-0"
   answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
   clock +50
   expect text "note-0" == "Note 60 at 512 ms"
+  expect text "pedal-0" == "Sustain down at 512 ms"
   expect tree missing "note-1"
   answer call "connectInput" with false
   tap "Connect Piano"
