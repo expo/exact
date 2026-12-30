@@ -225,6 +225,9 @@ export function staticPublication(dist) {
         && files.has(file.replace('index.mjs', worker))))) {
     throw Error('Invalid recorded app worker');
   }
+  // An inline Markdown parser has no Wasm file in the inventory. Older
+  // readers always included it, even when they also declared a worker.
+  const readerWasm = !!reader && !(worker && result.reader_wasm === false);
   const localWorkers = result.local_workers ?? false;
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
   // A world whose build is not finished has only its marker.
@@ -253,7 +256,7 @@ export function staticPublication(dist) {
         || /; worker-src 'self'[ ;]/.test(policy) !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
         || (worker && loadsBlobs(policy))
         || /; worker-src [^;]*blob:;/.test(policy) !== rust
-        || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (rust || wasm || !!reader && !plain.has(file))) {
+        || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (rust || wasm || readerWasm && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }

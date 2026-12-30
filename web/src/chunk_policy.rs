@@ -182,7 +182,8 @@ pub(crate) fn reader_policies(
     };
     let mut workers = plan.facts.modules.workers;
     workers.own |= worker.is_some();
-    let rows = policies(documents, files, map, false, true, workers, head)?;
+    let wasm = plan.facts.links_wasm() || plan.facts.replies.reads();
+    let rows = policies(documents, files, map, false, wasm, workers, head)?;
     Ok((rows, worker))
 }
 
