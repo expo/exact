@@ -1,5 +1,5 @@
 #[cfg(feature = "web-pictures")]
-use crate::detail::{Cover, Held};
+use crate::detail::{Cover, Held, Limit};
 use display::Picture;
 #[cfg(any(feature = "local-photos", feature = "web-pictures"))]
 use exact_linux_api::heif;
@@ -71,8 +71,8 @@ pub(crate) struct Shown {
     /// The size of its file.
     #[cfg_attr(not(feature = "artwork"), expect(dead_code))]
     pub natural: (f32, f32),
-    /// The most pixels that it can have, if that is more than it has.
-    pub most: Option<(u32, u32)>,
+    /// When the page can get more detail from the file.
+    pub limit: Option<Limit>,
     /// What the uniform renderer decodes, which then has the pixels.
     #[cfg(all(windows, feature = "uniform"))]
     pub file: Option<crate::uniform::File>,
@@ -86,7 +86,7 @@ impl Shown {
         Self {
             picture: NONE,
             natural: (width as f32, height as f32),
-            most: Some((width, height)),
+            limit: Some(Limit::Pixels((width, height))),
             #[cfg(all(windows, feature = "uniform"))]
             file: None,
         }
@@ -94,10 +94,10 @@ impl Shown {
 
     /// What the page then has of it, for a picture that can have more.
     pub(crate) fn held(&self) -> Option<Held> {
-        self.most.map(|most| Held {
+        self.limit.map(|limit| Held {
             pixels: (self.picture.width, self.picture.height),
             natural: (self.natural.0 as u32, self.natural.1 as u32),
-            most,
+            limit,
         })
     }
 }
@@ -142,7 +142,7 @@ pub(crate) fn shown(
                 pixels: vec![0],
             },
             natural: (width as f32, height as f32),
-            most: None,
+            limit: None,
             file: Some(crate::uniform::File::new(bytes, (width, height), codec)),
         });
     }
@@ -251,7 +251,7 @@ pub(crate) fn still(
         return Ok(Shown {
             picture: fit(raster, limit)?,
             natural: (width as f32, height as f32),
-            most: None,
+            limit: None,
             #[cfg(all(windows, feature = "uniform"))]
             file: None,
         });
@@ -295,7 +295,7 @@ pub(crate) fn still(
         less.then_some(decoded)
     };
     Ok(Shown {
-        most,
+        limit: most.map(Limit::Pixels),
         natural: (width as f32, height as f32),
         picture,
         #[cfg(all(windows, feature = "uniform"))]

@@ -113,13 +113,19 @@ pub struct ColdObs {
     /// lower bound for min-content that a max-content-only question answers.
     pub max_content_only: bool,
     /// The parent read only that the widths allow the one it gave the child: `intrinsic_sizes`
-    /// has the most the minimum and the least the maximum can be for that.
+    /// has the most the minimum and the least the maximum can be for that. For an `ineligible`
+    /// record of a flex container, see `left_to_edit`.
     pub allows: bool,
     /// Set for a record that holds its fragment while a resize waits to be recorded.
     pub held: bool,
 }
 
 impl ColdObs {
+    /// Whether the record lacks something only because a resize left that to the run of an edit.
+    pub(crate) fn left_to_edit(&self) -> bool {
+        self.ineligible && self.allows && self.parent_solver == Solver::Flex
+    }
+
     /// Takes the record, and leaves one in its place that names no run and holds nothing.
     pub(crate) fn take_written(&mut self) -> Self {
         let rec = *self;
@@ -717,6 +723,12 @@ impl<'a> ColdContext<'a> {
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
+    /// Whether the rows of `node` are saved, for the general solver to go on from.
+    #[inline]
+    pub fn has_rows(&self, node: NodeKey) -> bool {
+        self.state.bookmarks.get(&node).is_some()
+    }
+
     /// Whether the general solver places the rows of a long scrolled list as they are.
     pub fn keeps_rows(
         &self,
@@ -842,6 +854,11 @@ impl<'a> ColdContext<'a> {
     /// Record one child answer observed during a `TX` cold-inline pass.
     #[inline]
     pub fn record_obs(&mut self, obs: ColdObs) {
+        debug_assert!(
+            !obs.left_to_edit() || self.resizes(),
+            "only a resize leaves a record to an edit: {:?}",
+            obs.child
+        );
         if let Some(s) = self.obs_mut() {
             s.records.push(obs);
         }
@@ -935,6 +952,30 @@ impl<'a> ColdContext<'a> {
                     || asked(|q, _| matches!(q, ObservedEntry::Box(CacheKind::Measure, ..))))
                 && widths()
         })
+    }
+
+    /// Whether the record of `node`, changed in `epoch`, shows that its least content width was under
+    /// `width` in the last layout of its parent. With and without a height it can have two. A width
+    /// asked in `epoch` has replaced those. One from a turn in between is as wide: another width
+    /// would have laid out the parent. A limit is from a layout of the parent.
+    pub fn was_narrower(&self, node: NodeKey, epoch: Epoch, width: LayoutUnit) -> bool {
+        let Some(observed) = self.state.written(node) else {
+            return false;
+        };
+        let mut shown = false;
+        for question in observed.questions.iter() {
+            let (a, replaces) = match question {
+                ObservedEntry::Intrinsic(_, a) => (a, a.input().epoch == epoch),
+                ObservedEntry::Allows(_, a) => (a, false),
+                ObservedEntry::Box(..) => continue,
+            };
+            let least = !a.input().max_content_only;
+            if replaces || least && a.sizes.min_content >= width {
+                return false;
+            }
+            shown |= least;
+        }
+        shown
     }
 
     /// Whether the record of `node` shows that its parent read the height of its content.

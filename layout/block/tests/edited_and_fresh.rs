@@ -30,6 +30,8 @@ mod edges;
 mod empty_containers;
 #[path = "edited_and_fresh/environments.rs"]
 mod environments;
+#[path = "edited_and_fresh/equal_shares.rs"]
+mod equal_shares;
 #[path = "edited_and_fresh/filled_columns.rs"]
 mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
@@ -46,6 +48,8 @@ mod grids_in_rows;
 mod growing_columns;
 #[path = "edited_and_fresh/growing_items.rs"]
 mod growing_items;
+#[path = "edited_and_fresh/handed_up.rs"]
+mod handed_up;
 #[path = "edited_and_fresh/heights_in_grids.rs"]
 mod heights_in_grids;
 #[path = "edited_and_fresh/heights_in_rows.rs"]
@@ -100,6 +104,8 @@ mod sidebars;
 mod sticky;
 #[path = "edited_and_fresh/stretched_columns.rs"]
 mod stretched_columns;
+#[path = "edited_and_fresh/stretched_images.rs"]
+mod stretched_images;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]

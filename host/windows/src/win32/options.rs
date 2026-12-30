@@ -1,4 +1,4 @@
-//! The system menu of a select and the Open dialog of a file input (LLP 1271.002 D5).
+//! The system menu of a select and the dialogs of file and colour inputs (LLP 1271.002 D5).
 use super::*;
 use crate::options::Request;
 use crate::tree::{Action, Id};
@@ -77,6 +77,12 @@ pub(super) fn queue<C: crate::Sources>(
                 sender: sender.clone(),
             }),
         );
+    }
+    if let Some((node, value)) = display.host.take_colour() {
+        if let Some(id) = Id::of(&display.host, node) {
+            post(handle, targets, Request::Colour(id, value));
+        }
+        return;
     }
     let Some(node) = display.host.take_opened() else {
         return;
@@ -168,6 +174,13 @@ unsafe fn present(
                 );
             }
             return None;
+        }
+        Request::Colour(id, value) => {
+            if IsIconic(hwnd) != 0 || GetForegroundWindow() != hwnd {
+                return None;
+            }
+            let value = colour::choose(hwnd, &value)?;
+            return Some(targets.act(id, Action::Colour(value)));
         }
         Request::Select(_, id, menu) => (id, menu),
     };
