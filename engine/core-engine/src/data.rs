@@ -323,19 +323,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// The facts that the host last told.
+    pub fn host_facts(&self) -> Option<&HostFacts> {
+        let told = self.host.facts.as_deref();
+        told.or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
+    }
+
     /// Retain accepted samples even when the session needs no refresh.
     /// The result tells the host whether to wake the session.
     pub fn try_update_host_facts(
         &mut self,
         update: impl FnOnce(&mut HostFacts) -> Result<(), &'static str>,
     ) -> Result<bool, &'static str> {
-        let mut next = self
-            .host
-            .facts
-            .as_deref()
-            .or_else(|| self.session.as_ref().and_then(|s| s.host_facts()))
-            .cloned()
-            .unwrap_or_default();
+        let mut next = self.host_facts().cloned().unwrap_or_default();
         update(&mut next)?;
         let mut changed = false;
         if let Some(session) = self.session.as_mut() {
@@ -839,11 +839,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let verdict = engine.record_turn(cause, verdict, writes, arrival);
                 halted |= verdict != Verdict::Accepted && matches!(due, Due::Timer(_));
                 // A resize handler can release work too. Finish this deadline
-                // before the test host supplies replies for the whole turn. It takes a
-                // sound while the clock still shows when the app played it.
-                let host_acts =
-                    || !engine.log.turns[turn_pos].released.is_empty() || engine.sounds_wait();
-                if seek.is_some() && host_acts() {
+                // before the test host supplies replies for the whole turn.
+                if seek.is_some() && !engine.log.turns[turn_pos].released.is_empty() {
+                    *through = at;
+                    halted = true;
+                }
+                // A timer can start the sequence, whose refill is then the next stop.
+                #[cfg(exact_engine_development)]
+                if seek.is_some() && engine.sequence_wake(at, *through).is_some() {
                     *through = at;
                     halted = true;
                 }

@@ -689,6 +689,14 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
+/// Where the page stands, and what that asks of the ids in its events.
+#[derive(Default)]
+pub(crate) struct Mount {
+    pub(crate) hosted: bool,
+    pub(crate) embedded: bool,
+    pub(crate) pointer_fields: String,
+}
+
 pub(crate) fn runtime_for_plan(
     plan: &Plan,
     multi: bool,
@@ -698,7 +706,7 @@ pub(crate) fn runtime_for_plan(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
-    hosted: bool,
+    mount: Mount,
 ) -> String {
     runtime_for(
         &kinds(plan),
@@ -720,7 +728,8 @@ pub(crate) fn runtime_for_plan(
             pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
-            hosted,
+            hosted: mount.hosted,
+            embedded: mount.embedded,
             formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
@@ -729,7 +738,7 @@ pub(crate) fn runtime_for_plan(
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
-            pointer_fields: optional_fields(plan, "PointerEvent"),
+            pointer_fields: mount.pointer_fields,
             every_pointer: plan.handlers.iter().any(|h| plan.reads_primary(h)),
             paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
@@ -1090,7 +1099,10 @@ fn runtime_for(
     }
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {
-        removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
+        if hooks.source_selection {
+            let source = include_str!("source-selection.js");
+            removal.push_str(&select_template(source, "hosted", hooks.hosted));
+        }
         let selection = select_template(
             include_str!("selection.js"),
             "source",
@@ -1141,9 +1153,9 @@ fn runtime_for(
         out.push_str("});return;}");
     }
     if kinds.contains(&EventKind::Scrollsnapchange) {
-        let script = include_str!("snap-change.js");
+        let script = select_template(include_str!("snap-change.js"), "embedded", hooks.embedded);
         removal.push_str(&compact_script(&select_template(
-            script,
+            &script,
             "marks",
             hooks.window_snaps,
         )));
@@ -1381,7 +1393,7 @@ pub(crate) fn wire(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
-    hosted: bool,
+    mount: Mount,
 ) -> Result<String, String> {
     let helper = runtime_for_plan(
         plan,
@@ -1392,7 +1404,7 @@ pub(crate) fn wire(
         fieldset,
         popover_toggles,
         inert,
-        hosted,
+        mount,
     );
     if helper.is_empty() {
         return Ok(runtime.into());

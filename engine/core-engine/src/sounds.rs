@@ -3,14 +3,12 @@ use super::*;
 use exact_core::SmallSort;
 use exact_plan::{Plan, Value};
 
-#[cfg(exact_engine_development)]
-mod heard;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod segment;
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 mod sequence;
 #[cfg(exact_engine_development)]
-pub use heard::{Heard, Sound};
+pub(crate) use sequence::STALLED;
 
 #[derive(Debug, PartialEq)]
 pub enum Op {
@@ -39,8 +37,10 @@ pub enum Op {
     Dropped(&'static str),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Voices {
+    #[cfg(exact_engine_development)]
+    pub(crate) notes: Option<Notes>,
     next: u64,
     voices: Vec<Voice>,
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -50,6 +50,18 @@ pub struct Voices {
     hidden: bool,
 }
 
+/// What a recorder needs to know of the latest operations and a player does not.
+#[cfg(exact_engine_development)]
+#[derive(Clone, Default)]
+pub(crate) struct Notes {
+    pub(crate) impacts: Vec<(u64, &'static str)>,
+    /// Voices that an edit of the sequence retracted.
+    pub(crate) edited: Vec<u64>,
+    /// Voices that a later one of their group cut, and when.
+    pub(crate) cut: Vec<(u64, f64)>,
+}
+
+#[derive(Clone)]
 struct Voice {
     id: u64,
     /// The beat of the sequence step that this voice plays.
@@ -85,6 +97,18 @@ impl Voice {
         self.start <= t && t < self.cut && self.position(t).0 > 0.
     }
 
+    /// When the rest of the clip has played at the rates set.
+    #[cfg(exact_engine_development)]
+    fn runs_out(&self) -> f64 {
+        let glide = self.ramp * (self.from + self.rate) / 2.;
+        if self.left >= glide {
+            return self.anchor + self.ramp + (self.left - glide) / self.rate;
+        }
+        let slope = (self.rate - self.from) / self.ramp;
+        let root = (self.from * self.from + 2. * slope * self.left).sqrt();
+        self.anchor + 2. * self.left / (self.from + root)
+    }
+
     /// Whether this is a sequence's step still to start, which no sound command changes.
     fn awaits_beat(&self, _now: f64) -> bool {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -104,55 +128,40 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let sample = (!self.plan.sequences.is_empty())
             .then(|| self.read_live_now())
             .flatten();
-        self.apply_sounds(voices, &mut ops, |_, _| {});
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         if let Some(session) = self.session.as_mut() {
+            let now = session.now();
+            if ROUTES && voices.voices.iter().any(|v| v.page.is_some()) {
+                if let Some((routes, value)) = session.route() {
+                    let shown = routes.shown_visits(value, |v| session.presentation_request(v));
+                    voices.leave(now, &shown, &mut ops);
+                }
+            }
+            for (name, args) in
+                session.drain_matching_commands(|name| exact_plan::SOUND_COMMANDS.contains(&name))
+            {
+                let route = ROUTES.then(|| session.route()).flatten();
+                let page = route.and_then(|(routes, value)| routes.top_visit(value));
+                voices.apply(&self.plan, now, page, &name, &args, &mut ops);
+            }
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
             if !self.plan.sequences.is_empty() || voices.transport.is_some() {
-                let now = sample.unwrap_or(session.now());
+                let now = sample.unwrap_or(now);
                 voices.sequence(&self.plan, now, session.sequence_inputs(), &mut ops);
                 self.timing.arm.sequence_at = voices.next_sequence_wake();
             }
         }
         ops
     }
-
-    /// Whether [`CoreEngine::take_sounds`] has a command to take.
-    pub(super) fn sounds_wait(&self) -> bool {
-        let commands = self.session.as_ref().map_or(&[][..], Session::commands);
-        (commands.iter()).any(|(name, _)| exact_plan::SOUND_COMMANDS.contains(&name.as_str()))
-    }
-
-    /// Call `after` each command with its name once `ops` holds what it did, and with an empty
-    /// name for the loops of the pages that a person has left.
-    fn apply_sounds(
-        &mut self,
-        voices: &mut Voices,
-        ops: &mut Vec<Op>,
-        mut after: impl FnMut(&str, &[Op]),
-    ) {
-        let Some(session) = self.session.as_mut() else {
-            return;
-        };
-        let now = session.now();
-        if ROUTES && voices.voices.iter().any(|v| v.page.is_some()) {
-            if let Some((routes, value)) = session.route() {
-                let shown = routes.shown_visits(value, |v| session.presentation_request(v));
-                voices.leave(now, &shown, ops);
-                after("", ops);
-            }
-        }
-        for (name, args) in
-            session.drain_matching_commands(|name| exact_plan::SOUND_COMMANDS.contains(&name))
-        {
-            let route = ROUTES.then(|| session.route()).flatten();
-            let page = route.and_then(|(routes, value)| routes.top_visit(value));
-            voices.apply(&self.plan, now, page, &name, &args, ops);
-            after(&name, ops);
-        }
-    }
 }
 
 impl Voices {
+    /// When the clip of voice `id` runs out, and when a later one of its group cuts it.
+    #[cfg(exact_engine_development)]
+    pub(crate) fn ends(&self, id: u64) -> Option<(f64, f64)> {
+        let voice = self.voices.iter().find(|v| v.id == id)?;
+        Some((voice.runs_out(), voice.cut))
+    }
+
     pub fn end(&mut self, now: f64) -> Vec<Op> {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         {
@@ -330,6 +339,10 @@ impl Voices {
             if same(w) && w.start <= at && at < w.cut {
                 w.cut = at;
                 ops.push(Op::End { id: w.id, at });
+                #[cfg(exact_engine_development)]
+                if let Some(notes) = &mut self.notes {
+                    notes.cut.push((w.id, at));
+                }
                 return w.start < at;
             }
             true
@@ -347,6 +360,10 @@ impl Voices {
         });
         if cut.is_finite() {
             ops.push(Op::End { id, at: cut });
+            #[cfg(exact_engine_development)]
+            if let Some(notes) = &mut self.notes {
+                notes.cut.push((id, cut));
+            }
         }
         self.voices.push(v);
     }

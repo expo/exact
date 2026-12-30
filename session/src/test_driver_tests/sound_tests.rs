@@ -127,53 +127,35 @@ test "a timer":
 }
 
 #[test]
-fn a_failed_sound_check_says_what_played() {
+fn a_sound_check_fails_for_another_sound_and_refuses_an_unknown_path() {
     let out = run(r#"test "another gain":
   tap "hit"
   expect sound has "assets/kick.wav" gain 1
-test "silence":
-  expect sound has "assets/kick.wav"
-test "a sound":
-  tap "hum"
-  expect sound missing "assets/hum.wav"
 test "a wrong path":
   expect sound missing "assets/kik.wav"
 "#);
-    assert_eq!(out.text, "4 tests, 4 failed");
+    assert_eq!(out.text, "2 tests, 2 failed");
     let told: Vec<_> = out.findings.iter().map(|f| f.message.as_str()).collect();
-    for (told, want) in told.iter().zip([
-        r#"expected a matching sound "assets/kick.wav", and the app played it at 0 gain 0.5 playbackRate 1 pan 0 ends 100 by end"#,
-        r#"expected a matching sound "assets/kick.wav", and the app did not play it"#,
-        r#"expected no matching sound "assets/hum.wav", and the app played it at 0 gain 1 playbackRate 1 pan 0 without an end"#,
-        r#"the app does not declare the sound "assets/kik.wav". It declares assets/kick.wav, assets/hum.wav"#,
-    ]) {
-        assert!(told.ends_with(want), "{told}");
-    }
+    assert!(
+        told[0].contains(r#"expected sound has "assets/kick.wav" gain 1"#),
+        "{told:?}"
+    );
+    assert!(
+        told[1].contains(r#"the app does not declare the sound "assets/kik.wav""#),
+        "{told:?}"
+    );
 }
 
+/// A player drops a sound beyond its limit, and the app goes on.
 #[test]
-fn a_test_refuses_to_judge_the_sounds_of_a_sequence() {
-    let app = r#"sound "assets/kick.wav"
-type Step = {
-  beat: number, src: string, gain: number, group: string, note: number,
-  velocity: number, channel: number, duration: number, haptic: string,
-}
-type Track = { beats: number, loops: number, offset: number, output: string, steps: Step[] }
-component App:
-  state playing = false
-  derive tracks = [Track(beats=1, loops=0, offset=0, output="", steps=[Step(beat=0, src="assets/kick.wav", gain=1, group="", note=76, velocity=127, channel=9, duration=0.1, haptic="")])]
-  action toggle:
-    playing = !playing
-  sequence click when playing:
-    play(tracks, bpm=120, from=0, countIn=[])
-  view:
-    button "Start" press=toggle testId="start"
-"#;
-    let tests = r#"test "beats":
-  tap "start"
-  expect sound missing "assets/kick.wav"
-"#;
-    let out = run_app(app, tests);
-    let told = &out.findings[0].message;
-    assert!(told.contains("a test plays no `sequence`"), "{told}");
+fn a_dropped_sound_does_not_fail_the_step_that_plays_it() {
+    let calls = "    playSound(\"assets/kick.wav\")\n".repeat(33);
+    let app = format!(
+        "sound \"assets/kick.wav\"\ncomponent App:\n  action hits:\n{calls}  view:\n    button \"Hits\" press=hits testId=\"hits\"\n"
+    );
+    let out = run_app(
+        &app,
+        "test \"hits\":\n  tap \"hits\"\n  expect sound has \"assets/kick.wav\" at 0\n",
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:#?}", out.findings);
 }

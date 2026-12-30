@@ -940,10 +940,6 @@ impl<D: Door> Carries for Collected<D> {
         self.dispatch(Collecting::refresh_account)
     }
 
-    fn hear_sounds(&mut self, heard: &mut exact_core_engine::sounds::Heard) {
-        self.engine.engine_mut().hear_sounds(heard);
-    }
-
     fn restore_window(&mut self, record: &str) {
         let _ = self.dispatch(|engine| engine.restore_window_record(record));
     }

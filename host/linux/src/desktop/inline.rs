@@ -10,6 +10,8 @@ pub(super) struct Span {
     pub start: i32,
     pub end: i32,
     pub hears: bool,
+    /// Its `hover` action takes a `PointerEvent`.
+    pub crosses: bool,
     pub paint: Paint,
 }
 
@@ -166,18 +168,23 @@ pub(super) fn fragments<'a>(text: &str, lines: &[Line], spans: &'a [Span]) -> Ve
 
 type Hits = Vec<(Target, Rect)>;
 
-pub(super) fn crossing(tx: &Sender<Action>, previous: &mut Hits, next: Hits) {
-    for (t, _) in previous
+/// Tell the elements that the pointer left or came over. `mouse` answers for one of them, and is
+/// told whether the pointer came over it.
+pub(super) fn crossing(
+    tx: &Sender<Action>,
+    previous: &mut Hits,
+    next: Hits,
+    mouse: impl Fn(Target, Rect, bool) -> Option<Box<exact_engine_api::Crossing>>,
+) {
+    for (t, r) in previous
         .iter()
         .filter(|(t, _)| !next.iter().any(|(n, _)| n == t))
     {
-        let _ = tx.send(Action::Hover(*t, None));
+        let _ = tx.send(Action::Hover(*t, None, mouse(*t, *r, false)));
     }
     for (t, r) in next.iter().filter(|t| !previous.contains(t)) {
-        let _ = tx.send(Action::Hover(
-            *t,
-            Some([r.x, r.y, r.w, r.h].map(|v| v as f32)),
-        ));
+        let bounds = [r.x, r.y, r.w, r.h].map(|v| v as f32);
+        let _ = tx.send(Action::Hover(*t, Some(bounds), mouse(*t, *r, true)));
     }
     *previous = next;
 }
@@ -384,6 +391,7 @@ impl ParagraphData {
                 start: range.start as i32,
                 end: range.end as i32,
                 hears: false,
+                crosses: false,
                 paint: Paint::default(),
             };
             if let Some(corner) = native::aim::bounds(self.obj().upcast_ref()) {
@@ -440,17 +448,28 @@ impl Paragraph {
         this.imp().label.get_or_init(|| label);
         let motion = gtk4::EventControllerMotion::new();
         let previous = Rc::new(RefCell::new(Hits::new()));
+        let last = Rc::new(Cell::new((0., 0.)));
         let update = {
-            let (previous, tx, weak) = (previous.clone(), tx.clone(), this.downgrade());
+            let (previous, last) = (previous.clone(), last.clone());
+            let (tx, weak) = (tx.clone(), this.downgrade());
             move |_: &gtk4::EventControllerMotion, x: f64, y: f64| {
-                if let Some(next) = weak.upgrade().and_then(|p| p.hits((x, y))) {
-                    crossing(&tx, &mut previous.borrow_mut(), next);
+                last.set((x, y));
+                let Some(this) = weak.upgrade() else { return };
+                if let Some(next) = this.hits((x, y)) {
+                    // The widget still has the pointer, so its place counts for what it left too.
+                    let mouse = |t, r, _| this.mouse(t, r, true, (x, y));
+                    crossing(&tx, &mut previous.borrow_mut(), next, mouse);
                 }
             }
         };
         motion.connect_enter(update.clone());
         motion.connect_motion(update);
-        motion.connect_leave(move |_| crossing(&tx, &mut previous.borrow_mut(), Vec::new()));
+        let weak = this.downgrade();
+        motion.connect_leave(move |_| {
+            let this = weak.upgrade();
+            let mouse = |t, r, entered| this.as_ref()?.mouse(t, r, entered, last.get());
+            crossing(&tx, &mut previous.borrow_mut(), Vec::new(), mouse);
+        });
         this.add_controller(motion);
         this
     }
@@ -474,6 +493,20 @@ impl Paragraph {
         imp.dark.set(c.palette.dark);
         imp.parts.replace(parts(c).cloned().unwrap_or_default());
         self.queue_draw();
+    }
+
+    /// The mouse for an element whose action takes its record.
+    fn mouse(
+        &self,
+        target: Target,
+        r: Rect,
+        inside: bool,
+        at: (f64, f64),
+    ) -> Option<Box<exact_engine_api::Crossing>> {
+        let parts = self.imp().parts.borrow();
+        let mut spans = parts.spans.iter();
+        spans.find(|s| s.target == target && s.crosses)?;
+        native::aim::crossing(self.upcast_ref(), inside, at, [r.x as f32, r.y as f32])
     }
 
     /// The boxes under a point of this widget, from the corner of the viewport.

@@ -572,11 +572,11 @@ plan; a host carries none.
   `en-GB` prints `26 Sep 2026` and `13:02`, `de-CH` `1'234.5`. An app that wants a
   region's formats ships that region's table, which may be `{}` (it reads the base).
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
-  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS and Android the tag has it when the person's
-  setting differs from the hours of the locale: `en-US-u-hc-h23` on a phone in the
-  United States that is set to 24-hour time. Linux, Windows, the web and a macOS app
-  with an account collection leave it out. The viewer's region does not otherwise
-  change a format.
+  `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS, Android and a GNOME desktop the tag has it
+  when the person's setting differs from the hours of the locale: `en-US-u-hc-h23` on a
+  phone in the United States that is set to 24-hour time. Other Linux desktops, Windows,
+  the web and a macOS app with an account collection leave it out. The viewer's region
+  does not otherwise change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where
@@ -778,8 +778,8 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
 | `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
+| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | Whether one sound since launch or the last `reload` matches every clause: `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and how it ended. That is `end` (it plays out), `group` or `cut` (a later sound of its group ends it after or before it starts), `stop` or `cancelled` (it is stopped after or before it starts), or `edit` (the sequence changed before it starts). Times are milliseconds on the test's clock. A loop has ended only once it is stopped or cut. `gain`, `playbackRate` and `pan` are the values last set. `exact test` runs it without a host, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. [Nothing is heard](#check-a-sound). | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
-| `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | A declared sound that the app has [played or scheduled](#check-a-sound) since launch or the last `reload`. A clause is `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by HOW`, each at most once. `exact test web` and `exact test ios` do not run this step. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
 | `expect request METHOD "<url>" [JSON]`, `expect request METHOD "<url>" file "<path>" [bytes START END]` | The app released exactly this request since the last launch, input or check of this kind. With `file`, its body is the bytes of a file under the test file's directory, from `START` up to but not including `END`, or all of them. | `expect request GET "https://api.example.com/meals"` |
@@ -805,8 +805,8 @@ base as an endpoint's path is joined to its `api` group's `url`.
 
 ### Check a sound
 
-`expect sound` reads what the app asked a player to do. The test makes no noise and needs no
-player. One sound has to match every clause of the line, and times match within 0.01 ms:
+`expect sound` reads what the app asked a player to do, so the test makes no noise. One sound
+has to match every clause of the line:
 
 ```contract-test
 test "a second hit cuts the first":
@@ -817,17 +817,9 @@ test "a second hit cuts the first":
   expect sound has "assets/kick.wav" at 20 by end
 ```
 
-- `at` and `ends` are milliseconds on the clock of `performanceNow()`.
-- `gain`, `playbackRate` and `pan` are the values last set, also while `setSounds` still glides
-  there.
-- `by` is how the sound ends as things stand, even before it does. `end`: the clip plays to its
-  end. `group`: a new hit of its group ends it. `cut`: such a hit came at the same moment, so it
-  never sounds. `stop`: `stopSounds` ended it. `cancelled`: it was stopped before its start.
-- A loop that nothing has ended matches no `ends` or `by`.
-- A hit beyond the limit of 32 playing and 256 waiting sounds is dropped and does not count.
-
-`edit` and `clock` parse after `by` and match no sound. The step fails in an app that declares a
-`sequence`, which no test plays.
+A sound that `setSounds` slows or speeds up ends later or earlier, and `ends` follows it. While
+a change still glides, `gain`, `playbackRate` and `pan` already read as its target. The path has to
+be one that the app declares with `sound`.
 
 ### Compare with an earlier box
 

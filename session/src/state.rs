@@ -576,6 +576,38 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestClock(step) => {
                 Answer::TestClock(self.require_test().and_then(|()| self.advance_test(step)))
             }
+            Op::TestSound {
+                src,
+                at,
+                gain,
+                ends,
+                rate,
+                pan,
+                by,
+            } => {
+                return Ok(Answer::TestSound(self.require_test().and_then(|()| {
+                    let engine = self.engine.read_engine();
+                    let plan = engine.plan();
+                    if !plan.sounds.iter().any(|row| plan.str(row.src) == src) {
+                        return Err(format!("the app does not declare the sound {src:?}"));
+                    }
+                    let hits = engine.sound_hits().unwrap_or_default();
+                    let close = |expected: Option<f64>, value: f64| {
+                        expected.is_none_or(|n| (n - value).abs() < 1e-6)
+                    };
+                    Ok(hits.iter().any(|hit| {
+                        hit.src == src
+                            && close(at, hit.at)
+                            && close(gain, hit.gain)
+                            && close(ends, hit.ends)
+                            && close(rate, hit.rate)
+                            && close(pan, hit.pan)
+                            // A loop that still plays has not ended in any way.
+                            && by.as_ref()
+                                .is_none_or(|how| hit.ends.is_finite() && how == hit.by)
+                    }))
+                })));
+            }
             Op::TestMatches { path, comparison } => {
                 return Ok(Answer::TestMatches(
                     self.require_test()

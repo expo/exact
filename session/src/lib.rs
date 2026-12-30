@@ -204,8 +204,6 @@ pub trait Carries: Engine {
     fn reread_account(&mut self) -> bool {
         false
     }
-    /// Take the sound commands committed since the last call, as a host's player does.
-    fn hear_sounds(&mut self, _heard: &mut exact_core_engine::sounds::Heard) {}
     /// Give an authored test's window the `restore` states of `record`. One that the engine
     /// refuses leaves the declared values.
     fn restore_window(&mut self, _record: &str) {}
@@ -294,10 +292,6 @@ pub trait Carries: Engine {
 }
 
 impl Carries for CoreEngine {
-    fn hear_sounds(&mut self, heard: &mut exact_core_engine::sounds::Heard) {
-        CoreEngine::hear_sounds(self, heard);
-    }
-
     fn test_stream(&mut self, cap: &Self::Capability, event: &StreamTurn) -> Verdict {
         CoreEngine::stream_turn(self, cap, event)
     }
@@ -720,7 +714,6 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
             carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
         }
         if let Some(faults) = faults {
-            self.state.engine.hear_sounds(&mut faults.lock().sounds);
             if let Some(command) = self.state.engine.read_engine().unpresented_command() {
                 faults
                     .lock()

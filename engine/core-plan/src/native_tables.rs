@@ -782,7 +782,7 @@ impl NativeTables {
 
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        if self.sequence_observer && (key == "table.sequences" || key.starts_with("sequences.")) {
+        if self.sequence_metadata(key) {
             return true;
         }
         if self.record_commands
