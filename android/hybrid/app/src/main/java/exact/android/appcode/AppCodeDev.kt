@@ -18,41 +18,6 @@ internal fun editedAppCode(context: Context): String? {
     return File(folder, current.readText().trim()).takeIf { it.isFile }?.path
 }
 
-/**
- * Returns the native library path (null to open the APK's own library) and class loader for
- * `AppCodeNative.install`. A `.dex` edit loads edited `app.kt` classes child-first via
- * `dalvik.system.PathClassLoader` while delegating runtime and `exact.app` SDK classes to the
- * APK's class loader.
- */
-internal fun editedAppCodeLoader(context: Context): Pair<String?, ClassLoader> {
-    val edited = editedAppCode(context) ?: return Pair(null, context.classLoader)
-    if (edited.endsWith(".dex")) {
-        val filter = FilteringParent(context.classLoader)
-        val loader = Class.forName("dalvik.system.PathClassLoader")
-            .getConstructor(String::class.java, ClassLoader::class.java)
-            .newInstance(edited, filter) as ClassLoader
-        return Pair(null, loader)
-    }
-    return Pair(edited, context.classLoader)
-}
-
-private class FilteringParent(parent: ClassLoader) : ClassLoader(parent) {
-    override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        val allowed =
-            name.startsWith("java.")
-                || name.startsWith("javax.")
-                || name.startsWith("android.")
-                || name.startsWith("dalvik.")
-                || name.startsWith("kotlin.")
-                || name.startsWith("exact.android.")
-                || (name.startsWith("exact.app.") && !name.endsWith("ExactAppEntry"))
-        if (!allowed) {
-            throw ClassNotFoundException(name)
-        }
-        return super.loadClass(name, resolve)
-    }
-}
-
 internal fun keptPage(context: Context): PageSlot? = PageSlot(context)
 
 /** `exact dev` ends the process without a callback, so each new page is written at once. */

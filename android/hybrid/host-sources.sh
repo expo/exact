@@ -16,8 +16,13 @@ for f in "$host_dir"/*.kt; do
         AppCodeStub.kt)
             if [ "$has_app_code" = 1 ]; then
                 set -- "$@" "$host_dir/appcode/AppCodeNative.kt"
-                f="$host_dir/appcode/AppCode.kt"
-                [ "$app_code_dev" = 0 ] || f="$host_dir/appcode/AppCodeDev.kt"
+                if [ "$app_code_dev" = 1 ]; then
+                    set -- "$@" "$host_dir/appcode/AppCodeDev.kt"
+                    f="$host_dir/appcode/AppCodeKotlinStub.kt"
+                    [ "$app_code_kotlin" = 0 ] || f="$host_dir/appcode/AppCodeKotlinDev.kt"
+                else
+                    f="$host_dir/appcode/AppCode.kt"
+                fi
             fi
             ;;
         UniformStub.kt)

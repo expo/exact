@@ -18,6 +18,8 @@ pub const NATIVE_CLASS: &str = "exact.android.AppCodeNative";
 pub const STUB_CLASS: &str = "exact.android.AppCodeStubKt";
 /// Only a development build opens a library by its path.
 pub const DEV_CLASS: &str = "exact.android.AppCodeDevKt";
+/// Only a development build of `app.kt` carries the child-first DEX loader.
+pub const KOTLIN_DEV_CLASS: &str = "exact.android.AppCodeKotlinDevKt";
 pub const EXPORT: &str = "exact_app_libraries";
 pub const JNI_EXPORTS: [&str; 2] = [
     "Java_exact_android_AppCodeNative_install",
@@ -138,6 +140,33 @@ pub fn find_d8_jar() -> Result<PathBuf> {
     jars.sort();
     jars.pop()
         .ok_or_else(|| format!("missing build-tools/*/lib/d8.jar under {}", sdk.display()))
+}
+
+/// Locates the highest installed `platforms/android-*/android.jar` for D8 library desugaring.
+pub fn find_android_jar() -> Result<PathBuf> {
+    let sdk = exact_toolchain_api::android_sdk::root()
+        .ok_or("Android SDK is missing; set ANDROID_HOME to the SDK directory")?;
+    let mut jars: Vec<((u32, u32), PathBuf)> = fs::read_dir(sdk.join("platforms"))
+        .map_err(|e| format!("read platforms: {e}"))?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name();
+            let ver = name.to_str()?.strip_prefix("android-")?;
+            let (maj, min) = match ver.split_once('.') {
+                Some((a, b)) => (a.parse::<u32>().ok()?, b.parse::<u32>().ok()?),
+                None => (ver.parse::<u32>().ok()?, 0),
+            };
+            let jar = e.path().join("android.jar");
+            jar.is_file().then_some(((maj, min), jar))
+        })
+        .collect();
+    jars.sort_by_key(|(ver, _)| *ver);
+    jars.pop().map(|(_, jar)| jar).ok_or_else(|| {
+        format!(
+            "missing platforms/android-*/android.jar under {}",
+            sdk.display()
+        )
+    })
 }
 
 pub(crate) fn plain_http(app: &Path, config: &serde_json::Value) -> Result<bool> {

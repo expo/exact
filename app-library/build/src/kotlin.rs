@@ -609,6 +609,8 @@ fn ensure_exact_app_wasm_klib(
 
 const WORKER_JAVA: &str = r#"import com.android.tools.r8.D8;
 import com.android.tools.r8.D8Command;
+import com.android.tools.r8.Diagnostic;
+import com.android.tools.r8.DiagnosticsHandler;
 import com.android.tools.r8.OutputMode;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -622,17 +624,28 @@ import org.jetbrains.kotlin.cli.common.ExitCode;
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler;
 
 public final class ExactKotlinDevWorker {
+    private static String encode(String s) {
+        return s.replace("\r", "").replace("\n", "\\n");
+    }
+
     public static void main(String[] args) throws Exception {
+        // Reserve original stdout strictly for single-line protocol replies so tool output from
+        // kotlinc or D8 can never mix with replies.
+        final PrintStream proto = System.out;
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         K2JVMCompiler compiler = new K2JVMCompiler();
         String line;
         while ((line = in.readLine()) != null) {
             if (line.isEmpty()) continue;
             String[] parts = line.split("\t");
-            String cp = parts[0];
-            String jarOut = parts[1];
-            String dexDir = parts[2];
-            int minApi = Integer.parseInt(parts[3]);
+            String sdkJar = parts[0];
+            String stdlibJar = parts[1];
+            String androidJar = parts[2];
+            String jarOut = parts[3];
+            String dexDir = parts[4];
+            int minApi = Integer.parseInt(parts[5]);
+            String cp = sdkJar + java.io.File.pathSeparator + stdlibJar;
+
             List<String> kargs = new ArrayList<>();
             kargs.add("-no-stdlib");
             kargs.add("-no-reflect");
@@ -642,33 +655,65 @@ public final class ExactKotlinDevWorker {
             kargs.add(cp);
             kargs.add("-d");
             kargs.add(jarOut);
-            for (int i = 4; i < parts.length; i++) {
+            for (int i = 6; i < parts.length; i++) {
                 kargs.add(parts[i]);
             }
-            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-            PrintStream errPs = new PrintStream(errBuf, true, StandardCharsets.UTF_8);
-            ExitCode rc = compiler.exec(errPs, kargs.toArray(new String[0]));
+
+            ByteArrayOutputStream toolBuf = new ByteArrayOutputStream();
+            PrintStream toolPs = new PrintStream(toolBuf, true, StandardCharsets.UTF_8);
+            System.setOut(toolPs);
+            System.setErr(toolPs);
+
+            ExitCode rc = compiler.exec(toolPs, kargs.toArray(new String[0]));
             if (rc != ExitCode.OK) {
-                String msg = errBuf.toString(StandardCharsets.UTF_8)
-                    .replace("\r", "")
-                    .replace("\n", "\\n");
-                System.out.println("ERR\t" + msg);
-                System.out.flush();
+                toolPs.flush();
+                proto.println("ERR\t" + encode(toolBuf.toString(StandardCharsets.UTF_8)));
+                proto.flush();
                 continue;
             }
+
+            final StringBuilder d8Errors = new StringBuilder();
+            DiagnosticsHandler handler = new DiagnosticsHandler() {
+                @Override
+                public void error(Diagnostic d) {
+                    if (d8Errors.length() > 0) d8Errors.append('\n');
+                    if (d.getOrigin() != null) {
+                        d8Errors.append(d.getOrigin().toString()).append(": ");
+                    }
+                    d8Errors.append(d.getDiagnosticMessage());
+                }
+
+                @Override
+                public void warning(Diagnostic d) {}
+
+                @Override
+                public void info(Diagnostic d) {}
+            };
+
             try {
-                D8.run(D8Command.builder()
+                D8.run(D8Command.builder(handler)
                     .setMinApiLevel(minApi)
-                    .setDisableDesugaring(true)
+                    .addLibraryFiles(Paths.get(androidJar))
+                    .addClasspathFiles(Paths.get(sdkJar), Paths.get(stdlibJar))
                     .addProgramFiles(Paths.get(jarOut))
                     .setOutput(Paths.get(dexDir), OutputMode.DexIndexed)
                     .build());
-                System.out.println("OK");
+                proto.println("OK");
             } catch (Throwable t) {
-                String msg = t.toString().replace("\r", "").replace("\n", "\\n");
-                System.out.println("ERR\t" + msg);
+                toolPs.flush();
+                StringBuilder msg = new StringBuilder();
+                if (d8Errors.length() > 0) {
+                    msg.append(d8Errors);
+                } else {
+                    String captured = toolBuf.toString(StandardCharsets.UTF_8).trim();
+                    if (!captured.isEmpty()) {
+                        msg.append(captured).append('\n');
+                    }
+                    msg.append(t.toString());
+                }
+                proto.println("ERR\t" + encode(msg.toString()));
             }
-            System.out.flush();
+            proto.flush();
         }
     }
 }
@@ -680,15 +725,48 @@ pub struct KotlinDevCompiler {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    root: PathBuf,
+    work: PathBuf,
+    d8_jar: PathBuf,
+    android_jar: PathBuf,
     sdk_jar: PathBuf,
     stdlib_jar: PathBuf,
-    work: PathBuf,
+}
+
+enum WorkerOutcome {
+    Ok,
+    CompileError(String),
+    Crashed(String),
 }
 
 impl KotlinDevCompiler {
-    pub fn start(root: &Path, work: &Path, d8_jar: &Path) -> Result<Self, String> {
+    pub fn start(
+        root: &Path,
+        work: &Path,
+        d8_jar: &Path,
+        android_jar: &Path,
+    ) -> Result<Self, String> {
         let tools = find_kotlin_tools()?;
         let sdk_jar = ensure_exact_app_jar(root, work, &tools)?;
+        let (child, stdin, stdout) = Self::spawn_worker(work, d8_jar, &tools)?;
+        Ok(Self {
+            child,
+            stdin,
+            stdout,
+            root: root.to_owned(),
+            work: work.to_owned(),
+            d8_jar: d8_jar.to_owned(),
+            android_jar: android_jar.to_owned(),
+            sdk_jar,
+            stdlib_jar: tools.stdlib_jar,
+        })
+    }
+
+    fn spawn_worker(
+        work: &Path,
+        d8_jar: &Path,
+        tools: &KotlinTools,
+    ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>), String> {
         let worker_dir = work.join("kotlin-dev-worker");
         fs::create_dir_all(&worker_dir).map_err(|e| format!("{}: {e}", worker_dir.display()))?;
         let java_src = worker_dir.join("ExactKotlinDevWorker.java");
@@ -762,14 +840,53 @@ impl KotlinDevCompiler {
                 .take()
                 .ok_or("Kotlin dev worker stdout unavailable")?,
         );
-        Ok(Self {
-            child,
-            stdin,
-            stdout,
-            sdk_jar,
-            stdlib_jar: tools.stdlib_jar,
-            work: work.to_owned(),
-        })
+        Ok((child, stdin, stdout))
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let tools = find_kotlin_tools()?;
+        self.sdk_jar = ensure_exact_app_jar(&self.root, &self.work, &tools)?;
+        self.stdlib_jar = tools.stdlib_jar.clone();
+        let (child, stdin, stdout) = Self::spawn_worker(&self.work, &self.d8_jar, &tools)?;
+        self.child = child;
+        self.stdin = stdin;
+        self.stdout = stdout;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn kill_for_test(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    fn send_request(&mut self, line: &str) -> WorkerOutcome {
+        if let Err(e) = self
+            .stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| self.stdin.flush())
+        {
+            return WorkerOutcome::Crashed(format!("send app.kt to Kotlin dev worker: {e}"));
+        }
+        let mut resp = String::new();
+        match self.stdout.read_line(&mut resp) {
+            Ok(0) => WorkerOutcome::Crashed("Kotlin dev worker exited unexpectedly".into()),
+            Err(e) => WorkerOutcome::Crashed(format!("read Kotlin dev worker reply: {e}")),
+            Ok(_) => {
+                let resp = resp.trim_end_matches(['\r', '\n']);
+                if resp == "OK" {
+                    WorkerOutcome::Ok
+                } else {
+                    let detail = resp
+                        .strip_prefix("ERR\t")
+                        .unwrap_or(resp)
+                        .replace("\\n", "\n");
+                    WorkerOutcome::CompileError(format!("compile app.kt:\n{detail}"))
+                }
+            }
+        }
     }
 
     /// Compiles ONLY `app.kt` and its generated `ExactEntry.kt` into `classes.dex` inside `dex_dir`.
@@ -785,51 +902,58 @@ impl KotlinDevCompiler {
             .map_err(|e| format!("{}: {e}", app.display()))?;
         let text = fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
         let _ = Language::Kotlin.sources_in(&text)?;
+        let tools = find_kotlin_tools()?;
+        self.sdk_jar = ensure_exact_app_jar(&self.root, &self.work, &tools)?;
+
         let out_dir = self.work.join("kotlin-dev-edit");
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         fs::create_dir_all(dex_dir).map_err(|e| format!("{}: {e}", dex_dir.display()))?;
         let (entry_kt, _) = write_kotlin_entry(&out_dir, &text)?;
-        let app_jar = out_dir.join("app.jar");
-        let _ = fs::remove_file(dex_dir.join("classes.dex"));
 
-        let sep = if cfg!(windows) { ";" } else { ":" };
-        let cp = format!(
-            "{}{sep}{}",
-            self.sdk_jar.display(),
-            self.stdlib_jar.display()
-        );
+        let tag = unique_tag();
+        let app_jar = out_dir.join(format!(".app-{tag}.jar"));
+        let dex_tmp = dex_dir.join(format!(".dex-{tag}"));
+        fs::create_dir_all(&dex_tmp).map_err(|e| format!("{}: {e}", dex_tmp.display()))?;
+
         let line = format!(
-            "{cp}\t{}\t{}\t{min_api}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{min_api}\t{}\t{}\n",
+            self.sdk_jar.display(),
+            self.stdlib_jar.display(),
+            self.android_jar.display(),
             app_jar.display(),
-            dex_dir.display(),
+            dex_tmp.display(),
             source.display(),
             entry_kt.display()
         );
-        self.stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| self.stdin.flush())
-            .map_err(|e| format!("send app.kt to Kotlin dev worker: {e}"))?;
-        let mut resp = String::new();
-        let n = self
-            .stdout
-            .read_line(&mut resp)
-            .map_err(|e| format!("read Kotlin dev worker reply: {e}"))?;
-        if n == 0 {
-            return Err("compile app.kt:\nKotlin dev worker exited unexpectedly".into());
+
+        let mut outcome = self.send_request(&line);
+        if matches!(outcome, WorkerOutcome::Crashed(_)) {
+            self.restart()?;
+            outcome = self.send_request(&line);
         }
-        let resp = resp.trim_end_matches(['\r', '\n']);
-        if resp == "OK" {
-            let dex = dex_dir.join("classes.dex");
-            if !dex.is_file() {
-                return Err("compile app.kt:\nD8 produced no classes.dex".into());
+        let _ = fs::remove_file(&app_jar);
+        match outcome {
+            WorkerOutcome::Ok => {
+                let tmp_dex = dex_tmp.join("classes.dex");
+                let dex = dex_dir.join("classes.dex");
+                if !tmp_dex.is_file() {
+                    let _ = fs::remove_dir_all(&dex_tmp);
+                    return Err("compile app.kt:\nD8 produced no classes.dex".into());
+                }
+                let renamed = fs::rename(&tmp_dex, &dex);
+                let _ = fs::remove_dir_all(&dex_tmp);
+                renamed.map_err(|e| format!("rename classes.dex: {e}"))?;
+                Ok((dex, vec![source]))
             }
-            return Ok((dex, vec![source]));
+            WorkerOutcome::CompileError(err) => {
+                let _ = fs::remove_dir_all(&dex_tmp);
+                Err(err)
+            }
+            WorkerOutcome::Crashed(err) => {
+                let _ = fs::remove_dir_all(&dex_tmp);
+                Err(format!("compile app.kt:\n{err}"))
+            }
         }
-        let detail = resp
-            .strip_prefix("ERR\t")
-            .unwrap_or(resp)
-            .replace("\\n", "\n");
-        Err(format!("compile app.kt:\n{detail}"))
     }
 }
 

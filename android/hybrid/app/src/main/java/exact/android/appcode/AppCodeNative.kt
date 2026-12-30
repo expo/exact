@@ -17,8 +17,7 @@ internal object AppCodeNative {
 }
 
 internal fun installAppCode(handle: Long, context: Context, waker: AuthFenceWaker, nowMs: Long) {
-    val (path, loader) = editedAppCodeLoader(context)
-    check(AppCodeNative.install(handle, path, loader, waker, nowMs)) {
+    check(installEditedAppCode(handle, context, waker, nowMs)) {
         "Could not load the compiled app code library"
     }
 }

@@ -734,3 +734,188 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     assert!(error.starts_with("compile app.kt:\n"), "{error}");
     assert!(error.contains("app.kt:"), "{error}");
 }
+
+#[test]
+fn kotlin_dev_worker_desugars_templates_and_lambdas_reports_d8_errors_and_restarts_after_death() {
+    if check_kotlin_tools().is_err() {
+        return;
+    }
+    let sdk = std::env::var_os("ANDROID_HOME")
+        .or_else(|| std::env::var_os("ANDROID_SDK_ROOT"))
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Android/sdk")));
+    let Some(sdk) = sdk.filter(|p| p.is_dir()) else {
+        return;
+    };
+    let mut d8_jars: Vec<PathBuf> = fs::read_dir(sdk.join("build-tools"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("lib/d8.jar"))
+        .filter(|p| p.is_file())
+        .collect();
+    d8_jars.sort();
+    let Some(d8_jar) = d8_jars.pop() else {
+        return;
+    };
+    let dexdump = d8_jar.parent().unwrap().parent().unwrap().join("dexdump");
+    let mut android_jars: Vec<PathBuf> = fs::read_dir(sdk.join("platforms"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path().join("android.jar"))
+        .filter(|p| p.is_file())
+        .collect();
+    android_jars.sort();
+    let Some(android_jar) = android_jars.pop() else {
+        return;
+    };
+
+    // Exercises string templates (`"Hello, $who!"`), SAM lambda (`Runnable`), Kotlin lambda
+    // (`.map { ... }`), AND a user class inside `package exact.app`.
+    let app_kt = r#"package exact.app
+
+class UserHelper {
+    fun format(who: String): String {
+        var tag = ""
+        val run = Runnable { tag = "ok" }
+        run.run()
+        val parts = listOf(who, tag).map { it.uppercase() }
+        return "Hello, ${parts.joinToString(":")}!"
+    }
+}
+
+class Notes(private val afterFailure: Boolean) : App {
+    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+        Value.Text(UserHelper().format(source))
+}
+
+val exactApp = exactExport(::Notes, "greeting")
+"#;
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.kt"), app_kt).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let root = root();
+    let mut worker = KotlinDevCompiler::start(&root, work.path(), &d8_jar, &android_jar).unwrap();
+
+    // 1. Compile at Exact's lowest Android API level (29) and prove D8 desugared both string
+    // templates and lambdas (zero invoke-custom / StringConcatFactory / LambdaMetafactory).
+    let dex_dir = work.path().join("dex-out");
+    let (dex, _) = worker.compile_dex(app.path(), 29, &dex_dir).unwrap();
+    assert!(dex.is_file());
+    if dexdump.is_file() {
+        let dump = Command::new(&dexdump)
+            .args(["-d"])
+            .arg(&dex)
+            .output()
+            .unwrap();
+        assert!(dump.status.success());
+        let disasm = String::from_utf8_lossy(&dump.stdout);
+        assert!(
+            !disasm.contains("invoke-custom"),
+            "classes.dex must not contain un-desugared invoke-custom:\n{disasm}"
+        );
+        assert!(
+            !disasm.contains("StringConcatFactory"),
+            "classes.dex must not reference StringConcatFactory:\n{disasm}"
+        );
+        assert!(
+            !disasm.contains("LambdaMetafactory"),
+            "classes.dex must not reference LambdaMetafactory:\n{disasm}"
+        );
+        assert!(
+            disasm.contains("UserHelper") && disasm.contains("ExactAppEntry"),
+            "expected compiled classes in classes.dex"
+        );
+    }
+
+    // 2. Verify AppCodeKotlinDev.kt's `dexClassNames` + `ChildFirstDexParent` load user classes
+    // (even in `package exact.app` and synthetic lambdas) child-first while delegating APK /
+    // framework / org.w3c.dom classes without any prefix allowlist.
+    let tools = kotlin::find_kotlin_tools().unwrap();
+    let loader_dir = work.path().join("loader-test");
+    fs::create_dir_all(&loader_dir).unwrap();
+    let stubs_kt = loader_dir.join("Stubs.kt");
+    fs::write(
+        &stubs_kt,
+        r#"package exact.android
+import android.content.Context
+class AuthFenceWaker
+object AppCodeNative { fun install(h: Long, p: String?, cl: ClassLoader, w: AuthFenceWaker, t: Long) = true }
+fun editedAppCode(context: Context): String? = null
+fun main(args: Array<String>) {
+    val names = dexClassNames(java.io.File(args[0]).readBytes())
+    check("exact.app.UserHelper" in names) { "missing UserHelper: $names" }
+    check("exact.app.ExactAppEntry" in names) { "missing ExactAppEntry: $names" }
+    check(names.any { it.startsWith("exact.app.UserHelper$") }) { "missing desugared lambda class: $names" }
+    val parent = ChildFirstDexParent(names, ClassLoader.getSystemClassLoader())
+    val helperBlocked = try { parent.loadClass("exact.app.UserHelper"); false } catch (_: ClassNotFoundException) { true }
+    check(helperBlocked) { "UserHelper must load from edited DEX, not parent" }
+    val domLoaded = parent.loadClass("org.w3c.dom.Document")
+    check(domLoaded.name == "org.w3c.dom.Document")
+    println("DEX_LOADER_OK")
+}
+"#,
+    )
+    .unwrap();
+    let loader_jar = loader_dir.join("loader.jar");
+    let kt_dev =
+        root.join("android/hybrid/app/src/main/java/exact/android/appcode/AppCodeKotlinDev.kt");
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let mut kc = Command::new(&tools.java);
+    kc.args(["-cp"])
+        .arg(&tools.compiler_jar)
+        .args([
+            "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+            "-no-stdlib",
+            "-no-reflect",
+            "-cp",
+            &format!(
+                "{}{sep}{}",
+                tools.stdlib_jar.display(),
+                android_jar.display()
+            ),
+        ])
+        .arg("-d")
+        .arg(&loader_jar)
+        .arg(&kt_dev)
+        .arg(&stubs_kt);
+    run(kc, "compile AppCodeKotlinDev test").unwrap();
+    let out = Command::new(&tools.java)
+        .args([
+            "-cp",
+            &format!(
+                "{}{sep}{}{sep}{}",
+                loader_jar.display(),
+                tools.stdlib_jar.display(),
+                android_jar.display()
+            ),
+            "exact.android.StubsKt",
+        ])
+        .arg(&dex)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "DEX_LOADER_OK",
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 3. D8's own diagnostic reaches the caller (min_api = 0 triggers D8's DiagnosticsHandler).
+    let d8_err = worker.compile_dex(app.path(), 0, &dex_dir).unwrap_err();
+    assert!(
+        d8_err.contains("compile app.kt:") && d8_err.to_lowercase().contains("api"),
+        "expected D8 diagnostic in error, got: {d8_err}"
+    );
+
+    // 4. Killing the worker process transparently restarts it on the next edit.
+    worker.kill_for_test();
+    fs::write(
+        app.path().join("app.kt"),
+        app_kt.replace("Hello,", "Restarted,"),
+    )
+    .unwrap();
+    let (dex2, _) = worker.compile_dex(app.path(), 29, &dex_dir).unwrap();
+    assert!(dex2.is_file());
+}

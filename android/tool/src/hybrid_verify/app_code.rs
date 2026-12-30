@@ -2,7 +2,8 @@
 
 use super::{collection, delivery, native, HybridTools, HybridVerifyOptions, HYBRID_LIB};
 use crate::app_code::{
-    self, DEV_CLASS, EXPORT, JNI_EXPORTS, JNI_EXPORT_PREFIX, LIB, NATIVE_CLASS, STUB_CLASS,
+    self, DEV_CLASS, EXPORT, JNI_EXPORTS, JNI_EXPORT_PREFIX, KOTLIN_DEV_CLASS, LIB, NATIVE_CLASS,
+    STUB_CLASS,
 };
 use crate::game::check_needed;
 use crate::verify;
@@ -28,6 +29,8 @@ pub(super) fn check(
             "APK without compiled app code leaked {NATIVE_CLASS} in DEX (violates P9)");
         reject_if!(dex.contains("exact.app.JniBridge") =>
             "APK without app.kt leaked exact.app.JniBridge in DEX (violates P9)");
+        reject_if!(dex.contains(KOTLIN_DEV_CLASS) =>
+            "APK without app.kt leaked {KOTLIN_DEV_CLASS} in DEX (violates P9)");
         reject_if!(dex.contains(STUB_CLASS) =>
             "DEX leaked compile-only {STUB_CLASS}");
         if let Some(leaked) = android_exports
@@ -73,9 +76,13 @@ pub(super) fn check(
                     reject_if!(!dex.contains(keep) =>
                         "APK with app.kt is missing R8-kept class `{keep}` in DEX");
                 }
+                reject_if!(!options.expect_app_code_dev && dex.contains(KOTLIN_DEV_CLASS) =>
+                    "Release APK with app.kt leaked {KOTLIN_DEV_CLASS} in DEX");
             } else {
                 reject_if!(dex.contains("exact.app.JniBridge") =>
                     "APK without app.kt leaked exact.app.JniBridge in DEX (violates P9)");
+                reject_if!(dex.contains(KOTLIN_DEV_CLASS) =>
+                    "APK without app.kt leaked {KOTLIN_DEV_CLASS} in DEX (violates P9)");
             }
             app_code::sources(app)?
         }
@@ -193,6 +200,13 @@ mod tests {
         assert_eq!(
             check(&options, &with_lib, &with_dex, &with_jni, &tools).unwrap(),
             Some(vec!["greeting".into()])
+        );
+        // Non-Kotlin APK must not carry the Kotlin DEX loader class (P9).
+        let leaked_kt_dev = HashSet::from([NATIVE_CLASS.to_owned(), KOTLIN_DEV_CLASS.to_owned()]);
+        assert!(
+            check(&options, &with_lib, &leaked_kt_dev, &with_jni, &tools)
+                .unwrap_err()
+                .contains("violates P9")
         );
 
         // Extra symbol leaked by libexact_app_code.so is refused.
