@@ -91,7 +91,7 @@ impl Host {
             ready: false,
         };
         let mut first = frame(vec![]);
-        Renderer::make(&mut first, page, FORMAT, KIT);
+        Renderer::make(&mut first, page, FORMAT, KIT, false);
         host.submit(&first)?;
         Ok(host)
     }
