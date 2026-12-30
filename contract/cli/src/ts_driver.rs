@@ -21,19 +21,11 @@ fn directory() -> PathBuf {
         .unwrap_or_else(|| "<directory>".into())
 }
 
-/// The command that installs the program in `directory`.
-fn install(directory: &Path) -> String {
-    format!(
-        "cargo install --locked --path js/ts-build --root \"{}\"",
-        directory.display()
-    )
-}
-
 /// The message for an installed program that is older than this one.
 pub(crate) fn outdated() -> String {
     format!(
-        "The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: {} --force",
-        install(&directory())
+        "The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root \"{}\"",
+        directory().display()
     )
 }
 
@@ -50,8 +42,8 @@ pub fn ts_driver() -> Result<PathBuf, CompileError> {
             name_error(
                 "contract-ts-tools-missing",
                 format!(
-                    "This build compiles app.ts with exact-ts-build, which is not installed. Run this from the clone: {}",
-                    install(&directory)
+                    "This build compiles app.ts with exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root \"{}\"",
+                    directory.display()
                 ),
                 Span::default(),
             )
