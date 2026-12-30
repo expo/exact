@@ -1236,7 +1236,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.title_segments &= s.native_hints;
     // The row, its reader and the drawing file need the dialog host and the native tables.
     s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
-    s.nav_chrome |= s.archive_plan.bar_placement;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action
@@ -1246,6 +1245,7 @@ pub(crate) fn select_with_modules(
             || s.wordmark;
         s.header_search = s.field && controls.search;
     }
+    s.nav_chrome |= s.archive_plan.bar_placement;
 
     s.captured =
         CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);

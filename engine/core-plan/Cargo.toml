@@ -22,6 +22,7 @@ motion-results = []
 # A host outside `exact_native` that draws the system's colour well.
 color-wells = []
 frame-moves = []
+gtk-video = []
 before-unload = []
 # The painted ranges of a field, for a host outside `exact_field_decorations`.
 field-decorations = []

@@ -23,4 +23,4 @@ The duel holds fire for two 540-tick intervals. The midpoint save includes the r
 
 Each patch in `tests/seeds/` names the tests that should fail when that mutation is applied alone.
 
-The optimized timing test is `cargo test --offline --release --manifest-path game/Cargo.toml -p exact-game-arena-shooter --test cost -- --ignored --nocapture`. Each distribution has 120 warmup ticks and 1,000 measured ticks. The second tops up straight-flying rockets before the timer starts.
+The optimized timing test is `cargo test --offline --release --manifest-path game/Cargo.toml -p exact-game-arena-shooter --test all cost:: -- --ignored --nocapture`. Each distribution has 120 warmup ticks and 1,000 measured ticks. The second tops up straight-flying rockets before the timer starts.

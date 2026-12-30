@@ -71,6 +71,7 @@ paths = [
     "apple/tool/tests",
     "apple/transport/tests",
     "apple/world/tests",
+    "app-library/build/tests",
     "app-library/carrier/tests",
     "app-library/kotlin/fixture/tests",
     "app-library/kotlin/web/tests",

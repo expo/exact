@@ -21,6 +21,7 @@ reader = ["exact-core-plan/frame-moves", "web-links"]
 event-streams = []
 socket-streams = ["event-streams"]
 surfaces = []
+videos = ["exact-core-plan/gtk-video"]
 # Keep the original pictures below `assets/`, for the calls that hand them to other apps.
 photos = []
 # Admit an app that pastes pictures, and show them.
@@ -70,6 +71,6 @@ jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
 sha2 = "0.10"
 
 [dev-dependencies]
-exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "queries"] }
+exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "queries", "videos"] }
 contract = { path = "../../../contract/cli" }
 tempfile = "3"

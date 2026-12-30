@@ -1,0 +1,40 @@
+use SoundCue, TransportPosition, loopSounds, transportTime from "local/audio"
+
+sound "assets/tick.wav"
+data samples: string[] from "./samples.json"
+
+component Drill:
+  mutation take as shape number
+  mutation clock as shape TransportPosition then place
+  state sent = 0
+  state status = "Start the backing loop"
+  action start:
+    stopSounds(group="piano")
+    send take = loopSounds(durationMs=2000, samples=samples, cues=[
+      SoundCue(sample=0, atMs=0, gain=1)
+    ])
+  action read:
+    if !pending(clock) && !pending(take):
+      sent = performanceNow()
+      send clock = transportTime()
+  action place:
+    let received = performanceNow()
+    status = "Try again"
+    match clock:
+      some(p):
+        match p.startClockMs:
+          some(start):
+            if take == some(p.take) && !pending(take) && received - sent <= 8:
+              let shift = (sent + received) / 2 - p.clockMs
+              let next = start + (floor((p.clockMs - start) / 2000) + 1) * 2000
+              playSound("assets/tick.wav", at=next + shift + 1000, group="piano")
+              status = "Scheduled"
+          none:
+            status = "Waiting for playback"
+      none:
+        status = "Clock unavailable"
+  view:
+    column:
+      button "Start" press=start
+      button "Add note" press=read
+      text status

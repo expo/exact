@@ -241,6 +241,33 @@ changing the saved order. After a move, apply the most recent page state,
 including the default button for Return. An empty arrangement still offers
 Customize Toolbar while the page offers commands.
 
+Window buttons can also declare menu commands (LLP 1253.001 D1). For
+example, `-exact-menu="view"` keeps Show Inspector in the View menu
+when a person removes its toolbar button. Use the key window’s target
+and checked state for the menu. Each window’s toolbar and overflow menu
+reflect its own scene. When a native dialog covers the toolbar, disable
+its commands in the menu bar and the Dock. Release their shortcuts
+so standard commands can use them. A submenu follows its opener even
+when the opener has no keyboard shortcut.
+
+AppKit supplies an unchecked overflow entry for a plain image item.
+When the command is pressed, give the item a button and a checked
+overflow entry. Keep the button pressed until the scene changes, even
+if a click has no effect. When the command turns off, AppKit can supply
+both again.
+
+Include search alongside the window commands in the default set so a
+reset leaves the field editor attached. Give the palette a separate preview.
+Copying the live item can end editing. Keep search out of the saved
+commands and the list of items a person can drag into the toolbar.
+
+`window_commands_follow_the_inspector_and_keep_search_editing` toggles
+one section through the View menu, the window button and the disclosure
+heading. It checks the editor, query and caret after restoring the default
+set in an offscreen window. `toolbar_commands_follow_the_key_window_and_its_dialogs`
+checks a symbol button and a submenu while disabled, under a dialog and
+after switching windows.
+
 `list_windows_on_main` and `list_windows_on_appkit` move a command beside Back
 and search, change its title and press Archive for a different message in
 each window. Both checks verify the order and display mode after relaunch.

@@ -1,10 +1,8 @@
-#[path = "common/encode.rs"]
-mod encode;
-mod models;
+use crate::common::encode;
+use crate::models;
 #[path = "models/packing.rs"]
 mod packing;
-#[path = "models/skin.rs"]
-mod skin;
+use crate::skin;
 
 use exact_game_asset::model::ModelRecord;
 use exact_game_asset::{Catalogue, Kind, Model};

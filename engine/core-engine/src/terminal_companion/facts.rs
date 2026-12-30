@@ -2,7 +2,7 @@
 use super::*;
 use exact_core::scene_delta::columns::Set;
 
-type Columns<'a> = Option<&'a dyn Set>;
+pub(super) type Columns<'a> = Option<&'a dyn Set>;
 
 pub(super) fn text(columns: Columns<'_>, key: PropId) -> Option<String> {
     carried::column_text(columns?, key)?.try_string().ok()
@@ -564,6 +564,9 @@ pub struct TerminalCompanion {
     /// Requested speed for elements with an explicit playbackRate.
     #[cfg(feature = "desktop-audio")]
     pub audio_rate: BTreeMap<u32, f64>,
+    /// What the app asks of the player of each video.
+    #[cfg(feature = "gtk-video")]
+    pub videos: BTreeMap<u32, super::VideoFacts>,
     /// Each Markdown text. Its `Text` row holds the words it shows without their looks.
     #[cfg(feature = "markdown-pieces")]
     pub markdown: BTreeMap<u32, MarkdownText>,
