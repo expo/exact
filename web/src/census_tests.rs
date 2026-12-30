@@ -649,6 +649,53 @@ component App:
 }
 
 #[test]
+fn a_refused_task_of_a_component_is_named_with_its_place() {
+    let read = r#"current(item) ? "a" : "b""#;
+    for (gate, value, actual) in [
+        (r#"copy == """#, read, "task `seed` (def_timer:0)"),
+        ("!current(item)", "copy", "task `seed` (def_timer:0:gate)"),
+    ] {
+        let source = format!(
+            r#"source load(id: string) -> string:
+  url "https://example.com/{{id}}"
+
+routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource item = load("a") as shape string else empty()
+  state copy = ""
+  action fill:
+    copy = {value}
+  task seed when {gate}:
+    after(1, fill)
+  view:
+    column:
+      text copy
+"#
+        );
+        let (_temp, request) = crate::regressions_tests::fixture(&source);
+        let findings = crate::build(&request).findings;
+        let [refused] = &findings[..] else {
+            panic!("{findings:?}");
+        };
+        assert_eq!(refused.actual.as_deref(), Some(actual));
+        let line = source[refused.range.as_ref().unwrap().start..]
+            .lines()
+            .next();
+        assert!(
+            ["action fill:", "after(1, fill)"].contains(&line.unwrap()),
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
 fn nodes_sharing_a_binding_range_settle_apart() {
     let (_temp, request) = crate::regressions_tests::fixture(
         r#"component App:
