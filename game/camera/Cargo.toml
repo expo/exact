@@ -1,5 +1,7 @@
 [package]
 name = "exact-game-camera"
+# Add new suites to tests/all.rs.
+autotests = false
 description = "Deterministic camera rigs owned by a view: follow, orbit, frame, shake, blend and cut."
 edition.workspace = true
 version.workspace = true
@@ -20,3 +22,7 @@ name = "camera_digest"
 [[example]]
 name = "camera_digest_wasm"
 crate-type = ["cdylib"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

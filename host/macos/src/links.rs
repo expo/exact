@@ -450,7 +450,6 @@ class MacMenuView: SceneSelectView {
     }
     crate::links_desktop::emit_selection(selected, &mut swift);
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
-    swift_sources!(swift; selected.growing_textarea && selected.custom_fonts => [include_str!("../../../apple/fonts/EditorLines.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
     if selected.source_pictures {

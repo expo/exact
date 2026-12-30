@@ -1,4 +1,4 @@
-# test: exact-core-layout incremental_boundary a_column_resumed_over_600_held_rows_is_the_same_polled_a_unit_and_whole_and_rolls_back
+# test: exact-core-layout all incremental_boundary::a_column_resumed_over_600_held_rows_is_the_same_polled_a_unit_and_whole_and_rolls_back
 # expect: the resumed layout is not the fresh one
 --- a/layout/api/src/incremental/children.rs
 +++ b/layout/api/src/incremental/children.rs

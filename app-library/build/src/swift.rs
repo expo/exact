@@ -103,13 +103,46 @@ impl Package<'_> {
         run(cmd, "compile app.swift")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        let mut libtool = Command::new("xcrun");
-        libtool
-            .args(["libtool", "-static", "-o"])
-            .arg(&library)
+        if self.crate_type == crate::CrateType::Cdylib {
+            let apple = apple_target(self.target)?;
+            let req = crate::capabilities::minimum_os("swift", crate::Host::Macos)
+                .expect("swift minimum OS requirement in capabilities.toml");
+            let min = env_value(self.env, apple.min_env).unwrap_or(req.version);
+            let triple = apple_triple(self.target, apple.clang_system, min, apple.simulator);
+            let mut link = Command::new("xcrun");
+            link.args([
+                "--sdk",
+                apple.sdk,
+                "clang",
+                "-target",
+                &triple,
+                "-dynamiclib",
+                "-O1",
+            ])
             .arg(&app_obj)
-            .arg(&sdk_lib);
-        run(libtool, "archive app.swift")?;
+            .arg(&sdk_lib)
+            .arg("-L")
+            .arg(sdk_path.join("usr/lib/swift"));
+            if self.target.ends_with("-darwin") {
+                link.args(["-L", "/usr/lib/swift", "-Wl,-rpath,/usr/lib/swift"]);
+            }
+            link.args([
+                "-Wl,-adhoc_codesign",
+                "-Wl,-dead_strip",
+                "-Wl,-exported_symbol,_exact_library_app",
+                "-o",
+            ])
+            .arg(&library);
+            run(link, "link app.swift")?;
+        } else {
+            let mut libtool = Command::new("xcrun");
+            libtool
+                .args(["libtool", "-static", "-o"])
+                .arg(&library)
+                .arg(&app_obj)
+                .arg(&sdk_lib);
+            run(libtool, "archive app.swift")?;
+        }
 
         let work_canon = self
             .work
@@ -209,31 +242,21 @@ fn apple_swift_target(
     env: &[(&str, &str)],
 ) -> Result<(&'static str, String), String> {
     let apple = apple_target(target).map_err(|_| format!("app.swift does not target {target}"))?;
-    let (default_min, min_major, refusal) = match apple.sdk {
-        "macosx" => (
-            "15.0",
-            15u32,
-            "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json.",
-        ),
-        "watchsimulator" | "watchos" => (
-            "26.0",
-            26u32,
-            "app.swift on watchOS requires watchOS 26.0 or later.",
-        ),
-        _ => (
-            "18.0",
-            18u32,
-            "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json.",
-        ),
+    let host = match apple.sdk {
+        "macosx" => crate::Host::Macos,
+        "watchsimulator" | "watchos" => crate::Host::Watchos,
+        _ => crate::Host::Ios,
     };
-    let min = env_value(env, apple.min_env).unwrap_or(default_min);
+    let req = crate::capabilities::minimum_os("swift", host)
+        .expect("swift minimum OS requirement in capabilities.toml");
+    let min = env_value(env, apple.min_env).unwrap_or(req.version);
     if min
         .split('.')
         .next()
         .and_then(|p| p.parse::<u32>().ok())
-        .is_none_or(|m| m < min_major)
+        .is_none_or(|m| m < req.major)
     {
-        return Err(refusal.into());
+        return Err(req.refusal.into());
     }
     Ok((
         apple.sdk,
