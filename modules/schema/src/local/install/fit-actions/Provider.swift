@@ -4,7 +4,9 @@ import enum ExactModules.ModuleCallError
 
 #if os(macOS)
   import AppKit
-  private typealias ActionButton = NSButton
+  private final class ActionButton: NSButton {
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+  }
 #else
   import UIKit
   private typealias ActionButton = UIButton
@@ -16,7 +18,7 @@ final class FitActionsModule: ExactModule {
   }
 }
 
-private final class Actions: LocalFitActions_FitActions {
+final class Actions: LocalFitActions_FitActions {
   private let row = ActionRow()
   override var view: ExactNativeView { row }
   #if os(macOS)
@@ -57,6 +59,10 @@ private final class ActionRow: ExactNativeView {
   func update(_ next: [FitAction], gap: CGFloat) {
     self.gap = gap
     var previous = Dictionary(uniqueKeysWithValues: zip(items.map(\.id), buttons))
+    #if os(macOS)
+      let successor = buttons.last?.nextKeyView
+      for button in buttons { button.nextKeyView = nil }
+    #endif
     items = next
     buttons = items.map { item in
       if let button = previous.removeValue(forKey: item.id) { return button }
@@ -71,7 +77,17 @@ private final class ActionRow: ExactNativeView {
       return button
     }
     for button in previous.values { button.removeFromSuperview() }
-    measure()
+    #if os(macOS)
+      for (a, b) in zip(buttons, buttons.dropFirst()) { a.nextKeyView = b }
+      buttons.last?.nextKeyView = successor
+      let children = buttons.compactMap(\.cell)
+      setAccessibilityChildren(children)
+      setAccessibilityChildrenInNavigationOrder(children)
+    #else
+      accessibilityElements = buttons
+    #endif
+    sizes.removeAll()
+    fit()
   }
 
   @objc private func press(_ sender: ActionButton) {
@@ -113,7 +129,13 @@ private final class ActionRow: ExactNativeView {
   private func measure() {
     // Measure each complete alternative independently of what is on screen.
     let probe = ActionButton(frame: .zero)
-    sizes = (items.first?.titles.indices ?? 0..<0).map { index in
+    #if os(iOS)
+      // Let UIKit resolve the symbol and configuration in the same trait environment.
+      probe.isHidden = true
+      addSubview(probe)
+      defer { probe.removeFromSuperview() }
+    #endif
+    sizes = items[0].titles.indices.map { index in
       var size = CGSize.zero
       for item in items {
         configure(probe, item, index)
@@ -124,11 +146,17 @@ private final class ActionRow: ExactNativeView {
       return size
     }
     selected = nil
-    fit()
   }
 
   private func fit() {
-    let step = (bounds.width + gap) / CGFloat(max(1, buttons.count))
+    guard !items.isEmpty else {
+      selected = nil
+      publish(.zero)
+      return
+    }
+    guard bounds.width > 0 else { return }
+    if sizes.isEmpty { measure() }
+    let step = (bounds.width + gap) / CGFloat(buttons.count)
     let width = max(0, step - gap)
     let index = sizes.firstIndex { $0.width <= width } ?? sizes.indices.last
     let height = index.map { sizes[$0].height } ?? 0
@@ -146,7 +174,10 @@ private final class ActionRow: ExactNativeView {
     }
     selected = index
     // The host uses the reported aspect ratio when the row has an explicit width.
-    let size = CGSize(width: max(1, bounds.width), height: max(1, height))
+    publish(CGSize(width: bounds.width, height: height))
+  }
+
+  private func publish(_ size: CGSize) {
     if reported != size {
       reported = size
       report?(size)
@@ -166,8 +197,11 @@ private final class ActionRow: ExactNativeView {
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
       super.traitCollectionDidChange(previous)
-      if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-        measure()
+      if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+        || previous?.displayScale != traitCollection.displayScale
+      {
+        sizes.removeAll()
+        fit()
       }
     }
   #endif

@@ -975,7 +975,7 @@ fn fit_actions_keeps_focus_and_changes_the_whole_row() {
     }
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"]}"#,
+        r#"{"app":{"id":"example.actions","name":"Actions"},"packages":["local/fit-actions"],"host":{"macos":{"keyboardNavigation":true}}}"#,
     )
     .unwrap();
     fs::write(

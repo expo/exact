@@ -27,7 +27,22 @@ extension ExactMacAppDelegate {
     let sizes = buttons.map { $0.intrinsicContentSize }
     let slot = sizes[0].width
     precondition(sizes[1].width < slot - 1)
-    precondition(window.makeFirstResponder(buttons[1]))
+    let nextID = host.testIds.first { $0.value == "next" }!.key
+    let next = host.views[nextID]!
+    func tab(_ target: NSView, back: Bool = false) {
+      let key = back ? "\u{19}" : "\t"
+      window.sendEvent(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: back ? .shift : [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+          keyCode: 48)!)
+      guard window.firstResponder === target else {
+        fatalError("Expected \(target), reached \(String(describing: window.firstResponder))")
+      }
+    }
+    tab(buttons[0])
+    tab(buttons[1])
     for width in [slot, slot - 1, slot + 10] {
       window.setContentSize(NSSize(width: width * 2 + 8, height: 300))
       let expected = width < slot ? compact : full
@@ -53,5 +68,23 @@ extension ExactMacAppDelegate {
         }
       }
     }
+    tab(next)
+    for order in [[buttons[1], buttons[0]], [buttons[0]]] {
+      precondition(host.performAccessiblePress(nextID))
+      wait("Wrong order") { controls().sorted { $0.frame.minX < $1.frame.minX } == order }
+      for button in order { tab(button) }
+      tab(next)
+      for button in order.reversed() { tab(button, back: true) }
+      tab(next, back: true)
+      let children = buttons[0].superview!.accessibilityChildrenInNavigationOrder() as? [NSCell]
+      precondition(children == order.compactMap(\.cell))
+    }
+    precondition(host.performAccessiblePress(nextID))
+    wait("Row alone") { controls().count == 2 && controls().map(\.title) == full }
+    let last = controls()[1]
+    tab(buttons[0])
+    tab(last)
+    tab(buttons[0])
+    tab(last, back: true)
   }
 }

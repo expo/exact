@@ -45,6 +45,20 @@ func macModuleHolds(_ view: NSView, _ next: NSView) -> Bool {
   next !== view && macModule(view).map(next.isDescendant(of:)) == true
 }
 
+/// Keep a module's own Tab links when joining it to the next scene stop.
+@MainActor func macModuleExit(_ entry: NSView) -> NSView {
+  guard let container = macModule(entry) else { return entry }
+  var seen = Set<ObjectIdentifier>()
+  var end = entry
+  seen.insert(ObjectIdentifier(entry))
+  while let next = end.nextKeyView, next.isDescendant(of: container),
+    seen.insert(ObjectIdentifier(next)).inserted
+  {
+    end = next
+  }
+  return end
+}
+
 /// The native view outside the Tab order that `view` is about to leave.
 @MainActor func macNativeTabOrigin(
   _ host: SessionView, _ snapshot: Snapshot, _ view: NSView, forward: Bool
