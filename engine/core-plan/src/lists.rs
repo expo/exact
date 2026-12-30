@@ -345,6 +345,8 @@ fn windows_across(p: &Plan, id: NodesId, links: &crate::Links, host: AdmissionHo
     let presents = match host {
         AdmissionHost::UIKit => true,
         AdmissionHost::AppKit => crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        #[cfg(not(exact_core_product))]
+        AdmissionHost::Gtk => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
         #[cfg(any(not(exact_core_product), exact_android_placement))]
         AdmissionHost::AndroidHybrid => true,
         _ => false,
