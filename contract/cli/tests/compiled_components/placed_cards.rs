@@ -2,6 +2,7 @@
 
 use super::bare_actions::{shares_alike, uses};
 use super::{accepted, boot, find_by_test_id, same, snap_tree};
+use crate::folder::Folder;
 use exact_runner::Event;
 
 use super::exact_runner;
@@ -668,9 +669,7 @@ component Line(label: string):
     assert_eq!(t_on, t_inline, "mounted-refs framed tree matches inline");
 
     // 3. SessionCache option switch (off -> on -> off) via CompileSession invalidates cache.
-    let dir = std::env::temp_dir().join(format!("exact-mounted-refs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let entry = dir.join("app.contract");
     std::fs::write(&entry, source).unwrap();
     let manifest_path = dir.join("app.json");
@@ -707,7 +706,6 @@ component Line(label: string):
         [("Line", 2)],
         "session switched on -> off invalidates cache"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 4. Refusal provenance parity inside a mounted-refs dialog.
     let bad_src = r##"component App:
@@ -919,8 +917,7 @@ fn a_body_with_an_id_is_shared_in_a_dialog_that_the_browser_resolves() {
 /// Only the web build of an app that asks for it leaves the references to the browser.
 #[test]
 fn the_manifest_leaves_the_references_to_the_browser() {
-    let app = std::env::temp_dir().join(format!("exact-named-dialog-{}", std::process::id()));
-    std::fs::create_dir_all(&app).unwrap();
+    let app = Folder::new();
     let entry = app.join("app.contract");
     std::fs::write(&entry, NAMED_DIALOG).unwrap();
     for (mounted, titles) in [(true, 2), (false, 0)] {
@@ -933,7 +930,6 @@ fn the_manifest_leaves_the_references_to_the_browser() {
         let any = contract::compile_path(&entry).unwrap();
         assert_eq!(shared_calls(&any, "Title"), 0);
     }
-    std::fs::remove_dir_all(app).unwrap();
 }
 
 /// Following each derive again for every reader of it would take 2^48 steps here.

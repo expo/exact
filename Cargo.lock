@@ -812,6 +812,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syn 2.0.119",
+ "tempfile",
  "toml",
  "url",
 ]
@@ -3525,6 +3526,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3622,6 +3625,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "png",
  "ring",
  "rustix",
  "serde",
@@ -4952,6 +4956,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "fearless_simd",
  "memmap2",
 ]
 
@@ -5099,6 +5104,7 @@ dependencies = [
  "exact-js-ts-build",
  "exact-linux",
  "exact-linux-api",
+ "exact-pkg-clipboard",
  "exact-pkg-screen-capture",
  "exact-plan",
  "exact-scene",
@@ -6941,6 +6947,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]

@@ -203,7 +203,7 @@ struct Event {
 /// `event_record` (one record a handler) does not say: the type checker's
 /// `payload` and `edits_text` rules.
 const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
-    ("PointerEvent", "hover", "on the web, iOS, macOS and Linux, `hover=act` can call `action act(inside: bool, event: PointerEvent)`"),
+    ("PointerEvent", "hover", "on the web, iOS, macOS, Android and Linux, `hover=act` can call `action act(inside: bool, event: PointerEvent)`"),
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
     ("TextRange", "selectionchange", "on the web, iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
@@ -849,7 +849,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux and Windows show the source as a plain field and ignore it. Android refuses Markdown fields (LLP 1045 D11).");
     }
     if name == "decorations" {
-        return Some("paint UTF-16 ranges in a `text` on the web or in a standalone iOS or macOS app. Count the displayed text after Markdown. Each span names a `decoration` declaration (color, background-color, text-decoration-line). These hosts and Android also draw spans in a plain `textarea` or a text `input` with `value` and an `input` handler. A `textarea` also takes `font-style` and `font-weight` (LLP 1245.000)");
+        return Some("paint UTF-16 ranges in a `text` on the web or in a standalone iOS or macOS app. Count the displayed text after Markdown. Each span names a `decoration` declaration (color, background-color, text-decoration-line). These hosts, Android and Linux also draw spans in a plain `textarea` or a text `input` with `value` and an `input` handler. A `textarea` also takes `font-style` and `font-weight` (LLP 1245.000)");
     }
     // `title` is every element's, HTML's tooltip; `head`'s is the document's.
     if tags::HEAD_FIELDS.contains(&name) && name != "title" {

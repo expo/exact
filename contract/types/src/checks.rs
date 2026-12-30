@@ -217,7 +217,8 @@ impl Shapes {
                 self.map
                     .keys()
                     .map(String::as_str)
-                    .filter(|name| !primitives.contains(name)),
+                    // No source can write a name with `@`: the checker made that type.
+                    .filter(|name| !primitives.contains(name) && !name.starts_with('@')),
             )
             .map(|name| format!("`{name}`"))
             .collect::<Vec<_>>()

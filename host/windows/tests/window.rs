@@ -1413,29 +1413,23 @@ fn seeded_display_keys_reach_the_app_outside_an_editor() {
 #[cfg(all(windows, feature = "tray"))]
 #[test]
 fn seeded_a_typed_key_has_the_character_that_windows_made() {
-    use keys::Typed::{Accent, Character};
+    use display::keymap::Value;
     use std::ptr::null_mut;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let plain = Held::default();
-    let control = Held {
-        control: true,
-        ..plain
-    };
-    let typed = |held| keys::typed(null_mut(), held);
+    use Value::Character;
+    let typed = || keys::typed(null_mut());
     // The first look makes the queue.
-    assert_eq!(typed(plain), None);
+    assert_eq!(typed(), None);
     let hat = (WM_DEADCHAR, "^");
-    for (queue, held, want) in [
-        (vec![(WM_CHAR, "a")], plain, Some(Character('a'))),
-        (vec![hat], plain, Some(Accent)),
-        (vec![(WM_CHAR, "ê")], plain, Some(Character('ê'))),
-        (vec![(WM_CHAR, "^x")], plain, Some(Character('x'))),
-        (vec![(WM_CHAR, "🦊")], plain, Some(Character('🦊'))),
-        (vec![(WM_CHAR, " ")], plain, None),
-        (vec![(WM_CHAR, "\r")], plain, None),
-        (vec![(WM_CHAR, "a")], control, None),
-        (vec![hat], control, None),
+    for (queue, want) in [
+        (vec![(WM_CHAR, "a")], Some(Character('a'))),
+        (vec![hat], Some(Value::DEAD)),
+        (vec![(WM_CHAR, "ê")], Some(Character('ê'))),
+        (vec![(WM_CHAR, "^x")], Some(Character('x'))),
+        (vec![(WM_CHAR, "🦊")], Some(Character('🦊'))),
+        (vec![(WM_CHAR, " ")], Some(Character(' '))),
+        (vec![(WM_CHAR, "\r")], None),
     ] {
         for unit in queue.iter().flat_map(|(message, text)| {
             let units = text.encode_utf16();
@@ -1444,12 +1438,12 @@ fn seeded_a_typed_key_has_the_character_that_windows_made() {
             let sent = unsafe { PostThreadMessageW(GetCurrentThreadId(), unit.0, unit.1, 1) };
             assert_ne!(sent, 0);
         }
-        assert_eq!(typed(held), want, "{queue:?}");
-        assert_eq!(typed(plain), None, "{queue:?} left something");
+        assert_eq!(typed(), want, "{queue:?}");
+        assert_eq!(typed(), None, "{queue:?} left something");
     }
     // The end of the program is not lost.
     unsafe { PostQuitMessage(2) };
-    assert_eq!(typed(plain), None);
+    assert_eq!(typed(), None);
     let mut msg = MSG::default();
     let any = unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) };
     assert_eq!((any, msg.message, msg.wParam), (1, WM_QUIT, 2));

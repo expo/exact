@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
 
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+
 @MainActor private func readyForClicks(_: some NSView) {}
 
 @inline(__always) private func refreshSelectionColours<T>(_: T) {}
@@ -374,7 +376,7 @@ final class SessionView: SessionViewBase {
     }
     let w = Float(max(1, bounds.width))
     let h = Float(max(1, bounds.height))
-    let font = Float(NSFont.systemFontSize)
+    let font = previewFont(self) ?? Float(NSFont.systemFontSize)
     let raw: UnsafeMutableRawPointer? =
       if let appHandle {
         createAppSessionInApp(
