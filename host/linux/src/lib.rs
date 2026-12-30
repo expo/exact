@@ -110,9 +110,11 @@ pub mod worker;
 #[cfg(feature = "web-links")]
 pub use address::web_address;
 pub use answer::{Answer, HttpAnswer, Typed};
+#[cfg(feature = "native-fields")]
+pub use exact_core_engine::EditorCommand;
 #[cfg(feature = "desktop-audio")]
 pub use exact_core_engine::{AudioEvent, AudioTrack};
-#[cfg(feature = "range-text")]
+#[cfg(any(feature = "native-fields", feature = "range-text"))]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
 pub use frame::{Frame, Picture, Rect};
 #[cfg(all(target_os = "linux", feature = "frames"))]

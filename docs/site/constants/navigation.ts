@@ -399,7 +399,7 @@ export const sections: NavSection[] = [
         route: 'platformAndroid',
         path: '/docs/platforms/android',
         source: 'site/pages/platforms/android.md',
-        description: 'Build and install an Android APK, keep secrets with the Android Keystore and test the app on a device.',
+        description: 'Run an Android app with live reload, build and install an APK, keep secrets with the Android Keystore and test on a device.',
       },
       {
         route: 'platformMacos',
