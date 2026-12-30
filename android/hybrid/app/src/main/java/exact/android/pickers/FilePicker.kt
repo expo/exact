@@ -67,7 +67,7 @@ private fun SceneState.canChoose(id: Int, generation: Int): Boolean {
 
 /** The files that an `accept` lets a person choose. */
 internal class FileAccept(accept: String) {
-    private val tokens = accept.split(',').map { it.trim().lowercase() }.filter { it.startsWith(".") || '/' in it }
+    private val tokens = accept.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
     private val types = tokens.map {
         if (it.startsWith(".")) MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.substring(1)) else it
     }
@@ -76,7 +76,7 @@ internal class FileAccept(accept: String) {
     private val unfiltered = null in types
 
     fun intent(multiple: Boolean): Intent {
-        val offered = if (unfiltered) emptyList() else types.filterNotNull().distinct()
+        val offered = if (unfiltered || "*/*" in types) emptyList() else types.filterNotNull().distinct()
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(offered.singleOrNull() ?: "*/*")
@@ -85,8 +85,13 @@ internal class FileAccept(accept: String) {
         return intent
     }
 
-    fun takes(name: String, mime: String) = !unfiltered || tokens.indices.any { i ->
-        name.endsWith(tokens[i], ignoreCase = true) || types[i]?.let { ClipDescription.compareMimeTypes(mime, it) } == true
+    fun takes(name: String, mime: String): Boolean {
+        val type = mime.lowercase()
+        return tokens.isEmpty() || tokens.indices.any { i ->
+            val token = tokens[i]
+            (token.startsWith(".") && name.endsWith(token, ignoreCase = true)) ||
+                types[i]?.let { ClipDescription.compareMimeTypes(type, it) } == true
+        }
     }
 }
 

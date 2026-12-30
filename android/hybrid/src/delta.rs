@@ -28,6 +28,23 @@ use whole::update_inert;
 
 pub use wire::*;
 
+/// A computed filter can contain entries that the compiler would reject in a literal.
+#[cfg(all(exact_native, exact_file_input))]
+fn file_accept(list: &str) -> String {
+    list.split(',')
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .filter(|token| {
+            let valid = exact_schema::control::file_filter(token);
+            if cfg!(debug_assertions) && !valid {
+                eprintln!("A file input ignores `{token}` in `accept`.");
+            }
+            valid
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 impl Session {
     fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
         let across = self.engine().reports_scroll_x(id);
@@ -1018,6 +1035,14 @@ impl Session {
                 let chosen = None::<String>;
                 match chosen {
                     Some(title) => push_str(&mut buf, &title),
+                    #[cfg(all(exact_native, exact_file_input))]
+                    None if n.kind == Kind::File as u32 => {
+                        let list = self
+                            .snapshot
+                            .row::<Text>(id)
+                            .map_or("", |(_, s)| s.as_str());
+                        push_str(&mut buf, &file_accept(list));
+                    }
                     None => push_row_str(&mut buf, self.snapshot.row::<Text>(id)),
                 }
             }
