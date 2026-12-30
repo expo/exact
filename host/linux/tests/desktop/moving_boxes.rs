@@ -567,53 +567,97 @@ fn seeded_hidden_dialog_is_refused_and_a_hidden_sample_keeps_its_room() {
     assert!(why.contains("A dialog only fades on Linux"), "{why}");
 }
 
+/// Each of these refuses `visibility`, and takes what its message says to write instead.
 #[test]
 fn seeded_elements_that_never_hide_refuse_visibility_by_name() {
     let source = r##"component App:
   state open = true
-  state rows = ["a", "b"]
   action toggle:
     open = !open
-  action act:
-    open = true
-  action move(key: string, before: string?):
-    open = true
   view:
     column width=200 height=200:
       button "Toggle" press=toggle
 "##;
     let kinds = [
         (
-            r#"
-      column id="menu" popover="auto" role="menu" position="absolute" LOOK:
-        button "Save" press=toggle
-"#,
-            "A popover takes no visibility on Linux",
+            "      svg width=20 height=20 viewBox=\"0 0 20 20\":\n        rect width=20 height=20 LOOK\n",
+            "visibility on <rect>. Set its `fill` and its `stroke` to `none`",
+            "fill=(open ? \"#ff0000\" : \"none\")",
         ),
         (
-            r##"
-      svg width=20 height=20 viewBox="0 0 20 20":
-        rect width=20 height=20 fill="#ff0000" LOOK
-"##,
-            " on <rect>. Remove it",
-        ),
-        (
-            r#"
-      text:
-        text "Read "
-        text "this" LOOK
-"#,
+            "      text:\n        text \"Read \"\n        text \"this\" LOOK\n",
             "Text inside a paragraph takes no visibility on Linux",
+            "color=(open ? \"#ff0000\" : \"transparent\")",
         ),
     ];
-    for (view, expected) in kinds {
-        let view = &view[1..];
-        admit(&(source.to_owned() + &view.replace(" LOOK", ""))).unwrap();
+    for (view, expected, instead) in kinds {
+        let with = |look: &str| admit(&(source.to_owned() + &view.replace("LOOK", look)));
+        with(instead).unwrap();
         for value in ["\"hidden\"", "(open ? \"visible\" : \"hidden\")"] {
-            let look = format!("visibility={value}");
-            let why = admit(&(source.to_owned() + &view.replace("LOOK", &look))).unwrap_err();
-            let named = why.contains("visibility") && why.contains(expected);
-            assert!(named, "{look}: {why}");
+            let why = with(&format!("visibility={value}")).unwrap_err();
+            assert!(why.contains(expected), "{value}: {why}");
         }
     }
+}
+
+/// The window places a popover, so it shows and hides and does nothing else.
+#[test]
+fn seeded_popover_takes_its_visibility_and_no_other_motion() {
+    let source = r##"keyframes late:
+  from visibility="hidden"
+  to visibility="hidden"
+
+keyframes fade:
+  from opacity=0
+
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column width=200 height=200:
+      button "Menu" popovertarget="menu" interestfor="tip"
+      column id="menu" popover="auto" role="menu" position="absolute" MENU:
+        button "Save" press=toggle ITEM
+      column id="tip" popover="hint" role="tooltip" position-area="bottom" TIP:
+        text "Opens the menu" WORDS
+"##;
+    let admits = |slots: &[(&str, &str)]| {
+        let mut source = source.to_owned();
+        for slot in ["MENU", "ITEM", "TIP", "WORDS"] {
+            let look = slots.iter().find(|(name, _)| *name == slot);
+            source = source.replace(slot, look.map_or("", |(_, look)| look));
+        }
+        admit(&source)
+    };
+    let hides = "visibility=(open ? \"visible\" : \"hidden\")";
+    let shows = "visibility=\"visible\"";
+    let delayed = format!("{hides} transition=\"visibility 0s 300ms\"");
+    for slot in ["MENU", "TIP"] {
+        for look in [hides, &delayed, "animation=\"late 600ms\""] {
+            admits(&[(slot, look)]).unwrap();
+        }
+        for (look, expected) in [
+            ("scale=2", "A popover only shows and hides on Linux"),
+            (
+                "-exact-exit-animation=\"late 1s\"",
+                "A popover only shows and hides on Linux",
+            ),
+            (
+                "transition=\"opacity 1s\"",
+                "no transition of opacity on a popover. Name only visibility",
+            ),
+            (
+                "animation=\"fade 1s\"",
+                "no keyframes of opacity on a popover",
+            ),
+        ] {
+            let why = admits(&[(slot, look)]).unwrap_err();
+            assert!(why.contains(expected), "{slot} {look}: {why}");
+        }
+    }
+    admits(&[("MENU", hides), ("ITEM", shows)]).unwrap();
+    // The platform draws the surface around a hint, so nothing stays in a hidden one.
+    let why = admits(&[("TIP", hides), ("WORDS", shows)]).unwrap_err();
+    assert!(why.contains("or a hint hides all"), "{why}");
 }

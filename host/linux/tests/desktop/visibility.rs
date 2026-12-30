@@ -650,9 +650,10 @@ impl Nest {
 
     /// What a press in the middle of an element reaches.
     fn pressed(&self, id: &str) -> Option<Widget> {
-        let (widget, page) = (self.widget(id), &self.0.state.fixed);
+        // A menu lies over the page.
+        let (widget, page) = (self.widget(id), self.0.state.window.child().unwrap());
         let middle = Point::new(widget.width() as f32 / 2., widget.height() as f32 / 2.);
-        let at = widget.compute_point(page, &middle).unwrap();
+        let at = widget.compute_point(&page, &middle).unwrap();
         page.pick(at.x().into(), at.y().into(), PickFlags::DEFAULT)
     }
 
@@ -1153,4 +1154,156 @@ fn a_dialog_in_a_hidden_box_answers_its_shortcuts() {
     host.press(host.find("go").unwrap()).unwrap();
     host.frame().unwrap();
     assert_eq!(keys(&host), 1);
+}
+
+/// A menu with a `visibility` of its own. The last item toggles it.
+const MENU: &str = r##"keyframes late:
+  from visibility="hidden"
+  to visibility="hidden"
+
+component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column width=400 height=300:
+      button "Menu" testId="go" popovertarget="menu" height=40
+      column testId="around" position="relative" AROUND:
+        column id="menu" testId="menu" popover="auto" role="menu" aria-label="Edit" position="absolute" width=200 background-color="#ff0000" LOOK:
+          button "Copy" testId="copy" role="menuitem" press=toggle height=40
+          button "More" testId="more" role="menuitem" press=toggle height=40 MORE
+"##;
+const SWITCHED: &str = "visibility=(open ? \"visible\" : \"hidden\")";
+
+/// The window with the menu open, and a frame for each press of its last item.
+fn menu(source: &str, presses: usize) -> Nest {
+    let mut host = boot(source);
+    host.frame().unwrap();
+    host.press(host.find("go").unwrap()).unwrap();
+    let ids = ["go", "menu", "copy", "more"];
+    let targets: HashMap<_, _> = ids.iter().map(|&id| (id, target(&host, id))).collect();
+    let (go, more) = (targets["go"], targets["more"]);
+    let turns = (1..).flat_map(|n| [Action::Presented(n), Action::Press(more)]);
+    let actions = turns.take(presses * 2).chain([Action::End]);
+    let frames = replies_with::<true>(host, actions, Options::default());
+    assert_eq!(frames.len(), presses + 1);
+    Nest(Stage::show(frames, go, true), targets)
+}
+
+fn menu_source(around: &str, look: &str, more: &str) -> String {
+    let source = MENU.replace("AROUND", around).replace("LOOK", look);
+    source.replace("MORE", more)
+}
+
+/// A hidden menu stays open. The page under it takes the presses, as in a browser.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_menu_hides_by_its_own_visibility() {
+    for (delay, hides) in [("", 0.), (" transition=\"visibility 0s 300ms\"", 0.3)] {
+        let look = format!("{SWITCHED}{delay}");
+        let mut nest = menu(&menu_source("", &look, ""), 2);
+        let all = ["menu", "copy", "more"];
+        nest.expect(&all, &[]);
+        assert!(nest.widget("copy").grab_focus());
+        nest.0.next();
+        nest.0.wait();
+        nest.0.at(10.);
+        if hides > 0. {
+            nest.0.at(10.299);
+            nest.expect(&all, &[]);
+        }
+        nest.0.at(10.001 + hides);
+        nest.expect(&[], &all);
+        let focus = gtk4::prelude::GtkWindowExt::focus(&nest.0.state.window);
+        assert!(focus.is_none_or(|w| !w.is_ancestor(&nest.widget("menu"))));
+        nest.0.next();
+        nest.0.wait();
+        nest.0.at(20.);
+        nest.0.at(20.301);
+        nest.expect(&all, &[]);
+        nest.0.state.window.destroy();
+    }
+}
+
+/// These keyframes hide the menu for the first 600 ms after it opens.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_menu_shows_after_the_delay_of_its_keyframes() {
+    let nest = menu(&menu_source("", "animation=\"late 600ms\"", ""), 0);
+    let all = ["menu", "copy", "more"];
+    nest.0.at(10.);
+    nest.expect(&[], &all);
+    nest.0.at(10.599);
+    nest.expect(&[], &all);
+    nest.0.at(10.601);
+    nest.expect(&all, &[]);
+}
+
+/// The menu empties around an item that stays, whether it hides itself or the box around it does.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_visible_item_stays_in_a_hidden_menu() {
+    for (around, look) in [("", SWITCHED), (SWITCHED, "")] {
+        let source = menu_source(around, look, "visibility=\"visible\"");
+        let mut nest = menu(&source, 2);
+        for shown in [true, false, true] {
+            let (shows, hides): (&[&str], &[&str]) = match shown {
+                true => (&["menu", "copy", "more"], &[]),
+                false => (&["more"], &["copy"]),
+            };
+            nest.expect(shows, hides);
+            assert_eq!(nest.own("menu"), [shown; 2], "{around}{look}");
+            if nest.0.frames.len() > 0 {
+                nest.0.next();
+                nest.0.wait();
+            }
+        }
+        nest.0.state.window.destroy();
+    }
+}
+
+/// What the check names instead of `visibility` for a shape and for text in a paragraph.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn hidden_shape_and_word_draw_nothing_the_other_way() {
+    for (view, at) in [
+        (
+            r##"svg testId="it" width=40 height=40 viewBox="0 0 40 40":
+        rect width=40 height=40 fill=(open ? "#ff0000" : "none")
+"##,
+            [20., 20.],
+        ),
+        (
+            r##"text testId="it" font-size=40:
+        text "a"
+        text "██" color=(open ? "#ff0000" : "transparent")
+"##,
+            [45., 30.],
+        ),
+    ] {
+        // A shape or a word that falls back to the color around it is green.
+        let source = format!(
+            r##"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column width=400 height=300 color="#00ff00":
+      button "Toggle" testId="go" press=toggle height=40
+      {view}"##
+        );
+        let mut nest = Nest::open(&source, &["go", "it"], 1);
+        for color in [[255, 0, 0], [0; 3]] {
+            let (widget, page) = (nest.widget("it"), nest.0.state.window.child().unwrap());
+            let place = widget.compute_point(&page, &Point::new(at[0], at[1]));
+            let place = place.unwrap();
+            let shown = opacity::shot(&nest.0.state)(place.x() as usize, place.y() as usize);
+            assert_eq!(shown, color, "{view}");
+            if nest.0.frames.len() > 0 {
+                nest.0.next();
+                nest.0.wait();
+            }
+        }
+        nest.0.state.window.destroy();
+    }
 }

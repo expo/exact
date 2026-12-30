@@ -320,7 +320,15 @@ fn on_a_window<F: std::future::Future<Output = ()> + 'static>(
     delays: [Option<u16>; 2],
     steps: impl FnOnce(Rc<Desk>) -> F + 'static,
 ) {
-    let plan = contract::compile(SOURCE).unwrap();
+    with_window::<false, _>(SOURCE, delays, steps);
+}
+
+fn with_window<const MOTION: bool, F: std::future::Future<Output = ()> + 'static>(
+    source: &str,
+    delays: [Option<u16>; 2],
+    steps: impl FnOnce(Rc<Desk>) -> F + 'static,
+) {
+    let plan = contract::compile(source).unwrap();
     let title = format!("Hints-{}", std::process::id());
     let name = title.clone();
     let done = Rc::new(Cell::new(false));
@@ -348,11 +356,12 @@ fn on_a_window<F: std::future::Future<Output = ()> + 'static>(
         steps(desk.clone()).await;
         ended.set(true);
     });
-    let options = Options {
+    let mut options = Options {
         hint_delays: delays,
         ..Default::default()
     };
-    let start = work::<false, _, _>(plan, false, HashMap::new(), |_| {
+    options.motion::<MOTION>(&plan);
+    let start = work::<MOTION, _, _>(plan, false, HashMap::new(), |_| {
         Ok((api::Images::default(), (), ()))
     });
     window(name, options, start).unwrap();
@@ -529,4 +538,44 @@ fn the_keyboard_opens_a_hint_and_escape_closes_it() {
         desk.input(&["key", "space"]).await;
         desk.shows("Presses 3").await;
     });
+}
+
+/// GTK draws a surface around a hint, and it hides with the hint.
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_hint_shows_after_the_delay_of_its_keyframes() {
+    let source = SOURCE.replace(
+        "popover=\"hint\" position-area=\"bottom\"",
+        "popover=\"hint\" position-area=\"bottom\" animation=\"late 700ms\"",
+    );
+    let late = "keyframes late\n  from visibility=\"hidden\"\n  to visibility=\"hidden\"\n\n";
+    with_window::<true, _>(
+        &(late.to_owned() + &source),
+        [Some(50), None],
+        |desk| async move {
+            let one = desk.button("One");
+            for turn in ["first", "again"] {
+                desk.hover(&one).await;
+                desk.until("the popover opens", || {
+                    find(desk.window.upcast_ref(), &|w| {
+                        w.is::<gtk4::Popover>() && w.is_mapped()
+                    })
+                    .is_some()
+                })
+                .await;
+                let start = Instant::now();
+                let popover = find(desk.window.upcast_ref(), &|w| {
+                    w.is::<gtk4::Popover>() && w.is_mapped()
+                })
+                .unwrap();
+                assert_eq!(popover.opacity(), 0., "{turn}");
+                desk.expect(turn, Some("About One")).await;
+                desk.until("the hint shows", || popover.opacity() == 1.)
+                    .await;
+                assert!(start.elapsed() > Duration::from_millis(400), "{turn}");
+                desk.leave(&one).await;
+                desk.expect("leave", None).await;
+            }
+        },
+    );
 }

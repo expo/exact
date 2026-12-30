@@ -459,9 +459,6 @@ impl Display {
                     node: o.node,
                     generation: o.generation,
                 };
-                // A box around the hint can hide it.
-                let root = widgets.get(&target(hint.root));
-                root.filter(|n| n.widget.is_child_visible())?;
                 let opener = target(hint.opener);
                 Some((opener, &widgets.get(&opener)?.widget))
             });

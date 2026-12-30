@@ -271,7 +271,8 @@ impl Hints {
         if asked.is_some() {
             let _ = self.tx.send(Action::Hint(None));
         }
-        let shown = self.popover.is_visible();
+        // A hidden hint has no opacity.
+        let shown = self.popover.is_visible() && self.popover.opacity() > 0.;
         self.popover.popdown();
         // A surface that closes before its first frame keeps its size for the next hint, and GTK
         // closes a popover whose surface is too small.

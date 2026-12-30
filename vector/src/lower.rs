@@ -742,6 +742,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 (StyleId::Opacity | StyleId::Transform, Value::Bound) => {
                     self.dynamic_style(site, s, "Write it as a literal")
                 }
+                (StyleId::Visibility, _) => self.refuse(
+                    site,
+                    format!("visibility on <{}>", ty.svg_tag().unwrap_or("?")),
+                    "Set its `fill` and its `stroke` to `none` while it is hidden",
+                ),
                 (s, v) => self.refuse(
                     site,
                     format!("{} {v:?} on <{}>", attribute_name(s), ty.svg_tag().unwrap_or("?")),
