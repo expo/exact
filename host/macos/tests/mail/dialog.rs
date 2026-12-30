@@ -188,6 +188,18 @@ fn flip_transitions() {
 }
 
 #[test]
+#[ignore = "replaces a page in an AppKit window and reads its reused views"]
+fn recycled_transforms() {
+    // An app without a virtualized list keeps its engine on the main thread.
+    exercise_list_fixture(
+        false,
+        "RecycledTransforms",
+        include_str!("recycled-transforms.contract"),
+        include_str!("RecycledTransformsWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "unfolds a row in the list of an AppKit window"]
 fn unfolded_row() {
     for worker in [false, true] {
