@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 
 export function registerFragmentLinkTests({ visit, withPage, headingInView }) {
-  test('bookmarks follow moved web sections and keep new Learn sections on their own page', () => withPage({}, async page => {
+  test('bookmarks follow moved sections and keep new Learn sections on their own page', () => withPage({}, async page => {
     for (const [from, section, to] of [
       ['data', 'offline-data-on-the-web', 'data-on-the-web'],
       ['interactions', 'declare-editor-shortcuts', 'browser-interactions'],
+      ['contract-for-humans', 'records', 'contract-for-humans/values-and-types'],
       ['data', 'save-a-small-value', 'data'],
       ['interactions', 'keyboard', 'interactions'],
     ]) {

@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { sections } from '../constants/navigation.ts';
 import { nonPageRules } from '../constants/redirects.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_VERSION } from '../constants/versions.ts';
@@ -520,6 +521,13 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(shadows).toStartWith('# Lengths and paint\n## Box shadows\n');
   expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(shadows);
   expect(await textOf(13, 'get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' })).toStartWith('# A page\n');
+  for (const [id, path, section, start] of [
+    [14, '/docs/learn/contract-for-humans', 'records', '# Values and types\n## Records\n'],
+    [15, '/docs/reference/contract-grammar', 'names', '# Lexical rules\n## Names\n'],
+    [16, '/docs/reference/pitfalls', 'lists-and-scrolling', '# Lists and scrolling\n'],
+  ] as const) {
+    expect(await textOf(id, 'get_page_markdown', { path, section })).toStartWith(start);
+  }
   expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
@@ -535,6 +543,9 @@ test('a bookmark that moved from a split guide opens a page with its heading', a
   const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
     movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
   expect(forwarded.map(({ bookmark }: { bookmark: string }) => bookmark)).toContain('/docs/learn/games#14-a-page');
+  const splitGuides = sections.flatMap(section => section.pages).filter(page => page.split).map(page => page.path);
+  expect(splitGuides).toContain('/docs/reference/pitfalls');
+  expect(splitGuides.filter(guide => !forwarded.some(({ bookmark }: { bookmark: string }) => bookmark.startsWith(`${guide}#`)))).toEqual([]);
   for (const { bookmark, path, fragment } of forwarded) {
     const file = Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`));
     expect([bookmark, await file.exists() && (!fragment || (await file.text()).includes(` id="${fragment}"`))]).toEqual([bookmark, true]);
