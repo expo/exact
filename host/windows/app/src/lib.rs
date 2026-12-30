@@ -62,6 +62,15 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     Ok(data.join("Exact").join(space).join(&app.id))
 }
 
+#[cfg(any(feature = "canvas-capture", feature = "query-files"))]
+fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
+    let data = folder(app)?;
+    // App ids contain a dot, so these siblings cannot be another app's data.
+    let cache = data.with_file_name("cache").join(&app.id);
+    let tmp = data.with_file_name("tmp").join(&app.id);
+    Ok([data, cache, tmp])
+}
+
 /// What the standard program gives a page: its pictures, its requests and what
 /// it keeps on this computer.
 #[derive(Default)]
@@ -203,12 +212,8 @@ impl Sources for Standard {
     #[cfg(feature = "canvas-capture")]
     fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
         let app = self.app.as_ref()?;
-        let data = folder(app).ok()?;
-        // App ids contain a dot, so these siblings cannot be another app's data.
-        let cache = data.with_file_name("cache").join(&app.id);
-        let tmp = data.with_file_name("tmp").join(&app.id);
         Some((
-            [data, cache, tmp],
+            file_roots(app).ok()?,
             app.grants
                 .iter()
                 .map(String::as_str)

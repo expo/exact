@@ -711,3 +711,51 @@ directory = "vendor"
     )
     .unwrap();
 }
+
+#[test]
+fn reader_links_only_the_services_it_grants() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    for grants in [
+        "",
+        "secret.keep token",
+        "fs.read app:/data",
+        "secret.keep token\nfs.write app:/tmp",
+    ] {
+        fs::write(
+            app.join("data/src/lib.rs"),
+            format!("fn grants(&self) -> &str {{\n    {grants:?}\n}}\n"),
+        )
+        .unwrap();
+        let package = super::super::compile(&app, true).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let (files, manifest) = super::program(
+            (&stage, false, false),
+            &dir.path().join("sdk"),
+            package.runner,
+            "reader",
+            &[],
+            None,
+        )
+        .unwrap();
+        let main = std::str::from_utf8(&files.files["src/main.rs"]).unwrap();
+        for (service, granted) in [
+            ("secrets", grants.contains("secret.keep")),
+            ("files", grants.contains("fs.")),
+        ] {
+            assert_eq!(
+                manifest.contains(&format!("query-{service}")),
+                granted,
+                "{manifest}"
+            );
+            assert_eq!(
+                main.contains(&format!("query_{service}(")),
+                granted,
+                "{main}"
+            );
+        }
+        if !grants.is_empty() {
+            assert!(main.contains(&format!("{grants:?}")), "{main}");
+        }
+    }
+}
