@@ -60,10 +60,10 @@ extension SceneTextView {
 "#);
 }
 
-/// Only standalone products with captured sessions can answer placement requests.
+/// The session or origin view that answers placement requests.
 pub(crate) fn list_placement_prefix(selected: &SelectedPlan) -> Option<&'static str> {
-    (selected.scroll && selected.virtual_lists && !selected.origin && selected.captured.is_some())
-        .then(|| selected.session_prefix())
+    let answers = selected.origin || selected.captured.is_some();
+    (selected.scroll && selected.virtual_lists && answers).then(|| selected.view_prefix())
 }
 
 pub(crate) fn emit_optional_host_links(

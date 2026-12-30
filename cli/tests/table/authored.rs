@@ -52,7 +52,7 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
 }
 
 #[test]
-fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
+fn file_inputs_take_computed_filters_and_folders() {
     let check = |host: &str, attribute: &str| {
         let source = format!(
             r#"component App:
@@ -76,18 +76,7 @@ fn file_inputs_read_computed_filters_and_name_the_alternative_to_folders() {
             "webkitdirectory=true",
         ] {
             let out = check(host, attribute);
-            if host == "android" && attribute == "webkitdirectory=true" {
-                assert!(
-                    out.findings
-                        .iter()
-                        .any(|f| f.message.contains("cannot choose a folder")
-                            && f.message.contains("multiple")),
-                    "{host}: {:?}",
-                    out.findings
-                );
-            } else {
-                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-            }
+            assert_eq!(out.exit_code, 0, "{host} {attribute}: {:?}", out.findings);
         }
     }
 }

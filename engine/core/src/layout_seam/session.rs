@@ -1003,6 +1003,8 @@ impl Turn<'_> {
             if !matches!(row.kind, LayoutKind::Text | LayoutKind::AbsentText) {
                 return Err(CoreFault::TypeMismatch);
             }
+            s.layout
+                .flush_paragraph(&mut s.scratch.journal, &mut s.layout_links.driver)?;
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_text_runs(id, runs)?;
             }

@@ -144,6 +144,9 @@ pub use win32::*;
 mod labels;
 #[cfg(all(windows, feature = "uniform"))]
 mod uniform;
+#[cfg(all(test, not(windows), feature = "uniform", feature = "provider-images"))]
+#[path = "uniform/files.rs"]
+mod uniform_files;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
 #[cfg(all(windows, feature = "directwrite"))]
@@ -156,6 +159,8 @@ mod loopback;
 pub use loopback::LocalForm;
 #[cfg(feature = "loopback")]
 pub use loopback::LocalGet;
+#[cfg(feature = "tray")]
+pub mod popover;
 mod preview;
 #[cfg(feature = "semantics")]
 pub mod tree;
@@ -605,7 +610,18 @@ impl Program {
         let links = if audio {
             Links {
                 native: Some(if video {
-                    &const { media_tables::<C>(NativeTables::DESKTOP_VIDEO) }
+                    &const {
+                        let tables = NativeTables::DESKTOP_VIDEO;
+                        #[cfg(feature = "artwork")]
+                        let tables = if C::DATA {
+                            *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+                                .native
+                                .unwrap()
+                        } else {
+                            tables
+                        };
+                        media_tables::<C>(tables.with_video_parts())
+                    }
                 } else {
                     &const { media_tables::<C>(NativeTables::DESKTOP_AUDIO) }
                 }),
@@ -645,6 +661,12 @@ impl Program {
                 #[cfg(not(feature = "controls"))]
                 Some(Control) if exact_core_plan::file_input(&plan, &node) => {
                     return Err("Enable the controls feature for input type=file on Windows".into());
+                }
+                Some(TextInput) if exact_core_plan::color_input(&plan, &node) => {
+                    #[cfg(not(feature = "controls"))]
+                    return Err(
+                        "Enable the controls feature for input type=color on Windows".into(),
+                    );
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]
@@ -885,6 +907,8 @@ pub struct Targets {
     tray: Arc<win32::tray::Slot>,
     #[cfg(all(windows, feature = "tray"))]
     bar: Arc<win32::bar::Slot>,
+    #[cfg(all(windows, feature = "tray"))]
+    popover: Arc<win32::popover::Slot>,
 }
 
 pub struct Message {
@@ -916,6 +940,9 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
+    /// The menu of a button that the system closed, and the row that the person picked in it.
+    #[cfg(all(windows, feature = "tray"))]
+    popover: Option<win32::popover::Closed>,
     /// The number of a test driver's request to keep the window still.
     #[cfg(all(windows, feature = "authored-tests"))]
     hold: Option<usize>,

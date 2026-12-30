@@ -70,7 +70,7 @@ fn usage() -> String {
   contract previews <file.contract>
   contract why <file.contract> <name>
   contract gallery <app> -o <dir>  (<app>: a directory or app.contract; <dir>: a build cache, never the app's tree)
-  contract forma check <app> | eval <app> [--mode <axis>=<value>] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
+  contract forma check <app> | eval <app> [--mode <axis>=<value>] [--json] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
 }
 
 fn main() -> ExitCode {
