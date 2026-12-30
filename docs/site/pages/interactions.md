@@ -2559,6 +2559,22 @@ While the pan is off, a drag can go to a `pan` on an element around it. A pan th
 
 ### Place a card beside the hovered element
 
+To read where the pointer entered or left a row and whether Shift was down, take a `PointerEvent` after the boolean. This works on the web, iOS, macOS and Linux.
+
+```contract
+component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = `${inside} ${e.target} ${e.offsetX},${e.offsetY} ${e.shiftKey}`
+  view:
+    column:
+      box id="row" height=60 hover=over:
+        text "Row"
+      text log
+```
+
+The offsets start just inside the row's border. The target is the row's ID, even over its label. A leave without a position gives zero for both offsets and both client coordinates. The [pointer fields](contract-grammar.md#pointer) describe what each host sends.
+
 On the web, iOS, macOS and Linux, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
 
 ```contract

@@ -438,6 +438,7 @@ impl SwiftHooks {
         self.hover = shared
             || exact_core_plan::hover_looks(plan)
             || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.hover_pointer = shared || super::super::hover_look::pointer(plan);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
         self.context_events = shared || selection::context_events(plan);

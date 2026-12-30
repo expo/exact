@@ -146,8 +146,20 @@ fn parse_commit(
         {
             Vec::new()
         }
-        #[cfg(any(exact_host_appkit, exact_context_events, exact_pointer_events))]
-        PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
+        #[cfg(any(
+            exact_host_appkit,
+            exact_context_events,
+            exact_pointer_events,
+            exact_hover_pointer,
+            test
+        ))]
+        PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu | HoverEnter
+        | HoverLeave => {
+            let hover =
+                cfg!(any(exact_hover_pointer, test)) && matches!(kind, HoverEnter | HoverLeave);
+            if hover && value.contains(';') {
+                return None;
+            }
             let mut moved = [0.; 2];
             let mut holder = None;
             let mut value = value;
@@ -180,11 +192,15 @@ fn parse_commit(
             // A host that measures text ends the value with the character's offsets, or -1 twice.
             // The development host always does, also for a plan whose record has no such field.
             let contact = cfg!(exact_pointer_events)
+                && !hover
                 && kind != Contextmenu
                 && value.matches(',').count() == 7;
             let (nums, character) = match parse_n(value, if contact { 8 } else { 7 }) {
-                Some(nums) => (nums, (contact && names_character).then_some(Value::NONE)),
-                None if !cfg!(any(test, exact_mac_characters, exact_context_events)) => {
+                Some(nums) => (
+                    nums,
+                    ((contact || hover) && names_character).then_some(Value::NONE),
+                ),
+                None if !hover && !cfg!(any(test, exact_mac_characters, exact_context_events)) => {
                     return None
                 }
                 None => {
@@ -223,14 +239,17 @@ fn parse_commit(
             {
                 return None;
             }
-            // The modifiers take four bits, and the next two name a finger or a pen.
+            // Four modifier bits, then the device, then Caps Lock and Num Lock.
             let flags = flags as u8;
-            if !cfg!(exact_host_appkit) && flags > 47 {
+            if !cfg!(exact_host_appkit) && flags > if hover { 111 } else { 47 } {
                 return None;
             }
             let device = (flags >> 4) & 3;
             let pointer = *["mouse", "touch", "pen"].get(usize::from(device))?;
             let button = match (kind, buttons) {
+                (HoverEnter | HoverLeave, mask) if device != 1 && mask == mask as u16 as f64 => {
+                    -1.0
+                }
                 (Contextmenu, 0.0) if device != 0 => -1.0,
                 _ if device != 0
                     && !(cfg!(exact_host_appkit) && device == 2)
@@ -525,6 +544,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         ));
         let samples = cfg!(exact_pointer_samples) && self.plan.names_samples();
         [sends, measures && self.plan.names_character(), samples]
+    }
+
+    #[cfg(all(not(exact_host_appkit), any(exact_hover_pointer, test)))]
+    pub(super) fn hover_pointer_args(
+        &self,
+        id: SlotId,
+        kind: NativeEvent,
+        sample: &str,
+    ) -> Option<Vec<Value>> {
+        let session = self.session.as_ref()?;
+        let names = [
+            self.plan.names_primary(),
+            self.plan.names_character(),
+            false,
+        ];
+        parse_commit(kind, sample, [0.; 2], names, false, |_, _, _, flags| {
+            // The target is the element crossed, even over a child with its own ID.
+            self.plan
+                .optional_fields("PointerEvent")
+                .filter(|name| !matches!(*name, "isPrimary" | "characterRange"))
+                .map(|name| match name {
+                    "samples" => Value::list(Vec::new()),
+                    _ => session.pointer_field(name, || Some(id), [0.; 2], flags),
+                })
+                .collect()
+        })
     }
 
     pub(super) fn gesture_args(

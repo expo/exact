@@ -252,6 +252,94 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
     }
 }
 
+#[test]
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+fn uikit_hover_delivers_the_record_of_the_mounted_handler() {
+    use NativeEvent::{HoverEnter, HoverLeave};
+    let mut host = crate::measured_tests::open(
+        r#"component App:
+  state log = ""
+  action point(tag: string, inside: bool, e: PointerEvent):
+    log = `${tag} ${inside} ${e.target} ${e.pointerType} ${e.offsetX} ${e.clientY} ${e.button} ${e.buttons} ${e.pressure} ${e.isPrimary} ${e.shiftKey} ${e.getModifierState("CapsLock")} ${e.movementX} ${e.width}`
+  action box(inside: bool, e: HoverEvent):
+    log = `${inside} ${e.width}`
+  action plain(inside: bool):
+    log = `${inside}`
+  view:
+    column id="bar":
+      view testId="tool" width=80 height=40 hover=point("tool")
+      view testId="box" height=40 hover=box
+      view testId="plain" height=40 hover=plain
+"#,
+    );
+    host.engine.install_hover_receiver();
+    let enter = "4,5,80,40,1|11,12,15,17,0,0,97";
+    let pen = "tool true bar pen 11 17 -1 0 0 true true true 0 1";
+    for (name, kind, value, verdict, log) in [
+        ("tool", HoverEnter, enter, Verdict::Accepted, pen),
+        (
+            "tool",
+            HoverEnter,
+            "|NaN,2,3,4,0,0,0",
+            Verdict::AppRefused,
+            pen,
+        ),
+        (
+            "tool",
+            HoverEnter,
+            "|1,2,3,4,0,0,16",
+            Verdict::AppRefused,
+            pen,
+        ),
+        (
+            "tool",
+            HoverEnter,
+            "|1,2,3,4,0,0,0;1,2",
+            Verdict::AppRefused,
+            pen,
+        ),
+        (
+            "tool",
+            HoverLeave,
+            "|81,12,85,17,0.5,1,0",
+            Verdict::Accepted,
+            "tool false bar mouse 81 17 -1 1 0.5 true false false 0 1",
+        ),
+        (
+            "tool",
+            HoverLeave,
+            "",
+            Verdict::Accepted,
+            "tool false bar mouse 0 0 -1 0 0 true false false 0 1",
+        ),
+        ("box", HoverEnter, enter, Verdict::Accepted, "true 80"),
+        (
+            "box",
+            HoverLeave,
+            "|81,12,85,17,0,0,0",
+            Verdict::Accepted,
+            "false 0",
+        ),
+        ("plain", HoverEnter, enter, Verdict::Accepted, "true"),
+    ] {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict, "{name} {value}");
+        assert_eq!(
+            host.engine.slot_by_name("log"),
+            Some(&Value::str(log)),
+            "{name} {value}"
+        );
+    }
+}
+
 // The core refuses the event for a host other than AppKit and UIKit.
 #[test]
 #[cfg(exact_host_appkit)]

@@ -482,3 +482,47 @@ fn select_reports_formats_on_the_web_and_linux() {
     let mut messages = refused.iter().map(|f| &f.message);
     assert!(messages.any(|m| m.contains("event Select")), "{refused:?}");
 }
+
+#[test]
+fn ios_sends_pointer_fields_only_to_hover_readers() {
+    let source = r#"component App:
+  state log = ""
+  action over(inside: bool, e: PointerEvent):
+    log = `${inside} ${e.target} ${e.movementX} ${e.width} ${e.getModifierState("CapsLock")}`
+  action touch(e: PointerEvent):
+    log = e.pointerType
+  view:
+    box id="row" height=60 hover=over pointerdown=touch
+"#;
+    for (app, admitted) in [
+        (source.to_owned(), true),
+        (source.replace("e.pointerType", "e.target"), false),
+        (
+            source
+                .replace("e.pointerType", "e.target")
+                .replace("pointerdown", "contextmenu"),
+            false,
+        ),
+    ] {
+        let (report, _) = run(
+            "exact check ios",
+            &[
+                ("app.contract", app.as_bytes()),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        assert_eq!(report.exit_code, i32::from(!admitted), "{report:?}");
+        if !admitted {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("PointerEvent.target")),
+                "{report:?}"
+            );
+        }
+    }
+}
