@@ -17,7 +17,7 @@ extension ExactMacAppDelegate {
         if Date() > limit {
           if !windowReady() { fatalError("\(step) needs an active window. Unlock the screen.") }
           fatalError(
-            "\(step): \(text("state")), typed \(text("typed")), \(String(describing: window.firstResponder))"
+            "\(step): \(text("state")), confirmed \(text("confirmed")), \(String(describing: window.firstResponder))"
           )
         }
         let deadline = Date().addingTimeInterval(0.05)
@@ -107,11 +107,12 @@ extension ExactMacAppDelegate {
     check("return", edited, editor)
     need("one visit", text("state") == "201 100 +100")
 
-    // The end of the edit releases the row, and the confirmed text reaches the app.
     show(20, at: 1008)
+    check("before blur", edited, editor)
+    need("text confirmed before blur", text("confirmed").isEmpty)
     need("leave", window.makeFirstResponder(nil))
     until("blur") { text("state") == "201 -1 +100-" && field(100) == nil }
-    need("confirmed text", ends == 1 && text("typed") == "かな")
+    need("confirmed text", ends == 1 && text("confirmed") == "かな")
     center.removeObserver(blur)
 
     // Deleting the edited row ends its edit and leaves the next row alone.
@@ -126,6 +127,7 @@ extension ExactMacAppDelegate {
     until("deletion") { text("state").hasPrefix("200 ") && field(100) == nil }
     need("deleted key", text("state") == "200 -1 +100-+100" && host.fieldFocus == nil)
     need("removed row", edited.window == nil && field(101) === next)
+    need("deleted editor still first responder", window.firstResponder !== editor)
     let fields = host.views.values.compactMap { $0 as? SceneTextField }
     guard ends == 1, !fields.isEmpty,
       fields.allSatisfy({ $0.currentEditor() == nil && $0.stringValue.isEmpty })

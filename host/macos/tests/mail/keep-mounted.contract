@@ -2,15 +2,15 @@ component App:
   state rows = range(200)
   state editing = -1
   state visits = ""
-  state typed = ""
+  state confirmed = ""
   action begin(n: number):
     editing = n
     visits = `${visits}+${n}`
   action finish:
     editing = -1
     visits = `${visits}-`
-  action edit(value: string):
-    typed = value
+  action confirm(value: string):
+    confirmed = value
   action insert:
     rows = [200].concat(rows)
   action remove:
@@ -22,8 +22,8 @@ component App:
       button "Insert" press=insert testId="insert"
       button "Delete" press=remove testId="delete"
       text `${rows.length} ${editing} ${visits}` testId="state"
-      text typed testId="typed"
+      text confirmed testId="confirmed"
       list virtualized=true height=240 width="100%" estimated-item-height=48 keep-mounted=[editing] testId="words":
         for n in rows key=n:
           row height=48 testId=`row-${n}`:
-            input focus=begin(n) blur=finish input=edit aria-label=`Word ${n}` testId=`word-${n}` width=200
+            input focus=begin(n) blur=finish change=confirm aria-label=`Word ${n}` testId=`word-${n}` width=200
