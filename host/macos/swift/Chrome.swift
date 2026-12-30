@@ -34,6 +34,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     // Changes to the scope options or a command's spoken name also refresh the item.
     var detail: String?
     var hasMenu = false
+    var group = MacToolbarGroup()
   }
 
   struct Action: Equatable {
@@ -175,6 +176,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
     if let command = macCommandItem(self, toolbar, itemIdentifier) { return command }
     guard let spec = items.first(where: { $0.identifier == itemIdentifier.rawValue })
     else { return macSidebarDivider(self, itemIdentifier) }
+    if let group = spec.group.item(self, spec) { return group }
     // Always mint a fresh `NSToolbarItem` per toolbar (`Exact2 Trap 29`).
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
     macApplyPriority(item, spec.flags)
@@ -193,9 +195,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
   }
 
   @MainActor func configureAction(_ item: NSToolbarItem, _ spec: ItemSpec, spoken: String? = nil) {
-    let icon = spec.symbolName.flatMap {
-      macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
-    }
+    let icon = spec.icon
     let press = #selector(handleItem(_:))
     let menuButton = spec.hasMenu ? toolbarMenuButton(spec.title, self, press) : nil
     let busy = isMacToolbarSpinner(spec.symbolName)
@@ -274,6 +274,14 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
   }
 }
 
+extension MacToolbarHost.ItemSpec {
+  @MainActor var icon: NSImage? {
+    symbolName.flatMap {
+      macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: title)
+    }
+  }
+}
+
 // An app whose tabs can be a sidebar links the concrete overloads.
 @inline(__always) func macSidebarItems<T>(_: T) -> [NSToolbarItem.Identifier]? { nil }
 @inline(__always) private func macSidebarDivider<T>(_: T, _: NSToolbarItem.Identifier)
@@ -283,6 +291,7 @@ final class MacToolbarHost: MacToolbarState, NSToolbarDelegate, NSToolbarItemVal
 /// Reuse windows by target and apply the app's appearance across sessions
 /// (LLP 1212.000, LLP 1252, LLP 1258.001 D2/D3).
 final class MacWindowRegistry: NSObject, NSWindowDelegate {
+  var files = MacFileOpens()
   private var windows: [UInt64: ExactWindow] = [:]
   // A link can request reuse even when the route has no window policy.
   private var requests: [UInt64: (target: String?, url: String, epoch: UInt64)] = [:]
@@ -407,7 +416,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
     planData: Data, url: String, title: String, size: NSSize, targetId: String? = nil,
     reuse: Bool, epoch: UInt64, present: Bool = true,
     placement: Placement = .automatic, source: NSWindow? = nil,
-    prepare: (NSWindow) -> Void = { _ in }
+    prepare: (ExactWindow, SessionView) -> Void = { _, _ in }
   ) -> ExactWindow {
     let named = macosHasNamedWindows && targetId?.hasPrefix("exact:window:") == true
     let settings = targetId == "exact:window:settings"
@@ -468,7 +477,7 @@ final class MacWindowRegistry: NSObject, NSWindowDelegate {
       win.appearance = ap
       view.appearance = ap
     }
-    prepare(win)
+    prepare(win, view)
     placeMacPage(win, view)
     win.sessionView = view
     win.initialFirstResponder = view

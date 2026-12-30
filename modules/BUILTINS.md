@@ -664,11 +664,17 @@ component App:
       button "Share" press=send
 ```
 
-Both elements must be on screen. On iOS and macOS, a column can be the
+In this example both elements must be on screen. On iOS and macOS, a column can be the
 picture or the preview even without a background. The report includes its
 12 points of transparent padding. The Share button sits outside the report,
 so it stays out of the picture. The web and Android refuse `preview=` in
 a call that can run there.
+
+In a standalone iOS app, either ID can name a
+[`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-or-a-picture-of-an-element) outside the window.
+For example, `template id="report" width=360 scale=2:` around a report
+component produces a picture 720 pixels wide at the full height of its content.
+Other hosts require a visible element for a picture.
 
 Android links picture sharing when a `share` call with `files=` can run
 on Android, including inside `if page.canSharePictures`. An app that shares

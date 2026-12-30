@@ -60,7 +60,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     }
   }
 
-  fileprivate let timelines = MacDragTimelines()
+  fileprivate let timelines = MacTimelines()
   private var states: [UInt32: State] = [:]
 
   // An implicit stop takes the new placement's scale at the same local time.

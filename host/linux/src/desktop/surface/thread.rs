@@ -60,8 +60,25 @@ impl Input {
 /// The size in pixels, and the pixels of a point.
 type Size = ([u32; 2], f32);
 
+#[cfg(feature = "surface-snapshots")]
+#[derive(Clone)]
+pub struct Snapshot {
+    pub size: [u32; 2],
+    pub rgba: Arc<[u8]>,
+}
+
+#[cfg(feature = "surface-snapshots")]
+#[derive(Default)]
+struct Reads {
+    latest: Option<Snapshot>,
+    pending: VecDeque<std::sync::mpsc::Sender<Snapshot>>,
+    drawing: usize,
+}
+
 #[derive(Default)]
 struct State {
+    #[cfg(feature = "surface-snapshots")]
+    reads: Reads,
     inputs: VecDeque<(u64, Input)>,
     messages: (usize, usize),
     size: Option<Size>,
@@ -130,12 +147,30 @@ impl Inbox {
         }
     }
 
+    /// Queue after sending the arguments. A suspended or ended surface disconnects the reader.
+    #[cfg(feature = "surface-snapshots")]
+    pub fn snapshot(&self) -> Option<std::sync::mpsc::Receiver<Snapshot>> {
+        self.change(|state| {
+            if state.closed || state.size.is_none() || state.reads.pending.len() >= MESSAGES {
+                return None;
+            }
+            let (send, recv) = std::sync::mpsc::channel();
+            state.reads.pending.push_back(send);
+            state.asked = true;
+            Some(recv)
+        })
+    }
+
     pub fn wake(&self) {
         self.change(|state| state.asked = true);
     }
     pub fn close(&self) {
         self.change(|state| {
             state.closed = true;
+            #[cfg(feature = "surface-snapshots")]
+            {
+                state.reads = Reads::default();
+            }
             state.inputs.clear();
         });
     }
@@ -162,7 +197,14 @@ impl Inbox {
     }
     pub fn suspend(&self) {
         if self.state().size.is_some() {
-            self.change(|state| state.size = None);
+            self.change(|state| {
+                state.size = None;
+                #[cfg(feature = "surface-snapshots")]
+                {
+                    state.reads.pending.clear();
+                    state.reads.drawing = 0;
+                }
+            });
         }
     }
     pub fn resize(&self, size: Size) {
@@ -190,6 +232,11 @@ impl Inbox {
                 state.messages = (0, 0);
                 // Whatever came in can ask for a draw.
                 state.asked = can.is_none();
+                // A read queued during this draw belongs to a later turn.
+                #[cfg(feature = "surface-snapshots")]
+                if can.is_some() {
+                    state.reads.drawing = state.reads.pending.len();
+                }
                 let draw = can.map(|size| (size, state.period));
                 return Some(Turn { inputs, draw });
             }
@@ -204,6 +251,23 @@ impl Inbox {
                     woken.unwrap_or_else(PoisonError::into_inner)
                 }
             };
+        }
+    }
+}
+
+#[cfg(feature = "surface-snapshots")]
+impl Inbox {
+    fn complete(&self, size: [u32; 2], picture: Option<Arc<[u8]>>) {
+        let fresh = picture.map(|rgba| Snapshot { size, rgba });
+        let mut state = self.state();
+        let reads = &mut state.reads;
+        if fresh.is_some() || reads.latest.as_ref().is_some_and(|last| last.size != size) {
+            reads.latest = fresh;
+        }
+        for send in reads.pending.drain(..std::mem::take(&mut reads.drawing)) {
+            if let Some(last) = &reads.latest {
+                let _ = send.send(last.clone());
+            }
         }
     }
 }
@@ -259,9 +323,15 @@ fn draw(
                 Input::Show(shown) => session.show(at, shown),
             }
         }
+        #[cfg(feature = "surface-snapshots")]
+        let mut completed = None;
         if let Some((([w, h], scale), period)) = turn.draw {
             let began = inbox.now();
             let (picture, again) = session.frame([w, h], scale, began, period);
+            #[cfg(feature = "surface-snapshots")]
+            {
+                completed = Some(([w, h], picture.map(Arc::<[u8]>::from)));
+            }
             due = match again {
                 Again::Rest => None,
                 Again::At(at) => Some(at),
@@ -280,15 +350,10 @@ fn draw(
         if let Some(text) = session.take(Told::Description) {
             out.describe(text);
         }
-        while inbox.state().said < MESSAGES {
-            let Some(text) = session.take(Told::Message) else {
-                // The reason comes after every message.
-                if let Some(why) = session.take(Told::Error) {
-                    return Err(why);
-                }
-                break;
-            };
-            out.say(Said::Message(inbox.message(text)));
+        messages(inbox, |kind| session.take(kind), |said| out.say(said))?;
+        #[cfg(feature = "surface-snapshots")]
+        if let Some((size, picture)) = completed {
+            inbox.complete(size, picture);
         }
     }
     Ok(())
@@ -301,4 +366,78 @@ impl Inbox {
         state.messages = (0, 0);
         state.inputs.drain(..).map(|(_, input)| input).collect()
     }
+}
+
+#[cfg(all(test, feature = "surface-snapshots"))]
+#[test]
+fn snapshot_waits_for_the_draw_after_arguments_even_with_a_picture_in_flight() {
+    let inbox = Inbox::default();
+    inbox.resize(([1, 1], 2.));
+    assert!(inbox.wait(None).unwrap().draw.is_some());
+    inbox.push(Input::Args(vec![75]));
+    let read = inbox.snapshot().unwrap();
+    inbox.state().unpainted = true;
+    inbox.complete([1, 1], Some([40, 0, 0, 255].into()));
+    assert!(matches!(
+        read.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    let blocked = inbox.wait(None).unwrap();
+    assert!(matches!(blocked.inputs[0].1, Input::Args(_)));
+    assert!(blocked.draw.is_none());
+    inbox.painted(1);
+    assert!(inbox.wait(None).unwrap().draw.is_some());
+    inbox.complete([1, 1], Some([75, 0, 0, 255].into()));
+    let fresh = read.try_recv().unwrap();
+    assert_eq!(&*fresh.rgba, &[75, 0, 0, 255]);
+    inbox.painted(1);
+    let idle = inbox.snapshot().unwrap();
+    assert!(inbox.wait(None).unwrap().draw.is_some());
+    inbox.complete([1, 1], None);
+    assert!(Arc::ptr_eq(&fresh.rgba, &idle.try_recv().unwrap().rgba));
+    let hidden = inbox.snapshot().unwrap();
+    inbox.suspend();
+    assert!(inbox.snapshot().is_none());
+    assert!(matches!(
+        hidden.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+}
+
+fn messages(
+    inbox: &Arc<Inbox>,
+    mut take: impl FnMut(Told) -> Option<String>,
+    mut say: impl FnMut(Said),
+) -> Result<(), String> {
+    while inbox.state().said < MESSAGES {
+        let Some(text) = take(Told::Message) else {
+            break;
+        };
+        say(Said::Message(inbox.message(text)));
+    }
+    take(Told::Error).map_or(Ok(()), Err)
+}
+#[cfg(all(test, feature = "surface-snapshots"))]
+#[test]
+fn failed_draw_with_full_queue_cannot_reuse_pixels() {
+    let inbox = Arc::new(Inbox::default());
+    inbox.resize(([1, 1], 1.));
+    inbox.wait(None).unwrap();
+    inbox.complete([1, 1], Some([1, 2, 3, 255].into()));
+    let read = inbox.snapshot().unwrap();
+    inbox.wait(None).unwrap();
+    let _held: Vec<_> = (0..MESSAGES)
+        .map(|_| inbox.message("queued".into()))
+        .collect();
+    let result = messages(
+        &inbox,
+        |kind| matches!(kind, Told::Error).then(|| "failed".into()),
+        |_| panic!(),
+    );
+    if result.is_ok() {
+        inbox.complete([1, 1], None);
+    }
+    inbox.close();
+    assert!(read.try_recv().is_err());
+    assert_eq!(result.unwrap_err(), "failed");
 }
