@@ -509,7 +509,7 @@ pub(crate) fn project_plan<'p>(
     if active && live {
         submit::document(plan, &mut page, context.census, runner);
     }
-    page.cold.late = page.boot.startup.is_some();
+    page.cold.late = page.boot.startup.is_some() || page.boot.paused;
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });

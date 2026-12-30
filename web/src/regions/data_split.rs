@@ -25,38 +25,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Mouse {
+struct Mouse {
     event: bool,
-    pub(crate) offsets: bool,
+    offsets: bool,
     source: bool,
-}
-
-impl Mouse {
-    pub(crate) fn of(plan: &Plan, drawings: Pressed) -> Self {
-        Self {
-            event: drawings.in_control || plan.takes_mouse_record(),
-            offsets: plan.uses_mouse_offsets(),
-            source: crate::active::events::reads_click_source(plan),
-        }
-    }
-
-    /// The call that clicks a held control again.
-    pub(crate) fn replay(self, drawings: Pressed) -> &'static str {
-        if drawings.any && !self.event {
-            "click?.()"
-        } else {
-            crate::active::events::replay_click(self.event, self.offsets, self.source)
-        }
-    }
-}
-
-/// Finds `n`, the control of a pressed icon, or the icon itself when no control holds it.
-pub(crate) const ICON: &str = "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;";
-
-/// The activation can draw an icon again, under the same parent, which each held press has at
-/// `parent`. The new icon has the printed one's key with a prefix.
-pub(crate) fn redrawn(parent: usize) -> String {
-    format!("for(const h of held)if(!h[0].isConnected)h[0]=[...h[{parent}].children].find(c=>c.dataset.k==='svg:'+h[0].dataset.k)??h[0];")
 }
 
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
@@ -165,7 +137,7 @@ fn runtime(
     // A large route can attach its listeners in a later task. Keep the door open until
     // then and take the final snapshot in the same task as the first turn.
     let (before, after, finish) = if deferred {
-        let pause = optional(cooperative, yield_boot);
+        let pause = pick(cooperative, YIELD_BOOT);
         let start = format!(";{pause}{remove}const deliver=activate=>{{const ");
         let immediate = if cooperative {
             format!("{{{prepare}deliver(resume);}}")
@@ -176,7 +148,7 @@ fn runtime(
         let resume = "r._boot=null;if(activate?.()===false)return;";
         (start, resume.to_owned(), end)
     } else if cooperative {
-        let start = format!(";{}{remove}{prepare}const ", yield_boot());
+        let start = format!(";{YIELD_BOOT}{remove}{prepare}const ");
         (
             start,
             "if(resume?.()===false)return;".to_owned(),
@@ -259,8 +231,13 @@ fn runtime(
         event = pick(mouse.event || media || !arrow.is_empty(), ",e"),
         press = press,
         arrow = arrow,
-        // Find a new icon before a media event or a press can change the image again.
-        redrawn = optional(drawings.redrawn, || redrawn(3)),
+        // The activation can draw an icon again, under the same parent. The new icon has the
+        // printed one's key with a prefix.
+        // Find it before a media event or a press can change the image again.
+        redrawn = pick(
+            drawings.redrawn,
+            "for(const h of held)if(!h[0].isConnected)h[0]=[...h[3].children].find(c=>c.dataset.k==='svg:'+h[0].dataset.k)??h[0];"
+        ),
         send = pick(media, "if(e?.call)e();else "),
         // The first snapshot was restored before activation. Keep any writes its actions made.
         initial = pick(media, "=first"),
@@ -270,7 +247,11 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        click = mouse.replay(drawings),
+        click = if drawings.any && !mouse.event {
+            "click?.()"
+        } else {
+            crate::active::events::replay_click(mouse.event, mouse.offsets, mouse.source)
+        },
         library = library.unwrap_or_default(),
         begin = begin,
         context = context,
@@ -300,25 +281,13 @@ const GUARDED_START: &str = concat!(
     "await Promise.all(names.map(regionModule))/*chosen*/}).then(",
 );
 
-/// Lets the browser paint and take input before the start goes on.
-pub(crate) const PAUSE: &str = concat!(
+const YIELD_BOOT: &str = concat!(
     "const pause=()=>globalThis.scheduler?.postTask?scheduler.postTask(()=>{},{priority:'background'}):",
     "new Promise(done=>{const {port1,port2}=new MessageChannel();",
     "port1.onmessage=()=>{port1.close();port2.close();done()};port2.postMessage(0)});",
+    "const background=!rs&&!location.search&&!location.hash&&!document.querySelector('style[data-exact-viewport-pending]');",
+    "if(background){await pause();if(!r.isConnected)return;}"
 );
-
-/// The first-paint guard hides the page until the first turn, so a start that has one never pauses.
-pub(crate) const UNGUARDED: &str = "!document.querySelector('style[data-exact-viewport-pending]')";
-
-fn yield_boot() -> String {
-    format!("{PAUSE}const background=!rs&&!location.search&&!location.hash&&{UNGUARDED};if(background){{await pause();if(!r.isConnected)return;}}")
-}
-
-/// The clicks that a page leaves to the browser before it starts. Activation removes a control
-/// that is not the app's, and a press held on it, and the browser may send its form. Each control
-/// of the app has a key. The browser presses a label's control too, and that press comes again.
-pub(crate) const NOT_HELD: &str =
-    ":is(button,input,label):not([data-k]),a[href],[inert],:disabled:not(fieldset)";
 
 /// The runtime module's own bindings, which shared code may not read as globals.
 const RUNTIME_NAMES: [&str; 5] = [
@@ -433,7 +402,13 @@ fn capture(
         ),
         named = pick(named, "r=s.parentNode,"),
         root = choose(named, "r", "s.parentNode"),
-        closed = cold.inert.closest("e.target", NOT_HELD),
+        // Activation removes a control that is not the app's, and a press held on it. Leave the press
+        // to the browser, which may send a form. Each control of the app has a key.
+        // The browser presses a label's control too, and that press comes here again.
+        closed = cold.inert.closest(
+            "e.target",
+            ":is(button,input,label):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
+        ),
         refuse = if media {
             "d.held&&=d.held.filter(x=>x[2]?.call)"
         } else {
@@ -445,7 +420,10 @@ fn capture(
         // The activation finds its delivery on `r._boot`, which holds the media events too.
         defer = pick(cold.deferred, choose(media, "d.defer=true;", "d.defer=r._boot={};")),
         take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
-        icon = pick(drawings.fallback, ICON),
+        icon = pick(
+            drawings.fallback,
+            "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
+        ),
         point = crate::active::events::hold_point(mouse.offsets),
         pressed = if drawings.fallback { "n" } else { "e.target" },
         event = match (drawings.redrawn, mouse.event) {
@@ -840,7 +818,11 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
-    let mouse = Mouse::of(plan, drawings);
+    let mouse = Mouse {
+        event: drawings.in_control || plan.takes_mouse_record(),
+        offsets: plan.uses_mouse_offsets(),
+        source: crate::active::events::reads_click_source(plan),
+    };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))

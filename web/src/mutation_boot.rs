@@ -10,39 +10,46 @@ pub(super) struct Boot {
 }
 
 /// The end of a start that pauses in the document's own script, before it draws the view (`draw`)
-/// and before its first turn. A page starts at once when the address, the history or a
-/// saved state asks for something else than the document shows, or a guard refuses it.
+/// and again before its first turn. A page starts at once behind the first-paint guard, when the
+/// address, the history or a saved state asks for something else than the document shows, when a
+/// guard refuses it, or when a person has used it.
 ///
-/// No control answers in a pause. A click is held above the root, whose own listeners then hear it
-/// once, and clicked again after the first turn. A key ends the pause, so the page hears it, and
-/// what it types comes after the clicks held before it.
-fn paused(plan: &Plan, inert: crate::control::Inert, guards: bool, draw: &str) -> String {
-    use crate::regions::data_split::{redrawn, Mouse, ICON, NOT_HELD, PAUSE, UNGUARDED};
-    let drawings = crate::projection::props::artwork::pressed(plan);
-    let mouse = Mouse::of(plan, drawings);
+/// Input ends the pause: the page starts inside the first event, above every listener of the app,
+/// so that event and those after it meet a page that listens. Nothing is held for later. A field can
+/// change with no press or key before it, as when the browser fills it in, and it has changed by
+/// the first event. If the start put the field back, that event goes on with the person's value. If
+/// the start kept it, it has delivered it too, and the event stops.
+///
+/// The layout of a pause can put the pointer over an element, which hears so only once. So a page
+/// that hears `hovers` does not pause where a pointer can hover.
+fn paused(guards: bool, hovers: bool, forget: &str, draw: &str) -> String {
+    // The recorder ends with the start, also with one that failed.
+    let (open, close) = match forget {
+        "" => ("", String::new()),
+        forget => ("try{", format!("}}finally{{{forget}}}")),
+    };
     format!(
         concat!(
-            "if(coldMatch&&{unguarded}{allowed}){{{pause}let rows,waits=true;const held=[],above=r.parentNode,",
-            "hold=e=>{{if(!r.contains(e.target)||{closed})return;e.preventDefault();e.stopPropagation();{point}",
-            "{icon}held.push([{pressed},e,{pressed}.parentNode]);}},",
-            "end=()=>{{waits=false;above.removeEventListener('click',hold,true);removeEventListener('keydown',start,true);}},",
-            "start=()=>{{if(!waits)return;end();if(!r.isConnected||activate(rows??{draw})===false)return;",
-            "{redrawn}for(const[n,e]of held)if(n.isConnected&&r.contains(n)&&!{blocked})n.{click};}};",
-            "above.addEventListener('click',hold,true);addEventListener('keydown',start,true);",
-            "pause().then(()=>{{if(waits&&r.isConnected){{rows={draw};return pause();}}}}).then(start,e=>{{end();throw e;}});",
+            "if(coldMatch&&!document.querySelector('style[data-exact-viewport-pending]'){allowed}",
+            "&&!r._log?.length&&!r._picks?.size&&!r.querySelector(':focus'){still}){{",
+            "{late}let rows;const ears=new AbortController(),signal=ears.signal,",
+            "later=run=>globalThis.scheduler?.postTask?scheduler.postTask(run):setTimeout(run),",
+            "start=e=>{{if(signal.aborted)return;ears.abort();const n=e?.target,value=n?.value,checked=n?.checked,edit=/^(input|change)$/.test(e?.type);",
+            "{open}activate(rows??{draw});{close}",
+            "if((edit||e?.type==='click')&&n.checked!==checked)n.checked=checked;",
+            "else if(edit&&value!==undefined)if(n.value!==value)n.value=value;else e.stopPropagation();}};",
+            "for(const type of ['pointerdown','mousedown','touchstart','keydown','beforeinput','input','change','submit','click','focusin','visibilitychange'])",
+            "document.addEventListener(type,start,{{capture:true,signal}});",
+            "addEventListener('pagehide',start,{{signal}});",
+            "later(()=>{{if(signal.aborted)return;rows={draw};later(start);}});",
             "}}else activate({draw});",
         ),
-        unguarded = UNGUARDED,
         allowed = pick(guards, "&&!r._refused"),
-        pause = PAUSE,
-        closed = inert.closest("e.target", NOT_HELD),
-        point = crate::active::events::hold_point(mouse.offsets),
-        icon = pick(drawings.any, ICON),
-        pressed = choose(drawings.any, "n", "e.target"),
-        redrawn = optional(drawings.redrawn, || redrawn(2)),
+        late = pick(!forget.is_empty(), "r._late=1;"),
+        open = open,
+        close = close,
+        still = pick(hovers, "&&!matchMedia('(any-hover:hover)').matches"),
         draw = draw,
-        blocked = inert.closest("n", ":disabled:not(fieldset),[inert]"),
-        click = mouse.replay(drawings),
     )
 }
 
@@ -246,7 +253,12 @@ pub(super) fn activate(
                         "if(document.currentScript)resume();else return [coldMatch,resume];",
                     );
                 } else {
-                    js.push_str(&paused(plan, page.cold.inert, guards, &draw));
+                    let hovers = crate::events::hover(plan)
+                        || page.tooltip
+                        || crate::tooltip::has_interest(plan);
+                    let forget = crate::control::large_presses::forget(page.cold);
+                    js.push_str(&paused(guards, hovers, forget, &draw));
+                    page.boot.paused = true;
                 }
             }
         }
