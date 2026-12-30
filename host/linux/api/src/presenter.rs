@@ -24,7 +24,12 @@ pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydo
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+
+/// Whether an app hears a pointer event, or takes its record on `hover`.
+pub(super) fn takes_pointers(plan: &Plan) -> bool {
+    exact_core_plan::pointer_events(plan) || plan.handlers.iter().any(|h| plan.hover_pointer(h))
+}
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
@@ -48,8 +53,6 @@ pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. A
 pub const TRAY: &str = "+tray";
 
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
-
-pub(super) const SCROLL_BY_REFUSAL: &str = "A Linux window that shows a collection cannot run `scrollBy` yet. Remove it from this entry. Its scrollers still answer `scrollMetrics` and send `scroll`.";
 
 pub const OPEN_REPAIR: &str = "On Linux only an app with an `iframe` runs `openURL`. In an app without one, use a link with the address in `href`, which opens in the browser.";
 
@@ -195,7 +198,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::motion::used(plan) {
         protocol.push_str("-moves");
     }
-    if exact_core_plan::pointer_events(plan) {
+    if takes_pointers(plan) {
         protocol.push_str("-pointers");
     }
     if text_selection(plan) {

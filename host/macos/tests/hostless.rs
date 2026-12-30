@@ -777,7 +777,7 @@ fn macos_wave4_dogfood_regressions_hold() {
     assert!(applier.contains("cn.width > 0.5 && cn.height > 0.5"));
 
     // The AppKit window checks the order after a sibling loses its paint rank.
-    assert!(placement.contains("current.filter { isAppBackdropSubview($0)"));
+    assert!(placement.contains("isAppBackdropSubview($0) || MacParagraph.isReader($0)"));
     assert!(placement.contains("($0.1.layer?.zPosition ?? 0) < ($1.1.layer?.zPosition ?? 0)"));
     assert!(materials.contains("override func hitTest(_ point: NSPoint) -> NSView?"));
 
@@ -1194,7 +1194,8 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(select_rs
         .contains("dialog_commands: true from exact_core_link::dialog_commands_required(plan)"));
     assert!(select_rs.contains("appkit_host: true from true,"));
-    assert!(build_rs.contains("dev_host_cache_key("));
+    let (_, key) = build_rs.split_once("pub fn dev_host_cache_key(").unwrap();
+    assert!(key.contains("url-result/URLPolicy.swift"));
     assert!(build_rs.contains("fs::copy(&template_exec"));
     assert!(build_rs.contains("codesign failed on dev host"));
     assert!(package_rs.contains("pub fn package_dmg("));
