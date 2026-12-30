@@ -302,6 +302,7 @@ fn authored_names(
     tag: &str,
     in_svg: bool,
 ) -> impl Iterator<Item = (&'static str, &'static str)> + Clone {
+    let filter = tag.starts_with("fe") && FE.contains(&tag);
     let names: &[(&str, &str)] = if tag == "tspan" || (tag == "text" && in_svg) {
         &[
             ("textX", "x"),
@@ -309,7 +310,7 @@ fn authored_names(
             ("textDx", "dx"),
             ("textDy", "dy"),
         ]
-    } else if FE.contains(&tag) {
+    } else if filter {
         &[
             ("feDx", "dx"),
             ("feDy", "dy"),
@@ -320,7 +321,7 @@ fn authored_names(
     } else {
         &[]
     };
-    let light: &[(&str, &str)] = if FE.contains(&tag) && tag.ends_with("Light") {
+    let light: &[(&str, &str)] = if filter && tag.ends_with("Light") {
         &[("lightX", "x"), ("lightY", "y"), ("lightZ", "z")]
     } else {
         &[]

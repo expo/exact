@@ -990,7 +990,16 @@ fn kinds(a: &Attr) -> Vec<forma::Kind> {
     use forma::Kind as T;
     let name = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
     if crate::motion::is_row(name) {
-        return vec![T::Duration, T::Easing];
+        return if ["-duration", "Duration", "-delay", "Delay"]
+            .iter()
+            .any(|end| name.ends_with(end))
+        {
+            vec![T::Duration]
+        } else if name.ends_with("-timing-function") || name.ends_with("TimingFunction") {
+            vec![T::Easing]
+        } else {
+            vec![T::Duration, T::Easing]
+        };
     }
     match name {
         "font" => return vec![T::Type],

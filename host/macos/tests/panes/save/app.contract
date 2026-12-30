@@ -1,0 +1,42 @@
+routes nav:
+  list "/" split Sidebar width=180 minWidth=600:
+    note "/notes/:id: uint" Editor
+
+component App:
+  state ticks = 0
+  task clock mount:
+    every(1000, tick)
+  action tick:
+    ticks = ticks + 1
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Sidebar:
+  state width = 180
+  action pick(id: number):
+    nav = open(nav, path("note", id))
+  view:
+    column testId="sidebar":
+      input type="range" min=120 max=300 bind=width testId="width" aria-label="Width"
+      scroll testId="rows" height=180:
+        button "A" testId="a" press=pick(1)
+        button "B" testId="b" press=pick(2)
+      text top(nav).url testId="selection"
+
+component Editor(id: number):
+  state title = ""
+  state draft = ""
+  mutation saved as shape bool then finish
+  action save:
+    send saved = writeNote(draft)
+  action finish:
+    if !failed(saved):
+      draft = ""
+  view:
+    column testId="editor" -exact-confirm-leave=(draft != "" || title != ""):
+      input bind=title aria-label="Title" testId="title"
+      input bind=draft aria-label="Body" testId="body"
+      button "Save" testId="write" press=save
+      if draft != "":
+        text draft testId="dirty"

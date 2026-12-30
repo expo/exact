@@ -183,7 +183,8 @@ impl TransformList {
 
     /// CSS's grammar (`rotate(45deg) translate(10px, 5px)`) or SVG's
     /// attribute grammar (`rotate(45 10 10), translate(10 5)`): numbers
-    /// with or without units, separated by commas and/or whitespace;
+    /// with or without units, separated by commas and/or whitespace, or by
+    /// the next number's sign or point (`translate(10-5)`);
     /// functions separated by whitespace and/or commas. Translations take
     /// user units or `px`; angles `deg` (or unitless), `rad`, `grad`,
     /// `turn`. Percentages in `translate` are refused.
@@ -209,7 +210,7 @@ impl TransformList {
             let mut args = [None; 6];
             let mut slots = args.iter_mut();
             for group in rest[open + 1..close].split(',') {
-                let mut words = group.split_ascii_whitespace();
+                let mut words = group.split_ascii_whitespace().flat_map(joined_numbers);
                 *slots.next()? = Some(words.next()?);
                 for word in words {
                     *slots.next()? = Some(word);
@@ -307,6 +308,23 @@ impl TransformList {
     pub fn is_finite(&self) -> bool {
         self.matrix().iter().all(|v| v.is_finite())
     }
+}
+
+/// The items of a word in a list of numbers. The sign or decimal point of the
+/// next number separates two of them: `10-5` is `10` and `-5`. A number with a
+/// unit needs a separator on both sides, so `10-5px` stays whole and is refused.
+fn joined_numbers(word: &str) -> impl Iterator<Item = &str> {
+    let mut rest = word;
+    let unit = word.ends_with(|c: char| c.is_ascii_alphabetic());
+    std::iter::from_fn(move || {
+        let end = exact_num::scan_decimal(rest.as_bytes())
+            .map(|(_, len)| len)
+            .filter(|len| !unit && rest[*len..].starts_with(['+', '-', '.']))
+            .unwrap_or(rest.len());
+        let (item, tail) = rest.split_at(end);
+        rest = tail;
+        (!item.is_empty()).then_some(item)
+    })
 }
 
 fn function(name: &str, args: [Option<&str>; 6]) -> Option<TransformFn> {
