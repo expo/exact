@@ -194,17 +194,39 @@ extension SessionView {
   }
 }
 
+@MainActor private func releaseGlassContent(_ box: SceneBoxView, _ backdrop: NSView) {
+  guard #available(macOS 26.0, *), let content = box.childContainer else { return }
+  if let glass = (backdrop as? MacMaterialView)?.effect as? NSGlassEffectView,
+    glass.contentView === content
+  {
+    // A cached effect must never carry the previous box's children.
+    glass.contentView = nil
+  } else if !(backdrop is NSGlassEffectContainerView) {
+    return
+  }
+  if box.paintSurface !== box {
+    box.paintSurface.addSubview(content)
+  } else {
+    box.childContainer = nil
+  }
+}
+
+private func inGlassGroup(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  var at = snapshot.parent(id)
+  while let parent = UInt32(exactly: at) {
+    if let row: ExactSceneMaterial = snapshot.row(parent, .material), row.group != 0 {
+      return true
+    }
+    at = snapshot.parent(parent)
+  }
+  return false
+}
+
 @MainActor func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {
   guard let backdrop = box.paintSurface.subviews.first, isAppBackdropSubview(backdrop) else {
     return
   }
-  if #available(macOS 26.0, *), backdrop is NSGlassEffectContainerView {
-    if box.paintSurface !== box, let content = box.childContainer {
-      box.paintSurface.addSubview(content)
-    } else {
-      box.childContainer = nil
-    }
-  }
+  releaseGlassContent(box, backdrop)
   backdrop.removeFromSuperview()
   guard #available(macOS 26.0, *), let host, let background = backdrop as? MacMaterialView,
     let glass = background.effect as? NSGlassEffectView
@@ -281,6 +303,13 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     }
     surface.addSubview(background, positioned: .below, relativeTo: surface.subviews.first)
   }
+  let grouped: Bool
+  if #available(macOS 26.0, *), case .glass = material {
+    grouped = inGlassGroup(snapshot, id)
+  } else {
+    grouped = false
+  }
+  if !grouped { releaseGlassContent(box, background) }
   let active = box.isPressable && !box.isDisabled
   let paintRadius = background.shape(box.paint)
   if let row {
@@ -299,6 +328,14 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       interactive: 0, radius: background.corners == nil ? radius : 0,
       capsule: background.corners == nil && !fixed
         && (face.corner_style == 5 || face.corner_style == 7), active: active)
+  }
+  // AppKit composites merged glass above siblings of the effect.
+  if #available(macOS 26.0, *), grouped, let glass = background.effect as? NSGlassEffectView,
+    glass.contentView == nil
+  {
+    let content = box.makeContent()
+    content.translatesAutoresizingMaskIntoConstraints = true
+    glass.contentView = content
   }
 }
 

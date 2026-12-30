@@ -1195,3 +1195,39 @@ fn wide_symbol_captions() {
         include_str!("Captions.swift"),
     );
 }
+
+#[test]
+#[ignore = "checks glass content and hits in an AppKit window"]
+fn grouped_glass_keeps_children_above_the_effect() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"GroupedGlass","id":"org.example.grouped-glass"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state plain = false
+  action toggle:
+    plain = !plain
+  view:
+    column padding=24:
+      column glassGroup=8 gap=8:
+        column testId="first" background-color="-exact-fill" backgroundMaterial=(plain ? "none" : "glass") border-radius=16 padding=16:
+          text "Inside the first box" testId="label"
+        column:
+          column testId="second" backgroundMaterial=(plain ? "sidebar" : "glass") border-radius=16 padding=16:
+            button testId="action" press=toggle:
+              text "Inside the second box"
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-grouped-glass"),
+        "GroupedGlass",
+        include_str!("GroupedGlass.swift"),
+        false,
+    );
+}
