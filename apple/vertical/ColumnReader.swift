@@ -34,7 +34,6 @@ private final class ColumnReader: SelectableParagraph {
   ) -> NSAttributedString {
     guard (host.textStyle(id)?.decoration ?? 0) & 4 != 0 else {
       clearColumns()
-      textContainerInset = host.textInsets(id)
       return super.formatted(source, host, id, white)
     }
     if label == nil {

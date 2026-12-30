@@ -159,7 +159,7 @@ enum SceneKernelTextBoxTrim: UInt32 { case none, trimstart, trimend, trimboth }
 enum SceneKernelTextBoxEdge: UInt32 {
   case auto, text, cap, ex, textalphabetic, capalphabetic, exalphabetic
 }
-enum SceneTable: UInt32 { case text, textselection, textcolour, textstyle, font, fieldinsets, cliprect, fieldhints, markdownruns }
+enum SceneTable: UInt32 { case text, textselection, textcolour, textstyle, font, fieldinsets, cliprect, fieldhints, markdownruns, menucommand }
 struct ExactSceneFieldHints {
   var content_sizing = 1
   var markdown = 0
@@ -177,6 +177,7 @@ struct SceneRevision {
 }
 enum SceneKind: UInt32 { case box = 0, text = 1, button = 2, field = 3, select = 4 }
 struct ExactSceneNode {
+  var node: UInt32 = 1
   var kind: UInt32 = 0
   var generation: UInt32 = 1
   var flags: UInt32 = 0
@@ -184,7 +185,10 @@ struct ExactSceneNode {
 struct ExactSceneTextSelection { var enabled: UInt32 }
 struct ExactSceneText { var selectable: UInt32 = 3 }
 struct ExactSceneTextColour {}
+struct ExactSceneMenuCommand { let flags: UInt32 = 0 }
 final class Snapshot {
+  var menuButton: ExactSceneMenuCommand?
+  var acknowledge: (() -> Void)?
   var words = ""
   var hints = ExactSceneFieldHints()
   var style = ExactSceneTextStyle()
@@ -192,6 +196,7 @@ final class Snapshot {
   var clip: ExactSceneClipRect?
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .menucommand where id == 3: return menuButton as? T
     case .text: return ExactSceneText() as? T
     case .textselection: return ExactSceneTextSelection(enabled: 1) as? T
     case .fieldhints: return hints as? T
@@ -201,7 +206,7 @@ final class Snapshot {
     }
   }
   func text(_ id: UInt32) -> String { words }
-  func parent(_ id: UInt32) -> Int32 { -1 }
+  func parent(_ id: UInt32) -> Int32 { menuButton != nil && id == 1 ? 0 : -1 }
   func parent(_ id: Int32) -> Int32 { -1 }
   func node(_ id: Int32) -> ExactSceneNode? { nil }
 }

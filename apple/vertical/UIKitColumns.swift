@@ -54,8 +54,8 @@ func measureColumns(
   UnsafeRawPointer(Unmanaged.passUnretained(ColumnStyle.self as AnyObject).toOpaque())
 }
 
-@MainActor func hasColumns(_ label: UILabel) -> Bool {
-  objc_getAssociatedObject(label, columnKey) != nil
+@MainActor func selectionColumnHeight(_ label: UILabel) -> CGFloat? {
+  objc_getAssociatedObject(label, columnKey) == nil ? nil : label.bounds.height
 }
 
 @MainActor func setColumns(_ label: UILabel, _ decoration: UInt32, _ height: CGFloat?) {

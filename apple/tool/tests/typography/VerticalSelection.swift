@@ -15,10 +15,7 @@ struct ExactSceneNativeDecision {
 func exact_session_native_decision(_ session: Int, _ answer: inout ExactSceneNativeDecision) -> Bool
 { true }
 
-struct ExactSceneMenuCommand { let flags: UInt32 = 0 }
-extension SceneTable { static let menucommand = SceneTable.markdownruns }
 extension ExactSceneNode {
-  var node: UInt32 { 1 }
   var width: Float { 1 }
   var height: Float { 1 }
 }
@@ -30,8 +27,10 @@ extension Snapshot {
   func stringBytes(_ read: (Int) -> String) -> String { read(0) }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
   func name(_ id: UInt32) -> String { "Save word" }
-  func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode(kind: SceneKind.text.rawValue) }
-  func children(_ id: UInt32) -> [UInt32] { [] }
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    ExactSceneNode(node: id, kind: id == 3 ? SceneKind.button.rawValue : SceneKind.text.rawValue)
+  }
+  func children(_ id: UInt32) -> [UInt32] { id == 0 ? [1, 3] : [] }
   func inCommandPresentation(_ host: SessionView?, _ id: UInt32) -> Bool { true }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
   func inert(_ id: UInt32) -> Bool { false }
@@ -45,23 +44,40 @@ extension SessionView {
     accessibilityValue = value
     return true
   }
-  func runPosted(shown: Bool, completion: (Bool) -> Void) { completion(true) }
+  func runPosted(shown: Bool, completion: @escaping (Bool) -> Void) {
+    snapshot?.acknowledge = { completion(true) }
+  }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor { .black }
 }
 
-private final class MenuProbe: NSObject, UITextViewDelegate {
-  func textView(
-    _ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
-  ) -> UIMenu? {
-    guard range == NSRange(1..<7) else { return nil }
-    return UIMenu(children: suggestedActions + [UIAction(title: "Save word") { _ in }])
+final class ReaderWindow: UIResponder, UIApplicationDelegate {
+  func application(
+    _ application: UIApplication, configurationForConnecting session: UISceneSession,
+    options: UIScene.ConnectionOptions
+  ) -> UISceneConfiguration {
+    let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+    config.delegateClass = ReaderScene.self
+    return config
+  }
+}
+
+final class ReaderScene: UIResponder, UIWindowSceneDelegate {
+  var window: UIWindow?
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    let window = UIWindow(windowScene: scene as! UIWindowScene)
+    window.rootViewController = UIViewController()
+    self.window = window
+    window.makeKeyAndVisible()
+    MultilineLineHeightMain.verticalSelection(window)
   }
 }
 
 extension MultilineLineHeightMain {
-  static func verticalSelection() {
-    let host = SessionView()
+  static func verticalSelection(_ window: UIWindow) {
+    let host = SessionView(frame: window.bounds)
+    window.rootViewController!.view.addSubview(host)
     let scene = host.snapshot!
+    scene.menuButton = ExactSceneMenuCommand()
     host.font = .systemFont(ofSize: 20)
     scene.words = "「今日は、ABCを読む。」"
     scene.style = ExactSceneTextStyle(line_height_set: 1, line_height: 24)
@@ -79,6 +95,7 @@ extension MultilineLineHeightMain {
     }
     turn(false)
     let original = NSAttributedString(attributedString: reader.textStorage)
+    check(reader.becomeFirstResponder(), "reader focus")
     reader.selectedRange = range
     turn(true)
     check(reader.selectedRange == range, "selection after turn")
@@ -101,9 +118,12 @@ extension MultilineLineHeightMain {
     drag.extend(to: CGPoint(x: 60, y: 26))
     check(reader.selectedRange == range, "column drag \(reader.selectedRange) \(boxes)")
     check(reader.text(in: reader.selectedTextRange!) == "今日は、AB", "lookup text")
-    reader.delegate!.textViewDidChangeSelection?(reader)
+    drag.finish()
+    func dragMenu() -> UIEditMenuInteraction? {
+      reader.interactions.compactMap { $0 as? UIEditMenuInteraction }.first { $0.delegate === drag }
+    }
     let deadline = Date(timeIntervalSinceNow: 2)
-    while host.accessibilityValue == nil && Date() < deadline {
+    while scene.acknowledge == nil && Date() < deadline {
       RunLoop.main.run(mode: .default, before: deadline)
     }
     let report = host.accessibilityValue ?? ""
@@ -111,6 +131,18 @@ extension MultilineLineHeightMain {
     check(
       report.hasPrefix("1 7 none change ") && report.hasSuffix("\n今日は、AB") && fields.count == 12
         && Double(fields[4]) == 72 && Double(fields[8]) == 48, "selectionchange \(report)")
+    check(dragMenu() == nil, "menu opened before delivery")
+    scene.acknowledge?()
+    scene.acknowledge = nil
+    guard let menu = dragMenu() else {
+      check(false, "menu missing after delivery")
+      return
+    }
+    let actions = menu.delegate?.editMenuInteraction?(
+      menu,
+      menuFor: UIEditMenuConfiguration(identifier: nil, sourcePoint: .zero),
+      suggestedActions: [UIAction(title: "Copy") { _ in }])
+    check(actions?.children.map(\.title) == ["Copy", "Save word"], "drag menu")
     reader.copy(nil)
     check(
       UIPasteboard.general.string == "今日は、AB",
@@ -122,25 +154,20 @@ extension MultilineLineHeightMain {
     turn(true)
     check(reader.selectedRange == range, "restored selection")
     checkRuns(host, reader.frame, boxes)
-    let probe = MenuProbe()
-    reader.delegate = probe
-    let menu: UIEditMenuInteractionDelegate = drag
-    let actions = menu.editMenuInteraction?(
-      UIEditMenuInteraction(delegate: menu),
-      menuFor: UIEditMenuConfiguration(identifier: nil, sourcePoint: .zero),
-      suggestedActions: [UIAction(title: "Copy") { _ in }])
-    check(actions?.children.map(\.title) == ["Copy", "Save word"], "drag menu")
     scene.insets = ExactSceneFieldInsets(right: 6)
     turn(true)
     turn(false)
-    check(reader.textContainerInset.top == 8 && reader.textContainerInset.right == 6, "padding")
+    let plain = SelectableParagraph()
+    applySelectableParagraph(host, 1, plain)
+    check(host.textInsets(1).right == 6, "fixture padding")
+    check(
+      reader.textContainerInset == plain.textContainerInset,
+      "padding \(reader.textContainerInset) vs \(plain.textContainerInset)")
     print("SELECTION_PASSED")
     exit(0)
   }
 
   static func checkRuns(_ host: SessionView, _ frame: CGRect, _ boxes: [CGRect]) {
-    let window = UIWindow(frame: UIScreen.main.bounds)
-    window.addSubview(host)
     let label = TypographyLabel(frame: frame)
     host.views[2] = label
     host.addSubview(label)
@@ -179,6 +206,12 @@ extension MultilineLineHeightMain {
         check(input.selectionRects(for: range).first?.isVertical == vertical, "run geometry")
       }
     }
+    delegate.updated = false
+    label.frame.size.height = 200
+    refreshTextSelection(host)
+    check(delegate.updated, "vertical height notification")
+    check(input.selectedTextRange.flatMap { input.text(in: $0) } == "今日は、AB", "resized range")
+    check(input.selectionRects(for: range).count == 1, "resized columns")
   }
 }
 

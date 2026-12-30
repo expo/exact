@@ -388,7 +388,7 @@ fn every_line_has_the_height_that_its_fonts_give() {
 #[test]
 #[ignore = "reads selection handles and the pasteboard on the simulator"]
 fn vertical_selection() {
-    let mut sources = line_sources("static func main() {\n    verticalSelection()");
+    let mut sources = line_sources("static func main() {\n    UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(ReaderWindow.self))");
     sources[7] += include_str!("VerticalSelection.swift");
     let source = include_str!("../fields/paragraph.contract")
         .replace("text passage", r#"text passage writing-mode="vertical-rl""#);
@@ -439,6 +439,7 @@ fn vertical_selection() {
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+<key>UIApplicationSceneManifest</key><dict/>
 <key>UILaunchScreen</key><dict/>
 </dict></plist>"#
         ),
@@ -474,8 +475,8 @@ fn vertical_selection() {
         ),
         (
             "ColumnReader",
-            "clearColumns()\n      textContainerInset",
-            "clearColumns()\n      selectedRange = NSRange()\n      textContainerInset",
+            "clearColumns()\n      return super.formatted",
+            "clearColumns()\n      selectedRange = NSRange()\n      return super.formatted",
             "horizontal restoration",
         ),
     ] {

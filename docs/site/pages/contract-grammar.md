@@ -1447,7 +1447,9 @@ Each column of text is 130 px tall. The first block stretches to the width of it
 
 Switch with `writing-mode=(vertical ? "vertical-rl" : "horizontal-tb")`. The default is `horizontal-tb`. Add `user-select="text"` to the block to select across columns. On iPhone and iPad, touch and hold a word, then drag the handle down and into the next column on the left. Copy keeps the original reading order.
 
-On iOS and macOS, `selectionchange` reports UTF-16 offsets and rectangles in window coordinates. Changing direction keeps the selected range. Switching back to horizontal text wraps the lines at the block’s width. Keep `user-select="text"` off runs and ancestors, and omit `text-decoration` on all three. If an older iOS host pack refuses selection, update the pack or build from source. On other native hosts and in terminal entries, omit `writing-mode`.
+On iOS and macOS, `selectionchange` reports UTF-16 offsets and rectangles in window coordinates. Changing direction keeps the selected range. On iOS, a direction change alone sends no new event. The rectangles describe the layout when the selection changed. Switching back to horizontal text wraps the lines at the block’s width. Keep `user-select="text"` off runs and ancestors, and omit `text-decoration` on all three. If an older iOS host pack refuses selection, update the pack or build from source. On other native hosts and in terminal entries, omit `writing-mode`.
+
+On iOS, a horizontal selectable paragraph ignores its own padding. To keep the same padding in both directions, put it on the surrounding box.
 
 On the vertical `text` itself, use physical sides such as `padding-top` and `margin-right`. Exact refuses `padding-inline`, `margin-inline`, their `-start` and `-end` sides, `padding-block` and `margin-block` there. Keep Markdown and inline images outside the preview. Leave `text-overflow`, `line-clamp` and `text-box-trim` at their defaults. Set `hyphens="auto"` and `text-wrap="balance"` only on a surrounding box if you want the preview to inherit them. Put `columns`, `column-count` or `column-width` on a surrounding box so each vertical line can use the full height.
 
@@ -1829,7 +1831,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
-| `selectionchange` | A `text`. On macOS, Android and Linux it also needs `user-select="text"` | | `Selection` | Web, macOS, Android, Linux |
+| `selectionchange` | A `text`. On iOS, macOS, Android and Linux it also needs `user-select="text"` | | `Selection` | Web, iOS, macOS, Android, Linux |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 

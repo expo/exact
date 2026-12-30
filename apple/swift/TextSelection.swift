@@ -68,7 +68,7 @@ private final class SelectionPart {
   let start: Int
   let source: NSAttributedString
   let width: CGFloat
-  let vertical: Bool
+  let columnHeight: CGFloat?
   var origin: CGPoint
   var length: Int { source.length }
   var end: Int { start + length }
@@ -79,7 +79,7 @@ private final class SelectionPart {
     self.start = start
     source = text
     width = label.bounds.width
-    vertical = hasColumns(label)
+    columnHeight = selectionColumnHeight(label)
     origin = label.convert(CGPoint.zero, to: input)
   }
 
@@ -211,7 +211,8 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
       guard index < parts.count else { return true }
       let old = parts[index]
       index += 1
-      if old.label === label, old.vertical != hasColumns(label),
+      if old.label === label,
+        old.columnHeight != selectionColumnHeight(label),
         let source = shownText(label), source.string.utf16.elementsEqual(old.source.string.utf16)
       {
         parts[index - 1] = SelectionPart(label, source, old.start, in: self)
@@ -477,7 +478,7 @@ private func articleSelection(_: some UIView, _: UInt32, _: UIView) -> Bool? { n
 }
 
 // The vertical presenter links the concrete overload for a paragraph with runs.
-@inline(__always) private func hasColumns(_: some UILabel) -> Bool { false }
+@inline(__always) private func selectionColumnHeight(_: some UILabel) -> CGFloat? { nil }
 @inline(__always) private func columnSelection(_: some UILabel) -> SelectionLayout? { nil }
 
 @inline(__always) private func columnFragments(_: some UILabel, _: NSRange, _: UIView)

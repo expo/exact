@@ -88,6 +88,9 @@ final class ColumnDrag: UILongPressGestureRecognizer, UIGestureRecognizerDelegat
 {
   private lazy var menu = UIEditMenuInteraction(delegate: self)
   private var anchor: UITextPosition?
+  // Paragraph actions are valid only after the engine accepts this selection.
+  private var waitingForReport: Int?
+
   init() {
     super.init(target: nil, action: nil)
     delegate = self
@@ -118,6 +121,7 @@ final class ColumnDrag: UILongPressGestureRecognizer, UIGestureRecognizerDelegat
   }
 
   func detach() {
+    waitingForReport = nil
     menu.view?.removeInteraction(menu)
     view?.removeGestureRecognizer(self)
   }
@@ -130,6 +134,7 @@ final class ColumnDrag: UILongPressGestureRecognizer, UIGestureRecognizerDelegat
     let start = hypot(point.x - first.rect.maxX, point.y - first.rect.minY)
     let end = hypot(point.x - last.rect.minX, point.y - last.rect.maxY)
     guard min(start, end) <= 22 else { return false }
+    waitingForReport = nil
     anchor = start < end ? range.end : range.start
     return true
   }
@@ -147,6 +152,7 @@ final class ColumnDrag: UILongPressGestureRecognizer, UIGestureRecognizerDelegat
 
   @objc private func move() {
     if state == .changed || state == .ended { extend(to: location(in: view)) }
+    if state == .ended { finish() }
   }
 
   func extend(to point: CGPoint) {
@@ -170,7 +176,26 @@ final class ColumnDrag: UILongPressGestureRecognizer, UIGestureRecognizerDelegat
           .setNeedsSelectionUpdate()
       }
     }
-    guard state == .ended, let view, view.isFirstResponder else { return }
+  }
+
+  func finish() {
+    if let reader = view as? UITextView, let version = pendingParagraphMenu(reader) {
+      waitingForReport = version
+      return
+    }
+    present()
+  }
+
+  fileprivate func reported(_ version: Int) {
+    guard waitingForReport == version else { return }
+    waitingForReport = nil
+    present()
+  }
+
+  private func present() {
+    guard let view, view.isFirstResponder, let input = view as? UITextInput,
+      let span = input.selectedTextRange
+    else { return }
     if menu.view == nil { view.addInteraction(menu) }
     let rect = input.firstRect(for: span)
     menu.presentEditMenu(
@@ -187,4 +212,15 @@ final class ColumnDrag: UILongPressGestureRecognizer, UIGestureRecognizerDelegat
   -> [UITextSelectionRect]?
 {
   columnSelection(label)?.fragments(range, from: label, to: input)
+}
+
+@inline(__always) private func pendingParagraphMenu(_: some UITextView) -> Int? { nil }
+
+@MainActor func columnMenuReady(
+  _ host: SessionView?, _ id: UInt32, _ observer: UITextViewDelegate, _ version: Int
+) {
+  guard let view = host?.views[id] as? UITextView, view.delegate === observer else { return }
+  for case let drag as ColumnDrag in view.gestureRecognizers ?? [] {
+    drag.reported(version)
+  }
 }
