@@ -1063,7 +1063,12 @@ fn windows_links_the_reader_and_names_unserved_grants() {
         "{:?}",
         pack.findings
     );
-    for grant in ["secret.keep reader.token", "fs.read app:/data/"] {
+    for (grant, allowed) in [
+        ("secret.keep reader.token", true),
+        ("fs.read app:/data/", true),
+        ("secret.keep reader.token\nfs.read app:/data", true),
+        ("fs.read app:/outside", false),
+    ] {
         let source = format!("impl DataSource for Queries {{\n    fn grants(&self) -> &str {{\n        {grant:?}\n    }}\n}}\n");
         let mut files = files.clone();
         files
@@ -1071,6 +1076,11 @@ fn windows_links_the_reader_and_names_unserved_grants() {
             .find(|(path, _)| *path == "data/src/lib.rs")
             .unwrap()
             .1 = source.as_bytes();
+        if allowed {
+            let (answer, _) = run("exact check windows", &files);
+            assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
+            continue;
+        }
         let manifest = br#"{"start_url":"/missing","app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
         files
             .iter_mut()

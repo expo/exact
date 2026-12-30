@@ -1,0 +1,15 @@
+<style>
+  body { margin: 0 }
+  a, button { display: block; width: 200px; height: 60px; font: 20px system-ui }
+</style>
+<a href="https://example.com/notes">Notes</a>
+<button>Turn</button>
+<script>
+  const notes = document.links[0]
+  const turn = document.querySelector("button")
+  notes.click()
+  turn.onclick = () => setTimeout(() => {
+    notes.click()
+    turn.textContent = "Turned"
+  }, 1000)
+</script>
