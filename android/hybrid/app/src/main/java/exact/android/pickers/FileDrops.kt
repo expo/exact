@@ -15,6 +15,8 @@ open class DropHost : SelectHost() {
     internal val dropFilters = HashMap<Int, DropFilter>()
 }
 
+internal fun SceneState.clearDrops() = dropFilters.clear()
+
 internal fun SceneState.readDrops(buf: ByteBuffer) {
     if (buf.remaining() < 4 || buf.getInt(buf.position()) != 0x504f5244) return // DROP
     buf.int
@@ -47,7 +49,7 @@ internal fun HashSet<Int>.includeDrop(node: SceneNode, x: Float, y: Float) {
 
 internal fun ExactCanvasView.installDrops() {
     val activity = context as? ExactActivity ?: return
-    val drops = FileDrops(activity, scene, { x, y ->
+    val drops = FileDrops(activity, scene, { renderRootOverride }, { x, y ->
         val path = DropPath(scene)
         hitTestScene(scene, renderRootOverride, ::gestureTransform, x, y, over = path)
         path.hits
@@ -75,6 +77,7 @@ private const val LEAVE = 35
 internal class FileDrops(
     private val activity: Activity,
     private val scene: SceneState,
+    private val root: () -> Int,
     private val hits: (Float, Float) -> List<DropHit>,
     private val grant: (DragEvent) -> (() -> Unit)?,
     private val send: (DropHit, Int, String, (Boolean) -> Unit) -> Unit,
@@ -84,7 +87,6 @@ internal class FileDrops(
     private var entered = emptyList<DropHit>()
     private var pending: DropHit? = null
     private val delivered = ArrayList<PickedFiles>()
-    private var lifetime = Any()
     private var x = 0f
     private var y = 0f
 
@@ -92,8 +94,10 @@ internal class FileDrops(
 
     private fun leave(hit: DropHit) = send(hit, LEAVE, wire(hit)) {}
 
-    private fun change(next: List<DropHit>) {
+    private fun change(next: List<DropHit>, viewportX: Float = x, viewportY: Float = y) {
         for (hit in entered) if (next.none(hit::same)) leave(hit)
+        x = viewportX
+        y = viewportY
         for (hit in next.asReversed()) {
             if (entered.none(hit::same)) send(hit, ENTER, wire(hit)) {}
         }
@@ -101,10 +105,10 @@ internal class FileDrops(
     }
 
     fun drag(event: DragEvent): Boolean {
+        if (pending != null) return false
         when (event.action) {
             DragEvent.ACTION_DRAG_STARTED -> {
                 change(emptyList())
-                if (pending != null) return false
                 val description = event.clipDescription ?: return false
                 types = (0 until description.mimeTypeCount).map {
                     Intent.normalizeMimeType(description.getMimeType(it)).orEmpty()
@@ -114,10 +118,14 @@ internal class FileDrops(
             }
             DragEvent.ACTION_DRAG_LOCATION, DragEvent.ACTION_DROP -> {
                 val density = activity.resources.displayMetrics.density
-                x = event.x / density
-                y = event.y / density
-                change(hits(x, y).filter { types.all(it.filter.accept::mayTake) })
-                if (event.action == DragEvent.ACTION_DROP) return drop(event)
+                val x = event.x / density
+                val y = event.y / density
+                change(hits(x, y).filter { types.all(it.filter.accept::mayTake) }, x, y)
+                if (event.action == DragEvent.ACTION_DROP) {
+                    val accepted = drop(event)
+                    if (!accepted) change(emptyList())
+                    return accepted
+                }
                 for (hit in entered) send(hit, OVER, wire(hit)) {}
             }
             DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> change(emptyList())
@@ -146,7 +154,7 @@ internal class FileDrops(
                 resolver.copyFiles(uris, hit.filter.accept, File(activity.cacheDir, "tmp/picked"))
             }
             activity.runOnUiThread {
-                release()
+                runCatching { release() }
                 finish(hit, result.getOrNull(), result.exceptionOrNull() is RefusedFile)
             }
         }
@@ -158,10 +166,10 @@ internal class FileDrops(
             files?.discard()
             return
         }
-        pending = null
         val node = scene.nodes[hit.id]
         val live = !activity.isDestroyed && node?.generation == hit.generation &&
-            !node.isDisabled && !scene.isHiddenByCoverOrInert(hit.id) && scene.dropFilters[hit.id]?.value == hit.filter.value
+            !node.isDisabled && !scene.isHiddenByCoverOrInert(hit.id, root()) && scene.dropFilters[hit.id]?.value == hit.filter.value
+        if (!live || files == null) pending = null
         if (!live) {
             files?.discard()
             if (node?.generation == hit.generation && !activity.isDestroyed) leave(hit)
@@ -172,14 +180,17 @@ internal class FileDrops(
             if (!refused) send(hit, FILE_ERROR, "") {}
             return
         }
-        val page = lifetime
         send(hit, DROP, wire(hit) + files.value) { taken ->
-            if (page === lifetime && taken && !activity.isDestroyed) delivered.add(files) else files.discard()
+            if (pending !== hit) return@send files.discard()
+            pending = null
+            if (taken && !activity.isDestroyed) delivered.add(files) else {
+                files.discard()
+                if (!activity.isDestroyed) leave(hit)
+            }
         }
     }
 
     fun close() {
-        lifetime = Any()
         pending = null
         entered = emptyList()
         delivered.forEach { it.discard() }

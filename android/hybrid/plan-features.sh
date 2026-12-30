@@ -188,7 +188,6 @@ read_plan_features() {
 }
 
 read_plan_features
-if [ "$has_file_drops" = 1 ]; then has_file_input=1; fi
 # The paragraph's measurer takes the language of a plain text too.
 if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi
 # A font file in the app counts, whether or not a style names its family.

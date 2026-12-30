@@ -39,6 +39,7 @@ private const val GENERATION = 7
 
 /** Each file has the last part of its URI as its key, and any name that the provider likes. */
 class Files : ContentProvider() {
+    var opens = 0
     val names = mutableMapOf<String, String?>()
 
     fun add(key: String, name: String?, text: String = key): Uri {
@@ -46,6 +47,7 @@ class Files : ContentProvider() {
         val uri = Uri.parse("content://$FILES/$key")
         // Without a file descriptor, whose shadow `DocumentsTest` replaces in the same process.
         shadowOf(context!!.contentResolver).registerInputStreamSupplier(uri) {
+            opens++
             if (key == "broken") throw FileNotFoundException(key)
             text.byteInputStream()
         }
@@ -148,6 +150,120 @@ class FilePickerTest {
 
     private fun copy(path: String) = File(activity.cacheDir, path.removePrefix("app:/")).canonicalFile
 
+    private fun FileDrops.event(action: Int, clip: ClipData, x: Float = 10f): Boolean {
+        val e = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
+        ReflectionHelpers.setField(e, "mAction", action)
+        ReflectionHelpers.setField(e, "mX", x)
+        ReflectionHelpers.setField(e, "mY", 20f)
+        ReflectionHelpers.setField(e, "mClipDescription", clip.description)
+        if (action == DragEvent.ACTION_DROP) ReflectionHelpers.setField(e, "mClipData", clip)
+        return drag(e)
+    }
+
+    private val calls = mutableListOf<Pair<Int, Int>>()
+    private val values = mutableListOf<String>()
+    private var release: () -> Unit = {}
+    private var nested = false
+    private var onDrop: ((Boolean) -> Unit) -> Unit = { it(takes) }
+    private var root = 0
+    private val receiver = FileDrops(activity, scene, { root }, { x, y ->
+        val inner = DropHit(INPUT, GENERATION, scene.dropFilters.getValue(INPUT), x, y)
+        if (nested) listOf(inner, DropHit(2, GENERATION, inner.filter, x, y)) else listOf(inner)
+    }, { release }) { hit, kind, value, done ->
+        calls += hit.id to kind
+        values += value
+        if (kind == 32) onDrop(done) else done(true)
+    }
+
+    private fun hover(uri: Uri = provider.add("table", "data.csv")): ClipData {
+        scene.dropFilters[INPUT] = DropFilter(".csv")
+        val clip = ClipData("files", arrayOf("text/plain"), ClipData.Item(uri))
+        assertTrue(receiver.event(DragEvent.ACTION_DRAG_STARTED, clip))
+        assertTrue(receiver.event(DragEvent.ACTION_DRAG_LOCATION, clip))
+        return clip
+    }
+
+    @Test fun invalidClipEndsPreviewAtRelease() {
+        assertFalse(receiver.event(DragEvent.ACTION_DROP, hover(Uri.parse("file:///data.csv"))))
+        assertEquals(listOf(33, 34, 35), calls.map { it.second })
+    }
+
+    @Test fun refusedDeliveryEndsOnlyTheRemainingPreview() {
+        nested = true
+        takes = false
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        settle()
+        assertEquals(0, left())
+        assertEquals(listOf(2 to 33, 1 to 33, 1 to 34, 2 to 34, 2 to 35, 1 to 32, 1 to 35), calls)
+    }
+
+    @Test fun detachBeforeTheAnswerDiscardsEvenAnAcceptedCopy() {
+        lateinit var answer: (Boolean) -> Unit
+        onDrop = { answer = it }
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        settle()
+        assertEquals(1, left())
+        receiver.close()
+        answer(true)
+        settle()
+        assertEquals(0, left())
+    }
+
+    @Test fun anExtensionPreviewWaitsForTheProviderName() {
+        val clip = hover(provider.add("notes", "notes.txt"))
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, clip))
+        settle()
+        assertEquals(listOf(33, 34, 35), calls.map { it.second })
+        assertEquals(0, provider.opens)
+    }
+
+    @Test fun aResetForgetsDropTargets() {
+        hover()
+        scene.resetOnDecodeFailure()
+        assertTrue(scene.dropFilters.isEmpty())
+    }
+
+    @Test fun aSheetCanTakeFilesAboveACoveredRoute() {
+        root = INPUT
+        scene.nodes[2] = SceneNode(2).apply { flags = FLAG_COVERED }
+        scene.nodes.getValue(INPUT).apply {
+            parentId = 2
+            flags = FLAG_DIALOG_ROOT
+        }
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        settle()
+        assertEquals(listOf(33, 34, 32), calls.map { it.second })
+        assertEquals(1, left())
+    }
+
+    @Test fun aChangedFilterDiscardsTheCopy() {
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, hover()))
+        scene.dropFilters[INPUT] = DropFilter("image/*")
+        settle()
+        assertEquals(listOf(33, 34, 35), calls.map { it.second })
+        assertEquals(0, left())
+    }
+
+    @Test fun detachDiscardsTheCopyEvenIfReleaseThrows() {
+        release = { throw SecurityException() }
+        val clip = hover()
+        assertTrue(receiver.event(DragEvent.ACTION_DROP, clip))
+        assertFalse(receiver.event(DragEvent.ACTION_DRAG_STARTED, clip))
+        receiver.close()
+        settle()
+        assertEquals(0, left())
+        assertEquals(listOf(33, 34), calls.map { it.second })
+    }
+
+    @Test fun leavingAnAncestorUsesItsLastPairOfCoordinates() {
+        nested = true
+        val clip = hover()
+        nested = false
+        receiver.event(DragEvent.ACTION_DRAG_LOCATION, clip, 40f)
+        assertEquals(2 to 35, calls[4])
+        assertEquals(values.first(), values[4])
+    }
+
     @Test fun aDropHoldsOneGrantThroughBothCopiesAndRefusesMixedSelections() {
         val a = provider.add("png1", "one.png")
         val b = provider.add("png2", "two.png")
@@ -165,7 +281,7 @@ class FilePickerTest {
         var denied = true
         var grants = 0
         var releases = 0
-        val drops = FileDrops(activity, scene, { x, y ->
+        val drops = FileDrops(activity, scene, { 0 }, { x, y ->
             val path = DropPath(scene)
             hitTestScene(scene, 0, { null }, x, y, over = path)
             path.hits
@@ -187,13 +303,7 @@ class FilePickerTest {
             val before = Thread.getAllStackTraces().keys
             for (action in listOf(DragEvent.ACTION_DRAG_STARTED, DragEvent.ACTION_DRAG_LOCATION,
                     DragEvent.ACTION_DROP, DragEvent.ACTION_DRAG_ENDED)) {
-                val e = ReflectionHelpers.callStaticMethod<DragEvent>(DragEvent::class.java, "obtain")
-                ReflectionHelpers.setField(e, "mAction", action)
-                ReflectionHelpers.setField(e, "mX", 10f)
-                ReflectionHelpers.setField(e, "mY", 20f)
-                ReflectionHelpers.setField(e, "mClipDescription", clip.description)
-                if (action == DragEvent.ACTION_DROP) ReflectionHelpers.setField(e, "mClipData", clip)
-                drops.drag(e)
+                drops.event(action, clip)
                 if (action == DragEvent.ACTION_DROP && !denied) assertEquals(grants - 1, releases)
             }
             settle(before)
@@ -204,6 +314,7 @@ class FilePickerTest {
         assertEquals(0, left())
         denied = false
         drag(csv)
+        assertEquals(0, provider.opens)
         assertEquals(listOf(33, 34, 35), sent.flatMap { it.first })
         assertEquals(0, left())
         drag(broken)
@@ -283,7 +394,8 @@ class FilePickerTest {
     }
 
     @Test fun aProviderCannotNameAPlaceOutsideTheFolder() {
-        val names = listOf("../../../files/data/keys", "..", "", null, "a\u0000b\n.txt", "50% \\ off.txt", "é".repeat(300) + ".png")
+        var opens = 0
+    val names = listOf("../../../files/data/keys", "..", "", null, "a\u0000b\n.txt", "50% \\ off.txt", "é".repeat(300) + ".png")
         open("", multiple = true)
         choose(*names.mapIndexed { i, name -> provider.add("f$i", name) }.toTypedArray())
         val files = delivered()

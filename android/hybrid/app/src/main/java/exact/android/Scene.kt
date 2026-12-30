@@ -357,6 +357,7 @@ class SceneState : SlotOwner() {
         if (SCROLL_SNAP) clearSnap()
         if (DATE_PICKERS) clearPickers(hardReset)
         if (SELECT_MENUS) clearSelects(hardReset)
+        if (FILE_DROPS && hardReset) clearDrops()
         if (FILE_INPUTS && hardReset) clearFileInputs()
         imageNodesByUrl.clear()
         if (NATIVE_CONTROLS) forgetControls()
