@@ -139,6 +139,70 @@ fn a_popover_scrolls_inside_its_box_and_takes_no_room() {
 }
 
 #[test]
+fn a_popover_with_a_limited_height_scrolls_unless_its_overflow_says_otherwise() {
+    use exact_scene::{Kind, ScrollExtent};
+    // Chrome gives the same heights and scroll ranges at this viewport.
+    for (panel, height, scrolls) in [
+        ("column height=120", 120., true),
+        ("column max-height=120", 120., true),
+        (r#"column height="50%""#, 422., true),
+        (r#"column height=120 position="sticky" top=0"#, 120., true),
+        (r#"column height=120 overflow="visible""#, 120., false),
+        (r#"column height=120 overflow="hidden""#, 120., false),
+    ] {
+        for popover in [r#""manual""#, r#"(on ? "manual" : "auto")"#] {
+            for host in ["ios", "macos", "android"] {
+                let plan = native(
+                    &format!(
+                        r#"component App:
+  state on = true
+  view:
+    column:
+      {panel} width=240 id="panel" popover={popover} testId="panel":
+        view height=1200 flex-shrink=0
+      view height=10 testId="after"
+"#
+                    ),
+                    host,
+                );
+                let (snapshot, scene) = crate::exact_runner::first_scene(plan, 390., 844.);
+                let id = |name| snapshot.find_by_test_id(name).unwrap();
+                let node = |name| scene.item(id(name)).unwrap().node;
+                let context = format!("{panel} {popover} {host}");
+                assert_eq!(node("after").y, 0., "{context}");
+                assert_eq!(node("panel").height, height, "{context}");
+                assert_eq!(
+                    node("panel").kind == Kind::Scroll as u32,
+                    scrolls,
+                    "{context}"
+                );
+                if scrolls {
+                    let extent = scene.row::<ScrollExtent>(id("panel")).unwrap().0;
+                    assert_eq!(extent.height, 1200., "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_popover_that_needs_no_scroller_keeps_its_view() {
+    for panel in [
+        r#"column popover="auto""#,
+        r#"column popover="auto" height="auto" max-height="none""#,
+        r#"column popover="auto" height="AUTO" max-height="NONE""#,
+        // `unset` is the property's initial value, not the browser's default for a popover.
+        r#"column popover="auto" height=120 overflow="unset""#,
+        r#"column popover=(on ? some("auto") : none) height=120"#,
+    ] {
+        let source =
+            format!("component App:\n  state on = true\n  view:\n    column:\n      {panel}\n");
+        let kind = native(&source, "macos").node(NodesId(1)).node_type;
+        assert_eq!(kind, NodeType::View as u8, "{panel}");
+    }
+}
+
+#[test]
 fn a_popover_with_a_ratio_and_visible_overflow_grows_with_its_content() {
     for host in ["ios", "macos", "android"] {
         let plan = native(

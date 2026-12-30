@@ -166,7 +166,7 @@ In an app with several windows or tabs, each one would send the same text. [Let 
 
 ### Isolate a packaged macOS probe
 
-Pass `--exact-settings-dir <dir>` with `--exact-probe` to keep the app's persisted root state in a directory you control. Start with an empty directory for a fresh run. Reuse it to test a relaunch of the same app, then delete it to clear those settings.
+Pass `--exact-settings-dir <dir>` with `--exact-probe` to keep persisted root state, split widths and sidebar visibility in a directory you control. An empty directory starts each sidebar visible at its declared width. Reuse it to test a relaunch of the same app, then delete it to clear those settings.
 
 ```sh
 settings=$(mktemp -d)

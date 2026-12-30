@@ -9,6 +9,7 @@ platform = "macos"
 package = "exact-cli"
 paths = ["apple", "apps/apple-navigation", "cli/src", "cli/tests/studio.rs", "host/macos", "session/host", "session/ios", "studio/api", "studio/src"]
 requires = [
+    'test "$EXACT_UNATTENDED_MAC" = 1',
     "xcrun --find simctl",
     "swift -e 'import CoreGraphics; import Darwin; exit(CGPreflightPostEventAccess() ? 0 : 1)'",
 ]

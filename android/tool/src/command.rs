@@ -102,6 +102,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let info =
                 host::app_code::info(Path::new(app_dir), &plan, collection == "1", pack == "1")?;
             println!("has_app_code={}", u8::from(info.has_app_code));
+            println!("is_kotlin={}", u8::from(info.is_kotlin));
             println!("needs_ts={}", u8::from(info.needs_ts));
             println!("sends_http={}", u8::from(info.sends_http));
             println!("plain_http={}", u8::from(info.plain_http));

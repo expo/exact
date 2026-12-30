@@ -437,7 +437,10 @@ pub(crate) fn separate_tab(
 pub(crate) fn sized_input(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
     tag == "select"
         || tag == "input"
-            && contract_syntax::input_control(tag, attrs).is_none()
+            && matches!(
+                contract_syntax::input_control(tag, attrs),
+                None | Some("checkbox")
+            )
             && !crate::menu_rows::literal(attrs, "type")
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("color"))
 }
@@ -490,7 +493,7 @@ pub(crate) fn control(
         if a.name == "-exact-control-size" {
             return err(
                 "lower-button-style-attr",
-                "Set `-exact-control-size` on a container, a native button, a single-line text input or a select.",
+                "Set `-exact-control-size` on a container, a native button, a single-line text input, a checkbox, a switch or a select.",
                 a.span,
             );
         }

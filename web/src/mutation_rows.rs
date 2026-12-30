@@ -137,7 +137,17 @@ pub(super) fn hooks(
     if routed {
         routes.push_str(&crate::route_window::runtime(plan, census, true));
         if sheets {
-            routes.push_str(&crate::routes::split::sheet_runtime(plan));
+            let runtime = crate::routes::split::sheet_runtime(plan);
+            let media = "routeCompactMedia.addEventListener(";
+            if census.split_regions && runtime.contains(media) {
+                page.region_edits.push(Edit::template(
+                    routes.len(),
+                    &runtime,
+                    media,
+                    "regionListen(routeCompactMedia,",
+                )?);
+            }
+            routes.push_str(&runtime);
             inert.push_str("if(row.sheet)routeSheetMount(node,row);");
         }
     }

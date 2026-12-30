@@ -932,6 +932,21 @@ component App:
     plan.facts.derive_cache.set(true);
     plan.facts.joined.set(true).unwrap();
     let scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    let body = plan.derives[1].body;
+    let mut reader = scope.clone();
+    reader.pending_derives = Some(Pending::default());
+    let frame = inputs(&plan, body, &scope).unwrap();
+    let fields = inputs(&plan, body, &reader).unwrap();
+    assert!(frame.contains(&"items[4]".into()));
+    assert!(fields.contains(&"items[4]?.[1]?.[0]".into()));
+    // Both callers expand price without walking it first to classify its effects.
+    assert!(!plan
+        .facts
+        .effects
+        .borrow()
+        .contains_key(&plan.derives[0].body));
+    // Both callers decode amount. They share the projections of price.
+    assert_eq!(plan.facts.publication_work.input_body_decodes.get(), 3);
     let read = call(&plan, 1, &scope).unwrap();
     crate::tests::run_js(&format!(
         r#"{}{}
@@ -1038,7 +1053,8 @@ fn a_published_constant_needs_no_cache_entry() {
 #[test]
 fn joined_rows_check_the_selected_number_and_cache_only_the_record() {
     let compiled = contract::compile(
-        r#"type Row = { title: string, score: number }
+        r#"type Details = { code: string, score: number }
+type Row = { title: string, details: Details }
 component App:
   state factor = 1
   action scale:
@@ -1047,13 +1063,15 @@ component App:
     column:
       button "Scale" press=scale
       for row in ["A", "B"] key=row:
-        Card(row=Row(title="Label " + row, score=1 / factor))
+        Card(row=Row(title="Label " + row, details=Details(code=row, score=1 / factor)))
 component Card(row: Row):
   view:
     column:
       let title = row.title
-      let score = row.score
-      text title
+      let score = row.details.score
+      let first = row.details.code == "A"
+      let named = row.title != "Label B"
+      text (first && named ? title : row.details.code)
       text score.toString()
 "#,
     )
@@ -1061,7 +1079,7 @@ component Card(row: Row):
     let plan = Plan::new(&compiled);
     plan.facts.derive_cache.set(true);
     plan.facts.joined.set(true).unwrap();
-    for id in [1, 2] {
+    for id in 1..=4 {
         define(&plan, id).unwrap();
     }
     let script = format!(
@@ -1071,13 +1089,15 @@ function check(row) {{
     const items = [row];
     if (d1("key", items) !== "Label " + row || d2("key", items) !== 1/s0)
         throw Error("stale projection");
+    if (d3("key", items) !== (row === "A") || d4("key", items) !== (row !== "B"))
+        throw Error("stale comparison");
 }}
 check("A");
 s0 = 2;
 check("B");
 if (deriveCache.size !== 1) throw Error("cached each field");
 s0 = 0;
-if (d1("key", ["A"]) !== "Label A") throw Error("unread field");
+if (d1("key", ["A"]) !== "Label A" || !d3("key", ["A"])) throw Error("unread field");
 let failure;
 try {{ d2("key", ["A"]); }} catch (e) {{ failure = e; }}
 if (!failure?.message.includes("NonFiniteValue")) throw Error("missing numeric check");

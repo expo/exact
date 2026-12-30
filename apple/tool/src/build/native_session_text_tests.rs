@@ -100,14 +100,37 @@ fn embedded_writing_mode_links_the_column_presenter() {
 }
 
 #[test]
-fn embedded_writing_mode_refuses_unsupported_vertical_styles() {
-    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
-        let view = format!(r#"text "今日" writing-mode="vertical-rl" {name}="{value}""#);
-        let error = host_without("").emit(&plan(&view)).err().expect(&view);
-        let message = error.to_string();
-        assert!(
-            message.contains(name) && message.contains("Remove"),
-            "{message}"
+fn embedded_vertical_selection_links_the_reader_but_decoration_is_refused() {
+    let reader = plan(r#"text "今日" writing-mode="vertical-rl" user-select="text""#);
+    let files = host_without("").emit(&reader).unwrap().required_sources;
+    for name in [
+        "ColumnReader.swift",
+        "ColumnSelection.swift",
+        "SelectableParagraph.swift",
+    ] {
+        assert!(files.iter().any(|p| p.ends_with(name)), "{name}");
+    }
+    let decorated = plan(r#"text "今日" writing-mode="vertical-rl" text-decoration="underline""#);
+    let message = host_without("").emit(&decorated).err().unwrap().to_string();
+    assert!(
+        message.contains("text-decoration") && message.contains("Remove"),
+        "{message}"
+    );
+}
+
+#[test]
+fn embedded_vertical_menu() {
+    let source = include_str!("../../tests/fields/paragraph.contract")
+        .replace("text passage", r#"text passage writing-mode="vertical-rl""#);
+    let files = host_without("")
+        .emit(&contract::compile(&source).unwrap())
+        .unwrap()
+        .required_sources;
+    for name in ["ParagraphMenu.swift", "ActionButtons.swift"] {
+        assert_eq!(
+            files.iter().filter(|p| p.ends_with(name)).count(),
+            1,
+            "{name}"
         );
     }
 }

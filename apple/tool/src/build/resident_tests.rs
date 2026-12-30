@@ -712,10 +712,12 @@ fn resident_writing_mode_uses_the_column_presenter() {
         Resident::preflight("preview", app.path())
     };
     check("").unwrap();
-    for (name, value) in [("user-select", "text"), ("text-decoration", "underline")] {
-        let error = check(&format!(r#"{name}="{value}""#))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(name) && error.contains("Remove"), "{error}");
-    }
+    check(r#"user-select="text""#).unwrap();
+    let error = check(r#"text-decoration="underline""#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("text-decoration") && error.contains("Remove"),
+        "{error}"
+    );
 }
