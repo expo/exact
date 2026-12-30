@@ -1,9 +1,8 @@
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset_bake::gltf;
 
-mod models;
-#[path = "models/skin.rs"]
-mod skin;
+use crate::models;
+use crate::skin;
 
 #[test]
 fn weights_are_normalized_from_float_byte_and_short_accessors() {

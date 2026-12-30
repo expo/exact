@@ -112,6 +112,9 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     let desktop = exact_linux_api::Provider::Plain;
     let file = r#"button "Away" -exact-menu="file""#;
     let status = r#"button "Away" -exact-menu="status""#;
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("assets/clip.mp4"), "clip").unwrap();
+    let video = r#"video "assets/clip.mp4" width=320 height=180"#;
     let canvas = r#"canvas surface=meter width=100 height=40"#;
     let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
     let reads = exact_linux_api::Provider::Reads;
@@ -124,6 +127,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         (commands, status, "+tray+reader"),
         (desktop, page, "+reader"),
         (desktop, page, "+tray+reader"),
+        (desktop, video, "+reader+video"),
     ] {
         let reply = build(provider, view, answer);
         assert!(reply.contains(provider.runner()), "{reply}");
@@ -135,6 +139,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         (reads, countdown, "+tray", "`wall-clock`"),
         (desktop, page, "", "`reader`"),
         (desktop, page, "+tray", "`reader`"),
+        (desktop, video, "+reader", "`videos`"),
         (desktop, canvas, "+tray+reader", "`surfaces`"),
     ] {
         let rows = if view == canvas {
@@ -147,6 +152,60 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         let refused = build(provider, view, answer);
         let repair = format!("Install it again with the {feature} Cargo feature");
         assert!(refused.contains(&repair), "{refused}");
+    }
+}
+
+#[test]
+fn seeded_a_package_holds_its_videos_and_names_the_libraries_of_its_presenter() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path();
+    let cli = root.join("exact");
+    fs::hard_link(env!("CARGO_BIN_EXE_exact"), &cli).unwrap();
+    let app = r#"{"app":{"id":"org.example.clip","name":"Clip"}}"#;
+    fs::write(root.join("app.json"), app).unwrap();
+    let file = "assets/moves/clip.mp4";
+    fs::create_dir_all(root.join("assets/moves")).unwrap();
+    fs::write(root.join(file), "clip").unwrap();
+    let desktop = exact_linux_api::Provider::Plain;
+    let library = "libgstreamer-plugins-base1.0-0";
+    let video = format!("video \"{file}\" width=320 height=180");
+    for (number, view, part, links, plays) in [
+        (0, video.as_str(), "+video", true, true),
+        (1, r#"text "Hello""#, "+video", true, false),
+        (2, r#"text "Hello""#, "", false, false),
+    ] {
+        let presenter = root.join(desktop.runner());
+        let script = format!("#!/bin/sh\necho '{}{part}'\n", desktop.protocol());
+        fs::write(&presenter, script).unwrap();
+        fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        fs::write(root.join("app.contract"), source).unwrap();
+        let output = Command::new(&cli)
+            .current_dir(root)
+            .args(["build", "linux", "--release", "--json"])
+            .output()
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success(), "{reply}");
+        let result = &reply["result"];
+        let bundle = std::path::Path::new(result["bundle"].as_str().unwrap());
+        let open = root.join(format!("open-{number}"));
+        let mut unpack = Command::new("dpkg-deb");
+        let package = result["debian_package"].as_str().unwrap();
+        let unpack = unpack.arg("--raw-extract").arg(package).arg(&open).status();
+        assert!(unpack.unwrap().success());
+        for folder in [bundle, &open.join("usr/lib/org.example.clip")] {
+            let copy = fs::read_to_string(folder.join(file)).ok();
+            assert_eq!(copy.as_deref(), plays.then_some("clip"), "{folder:?}");
+        }
+        let control = fs::read_to_string(open.join("DEBIAN/control")).unwrap();
+        let depends = control.lines().find_map(|l| l.strip_prefix("Depends: "));
+        let depends = depends.unwrap();
+        assert_eq!(depends.matches(library).count(), usize::from(links));
+        for codecs in ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"] {
+            assert_eq!(depends.contains(codecs), plays, "{depends}");
+        }
+        assert_eq!(result["host"]["debian_depends"], depends);
     }
 }
 

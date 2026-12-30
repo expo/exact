@@ -828,17 +828,25 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_selection))]
         if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
             use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
-            // On AppKit `SELECTED` says that the list has a selected row, which a menu can take,
-            // and `SELECTIONMODE` that its `delete=` can.
-            let held = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
-            let deletes = held
+            // Menus need a selection. A list can receive Paste even when it has no rows.
+            if site.paste {
+                side(
+                    sides,
+                    exact_scene::FieldHints {
+                        node,
+                        editor_events: 4,
+                        ..Default::default()
+                    },
+                );
+            }
+            let deletes = cfg!(exact_host_appkit)
+                && state.0 & SELECTED != 0
                 && self
                     .plan
                     .node(exact_plan::NodesId(site.declaration))
                     .handlers
                     .iter()
                     .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Delete);
-            state.0 &= !(if held { 0 } else { SELECTED });
             state.0 |= if bound_list { BOUNDLIST } else { 0 };
             state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
@@ -879,19 +887,37 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::motion::hover_flag::{HAS_BG, HAS_OPACITY, HAS_SCALE};
                 let background = if look.roles & 255 == 0 { HAS_BG } else { 0 };
                 let flags = look.flags & (HAS_OPACITY | HAS_SCALE | background);
-                if look.up == 0 && flags != 0 {
-                    side(
-                        sides,
-                        exact_scene::FocusFeedback {
-                            node,
-                            flags,
-                            opacity: look.opacity,
-                            scale_x: look.scale_x,
-                            scale_y: look.scale_y,
-                            bg_light: look.bg_light,
-                            bg_dark: look.bg_dark,
-                        },
-                    );
+                if look.up == 0 {
+                    #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+                    let mut focus = exact_scene::FocusFeedback {
+                        node,
+                        flags,
+                        opacity: look.opacity,
+                        scale_x: look.scale_x,
+                        scale_y: look.scale_y,
+                        bg_light: look.bg_light,
+                        bg_dark: look.bg_dark,
+                        ..Default::default()
+                    };
+                    #[cfg(target_os = "ios")]
+                    if let Some(line) = looks
+                        .of(site.declaration, core, row)
+                        .and_then(|l| l.outline)
+                    {
+                        [focus.outline_width, focus.outline_offset] = line.dimensions(core, row);
+                        focus.outline = if focus.outline_width == 0. {
+                            1
+                        } else if let Some(colour) = line.colour {
+                            [focus.outline_light, focus.outline_dark] =
+                                hover::outline_ink(row, colour);
+                            2
+                        } else {
+                            3
+                        };
+                    }
+                    if flags != 0 || focus.outline != 0 {
+                        side(sides, focus);
+                    }
                 }
             }
         }

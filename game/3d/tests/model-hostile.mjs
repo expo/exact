@@ -14,8 +14,8 @@ async function run(args, more = {}) {
   return out;
 }
 const cargoTest = ['cargo', 'test', '--manifest-path', 'game/Cargo.toml'];
-const assetVerdicts = await run([...cargoTest, '-p', 'exact-game-asset', '--test', 'model',
-  '-p', 'exact-game-asset-bake', '--test', 'gltf', '--', '--nocapture']);
+const assetVerdicts = await run([...cargoTest, '-p', 'exact-game-asset', '-p', 'exact-game-asset-bake',
+  '--test', 'all', '--', 'model::', 'gltf::', '--nocapture']);
 const setupVerdicts = await run([...cargoTest, '-p', 'exact-game-3d', '--test', 'suite',
   'model_setup::', '--', '--nocapture']);
 const native = assetVerdicts + setupVerdicts;

@@ -81,6 +81,7 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
+    println!("cargo:rustc-check-cfg=cfg(exact_paste_items)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
@@ -192,6 +193,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_load_sizes)");
+    println!("cargo:rustc-check-cfg=cfg(exact_hover_pointer)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_samples)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
@@ -252,6 +254,7 @@ fn main() {
         }
         println!("cargo:rustc-cfg=exact_paste");
         println!("cargo:rustc-cfg=exact_paste_html");
+        println!("cargo:rustc-cfg=exact_paste_items");
     }
     if general {
         if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {

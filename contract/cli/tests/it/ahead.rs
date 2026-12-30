@@ -1,3 +1,4 @@
+use crate::folder::Folder;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -100,7 +101,7 @@ impl Ahead {
 
 #[test]
 fn a_ledger_row_for_a_compiling_app_is_refused() {
-    let dir = std::env::temp_dir().join(format!("exact-ahead-compiles-{}", std::process::id()));
+    let dir = Folder::new();
     let app = dir.join("apps/ready");
     std::fs::create_dir_all(&app).unwrap();
     std::fs::write(
@@ -121,13 +122,12 @@ errors = { lower-unknown-attr = 1 }
     let error = Ahead::load(&dir)
         .err()
         .expect("a compiling app must leave the ledger");
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(error, "apps/ready (LLP 1177.007 §4): recorded errors {\"lower-unknown-attr\": 1}; observed errors {}; the compiler now accepts the app; delete its row from apps/ahead.toml");
 }
 
 #[test]
 fn a_ledger_row_for_a_missing_directory_is_refused() {
-    let dir = std::env::temp_dir().join(format!("exact-ahead-missing-{}", std::process::id()));
+    let dir = Folder::new();
     std::fs::create_dir_all(dir.join("apps")).unwrap();
     std::fs::write(
         dir.join("apps/ahead.toml"),
@@ -142,13 +142,12 @@ errors = { lower-unknown-attr = 1 }
     let error = Ahead::load(&dir)
         .err()
         .expect("a missing directory must leave the ledger");
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(error, "apps/missing: ledger directory does not exist; delete its row from apps/ahead.toml or restore the app");
 }
 
 #[test]
 fn changed_error_ids_and_counts_are_refused_but_warnings_are_allowed() {
-    let dir = std::env::temp_dir().join(format!("exact-ahead-errors-{}", std::process::id()));
+    let dir = Folder::new();
     let app = dir.join("apps/future");
     std::fs::create_dir_all(&app).unwrap();
     let path = app.join("app.contract");
@@ -190,5 +189,4 @@ errors = { lower-unknown-attr = 2 }
             "{error}"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

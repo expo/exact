@@ -202,7 +202,7 @@ link href="/arms" testId="arms"
         "  action flip",
         "  state pick: enum<\"open\", \"done\", \"all\"> = \"done\"\n  action flip",
     );
-    for (host, plan) in crate::button_role::each_target("count-arms", &source) {
+    for (host, plan) in crate::button_role::each_target(&source) {
         if !["linux", "windows"].contains(&host) {
             continue;
         }

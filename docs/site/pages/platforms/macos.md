@@ -36,7 +36,21 @@ The app opens in its own window and relaunches after each saved change to the ap
 
 To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
 
-The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
+To compare a row at different widths, add this example beside your app component and run `exact dev macos --preview "Long title"`.
+
+```contract
+component Row(title: string):
+  view:
+    column padding=16:
+      text title
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
+  Row(title="Long title")
+```
+
+The window centres the row in a 320 × 400 point viewport with a visible edge. Save a different width, height, scheme or text scale to update the open preview. Large examples scale down to fit after layout. A scale of 1.5 sets the root font to 24 points. Omitted options follow the window, and the Mac’s settings stay unchanged.
+
+Use `reduced-motion=true` to test a reduced motion media query. The window uses the live clock. For a fixed `now`, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
 By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
 
@@ -122,11 +136,14 @@ component App:
 
 ### What a relaunch opens
 
-Relaunching the app without a file or link opens only the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+When you relaunch a Mac app without a file or link, it normally opens only the main window. It opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it remembers its position and size.
 
-- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
-- A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
-- The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+In a standalone app with [`restore` state](../data.md#keep-a-value-with-its-window) and without Exact's sign-in, macOS can reopen the windows that were open when the app quit.
+
+- The main window and each unnamed window, such as one opened with `openWindow` or `window="new"`, can return with their own position, size and restored values. An app with a local `collection` can restore its one window.
+- If **Close windows when quitting an application** is on in System Settings, a normal quit leaves no windows to reopen.
+
+A [named window](../windows.md#window-size-and-relaunch), such as Settings, always waits for the app to open it again. It remembers its position and size even without `restore`.
 
 Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
@@ -309,6 +326,45 @@ component App:
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+
+On macOS, add `-exact-menu="view"` to the toolbar button to put the same command in the View menu. Bind `aria-pressed` on that button and `aria-expanded` on a section heading to the same value. Both buttons call the same action.
+
+```contract app.contract
+routes nav:
+  inbox "/"
+
+component App:
+  state inspecting = false
+  state query = ""
+  state rows = range(20)
+  action toggleInspector:
+    inspecting = !inspecting
+  action clear:
+    query = ""
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Clear" id="clear" press=clear
+        button "Show Inspector" id="inspector" -exact-menu="view" aria-pressed=inspecting press=toggleInspector
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            h2 "Mail"
+            input type="search" bind=query aria-label="Find mail"
+          list listStyle="inset-grouped" height=200:
+            section:
+              header:
+                button "Inspector" aria-expanded=inspecting press=toggleInspector testId="disclosure"
+              if inspecting:
+                text "Message details" testId="details"
+          text query testId="query"
+          list virtualized=true listStyle="none" height=160 estimated-item-height=40:
+            for i in rows key=`m${i}`:
+              row height=40:
+                text `Message ${i}`
+```
+
+Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it stays in place when you restore the toolbar's default set.
 
 ## Lay out a window with panes and a table
 
