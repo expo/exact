@@ -6,11 +6,19 @@ mod admit;
 mod art;
 mod package;
 
+#[cfg(feature = "video")]
+pub use admit::video_source;
 pub use admit::{admit, scrolling, Refusal, Runner};
 pub use art::Art;
+#[cfg(feature = "app-code")]
+pub use exact_linux_api::app_code::AppCode;
 #[cfg(feature = "script")]
 pub use package::sends;
 pub use package::{decode, describe, encode, is_package, keeps, writes, App, Window, WindowKind};
+
+/// The compiled app-code DLL placed beside the Windows executable and `app.exact`.
+#[cfg(feature = "app-code")]
+pub const APP_CODE_FILE: &str = "exact_app_code.dll";
 
 /// Names the runner that can read a package. The digest covers
 /// the lists of what this crate accepts.
@@ -19,6 +27,6 @@ pub fn protocol(runner: Runner) -> String {
         "exact-windows/{}/{}/{}",
         env!("CARGO_PKG_VERSION"),
         runner.name(),
-        admit::digest()
+        admit::digest(runner)
     )
 }

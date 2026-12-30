@@ -354,12 +354,7 @@ mod account_tests;
 mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
-    uikit_native_hints(plan, true)
-}
-
-/// The local origin archive reports scroll offsets without the native list placement table.
-pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
-    shared_hints(plan, list_placement)
+    shared_native_hints(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
@@ -441,25 +436,33 @@ pub(crate) fn undo_button(plan: &Plan) -> bool {
     command_button(plan, "z", true)
 }
 
-/// A computed shortcut can name a system command after launch.
+/// Whether a list menu button handles Copy or Cut.
+pub(crate) fn list_edit(plan: &Plan) -> bool {
+    (plan.nodes.iter())
+        .filter(|node| exact_core_plan::lists::takes_menu_keys(plan, node))
+        .any(|node| takes_command(plan, &node, &["c", "x"], false))
+}
+
 fn command_button(plan: &Plan, letter: &str, allow_shift: bool) -> bool {
+    (plan.nodes.iter()).any(|node| takes_command(plan, &node, &[letter], allow_shift))
+}
+
+/// A computed shortcut can name a system command after launch.
+fn takes_command(plan: &Plan, node: &NodesRow, letters: &[&str], allow_shift: bool) -> bool {
     let matches = |chord: &str| {
         let parts: Vec<_> = chord.split('+').map(str::to_ascii_lowercase).collect();
         let command = |part: &String| matches!(part.as_str(), "meta" | "command" | "cmd");
         parts.split_last().is_some_and(|(key, held)| {
-            key == letter
+            letters.contains(&key.as_str())
                 && held.iter().any(command)
                 && held
                     .iter()
                     .all(|p| command(p) || allow_shift && p == "shift")
         })
     };
-    plan.nodes.iter().any(|node| {
-        node_bindings(plan, &node).any(|b| {
-            b.is_prop(PropId::AccessibilityKeyShortcuts)
-                && literal_string(plan, b.expr)
-                    .is_none_or(|keys| keys.split_whitespace().any(matches))
-        })
+    node_bindings(plan, node).any(|b| {
+        b.is_prop(PropId::AccessibilityKeyShortcuts)
+            && literal_string(plan, b.expr).is_none_or(|keys| keys.split_whitespace().any(matches))
     })
 }
 
@@ -489,10 +492,6 @@ pub(crate) fn control_hints(plan: &Plan) -> bool {
 }
 
 pub fn shared_native_hints(plan: &Plan) -> bool {
-    shared_hints(plan, true)
-}
-
-fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
@@ -521,7 +520,7 @@ fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
         || authored_native_hints(plan)
         || exact_core_plan::presentation::has_section_disclosures(plan)
         // The placement table is native (LLP 1172.002.001).
-        || list_placement && exact_core_plan::lists::places(plan)
+        || exact_core_plan::lists::places(plan)
         || exact_core_plan::lists::has_scroll_from_end(plan)
 }
 
@@ -531,6 +530,10 @@ fn authored_native_hints(plan: &Plan) -> bool {
             && PropId::from_wire(b.id)
                 .is_some_and(|p| exact_scene::NATIVE_PROPS.contains(&p.name()))
     }) || native_style_group(plan, "fields")
+}
+
+pub(crate) fn focus_look(plan: &Plan) -> bool {
+    exact_core_plan::uikit_focus_looks(plan) && keyboard_controls(plan, false)
 }
 
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
@@ -793,7 +796,7 @@ pub(crate) fn composition_start(plan: &Plan) -> bool {
 }
 
 /// Whether a text field hands pasted text and files to the app.
-pub(crate) fn paste(plan: &Plan) -> bool {
+pub fn paste(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Paste)
 }
 

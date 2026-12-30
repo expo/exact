@@ -348,7 +348,7 @@ fn print_errors(session: &crate::CompileSession, errors: &[crate::CompileError])
 }
 
 /// The warnings as text, in their rank's order (`crate::warning_rank`),
-/// with the SF Symbols only the web draws blank in one line
+/// one with several places once, with the SF Symbols only the web draws blank in one line
 /// (`crate::web_only_line`), and the literal colours that stay one in
 /// dark mode in one line past one (`warning_rank::one_scheme_line`).
 fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileError]) {
@@ -365,7 +365,8 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
         _ => None,
     };
     let mut said = false;
-    for warning in rest {
+    for places in rest.chunk_by(|a, b| a.same(b)) {
+        let warning = places[0];
         if let Some(line) = one.as_ref().filter(|_| {
             one_scheme_site(&warning.id, &warning.message)
                 || one_scheme_close(&warning.id, &warning.message)
@@ -376,7 +377,7 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
             }
             continue;
         }
-        eprintln!("{warning}{}", session.excerpt(warning));
+        eprintln!("{}", session.said(places));
     }
     if let Some(first) = web.first() {
         eprintln!("{}", crate::web_only_line(&first.to_string(), web.len()));

@@ -577,6 +577,25 @@ fn a_character_range_requires_a_host_that_measures_text() {
 }
 
 #[test]
+fn android_refuses_optional_pointer_fields_on_hover() {
+    let source = r#"component App:
+  state seen = ""
+  action over(inside: bool, e: PointerEvent):
+    seen = e.target
+  action down(e: PointerEvent):
+    seen = e.pointerType
+  view:
+    box width=40 height=40 hover=over pointerdown=down
+"#;
+    let out = check_focus("android", source);
+    let error = finding(&out, "[event-field-target]").unwrap();
+    assert_eq!(
+        error.message,
+        r#"[event-field-target] `android` does not send `PointerEvent.target`. Put the handler on the element itself and bind its name, as in `press=choose("title")`. Or target web, macOS, iOS or Linux."#
+    );
+}
+
+#[test]
 fn a_field_of_an_event_requires_a_host_that_sends_it() {
     let app = |record: &str, node: &str, read: &str| {
         let key = if record == "KeyboardEvent" {
@@ -624,7 +643,7 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
                 "e.movementX",
                 "e.movementY",
             ],
-            &["web", "macos", "linux"],
+            &["web", "macos", "ios", "linux"],
         ),
     ] {
         for read in reads.iter().chain(&locks) {

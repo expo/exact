@@ -1,15 +1,7 @@
-//! Calls to a native module's sources and sends (LLP 1133.002 D13). A call
-//! takes keyword arguments only, the interface's options and each
-//! platform's words, `apple.desiredAccuracy="threeKilometers"`. After
-//! scoping, each call is rewritten into an ordinary data-source call of one
-//! record, so the checker, lowering and the seam need nothing new: an option
-//! the call writes is `some(value)`, one it omits is `none`, and a platform's
-//! words are a record of their own, `none` when the call writes none of them.
-//! An omitted word so stays distinct from a written one (D2).
-//!
-//! A send that answers nothing is called as a statement, as a host command
-//! is (LLP 1133.004 D5), its arguments rewritten the same way; an event is
-//! bound by `name=action` on the root (`module_events.rs`).
+//! Module calls take named options and platform words (LLP 1133.002 D13).
+//! Lower each call to one record. An omitted option or platform becomes
+//! `none`, distinct from an explicit value. Bind events on the root
+//! (module_events.rs) and send effects as statements (LLP 1133.004 D5).
 
 mod illustrations;
 
@@ -28,6 +20,7 @@ struct Known<'a> {
     field_defaults: contract_syntax::FieldDefaults,
     /// Calls that type-check all options but send only text to the host.
     text_only: HashSet<String>,
+    plain_reminders: HashSet<String>,
 }
 
 impl Known<'_> {
@@ -64,6 +57,7 @@ pub(crate) fn desugar(
     let mut errors = Vec::new();
     crate::shader::name_surfaces(file, &mut errors);
     declare(file, &modules, &mut errors);
+    let plain_reminders = crate::reminders::plain_providers(file);
     let mut text_only = HashSet::new();
     for m in &mut file.modules {
         let writes = (m.package.as_str(), m.declared.as_str())
@@ -90,7 +84,7 @@ pub(crate) fn desugar(
                 }
                 m.options
                     .retain(|f| !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()));
-                m.substitute = local::without_clipboard_options(&m.substitute);
+                m.substitute = local::without_options(&m.substitute, &local::CLIPBOARD_OPTIONS);
                 if !passed {
                     modules.insert(m.name.clone(), m.clone());
                 }
@@ -112,6 +106,7 @@ pub(crate) fn desugar(
             .map(|vn| vn.field_defaults.clone())
             .unwrap_or_default(),
         text_only,
+        plain_reminders,
     };
     crate::shape_schema::tool_inputs(file, &surfaces.shapes, &surfaces.field_defaults);
     illustrations::bind(file, &modules, &surfaces, &mut errors);
@@ -528,6 +523,7 @@ fn call(
     let mut fields: Vec<Expr> = m
         .options
         .iter()
+        .filter(|f| f.name != local::REMINDER_ACTIONS || !known.plain_reminders.contains(&m.name))
         .map(|f| {
             let optional = matches!(f.ty, TypeExpr::Option(..));
             Expr::NamedArg(
@@ -964,10 +960,10 @@ pub(crate) fn background_tasks(
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.
-fn written_out(value: &Expr) -> Option<serde_json::Value> {
+pub(super) fn written_out(value: &Expr) -> Option<serde_json::Value> {
     use serde_json::Value as J;
     Some(match value {
-        Expr::Str(s, _) => J::String(s.clone()),
+        Expr::Str(..) | Expr::Template(..) => J::String(crate::reminders::literal(value)?.0.into()),
         Expr::Number(n, _) => serde_json::json!(n),
         Expr::Bool(b, _) => J::Bool(*b),
         Expr::None(_) => J::Null,
@@ -1025,12 +1021,9 @@ pub(crate) fn calls(file: &File, visit: &mut dyn FnMut(&str, &[Expr], Span)) {
     }
 }
 
-/// The app's declarations (LLP 1133.004 stage 2): every value written for
-/// an option that `declares`, kept on the name's row as `"declared":
-/// {option: [value, …]}`, each value once, in the order first written. A
-/// record is named by its `declares` field, and one name means one record
-/// across the app: two records of one name that differ are refused, since
-/// the platform keeps one definition of each.
+/// Keep each declared value once, in source order (LLP 1133.004 stage 2).
+/// A platform keeps one definition per name, so refuse records that disagree
+/// on the definition for the same `declares` key.
 fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut Vec<CompileError>) {
     let mut found: BTreeMap<String, Vec<(String, serde_json::Value, Span)>> = BTreeMap::new();
     calls(file, &mut |name, args, _| {
@@ -1044,6 +1037,9 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             if local::records_presence(&m.package, option) {
+                if option == local::REMINDER_ACTIONS && crate::reminders::no_buttons(value) {
+                    continue;
+                }
                 if m.package == local::passkeys::PACKAGE_ID
                     && option == local::passkeys::IMMEDIATE
                     && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))

@@ -30,7 +30,9 @@
 -keep class exact.android.InterestKt
 -keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.DropHost
 -keep class exact.android.FileInputHost
+-keep class exact.android.FileFoldersKt
 -keep class exact.android.ShowPickerKt
 -keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
@@ -40,6 +42,9 @@
 -keep class exact.android.PlaybackService { public <init>(); }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
 -keep class exact.modules.exact_app_icon.LauncherActivity { public <init>(); }
+-keep class exact.android.ReminderClicks {
+    private static native <methods>;
+}
 -keep class exact.android.QuietPush {
     private static native <methods>;
 }
@@ -162,6 +167,9 @@
 -keep class exact.android.KeyframesNative {
     public static native <methods>;
 }
+-keep class exact.android.ListNative {
+    public static native <methods>;
+}
 -keep class exact.android.LayoutNative {
     public static native <methods>;
 }
@@ -176,6 +184,9 @@
     public static <methods>;
 }
 -keep class exact.android.DynamicPaletteNative {
+    public static native <methods>;
+}
+-keep class exact.android.AtomNative {
     public static native <methods>;
 }
 -keep class exact.android.MarkdownNative {
@@ -218,6 +229,9 @@
     private static native <methods>;
     private void onNativeMessage();
     private byte[] onNativeGlyph(java.lang.String, int, boolean, float, java.lang.String);
+}
+-keep class exact.android.WorldMotionNative {
+    public static native <methods>;
 }
 -keep class exact.android.SurfaceNative {
     public static native <methods>;

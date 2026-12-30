@@ -2,6 +2,9 @@ use super::*;
 
 #[path = "caret.rs"]
 mod caret;
+#[cfg(feature = "commands")]
+#[path = "decorated.rs"]
+mod decorated;
 #[path = "insets.rs"]
 mod insets;
 #[path = "length.rs"]

@@ -61,6 +61,11 @@ fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8
     };
     let image = page.images[index as usize];
     let pixels = image.key.resample(photo);
+    // A processor with other instructions gives the same.
+    let mut plain = vec![0; pixels.len()];
+    let pitch = image.key.size[0] as usize * 4;
+    image.key.mean_into(photo, &mut plain, pitch);
+    assert!(*pixels == plain);
     let pixels: Vec<[u8; 4]> = pixels.as_chunks().0.to_vec();
     assert_eq!(pixels.len() as u32, image.key.size[0] * image.key.size[1]);
     pixels
@@ -159,7 +164,7 @@ fn the_shader_enlarges_a_picture_as_the_processor_does() {
         let by = image.enlarged.expect("a large box");
         assert_eq!(image.key.size, photo.size);
         let own = image.key.resample(&photo);
-        let (_, natural) = known.find("photo").unwrap();
+        let natural = known.size("photo").unwrap();
         let fit = [Fit::Fill, Fit::Fill, Fit::Contain, Fit::Cover][fit as usize];
         let key = RasterKey::new(0, natural, fit, &image.shape, 1.);
         let raster = key.resample(&photo);
@@ -342,6 +347,26 @@ pub fn made(frame: &Frame) -> [usize; 2] {
 }
 
 #[test]
+fn pictures_can_be_written_before_the_first_draw() {
+    let mut host = Host::new();
+    let photo = halves(16, 16);
+    let boxes = [image((0., 0., 16., 16.), 1)];
+    let vectors = Vectors::default();
+    let page = lower(&boxes, &[], &having(&photo), &vectors, Scheme::Light, 1.).unwrap();
+    host.renderer.show(&page).unwrap();
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    let key = host.renderer.wanted(size, |_| [0; 2])[0];
+    host.renderer.give(key, key.resample(&photo));
+    let fed = host.renderer.feed().unwrap();
+    let valid = validate_native(&fed, &host.table, |_, _| Ok(())).unwrap();
+    host.table.commit(valid);
+    assert_eq!(drawn(&host.draw(0)), [(0, 1)]);
+}
+
+#[test]
 fn pictures_are_written_a_part_at_a_time() {
     let mut host = Host::new();
     let boxes = [
@@ -495,4 +520,36 @@ fn a_picture_is_inside_the_borders_of_its_box() {
     let (border, image) = (page.quads[border as usize], page.images[image as usize]);
     assert_eq!(image.shape, border.hole);
     assert_eq!(image.shape.edges, [14., 24., 106., 56.]);
+}
+
+#[cfg(feature = "reduced-pictures")]
+#[test]
+fn enlarged_reduced_provider_raster() {
+    let photo = halves(50, 25);
+    let mut pictures = Pictures::default();
+    pictures.insert("photo", [100, 50]);
+    pictures.reduced("photo", photo.size);
+    let page = lower(
+        &[
+            image((0., 0., 200., 100.), 1),
+            image((0., 0., 200., 100.), 4),
+        ],
+        &[],
+        &pictures,
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
+    let drawn = page.images[0];
+    assert!(drawn.enlarged.is_some());
+    assert_eq!(drawn.key.size, photo.size);
+    assert_eq!(drawn.key.resample(&photo), photo.pixels);
+    // With object-fit none the original takes the centre 100 by 50 pixels.
+    let original = page.images[1].key.resample(&photo);
+    let at = |x: usize| original.as_chunks::<4>().0[50 * 200 + x];
+    assert_eq!(
+        [at(49), at(50), at(149), at(150)],
+        [CLEAR, RED, BLUE, CLEAR]
+    );
 }

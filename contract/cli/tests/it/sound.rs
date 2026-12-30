@@ -2,8 +2,7 @@
 //! host plays it, the three commands are checked, and `expect sound` parses
 //! and reaches the driver.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::folder::Folder;
 
 /// A WAV: `code` (1 integer, 3 float, 0xFFFE extensible naming 1 or 3),
 /// `bits`, `channels`, `rate`, `frames`, and chunks before `data`.
@@ -49,16 +48,11 @@ fn chunk(id: &[u8; 4], n: u32) -> Vec<u8> {
     c
 }
 
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
     fn new(files: &[(&str, Vec<u8>)], source: &str) -> App {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "exact-contract-sound-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = Folder::new();
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         for (name, bytes) in files {
             std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
@@ -70,12 +64,6 @@ impl App {
 
     fn compile(&self) -> Result<exact_plan::Plan, contract::CompileError> {
         contract::compile_path(&self.0.join("app.contract"))
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -377,9 +365,9 @@ component A:
         said,
         [
             (4, built("assets/audio/${…}/${…}.wav", "assets/audio/*/*.wav").as_str()),
+            (16, built("assets/audio/${…}/${…}.wav", "assets/audio/*/*.wav").as_str()),
             (13, "\"assets/snare.wav\" is not a declared sound, so each step or `playSound` that plays it is dropped at run time and nothing sounds (the journal says `\"assets/snare.wav\" is not a declared sound`); declare it at the top level: `sound \"assets/snare.wav\"`"),
             (14, built("assets/drums/${…}.wav", "assets/drums/*.wav").as_str()),
-            (16, built("assets/audio/${…}/${…}.wav", "assets/audio/*/*.wav").as_str()),
             // A media source exempts the name it is, not the names its arguments read.
             (20, "\"assets/shared.wav\" is not a declared sound, so each step or `playSound` that plays it is dropped at run time and nothing sounds (the journal says `\"assets/shared.wav\" is not a declared sound`); declare it at the top level: `sound \"assets/shared.wav\"`"),
         ],

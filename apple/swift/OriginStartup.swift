@@ -1,6 +1,8 @@
 import UIKit
 import os  // https://developer.apple.com/documentation/os/osallocatedunfairlock
 
+typealias CollectionRecordOwner = OriginStartup
+
 private final class OriginWake: Sendable {
   private let pending = OSAllocatedUnfairLock(
     initialState: (current: 0, queued: false, wanted: nil as Int?))
@@ -47,6 +49,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   private var pendingReadySession: UnsafeMutableRawPointer?
   private var pendingReadyViewport: (size: CGSize, font: Float)?
   private var refusal: UIStackView?
+  var refused: Bool { refusal != nil }
   private lazy var retryButton = UIButton(type: .system)
   private lazy var wake = OriginWake { [weak self] in self?.woke($0) }
 
@@ -60,12 +63,34 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     hasPositiveLayout = true
     guard attempt >= 0 else { return }
     if let mounted {
-      _ = mounted.resize(area)
+      layout(mounted, in: area)
     } else if pendingReadySession != nil {
       self.pump(attempt)
     } else if attempt == 0 {
       begin()
     }
+  }
+
+  func startCall() {
+    if pendingReadySession != nil {
+      self.pump(attempt)
+    } else if attempt == 0 {
+      begin(viewport: (UIScreen.main.bounds.size, bodyFont))
+    }
+  }
+
+  private func layout(_ mounted: SessionView, in area: CGRect) {
+    if adoptOrigin(self, mounted, area) {
+      let shortcut = openingShortcut(self, "")
+      let record = takeOriginRecord(self)
+      if !shortcut.isEmpty {
+        mounted.open(shortcut)
+      } else if record.map(mounted.restoreWindowActivity) != true {
+        mounted.take()
+      }
+      originStartupWitness(self, "mounted")
+    }
+    _ = mounted.resize(area)
   }
 
   private func predictedViewport(for scene: UIWindowScene) -> (size: CGSize, font: Float)? {
@@ -76,7 +101,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     return (size, font)
   }
 
-  private func begin(viewport predicted: (size: CGSize, font: Float)? = nil) {
+  func begin(viewport predicted: (size: CGSize, font: Float)? = nil) {
     attempt = wake.advance()
     refusal?.removeFromSuperview()
     refusal = nil
@@ -97,6 +122,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
       let font = initial.font
       openingViewport = initial
       let context = Unmanaged.passRetained(wake).toOpaque()
+      originStartupWitness(self, "begin")
       start = exact_origin_begin(
         plan, support.appendingPathComponent("Origin").path, width, height,
         font, measureStyledText, attempt, context,
@@ -106,7 +132,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     } catch { show(error.localizedDescription, retry: ExactOriginNever) }
   }
 
-  private var bodyFont: Float {
+  var bodyFont: Float {
     Float(UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
   }
 
@@ -123,7 +149,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
     guard token == attempt else { return }
     if let mounted, let raw = mounted.session {
       exact_origin_session_pump(raw)
-      mounted.take()
+      if !finishPendingModuleTurn(mounted) { mounted.take() }
     } else if pendingReadySession != nil || start != nil {
       deadline?.cancel()
       var session: UnsafeMutableRawPointer?
@@ -154,8 +180,11 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         guard let session, let openingViewport else {
           preconditionFailure("Ready must transfer a session with its opening viewport")
         }
-        let area = view.safeAreaLayoutGuide.layoutFrame
-        guard hasPositiveLayout && area.width > 0 && area.height > 0 else {
+        let windowless = openingWithoutWindow(self)
+        let area =
+          windowless
+          ? CGRect(origin: .zero, size: openingViewport.size) : view.safeAreaLayoutGuide.layoutFrame
+        guard (windowless || hasPositiveLayout) && area.width > 0 && area.height > 0 else {
           pendingReadySession = session
           pendingReadyViewport = openingViewport
           dropStart()
@@ -175,6 +204,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         transferOriginDelivery(self, to: host)
         host.session = session
         attachRangeReader(host, session)
+        enableListPlacement(session)
         let changed = area.size != openingViewport.size || font != openingViewport.font
         if changed
           && !exact_origin_view_resize(session, Float(area.width), Float(area.height), font)
@@ -186,7 +216,17 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
           return
         }
         host.font = font
+        guard prepareOrigin(self, host) else {
+          dropStart()
+          show("The root could not open.", retry: ExactOriginNever)
+          return
+        }
         mounted = host
+        guard !windowless else {
+          dropStart()
+          if hasPositiveLayout { layout(host, in: view.safeAreaLayoutGuide.layoutFrame) }
+          return
+        }
         view.addSubview(host)
         host.open(
           openingShortcut(self, "exact3:///"), launching: true, restoring: takeOriginRecord(self))
@@ -203,6 +243,9 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   }
 
   private func show(_ message: String, retry: ExactOriginRetry) {
+    let background = window == nil && openingWithoutWindow(self)
+    refuseOrigin(self, message)
+    if background { return }
     let token = attempt
     let label = UILabel()
     label.text = message
@@ -272,6 +315,11 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
+    let startup = connectingOrigin(self)
+    if startup !== self {
+      scene.delegate = startup
+      return startup.scene(scene, willConnectTo: session, options: options)
+    }
     guard let scene = scene as? UIWindowScene else { return }
     connectOriginRecord(self, session, options)
     connectShortcut(self, options)
@@ -287,6 +335,13 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   }
   // https://developer.apple.com/documentation/uikit/uiscenedelegate/scenediddisconnect(_:)
   func sceneDidDisconnect(_ scene: UIScene) {
+    if disconnectOrigin(self) {
+      window?.rootViewController = nil
+      window = nil
+      hasPositiveLayout = false
+      if pendingReadySession != nil { pump(attempt) }
+      return
+    }
     attempt = -1
     hasPositiveLayout = false
     _ = wake.advance()
@@ -322,3 +377,11 @@ private func closeOriginDelivery(_: some UIViewController) {}
 @MainActor private func openingShortcut(_: some UIViewController, _ fallback: String) -> String {
   fallback
 }
+
+@MainActor private func openingWithoutWindow<T>(_: T) -> Bool { false }
+@MainActor private func connectingOrigin<T>(_ startup: T) -> T { startup }
+@MainActor private func disconnectOrigin<T>(_: T) -> Bool { false }
+@MainActor private func adoptOrigin<T>(_: T, _: SessionView, _: CGRect) -> Bool { false }
+@MainActor private func prepareOrigin<T>(_: T, _: SessionView) -> Bool { true }
+@MainActor private func refuseOrigin<T>(_: T, _: String) {}
+@MainActor private func finishPendingModuleTurn<T>(_: T) -> Bool { false }

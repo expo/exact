@@ -36,7 +36,25 @@ The app opens in its own window and relaunches after each saved change to the ap
 
 To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
 
-The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
+To compare a row at different widths, add a preview of it as in this app and run `exact dev macos --preview "Long title"`.
+
+```contract
+component App:
+  view:
+    Row(title="Lunch")
+
+component Row(title: string):
+  view:
+    column padding=16:
+      text title
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
+  Row(title="Long title")
+```
+
+The window centres the row in a 320 × 400 point viewport with a visible edge. Save a different width, height, scheme or text scale to update the open preview. Large examples scale down to fit after layout. A scale of 1.5 sets the root font to 24 points. Omitted options follow the window, and the Mac’s settings stay unchanged.
+
+Use `reduced-motion=true` to test a reduced motion media query. The window uses the live clock. For a fixed `now`, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
 By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
 
@@ -51,10 +69,12 @@ Writes to the copy don’t trigger a rebuild. Keep the folder separate from the 
 
 Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` in release builds and when you use neither `--data-dir` nor preview setup.
 
+For a private [in-memory SQLite database](ios.md#seed-a-swift-preview), use `setup="words/threeWords:memory"`. Exact calls `threeWords(_ db: OpaquePointer)` in the app before it opens the provider. Use `context.previewDatabase` in that provider. Layout saves keep committed rows and pressing `r` restores the seed.
+
 To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
 
 ```text
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -79,7 +99,9 @@ func empty(_ folder: URL) throws {
 }
 ```
 
-Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
+Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. If the component has a filter field, type `two` and put the caret after the `t`. Change only `width=320` to `width=1200` and save. The same window keeps the two remaining words, the filter text and the caret. You can also change the height, scheme, text scale or reduced motion this way.
+
+A change to the component layout can reopen the window with the same two words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
 
 The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. The [iOS Simulator](ios.md#seed-a-swift-preview) can run the same setup functions. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
@@ -122,11 +144,14 @@ component App:
 
 ### What a relaunch opens
 
-Relaunching the app without a file or link opens only the main window. It does so whether or not **Close windows when quitting an application** is on in System Settings.
+When you relaunch a Mac app without a file or link, it normally opens only the main window. It opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it remembers its position and size.
 
-- A window opened with `openWindow` or `window="new"` does not return, and its place is not saved.
-- A [named window](../windows.md#window-size-and-relaunch), such as Settings, does not return by itself. When the app opens it again, it has its last position and size.
-- The main window opens centered at `width` by `height`. With [`host.macos.workspace`](#lay-out-a-window-with-panes-and-a-table), it has its last position and size.
+In a standalone app with [`restore` state](../data.md#keep-a-value-with-its-window), macOS can reopen the windows that were open when the app quit. With [Exact's sign-in](../sign-in.md#keep-records-per-account), each window gets its restored values back only if the same account is still signed in.
+
+- The main window and each unnamed window, such as one opened with `openWindow` or `window="new"`, can return with their own position, size and restored values. An app with a local `collection` can restore its one window.
+- If **Close windows when quitting an application** is on in System Settings, a normal quit leaves no windows to reopen.
+
+A [named window](../windows.md#window-size-and-relaunch), such as Settings, always waits for the app to open it again. It remembers its position and size even without `restore`.
 
 Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 
@@ -310,6 +335,45 @@ component App:
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
 
+On macOS, add `-exact-menu="view"` to the toolbar button to put the same command in the View menu. Bind `aria-pressed` on that button and `aria-expanded` on a section heading to the same value. Both buttons call the same action.
+
+```contract app.contract
+routes nav:
+  inbox "/"
+
+component App:
+  state inspecting = false
+  state query = ""
+  state rows = range(20)
+  action toggleInspector:
+    inspecting = !inspecting
+  action clear:
+    query = ""
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Clear" id="clear" press=clear
+        button "Show Inspector" id="inspector" -exact-menu="view" aria-pressed=inspecting press=toggleInspector
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            h2 "Mail"
+            input type="search" bind=query aria-label="Find mail"
+          list listStyle="inset-grouped" height=200:
+            section:
+              header:
+                button "Inspector" aria-expanded=inspecting press=toggleInspector testId="disclosure"
+              if inspecting:
+                text "Message details" testId="details"
+          text query testId="query"
+          list virtualized=true listStyle="none" height=160 estimated-item-height=40:
+            for i in rows key=`m${i}`:
+              row height=40:
+                text `Message ${i}`
+```
+
+Try **View > Show Inspector**, then close the section with its disclosure arrow. The toolbar button and the menu checkmark follow the section. If you remove Show Inspector from the toolbar, the View command still works. Put search in the page header so it stays in place when you restore the toolbar's default set.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
@@ -409,6 +473,16 @@ exact build macos --release --profile direct --dmg \
 - You can set `EXACT_NOTARY_KEY`, `EXACT_NOTARY_KEY_ID` and `EXACT_NOTARY_ISSUER` in place of the three options. A direct release signed with a Developer ID Application certificate then notarizes without any notarization option.
 - Use either a saved profile or a key. Exact refuses `--notary-profile` in a signed direct release while any of these variables has a value.
 - Notarization needs the `direct` profile, which is the default, and a Developer ID Application certificate in `--sign-identity`. With another certificate, Exact refuses the notarization options and skips the variables with a notice.
+
+If `host.macos.widgetBundle` shares an App Group such as `group.org.example.shelf`, enable it for both `org.example.shelf` and `org.example.shelf.widgets`. For Contract widgets that save values without a team prefix, enable `group.<bundle-id>.widgets` for both bundles. Set `IDENTITY` to the signing identity on both Mac profiles. Use two development profiles that include the same Mac or two Developer ID profiles.
+
+```sh
+exact build macos --release --sign-identity "$IDENTITY" \
+  --provisioning-profile Shelf.provisionprofile \
+  --provisioning-profile Widgets.provisionprofile
+```
+
+Exact matches the profiles by application identifier in either order. It checks the groups and certificate before compiling native code, embeds each profile in its bundle and signs and verifies the widget before the app. To sign both yourself, use `exact build macos --release --unsigned` and follow [the widget signing steps](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
 
 To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
 

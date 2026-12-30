@@ -216,6 +216,7 @@ pub(crate) fn inspect_laser_direct(
         functions,
         fallible,
         owners,
+        owned_table_params: Vec::new(),
     })
 }
 

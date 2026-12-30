@@ -347,7 +347,7 @@ class ScreenController: WindowScreen {
       #if ACCEPTANCE
         session.prepareAcceptanceTraitsOnMount()
       #endif
-      view.addSubview(session)
+      mountPreview(view, session)
       installAppTransport(self, session)
       installIbexCarrier(self, session)
       followPage(self, session)
@@ -424,7 +424,7 @@ class ScreenController: WindowScreen {
       let raw =
         cover || usesOwnerViewport(session) ? view.bounds : view.safeAreaLayoutGuide.layoutFrame
       let area = keepsViewportHeight(session) ? raw : keyboardAdjustedArea(raw)
-      _ = session.resize(slot(idx, of: area))
+      _ = session.resize(previewFrame(session, slot(idx, of: area)))
     }
   #endif
   private func slot(_ index: Int, of area: CGRect) -> CGRect {
@@ -435,7 +435,11 @@ class ScreenController: WindowScreen {
     return CGRect(x: area.minX, y: area.minY + h * CGFloat(index), width: area.width, height: h)
   }
   func open(_ location: String) {
-    if deferIntentURL(self, location) { return }
+    // An address can arrive after the scene connects and before its first layout.
+    if sessions.isEmpty {
+      (self.location, restorationActivity, rootedLaunch) = (location, nil, false)
+      return
+    }
     sessions.forEach { $0.open(location) }
     handled(location)
   }
@@ -603,9 +607,6 @@ class ScreenController: WindowScreen {
 #endif
 
 @inline(__always)
-private func deferIntentURL<T: UIViewController>(_: T, _: String) -> Bool { false }
-
-@inline(__always)
 private func adoptPendingSession<T: UIResponder>(_: T?, _: @autoclosure () -> CGRect)
   -> SessionView?
 { nil }
@@ -627,6 +628,10 @@ private func destroySharedExactApp(_: some UIResponder, _ slot: inout UnsafeMuta
 private func appendTabBarAccessibility(_: some UIView, _ base: [Any]) -> [Any] { base }
 func applyWindowAccent(_: some UIView) {}
 private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
+@MainActor @inline(__always) private func mountPreview(_ parent: UIView, _ view: some UIView) {
+  parent.addSubview(view)
+}
+@inline(__always) private func previewFrame(_: some UIView, _ area: CGRect) -> CGRect { area }
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
 @MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
 private func scheduleModalBoundsSyncHook(_: some UIView) {}

@@ -64,6 +64,13 @@ pub(super) struct Modules {
     checkout_pack: Option<PathBuf>,
     executable: module_pack::SimulatorLink,
     preview_id: Option<String>,
+    staged: Option<Box<StagedPreview>>,
+}
+
+// Simulator entitlements bind the executable to the identifier it was linked for.
+struct StagedPreview {
+    id: String,
+    executable: module_pack::SimulatorLink,
 }
 
 pub(super) struct Linked {
@@ -99,6 +106,7 @@ impl Modules {
         app: &Path,
         out: &Path,
         preview: Option<&str>,
+        stage: bool,
     ) -> Result<Linked> {
         if matches!(host, InteractiveHost::Standalone(_)) {
             let product = actor::link_interactive(app, &standalone(app))?;
@@ -108,10 +116,17 @@ impl Modules {
                 setup: None,
             });
         }
-        let id = if preview.is_some() {
-            self.preview_id
-                .get_or_insert_with(|| format!("org.exact.preview.{}", super::run_id()))
-                .clone()
+        let new_id = || format!("org.exact.preview.{}", super::run_id());
+        let id = if stage {
+            let staged = self.staged.get_or_insert_with(|| {
+                Box::new(StagedPreview {
+                    id: new_id(),
+                    executable: module_pack::SimulatorLink::default(),
+                })
+            });
+            staged.id.clone()
+        } else if preview.is_some() {
+            self.preview_id.clone().unwrap_or_else(new_id)
         } else {
             bundle_id(app, host).ok_or("Set app.id in app.json for the simulator build.")?
         };
@@ -123,11 +138,33 @@ impl Modules {
         })
     }
 
-    pub(super) fn close_preview(&mut self, sim: &str) {
-        if let Some(id) = self.preview_id.take() {
-            if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, &id]) {
-                eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
+    pub(super) fn installed_preview(&mut self, sim: &str, id: &str, success: bool) {
+        if self.preview_id.as_deref() == Some(id) {
+            return;
+        }
+        if success {
+            if let Some(old) = self.preview_id.replace(id.into()) {
+                Self::uninstall(sim, &old);
+                if let Some(staged) = &mut self.staged {
+                    staged.id = old;
+                    std::mem::swap(&mut self.executable, &mut staged.executable);
+                }
             }
+        } else {
+            Self::uninstall(sim, id);
+        }
+    }
+
+    pub(super) fn close_preview(&mut self, sim: &str) {
+        self.staged = None;
+        if let Some(id) = self.preview_id.take() {
+            Self::uninstall(sim, &id);
+        }
+    }
+
+    fn uninstall(sim: &str, id: &str) {
+        if let Err(why) = exact_apple_tool::simulator::simctl(&["uninstall", sim, id]) {
+            eprintln!("exact dev (iOS): could not uninstall preview {id}: {why}");
         }
     }
 
@@ -146,7 +183,7 @@ impl Modules {
             let kept = self.checkout_pack.take().filter(|pack| pack.is_dir());
             let pack = kept.map_or_else(
                 || {
-                    dev_host::checkout_pack(app, || {
+                    dev_host::checkout_selection(app, preview.is_some(), || {
                         module_pack::check_selection(app, preview)?;
                         eprintln!(
                             "exact dev (iOS): preparing the simulator module SDK from source..."
@@ -159,6 +196,11 @@ impl Modules {
             self.checkout_pack = Some(pack.clone());
             (pack, None, None)
         };
+        let executable = self
+            .staged
+            .as_ref()
+            .filter(|staged| staged.id == id)
+            .map_or(&self.executable, |staged| &staged.executable);
         assemble_selection(
             &StampRequest {
                 app_dir: app,
@@ -175,7 +217,7 @@ impl Modules {
                 part_pin: pin.as_ref(),
             },
             Tools {
-                link: Some(&|input| self.executable.link(input)),
+                link: Some(&|input| executable.link(input)),
                 icons: Some(module_pack::stamp_icons),
                 prepare_signer: Some(&|_| sign::simulator(true)),
                 archive: false,
@@ -189,19 +231,35 @@ impl Modules {
 /// The executable is signed again for every plan. Compare the host build key
 /// and every resource outside the publication and its signature.
 pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
+    resource_files(bundle, Path::new("Hello"), false)
+}
+
+// The cohort records the unsigned executable and plan. Signing changes the executable
+// even when only preview.json and the source positions changed.
+pub(super) fn setup_digest(bundle: &Path) -> Option<String> {
+    let resources = resource_files(bundle, Path::new(bundle.file_stem()?), true).ok()?;
+    Some(exact_toolchain::digest(format!("{resources:?}").as_bytes()))
+}
+
+fn resource_files(
+    bundle: &Path,
+    executable: &Path,
+    include_cohort: bool,
+) -> std::io::Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
     for path in exact_engine_carrier::contents(bundle) {
         let name = path.strip_prefix(bundle).unwrap();
         if path.is_file()
+            && name != executable
+            && (include_cohort || name != Path::new("exact-cohort.json"))
             && !matches!(
                 name.to_str(),
                 Some(
-                    "Hello"
-                        | "hello.plan"
+                    "hello.plan"
                         | "hello.sites"
                         | "hello.selections"
+                        | "preview.json"
                         | "_CodeSignature/CodeResources"
-                        | "exact-cohort.json"
                         | "embedded.mobileprovision"
                 )
             )
@@ -333,7 +391,15 @@ pub(super) fn publish(
     // The running app reads source positions and styles from the tables of its own plan.
     let save = edit(next.path, true)?;
     send_edit(dir, &save)?;
+    if next.path.join("preview.json").is_file() {
+        publish_display(dir, &std::fs::read(next.path.join("preview.json"))?)?;
+    }
     *running = built;
+    Ok(())
+}
+
+pub(super) fn publish_display(dir: &Path, display: &[u8]) -> Result<()> {
+    preview(dir, &serde_json::from_slice(display)?)?;
     Ok(())
 }
 
@@ -357,7 +423,7 @@ pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
-fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
+fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,
@@ -380,14 +446,31 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
     let timeout = Some(Duration::from_secs(10));
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;
-    socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    if binary {
+        socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    }
     socket.write_all(bytes)?;
     let mut reply = String::new();
     BufReader::new(socket).read_line(&mut reply)?;
     if !reply.ends_with('\n') {
-        return Err("The simulator closed the connection before completing its reply.".into());
+        return Err(
+            "The development host closed the connection before completing its reply.".into(),
+        );
     }
-    applied(reply.as_bytes())
+    Ok(reply.into_bytes())
+}
+
+fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
+    applied(&exchange(dir, bytes, true)?)
+}
+
+/// Both development hosts accept a display record on the launcher's private socket.
+pub(super) fn preview(dir: &Path, display: &serde_json::Value) -> Result<serde_json::Value> {
+    let mut message = serde_json::to_vec(&serde_json::json!({"preview": display}))?;
+    message.push(b'\n');
+    let reply = exchange(dir, &message, false)?;
+    applied(&reply)?;
+    Ok(serde_json::from_slice(&reply)?)
 }
 
 pub(super) fn applied(reply: &[u8]) -> Result<()> {
@@ -403,7 +486,7 @@ pub(super) fn applied(reply: &[u8]) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn send_edit(_: &Path, _: &[u8]) -> Result<()> {
+fn exchange(_: &Path, _: &[u8], _: bool) -> Result<Vec<u8>> {
     Err("Simulator edits require macOS.".into())
 }
 

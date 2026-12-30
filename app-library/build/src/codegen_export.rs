@@ -149,7 +149,11 @@ pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr) -> Result<(), Str
 fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
     let source_name = src.name.as_str();
     let method = field_name(source_name);
-    let ret_ty = rust_type_expr(src.ret.as_ref().expect("active source ret"), "$crate::");
+    let returns_table = src.ret_table.is_some();
+    let ret_ty = match &src.ret_table {
+        Some(table) => format!("::exact_app::Table<$crate::{}>", type_name(&table.name)),
+        None => rust_type_expr(src.ret.as_ref().expect("active source ret"), "$crate::"),
+    };
 
     writeln!(
         out,
@@ -269,6 +273,12 @@ fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
         }
     };
 
+    let answer_expr = if returns_table {
+        "::exact_app::__private::Answer::Table(__ans.into_answer())"
+    } else {
+        "::exact_app::__private::Answer::Value(::exact_app::__private::ContractValue::to_value(&__ans))"
+    };
+
     writeln!(
         out,
         "                #[allow(non_snake_case)]\n                \
@@ -278,7 +288,7 @@ fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
              let __app = ::std::rc::Rc::clone($this);\n                \
              ::core::option::Option::Some(::std::boxed::Box::pin(async move {{\n                    \
                  let __ans = __call(&__app.0{call_args}).await?;\n                    \
-                 ::core::result::Result::Ok(::exact_app::__private::ContractValue::to_value(&__ans))\n                \
+                 ::core::result::Result::Ok({answer_expr})\n                \
              }}) as ::exact_app::__private::Answering)\n            \
          }}\n        \
      }} else {{\n            \
@@ -305,10 +315,30 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
     let mut digests = String::new();
     for func in &ir.direct_functions {
         let name = &func.name;
-        let ret_ty = match &func.ret {
-            DirectReturnIr::Number => "::core::primitive::f64".to_owned(),
-            DirectReturnIr::Bool => "::core::primitive::bool".to_owned(),
-            DirectReturnIr::Record { name, .. } => format!("$crate::{}", type_name(name)),
+        let (ret_ty, write_out) = match &func.ret {
+            DirectReturnIr::Number => (
+                "::core::primitive::f64".to_owned(),
+                "unsafe { out.cast::<::core::primitive::f64>().write(v) }".to_owned(),
+            ),
+            DirectReturnIr::Bool => (
+                "::core::primitive::bool".to_owned(),
+                "unsafe { out.cast::<::core::primitive::bool>().write(v) }".to_owned(),
+            ),
+            DirectReturnIr::Record { name, .. } => {
+                let ty = format!("$crate::{}", type_name(name));
+                (
+                    ty.clone(),
+                    format!("unsafe {{ out.cast::<{ty}>().write(v) }}"),
+                )
+            }
+            DirectReturnIr::Table { record, .. } => {
+                let ty = format!("::exact_app::Table<$crate::{}>", type_name(record));
+                (
+                    ty,
+                    "unsafe { out.cast::<::exact_app::abi::View>().write(v.into_direct_view()) }"
+                        .to_owned(),
+                )
+            }
         };
         let fn_ret = if func.fallible {
             format!("::core::result::Result<{ret_ty}, ::core::primitive::i32>")
@@ -318,16 +348,25 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
         let (mut lts, mut param_tys, mut reads) = (Vec::new(), Vec::new(), String::new());
         for (i, p) in func.params.iter().enumerate() {
             match p {
-                DirectParamIr::Table { record, .. } => {
-                    let lt = format!("'a{}", lts.len());
+                DirectParamIr::Table { record, owned, .. } => {
                     let rname = type_name(record);
-                    param_tys.push(format!("::exact_app::Rows<{lt}, $crate::{rname}>"));
-                    lts.push(lt);
-                    writeln!(
-                        reads,
-                        "                let a{i} = unsafe {{ ::exact_app::Rows::<$crate::{rname}>::open_direct(&(*args.add({i})).view) }}?;"
-                    )
-                    .unwrap();
+                    if *owned {
+                        param_tys.push(format!("::exact_app::Table<$crate::{rname}>"));
+                        writeln!(
+                            reads,
+                            "                let a{i} = unsafe {{ ::exact_app::Table::<$crate::{rname}>::from_direct(&(*args.add({i})).view) }}?;"
+                        )
+                        .unwrap();
+                    } else {
+                        let lt = format!("'a{}", lts.len());
+                        param_tys.push(format!("::exact_app::Rows<{lt}, $crate::{rname}>"));
+                        lts.push(lt);
+                        writeln!(
+                            reads,
+                            "                let a{i} = unsafe {{ ::exact_app::Rows::<$crate::{rname}>::open_direct(&(*args.add({i})).view) }}?;"
+                        )
+                        .unwrap();
+                    }
                 }
                 DirectParamIr::Number => {
                     param_tys.push("::core::primitive::f64".into());
@@ -382,7 +421,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
                  let _sig: {for_lt}fn({}) -> {fn_ret} = {name};\n            \
                  if {null_check} {{ return ::exact_app::slab::ERR_INVALID; }}\n            \
                  match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| -> ::core::result::Result<{ret_ty}, ::core::primitive::i32> {{\n{reads}                {call}\n            }})) {{\n                \
-                     ::core::result::Result::Ok(::core::result::Result::Ok(v)) => {{ unsafe {{ out.cast::<{ret_ty}>().write(v) }}; 0 }}\n                \
+                     ::core::result::Result::Ok(::core::result::Result::Ok(v)) => {{ {write_out}; 0 }}\n                \
                      ::core::result::Result::Ok(::core::result::Result::Err(c)) => if c == 0 {{ 1 }} else {{ c }},\n                \
                      ::core::result::Result::Err(payload) => {{ ::core::mem::forget(payload); ::exact_app::slab::ERR_PANIC }}\n            \
                  }}\n        \

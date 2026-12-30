@@ -1,10 +1,10 @@
 //! Pictures that a module of the app saved in the app's folder (LLP 1271.003 D1).
 use crate::detail::Detail;
-use crate::picture::{shown, Codec, File, Shown};
+use crate::picture::{shown, File, Shown};
+use crate::Artwork;
 use display::Picture;
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -16,6 +16,10 @@ const KEPT: Duration = Duration::from_secs(10);
 
 /// Whether `source` names a file of the app itself.
 pub(crate) fn owns(source: &str) -> bool {
+    #[cfg(feature = "clipboard-read-image")]
+    if exact_linux_api::pasted::names(source) {
+        return true;
+    }
     source.starts_with(ROOT)
 }
 
@@ -47,11 +51,10 @@ impl Own {
     }
 }
 
-/// Asks for the pictures below `folder`. The first one starts the thread that reads them.
+/// The first request for a file starts the thread that reads it.
 pub(crate) struct Files {
     own: Own,
-    folder: PathBuf,
-    codec: Codec,
+    art: Arc<Artwork>,
     detail: Detail,
     wake: Option<Wake>,
     /// Each file's source, and whether it failed before.
@@ -60,8 +63,7 @@ pub(crate) struct Files {
 
 impl Files {
     pub(crate) fn new(
-        folder: PathBuf,
-        codec: Codec,
+        art: Arc<Artwork>,
         detail: Detail,
         wake: Weak<impl Fn() + Send + Sync + 'static>,
     ) -> (Self, Own) {
@@ -73,8 +75,7 @@ impl Files {
         });
         let files = Self {
             own: own.clone(),
-            folder,
-            codec,
+            art,
             detail,
             wake: Some(wake),
             work: None,
@@ -107,8 +108,8 @@ impl Files {
         drop(held);
         if let Some(wake) = self.wake.take() {
             let (work, asked) = mpsc::channel::<(String, bool)>();
-            let (own, folder) = (self.own.0.clone(), self.folder.clone());
-            let (codec, detail) = (self.codec.clone(), self.detail.clone());
+            let own = self.own.0.clone();
+            let (art, detail) = (self.art.clone(), self.detail.clone());
             std::thread::spawn(move || loop {
                 let next = if expire(&own) {
                     asked.recv_timeout(KEPT)
@@ -117,7 +118,7 @@ impl Files {
                 };
                 match next {
                     Ok((source, again)) => {
-                        let state = match read(&folder, &source, &codec, &detail) {
+                        let state = match read(&art, &source, &detail) {
                             Ok(shown) => State::Ready(Instant::now(), shown),
                             Err(error) => {
                                 if !again {
@@ -129,7 +130,9 @@ impl Files {
                         let mut own = own.lock().unwrap();
                         let state = match (own.get(&source), state) {
                             // The page keeps the picture that it has.
-                            (Some(State::Loading(Some(size))), State::Failed(..)) => {
+                            (Some(State::Loading(Some(size))), State::Failed(..))
+                                if !detail.empty(&source) =>
+                            {
                                 detail.holds(&source, None);
                                 State::Taken(*size)
                             }
@@ -157,20 +160,171 @@ fn expire(own: &Held) -> bool {
     held.values().any(|state| matches!(state, State::Ready(..)))
 }
 
-fn read(folder: &Path, source: &str, codec: &Codec, detail: &Detail) -> Result<Shown, String> {
-    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
+fn read(art: &Artwork, source: &str, detail: &Detail) -> Result<Shown, String> {
     let within = |length: u64| match length {
         0..=MOST_BYTES => Ok(()),
         _ => Err(format!(
             "it has {length} bytes. The limit is {MOST_BYTES} (32 MiB)."
         )),
     };
+    let show = |bytes: Vec<u8>| {
+        within(bytes.len() as u64)?;
+        let cover = detail.cover(source, false);
+        let bytes = Arc::new(bytes);
+        #[cfg(feature = "provider-images")]
+        let input = bytes.clone();
+        let result = shown(bytes, File::Saved, &art.codec, &cover);
+        #[cfg(feature = "provider-images")]
+        if result.is_err() {
+            if let Some(answer) = fallback(art, source, &input, detail.target(source)) {
+                return answer;
+            }
+        }
+        result
+    };
+    #[cfg(feature = "clipboard-read-image")]
+    if exact_linux_api::pasted::names(source) {
+        let bytes = art
+            .pasted
+            .read(source, MOST_BYTES + 1)
+            .ok_or("Unknown pasted picture")?;
+        return show(bytes);
+    }
+    let folder = art.folder.as_ref().ok_or("Missing app folder")?;
+    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
     let length = file.metadata().map_err(|e| e.to_string())?.len();
     within(length)?;
     let mut bytes = Vec::with_capacity(length as usize);
     let read = file.take(MOST_BYTES + 1).read_to_end(&mut bytes);
     read.map_err(|e| e.to_string())?;
-    // The module can still be writing.
-    within(bytes.len() as u64)?;
-    shown(Arc::new(bytes), File::Saved, codec, detail.cover(source))
+    // The module can still be writing, so check the length again.
+    show(bytes)
+}
+
+#[cfg(feature = "provider-images")]
+fn fallback(
+    art: &Artwork,
+    source: &str,
+    bytes: &[u8],
+    cover: Option<(u32, u32)>,
+) -> Option<Result<Shown, String>> {
+    use exact_linux_api::providers::Saved;
+    let slug = Saved::owner(source)?;
+    let decode = art.decoders.as_ref()?.0.get(slug)?;
+    if !Saved::accepts(bytes) {
+        return None;
+    }
+    let edge = u32::from(exact_linux_api::PACKAGED_EDGE);
+    let target = cover
+        .filter(|&(w, h)| w != 0 && h != 0)
+        .unwrap_or((edge, edge));
+    let answer = {
+        let _guard = art.codec.0.lock().unwrap();
+        decode(bytes, target)?
+    };
+    Some(answer.and_then(|(raster, natural)| decoded(raster, natural, target)))
+}
+
+#[cfg(feature = "provider-images")]
+fn decoded(
+    raster: exact_linux_api::Raster,
+    natural: (u32, u32),
+    target: (u32, u32),
+) -> Result<Shown, String> {
+    let size = (raster.width, raster.height);
+    // A decoder can choose a smaller level. Asking again for the same box would loop.
+    let covered = (size.0.max(target.0), size.1.max(target.1));
+    let limit = (size != natural).then_some(crate::detail::Limit::Covered(covered));
+    #[cfg(all(windows, feature = "uniform"))]
+    let file = Some(crate::uniform::File::pixels(raster, natural));
+    #[cfg(all(windows, feature = "uniform"))]
+    let picture = Picture {
+        width: 1,
+        height: 1,
+        pixels: vec![0],
+    };
+    #[cfg(not(all(windows, feature = "uniform")))]
+    let picture = crate::picture::fit(raster, u16::MAX)?;
+    Ok(Shown {
+        picture,
+        natural: (natural.0 as f32, natural.1 as f32),
+        limit,
+        #[cfg(all(windows, feature = "uniform"))]
+        file,
+    })
+}
+
+#[cfg(all(test, feature = "provider-images"))]
+#[test]
+fn saved_decoder_respects_ownership_limits_and_an_unknown_box() {
+    let mut art = Artwork::default();
+    let decoder: exact_linux_api::providers::Decoder = Arc::new(|_, target| {
+        assert_eq!(target, (2048, 2048));
+        let raster = exact_linux_api::Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        Some(Ok((raster, (4000, 3000))))
+    });
+    art.decoders
+        .get_or_insert_with(Default::default)
+        .0
+        .insert("photo".into(), decoder);
+    let source = "app:/data/modules/photo/file";
+    let ask = |name, file: &[u8]| fallback(&art, name, file, Some((100, 0)));
+    assert!(ask("app:/data/modules/other/file", b"DOT").is_none());
+    assert!(ask(source, b"\x89PNG\r\n\x1a\n").is_none());
+    let mut heic = include_bytes!("../tests/files/red.heic").to_vec();
+    heic.resize((8 << 20) + 1, 0);
+    assert!(ask(source, &heic).is_none());
+    let shown = ask(source, b"DOT").unwrap().unwrap();
+    assert_eq!(shown.natural, (4000., 3000.));
+    assert_eq!(
+        shown.limit,
+        Some(crate::detail::Limit::Covered((2048, 2048)))
+    );
+}
+
+#[cfg(all(test, feature = "provider-images"))]
+#[test]
+fn saved_decoder_keeps_the_thumbnail_when_growth_fails() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("modules/photo");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a"), b"DOT").unwrap();
+    let source = "app:/data/modules/photo/a";
+    let mut art = Artwork::default();
+    art.folder = Some(data.path().to_owned());
+    let decoder: exact_linux_api::providers::Decoder = Arc::new(|_, target| {
+        if target == (80, 60) {
+            return Some(Err("no larger picture".into()));
+        }
+        assert_eq!(target, (40, 30));
+        let raster = exact_linux_api::Raster {
+            width: 40,
+            height: 30,
+            rgba: vec![255; 40 * 30 * 4],
+        };
+        Some(Ok((raster, (4000, 3000))))
+    });
+    art.decoders
+        .get_or_insert_with(Default::default)
+        .0
+        .insert("photo".into(), decoder);
+    let (send, done) = mpsc::channel();
+    let wake = Arc::new(move || send.send(()).unwrap());
+    let detail = Detail::default();
+    let (mut files, own) = Files::new(Arc::new(art), detail.clone(), Arc::downgrade(&wake));
+    let ask = |files: &mut Files, size, growing| {
+        detail.request(source, size);
+        assert_eq!(detail.wants(source), growing);
+        assert!(files.ask(source).is_none());
+        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(own.outcome(source), Some(Ok((4000., 3000.))));
+    };
+    ask(&mut files, (40, 30), false);
+    let _thumbnail = files.ask(source).unwrap();
+    ask(&mut files, (80, 60), true);
+    assert!(!detail.wants(source));
 }

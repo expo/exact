@@ -260,6 +260,7 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
         DirectReturnIr::Number => 8,
         DirectReturnIr::Bool => 1,
         DirectReturnIr::Record { layout, .. } => layout.size,
+        DirectReturnIr::Table { .. } => 24,
     };
 
     let mut extern_params = Vec::new();

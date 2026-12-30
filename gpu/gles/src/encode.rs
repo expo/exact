@@ -22,12 +22,20 @@ impl Readback {
         cx.glBindBuffer(gl::PIXEL_PACK_BUFFER, self.buffer.raw);
         let bytes = cx.buffer_read(gl::PIXEL_PACK_BUFFER, (width * height * 4) as usize);
         cx.glBindBuffer(gl::PIXEL_PACK_BUFFER, 0);
+        let mut bytes = bytes?;
+        // ES guarantees RGBA/UNSIGNED_BYTE for normalized color attachments.
+        if self.format == Format::R8Unorm {
+            for i in 0..bytes.len() / 4 {
+                bytes[i] = bytes[i * 4];
+            }
+            bytes.truncate(bytes.len() / 4);
+        }
         Some(ReplyBody::Readback {
             id: self.id,
             width,
             height,
             format: self.format,
-            bytes: bytes?,
+            bytes,
         })
     }
 }
@@ -55,6 +63,9 @@ pub(crate) struct Encoder<'a> {
     pub cx: &'a Rc<Context>,
     pub objects: &'a Objects,
     pub framebuffers: &'a mut Framebuffers,
+    #[cfg(target_os = "android")]
+    pub window: Option<&'a ffi::Window>,
+    pub presentation: Presentation,
     pub frame: &'a Frame,
 }
 
@@ -128,6 +139,28 @@ impl Encoder<'_> {
             }
             WriteTextureMip(into, region, bytes, pitch, layer, level) => {
                 self.write(into.index, region, *bytes, *pitch, [*layer, *level]);
+            }
+            CopyTexture {
+                source,
+                region,
+                target,
+                x,
+                y,
+            } => {
+                let source = self.texture(source.index).clone();
+                self.framebuffer(&[&source], None)?;
+                let into = self.texture(target.index);
+                cx.glBindTexture(into.target, into.name.raw);
+                cx.glCopyTexSubImage2D(
+                    into.target,
+                    0,
+                    *x as i32,
+                    *y as i32,
+                    region.x as i32,
+                    region.y as i32,
+                    region.width as i32,
+                    region.height as i32,
+                );
             }
             ReadTexture { texture, into } => {
                 let texture = self.texture(texture.index).clone();
@@ -225,8 +258,20 @@ impl Encoder<'_> {
                     cx.draw_indexed(mode, count, kind, offset, drawn, base);
                 }
             }
-            // The texture is the picture, and its first row is the top one.
-            Present { .. } | Destroy(..) => {}
+            #[cfg(target_os = "android")]
+            Present {
+                target: PresentTarget::Surface { texture, .. },
+            } => {
+                self.presentation = Presentation::PresentSkipped;
+                let source = self.texture(texture.index).clone();
+                self.framebuffer(&[&source], None)?;
+                self.presentation = self
+                    .window
+                    .expect("validated surface")
+                    .present(source.desc.size)?;
+            }
+            Present { .. } => self.presentation = Presentation::NotReported,
+            Destroy(..) => {}
             made => debug_assert!(create_key(made).is_some(), "preflight refuses {made:?}"),
         }
         Ok(())

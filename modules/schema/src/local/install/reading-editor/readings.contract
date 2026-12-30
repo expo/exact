@@ -1,25 +1,43 @@
 use reading-editor from "local/reading-editor"
-use ReadingDocument, Reading from "local/reading-editor"
+use ReadingDocument, Reading, ReadingSelection from "local/reading-editor"
 
 component Editor:
-  state doc = ReadingDocument(text="🌱生の声を生かす", readings=[
+  state doc = ReadingDocument(text="🌱生と生", readings=[
     Reading(start=2, end=3, reading="なま"),
-    Reading(start=6, end=7, reading="い"),
+    Reading(start=4, end=5, reading="い"),
   ], revision=0)
   state meaning = ""
+  state prompt: ReadingSelection? = none
+  state draft = ""
   action advance(value: ReadingDocument):
     doc = value
     focus("meaning")
   action edit(value: ReadingDocument):
     doc = value
+    prompt = none
+  action ask(selection: ReadingSelection):
+    prompt = some(selection)
+    draft = selection.reading
+  action annotate:
+    reading-editor.addReading(target="sentence", revision=doc.revision, start=4, end=5, reading="い")
+  action clearReading:
+    reading-editor.removeReading(target="sentence", revision=doc.revision, start=4, end=5)
   action correct:
-    reading-editor.correctReading(target="sentence", revision=doc.revision, start=7, end=8, reading="せい")
+    match prompt:
+      some(saved):
+        reading-editor.correctReading(target="sentence", revision=saved.revision, start=saved.start, end=saved.end, reading=draft)
+      none:
+        draft = ""
+    prompt = none
   view:
     scroll height="100%":
       column gap=12 padding=16:
-        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, lang="ja", font-family="Hiragino Sans", font-size="-exact-scaled(23px, -exact-body)", editReadingTitle="Edit Reading", editReading=ask)
+        if prompt != none:
+          input bind=draft aria-label="Reading" submit=correct
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
-        if doc.text == "🌱今生の声を生かす":
-          button "Change the second reading to せい" press=correct
+        if doc.text == "🌱生と生":
+          button "Remove the second reading" press=clearReading
+          button "Add い to the second 生" press=annotate
         text doc.text
         text doc.readings.length.toString()

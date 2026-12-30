@@ -1,9 +1,13 @@
 import CoreText
 import UIKit
 
+private func retainedPlan(_: some NSObject) -> Data? { nil }
+
 @inline(never)
 func loadBundledPlan() throws -> Data {
-  guard let url = Bundle.main.url(forResource: "hello", withExtension: "plan") else {
+  let bundle = Bundle.main
+  if let plan = retainedPlan(bundle) { return plan }
+  guard let url = bundle.url(forResource: "hello", withExtension: "plan") else {
     throw NSError(domain: "embed a compiled plan; rebuild the bundle", code: 1)
   }
   return try Data(contentsOf: url, options: .mappedIfSafe)
@@ -584,6 +588,7 @@ final class SessionView: UIView {
             committed = true
             followActivities(self)
             attachRangeReader(self, raw)
+            enableListPlacement(raw)
             resumeCanvasLaunch(self)
             #if !VIEWPORT
               take()
@@ -601,7 +606,10 @@ final class SessionView: UIView {
           attachTabBarControllerHook(self, owner)
         }
         publishWindowActivity()
-        if window != nil { presentWaitingModals() }
+        if window != nil {
+          presentWaitingModals()
+          syncDeparture(self)
+        }
       #endif
     }
   #endif
@@ -634,9 +642,8 @@ final class SessionView: UIView {
     #endif
     return bounds
   }
-  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-    super.traitCollectionDidChange(previous)
-    (bodyFont, typographyCache) = (nil, nil)
+  @inline(__always) func refreshBodyFonts() {
+    (bodyFont, typographyCache) = (previewBody(self), nil)
     for (id, view) in views {
       if let label = view as? UILabel {
         label.font = platformFont(id)
@@ -646,6 +653,10 @@ final class SessionView: UIView {
       }
       controlFace(id)
     }
+  }
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    refreshBodyFonts()
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
     if colourChanged { scheduleHatchAppearanceRefresh(self) }
     #if APPEARANCE
@@ -1093,6 +1104,7 @@ private func initialPublication<T: UIView>(_: T.Type)
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.
+@inline(__always) func syncDeparture(_: some UIView) {}
 private func prepareDeliveryHost(_: some UIView) {}
 
 private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
@@ -1162,7 +1174,7 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
 private func inspectorAutomation(
   _: some UIView, _ content: [Any], container _: @MainActor (NSObject) -> UIView?
 ) -> [Any] { content }
-private func enableListPlacement<T>(_: T) {}
+func enableListPlacement<T>(_: T) {}
 @inline(__always) func settleBarSelection<T: UIView>(_: T, _: Bool) {}
 private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}
@@ -1175,6 +1187,7 @@ private func refreshMountedOwners(_: some UIView) {}
 private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UIFont { f }
 /// `ContextClick` replaces this for an app that handles `contextmenu`.
 @inline(__always) private func moveContextClick(_: some UIView, to _: UIWindow?) {}
+@inline(__always) private func previewBody(_: some UIView) -> UIFont? { nil }
 @inline(__always) private func bodyTextFont<T: UIView>(_: T, _ body: UIFont, _ size: Float)
   -> UIFont
 {

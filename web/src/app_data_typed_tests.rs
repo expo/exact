@@ -73,7 +73,7 @@ impl Default for App {
 }
 
 impl App {
-    async fn notes(&self) -> Result<Vec<Note>, Error> {
+    async fn notes(&self) -> Result<Table<Note>, Error> {
         http::get(NOTES).send().await?.json()
     }
 
@@ -88,11 +88,11 @@ impl App {
     }
 
     async fn summarize(&self, orders: Table<Order>, min_price: f64) -> Result<Best, Error> {
-        // Exercises `rows`, `to_vec`, and `keep().await?` on the same `Order` & `Best` types
+        // Exercises `as_rows`, `to_vec`, `clone`, and `edit` on the same `Order` & `Best` types
         // used by the direct function `best`.
         let vec_copy = orders.to_vec();
-        let kept = orders.keep().await?;
-        let via_rows = kept.rows(|rows| best(rows, min_price));
+        let cloned = orders.clone();
+        let via_rows = best(cloned.as_rows(), min_price);
         let via_vec: f64 = vec_copy
             .iter()
             .filter(|o| o.active && o.unit_price >= min_price)
@@ -104,13 +104,13 @@ impl App {
         Ok(via_rows)
     }
 
-    async fn list_orders(&self) -> Result<Vec<Order>, Error> {
-        Ok(vec![Order {
+    async fn list_orders(&self) -> Result<Table<Order>, Error> {
+        Ok(Table::from(vec![Order {
             unit_price: 9.5,
             quantity: 2.0,
             active: true,
             sort: Sort::PriceAsc,
-        }])
+        }]))
     }
 
     async fn round_trip(&self, draft: Draft) -> Result<Envelope, Error> {

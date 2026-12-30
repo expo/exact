@@ -24,6 +24,25 @@ fn resolve(colour: Colour, own: Ink) -> Ink {
     }
 }
 
+fn own_ink(row: &TextNode) -> Ink {
+    row.layout
+        .filter(|l| l.text.colour())
+        .map_or(CANVAS_TEXT, |l| {
+            let role = if l.text.role_ink() { l.color } else { 0 };
+            (l.text.ink(l.color, l.dark), role)
+        })
+}
+
+#[cfg(all(exact_focus_look, target_os = "ios"))]
+pub(super) fn outline_ink(row: &TextNode, colour: Colour) -> [u32; 2] {
+    let (pair, role) = resolve(colour, own_ink(row));
+    if role == 0 {
+        pair
+    } else {
+        CANVAS_TEXT.0
+    }
+}
+
 /// A row that changes nothing yet.
 fn bare(node: u32) -> HoverFeedback {
     HoverFeedback {
@@ -175,11 +194,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             out.flags |= flag::HAS_SCALE;
             (out.scale_x, out.scale_y) = (x, y);
         }
-        let own = row.layout.filter(|l| l.text.colour());
-        let own = own.map_or(CANVAS_TEXT, |l| {
-            let role = if l.text.role_ink() { l.color } else { 0 };
-            (l.text.ink(l.color, l.dark), role)
-        });
+        let own = own_ink(row);
         if let Some(background) = look.background {
             let ([light, dark], role) = resolve(background, own);
             out.flags |= flag::HAS_BG;

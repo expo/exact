@@ -1219,7 +1219,7 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 ## color-picker: the platform's own picker for a color
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
-`input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
+`input type="color"` opens the picker of the browser, iOS, macOS, Linux or Windows. Its value is
 `#rrggbb` text by default. On iOS and macOS, add `alpha=true` to edit opacity
 and receive `#rrggbbaa`, such as `"#ffff0099"` for yellow at 60% opacity.
 `input` runs for each color a person tries and
@@ -1239,9 +1239,9 @@ component App:
       text "Highlighted text" background-color=tint
 ```
 
-On Linux it opens GTK's color dialog, which gives one color when the person
-presses Select, so `input` and `change` run once each. Android and Windows refuse
-it. Offer the colors as buttons or in a `select` there.
+Linux opens GTK's color dialog and Windows its own. Each gives one color when the
+person confirms it, so `input` and `change` run once each. Android refuses the
+control. Offer the colors as buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -2297,7 +2297,8 @@ Contract has no camera tag. A camera is a view of a package.
   `android.permissions`.
 - To show the camera and take a photo on iOS, Android or the web, list `@exact/media` in
   `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
-  Set `facingMode="user"` for the front camera.
+  Set `facingMode="user"` for the front camera. `startVideoRecording` and
+  `stopVideoRecording` record a video with sound from the same view.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.
@@ -2729,7 +2730,7 @@ component App:
         text name
 ```
 
-- To send the file on iOS, macOS or Linux, pass its `path` to a function in `app.ts` that calls
+- To send the file on Android, iOS, macOS, Linux or Windows, pass its `path` to a function in `app.ts` that calls
   `fetch(url, { method: "PUT", exactBodyFrom: path })`, with the grant `fs.read app:/tmp`
   (`docs/site/pages/typescript.md#send-an-app-file`).
 - `app.ts` cannot read the bytes there. To compute a SHA-256 or read a header on iOS or macOS,
@@ -2737,4 +2738,5 @@ component App:
   (`modules/AUTHORING.md#hash-a-picked-file`).
 - On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
   `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
-- Windows refuses `input type="file"`. Pick the file in a module there.
+- On Windows, `multiple` takes up to 64 files at once. To take every matching file of a folder, use
+  `webkitdirectory=true` on every host.

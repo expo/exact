@@ -1,4 +1,4 @@
-# test: exact-layout line_records a_lookup_is_polled_in_the_arena_it_began_in
+# test: exact-layout all line_records::a_lookup_is_polled_in_the_arena_it_began_in
 # expect: nothing refused the call
 --- a/layout/api/src/fragment.rs
 +++ b/layout/api/src/fragment.rs

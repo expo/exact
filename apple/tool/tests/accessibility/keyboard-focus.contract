@@ -1,4 +1,30 @@
+routes nav:
+  home "/" Home:
+    deck "/deck" Deck
+
+style Card:
+  border-radius=18
+  overflow="hidden"
+  background-color="#ff0000"
+  :hover:
+    background-color="#0000ff"
+  :focus-visible:
+    background-color="#00ff00"
+    outline="4px solid #ff00ff"
+    scale=0.8
+
+style Tool:
+  background-color="#ff0000"
+  width=88 height=44
+  :focus-visible:
+    background-color="#00ff00"
+
 component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Home(visitId: string):
   state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
   state locked = false
   state checked = false
@@ -33,6 +59,8 @@ component App:
   action pick(n: number):
     day = n
     firstWeek = false
+  action deck:
+    nav = push(nav, "/deck")
   action open:
     showModal("sheet")
   action hideButton:
@@ -65,30 +93,90 @@ component App:
             if firstWeek || week == 1:
               row role="row":
                 for n in [1, 2, 3] key=n:
-                  button `${week * 3 + n}` id=`day-${week * 3 + n}` width="5rem" height=44 role="gridcell" disabled=(week == 0 && n == 2) aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+                  button `${week * 3 + n}` appearance="none" class=Card id=`day-${week * 3 + n}` width="5rem" height=44 role="gridcell" disabled=(week == 0 && n == 2) aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
       column role="grid" aria-label="Custom" keydown=hear:
         row role="row":
           button "Today" role="gridcell" press=next
       row gap=12:
         text "Visit" href="https://example.com"
         text "Action" role="button" press=next
-        row role="button" aria-label="Tile" press=next:
+        row role="button" aria-label="Tile" width=88 height=44 press=next border-radius="18px 4px":
+          :hover:
+            background-color="#0000ff"
+            opacity=0.5
+          :focus-visible:
+            opacity=1
+            outline="4px solid AccentColor"
+            outline-offset=4
           text "Tile"
-      column role=(stage < 5 ? "grid" : "group") aria-label="Options":
+      column role=(stage < 6 ? "grid" : "group") aria-label="Options":
         row role="row":
           column role="gridcell" inert=(stage >= 1):
-            button "Lock" press=advance
+            button "Lock" appearance="none" class=Tool press=advance
           column role="gridcell" opacity=(stage >= 2 ? 0 : 1):
-            button "Fade" press=advance
+            button "Fade" appearance="none" class=Tool press=advance
           column role="gridcell" pointer-events=(stage >= 3 ? "none" : "auto"):
-            button "Block" press=advance
+            button "Block" appearance="none" class=Tool press=advance
           column role="gridcell" display=(stage >= 4 ? "none" : "flex"):
-            button "Hide" press=advance
-          button "Ungroup" role="gridcell" aria-selected=true press=advance
-      button "Sheet" press=open
+            button "Hide" appearance="none" class=Tool press=advance
+          button "Disable" appearance="none" class=Tool role="gridcell" disabled=(stage >= 5) press=advance
+          button "Ungroup" appearance="none" width=88 height=44 background-color="#ff0000" role="gridcell" aria-selected=true press=advance:
+            :focus-visible:
+              opacity=0.5
+              outline="none"
+      row gap=20:
+        button "Sheet" press=open
+        button "Show deck" press=deck
+        button "Relative" appearance="none" width=88 height=44 press=next:
+          :focus-visible:
+            outline-style="solid" outline-width="0.25rem" outline-color="#ff00ff"
+            outline-offset="0.25rem"
+        button "Local" appearance="none" width=88 height=44 font-size=20 press=next:
+          :focus-visible:
+            outline-style="solid" outline-width="0.2em" outline-color="#ff00ff"
+            outline-offset="0.2em"
+        button "Role" appearance="none" color="AccentColor" width=88 height=44 press=next:
+          :focus-visible:
+            outline="4px solid"
+        button "Thin" appearance="none" width=88 height=44 press=next:
+          :focus-visible:
+            outline="thin solid #ff00ff"
       dialog id="sheet" aria-label="Choices" width="100%" height=280:
-        row padding=40 gap=16:
+        row padding=40 gap=16 color="#00ffff":
           button "Cancel" press=leave
           if !hide:
-            button "Remove" press=hideButton
-          button "Done" press=leave
+            button "Remove" appearance="none" width=96 height=44 press=hideButton:
+              :focus-visible:
+                background-color="light-dark(#00ff00, #0000ff)"
+                outline="4px solid light-dark(#ff00ff, #ffff00)"
+          button "Done" appearance="none" width=88 height=44 press=leave:
+            :focus-visible:
+              background-color="#ff0000"
+              outline="4px solid"
+
+component Deck(visitId: string):
+  state hidden = false
+  state next = false
+  action hide:
+    hidden = true
+  action add:
+    next = true
+  view:
+    column role="group" aria-label="Deck" padding=40 gap=16:
+      button "Start" press=add
+      if !hidden:
+        button "Card" appearance="none" width=128 height=48 press=hide background-color="#ff0000":
+          :focus-visible:
+            background-color="#00ff00"
+            outline="4px solid #ff00ff"
+            opacity=0.75
+            scale=0.9
+      if next:
+        button "Plain" appearance="none" width=128 height=48 press=add background-color="#ff0000"
+      button "Finish" appearance="none" width=128 height=48 press=add:
+        :focus-visible:
+          background-color="#00ff00"
+          outline="4px solid #ff00ff"
+      list height=80:
+        for title in ["One", "Two"] key=title:
+          text title

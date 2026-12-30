@@ -299,6 +299,15 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     assert!(admits(movies, audio));
     let video = audio.replace("audio ", "video ");
     assert!(admits(movies, &video));
+    let parts = Links {
+        native: Some(&const { native_tables::NativeTables::DESKTOP_VIDEO.with_video_parts() }),
+        ..DYNAMIC
+    };
+    let bounded = format!("{video} startTime=1 endTime=2 loop=true");
+    assert!(admits(parts, &bounded));
+    assert!(!admits(movies, &bounded));
+    assert!(!admits(parts, &format!("{audio} startTime=1 endTime=2")));
+    assert!(!admits(parts, &format!("{video} controls=true")));
     let speed = Links {
         native: Some(&const { native_tables::NativeTables::DESKTOP_VIDEO.with_media_rate(true) }),
         ..DYNAMIC
@@ -500,7 +509,7 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn apple_hosts_take_file_filters_on_native_drop_targets() {
+fn apple_and_android_hosts_take_file_filters_on_native_drop_targets() {
     for (accepted, gap) in [
         ("x-exact/card", None),
         ("x-exact/card, x-exact/note", Some(&1)),
@@ -535,11 +544,7 @@ fn apple_hosts_take_file_filters_on_native_drop_targets() {
                 accepted,
                 "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
             );
-            let expected = if host != AdmissionHost::AndroidCanvas && filter {
-                None
-            } else {
-                gap
-            };
+            let expected = if filter { None } else { gap };
             assert_eq!(missing.get("value.prop.dropAccept"), expected, "{accepted}");
         }
     }
@@ -1143,7 +1148,7 @@ fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
 }
 
 #[test]
-fn apple_and_gtk_admit_the_pointer_on_native_hover() {
+fn native_hover_pointer_admission() {
     let plan = contract::compile(
         r#"component App:
   state x = 0
@@ -1169,9 +1174,49 @@ component Pad(hear: action(bool, PointerEvent)):
             missing.contains_key("handlers.hover-pointer"),
             !matches!(
                 host,
-                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk
+                AdmissionHost::UIKit
+                    | AdmissionHost::AppKit
+                    | AdmissionHost::Gtk
+                    | AdmissionHost::AndroidCanvas
             ),
             "{missing:?}"
+        );
+    }
+}
+
+#[test]
+fn android_hover_pointer_requires_a_canvas_box() {
+    let mut plan = contract::compile(
+        r#"component App:
+  state x = 0
+  action over(inside: bool, e: PointerEvent):
+    x = e.clientX
+  view:
+    text:
+      text "word" hover=over
+"#,
+    )
+    .unwrap();
+    for kind in [
+        NodeType::TextInput,
+        NodeType::NativeView,
+        NodeType::WebView,
+        NodeType::Text,
+    ] {
+        let source = plan
+            .nodes
+            .to_mut()
+            .iter_mut()
+            .find(|node| node.handlers.len != 0)
+            .unwrap();
+        source.node_type = kind as u8;
+        let missing = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert!(
+            missing.contains_key("handlers.pointer-source"),
+            "{kind:?} {missing:?}"
         );
     }
 }

@@ -1133,6 +1133,9 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
             }
             out.push_str("\treturn 0\n\n");
         }
+        DirectReturnIr::Table { .. } => {
+            out.push_str("\treturn -2\n\n");
+        }
     }
 }
 
@@ -1325,6 +1328,7 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
         DirectReturnIr::Number => 8,
         DirectReturnIr::Bool => 1,
         DirectReturnIr::Record { layout, .. } => layout.size,
+        DirectReturnIr::Table { .. } => 24,
     };
     let _ = writeln!(
         out,

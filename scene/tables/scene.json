@@ -5768,9 +5768,15 @@
         ["scale_x", "f32", "finite_nonneg"],
         ["scale_y", "f32", "finite_nonneg"],
         ["bg_light", "u32"],
-        ["bg_dark", "u32"]
+        ["bg_dark", "u32"],
+        ["outline", "u32", [0, 3]],
+        ["outline_width", "f32", "finite_nonneg"],
+        ["outline_offset", "f32", "finite"],
+        ["outline_light", "u32"],
+        ["outline_dark", "u32"]
       ],
       "rules": {
+        "outline": "0 keeps the platform effect, 1 hides it, 2 draws the colour pair and 3 draws the control's tint.",
         "flags": "The opacity, scale and background bits of HoverFeedback for the element's own keyboard focus."
       }
     }

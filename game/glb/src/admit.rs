@@ -267,10 +267,6 @@ pub(crate) struct Planned {
     pub side: u32,
 }
 
-fn chain(side: u32) -> u64 {
-    Encoding::Rgba8.chain_bytes(side) as u64
-}
-
 /// Reads the header of each picture a material names, and chooses the sides
 /// they are kept at.
 pub(crate) fn pictures<const KTX2: bool>(
@@ -278,7 +274,9 @@ pub(crate) fn pictures<const KTX2: bool>(
     bin: &[u8],
     name: &str,
     budget: &Budget,
+    encoding: Encoding,
 ) -> Result<Vec<Planned>, Fault> {
+    let chain = |side| encoding.chain_bytes(side) as u64;
     let (path, whole) = (name, true);
     let file = gltf::File {
         json,
@@ -340,7 +338,7 @@ pub(crate) fn pictures<const KTX2: bool>(
         };
         // The levels are made in one buffer and copied into the record.
         let decoding = picture::decoding::<KTX2>(bytes, &header, side).map_err(located)?;
-        let decoding = decoding + 2 * chain(side);
+        let decoding = decoding + 2 * Encoding::Rgba8.chain_bytes(side) as u64;
         if decoding > budget.decode_bytes {
             let allows = budget.decode_bytes;
             return Err(over(&place, "decode_bytes", decoding, allows));

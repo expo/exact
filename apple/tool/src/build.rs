@@ -11,6 +11,16 @@ use std::{
 };
 use swift_hooks::swift;
 
+/// App surfaces share the GPU archive with games but keep the app's UIKit session.
+pub(crate) fn standalone_drawing(manifest: &serde_json::Value, gpu: bool) -> bool {
+    let declared = |key: &str| {
+        manifest[key]
+            .as_object()
+            .is_some_and(|rows| !rows.is_empty())
+    };
+    !gpu || (declared("surfaces") && !declared("worlds"))
+}
+
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -71,7 +81,7 @@ fn build_at(
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
-    if manifest.json.pointer("/host/ios/extensions").is_some() {
+    let products = if manifest.json.pointer("/host/ios/extensions").is_some() {
         let id = manifest_id
             .as_deref()
             .filter(|_| !shared_host)
@@ -80,8 +90,10 @@ fn build_at(
                     "host.ios.extensions needs a standalone iOS build with an explicit app.id.",
                 )
             })?;
-        extensions::check(app_dir, &manifest, id, options.simulator)?;
-    }
+        extensions::check(app_dir, &manifest, id, options.simulator)?
+    } else {
+        Vec::new()
+    };
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;
@@ -198,7 +210,7 @@ fn build_at(
     };
     match action {
         BuildAction::SignPath { out, prepare } => {
-            actor::signed_product(inputs, out, prepare).map(Some)
+            actor::signed_product(inputs, out, prepare, products).map(Some)
         }
         _ => product_build::link(inputs, action),
     }
@@ -241,6 +253,8 @@ pub use transport::{byte_specimens, carrier_bindings};
 #[path = "launch_link_tests.rs"]
 mod launch_link_tests;
 
+#[cfg(test)]
+mod duo_lab_tests;
 #[cfg(test)]
 mod origin_tests;
 

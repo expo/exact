@@ -15,7 +15,7 @@ const VIEW: &str = "style Post\n  background-color = \"accent.fill\"\n\n\ncompon
 
 #[test]
 fn set_state_writes_a_state_part_and_its_inverse_gives_the_bytes_back() {
-    let dir = app("set-state", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     std::fs::write(&file, VIEW).unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -55,12 +55,11 @@ fn set_state_writes_a_state_part_and_its_inverse_gives_the_bytes_back() {
         VIEW,
         "the unformatted bytes back"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn unset_state_takes_the_row_and_its_emptied_block() {
-    let dir = app("unset-state", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = "style Post\n  background-color=\"accent.fill\"\n  :active\n    background-color=\"accent.pressed\"\n\ncomponent App\n  view\n    column class=Post\n      text \"Post\"\n";
     std::fs::write(&file, view).unwrap();
@@ -74,12 +73,11 @@ fn unset_state_takes_the_row_and_its_emptied_block() {
     let (_, _) =
         s.ask(json!({"method": "undo", "client": "one", "inverse": done["ok"]["inverse"]}));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), view);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_set_state_the_app_cannot_build_writes_nothing() {
-    let dir = app("refused-state", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     std::fs::write(&file, VIEW).unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -100,7 +98,6 @@ fn a_set_state_the_app_cannot_build_writes_nothing() {
             .contains("no file of the app declares `style Nope`"),
         "{missing}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a negative literal replaced whole; a row with a comment after it unset with its block (the
@@ -108,7 +105,7 @@ fn a_set_state_the_app_cannot_build_writes_nothing() {
 /// one name.
 #[test]
 fn set_state_holds_its_edges() {
-    let dir = app("state-edges", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = "style Post\n    background-color=\"#ffffff\"\n    :hover // a hover\n        opacity=-0.2 // dimmer\n\ncomponent App\n  view\n    column class=Post\n      text \"Post\"\n";
     std::fs::write(&file, view).unwrap();
@@ -144,7 +141,6 @@ fn set_state_holds_its_edges() {
         json!({"op": "set-state", "style": "Post", "state": "active", "row": "opacity=0.5\n  width", "value": "300px"}),
     );
     assert!(bad["error"].is_object(), "{bad}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a row in parentheses unset whole; a value over two lines refused (the server answers on);
@@ -152,7 +148,7 @@ fn set_state_holds_its_edges() {
 /// write.
 #[test]
 fn set_state_refuses_what_it_cannot_splice_and_a_linked_package() {
-    let dir = app("state-splice", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let vendor = dir.join("vendor/pkg");
     std::fs::create_dir_all(&vendor).unwrap();
@@ -235,7 +231,6 @@ fn set_state_refuses_what_it_cannot_splice_and_a_linked_package() {
             .count(),
         1
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a package linked file by file (a vendored directory with its `package.json`) is read-only;
@@ -243,7 +238,7 @@ fn set_state_refuses_what_it_cannot_splice_and_a_linked_package() {
 /// imported source stays the server's while the root does not parse.
 #[test]
 fn set_state_round_three_edges() {
-    let dir = app("state-edges3", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let vendor = dir.join("vendor/p");
     std::fs::create_dir_all(&vendor).unwrap();
@@ -304,7 +299,6 @@ fn set_state_round_three_edges() {
         broken["ok"]["files"]["ui/post.contract"].is_string(),
         "{broken}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// history and revert read a `.contract` file's state rows: an edit each,
@@ -312,7 +306,7 @@ fn set_state_round_three_edges() {
 /// back, refuses one moved on, and leaves the code.
 #[test]
 fn history_reads_state_rows_and_revert_plans_them() {
-    let dir = app("state-history", DESIGN);
+    let dir = app(DESIGN);
     let before = "style Post\n  opacity=1\n  :hover\n    opacity=0.9\n  :active\n    opacity=0.5\n\ncomponent App\n  view\n    column class=Post\n      text \"a\"\n";
     let after = "style Post\n  opacity=1\n  :hover\n    opacity=0.8\n  :active\n    opacity=0.4\n    background-color=\"#000000\"\n\ncomponent App\n  view\n    column class=Post\n      text \"b\"\n";
     // Now: hover moved on, active already back, the colour as the commit made it.
@@ -358,7 +352,6 @@ fn history_reads_state_rows_and_revert_plans_them() {
     assert_eq!(p["conflicts"][0]["edit"]["state"], "hover", "{planned}");
     assert_eq!(p["conflicts"][0]["now"], "0.7", "{planned}");
     assert_eq!(p["code"], json!(["app.contract"]));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a literal's kind counts (`0.5` to `"0.5"`, `true` to `false`); a style declared twice is
@@ -366,7 +359,7 @@ fn history_reads_state_rows_and_revert_plans_them() {
 /// stripped; a border row put back last is refused.
 #[test]
 fn history_holds_its_edges() {
-    let dir = app("state-history2", DESIGN);
+    let dir = app(DESIGN);
     let base = "style Post\n  opacity=1\n  :active\n    opacity=0.5\n    border-left-color=\"#00ff00\"\n\ncomponent App\n  view\n    column class=Post\n      :hover\n        opacity=0.9\n      text \"a\"\n";
     std::fs::write(dir.join("app.contract"), base).unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -499,5 +492,4 @@ fn history_holds_its_edges() {
             .contains("paint over"),
         "{shorts}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

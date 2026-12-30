@@ -35,16 +35,21 @@ component App:
         "    copyText(",
         "    openURL(\"https://help.example/\")\n    copyText(",
     );
-    for source in [module, copy, &*both] {
-        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
-    }
-    let sends = module
-        .replace("  action", "  mutation more as shape number\n  action")
-        .replace("  view:", "    send more = articles(2)\n  view:");
     let opens = copy.replace(
         "copyText(count.toString())",
         "openURL(\"https://help.example/\")",
     );
+    let sends = module
+        .replace("  action", "  mutation more as shape number\n  action")
+        .replace("  view:", "    send more = articles(2)\n  view:");
+    for source in [module, copy, &*both, &*opens, &*sends] {
+        assert_eq!(check(source, &[]), (0, String::new()), "{source}");
+    }
+    let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
+    for source in [module, copy] {
+        let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
+        assert_eq!(kept, (0, String::new()), "{source}");
+    }
     let windows = module
         .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
         .replace(
@@ -53,28 +58,18 @@ component App:
         );
     let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
     for (source, more, reason) in [
-        (&*sends, &[][..], "can only answer resource queries"),
         // Without `openWindow` the app can open its address.
-        (&windows, &[], "Linux commands require"),
+        (&*windows, &[][..], "Linux commands require"),
         (
             copy,
             &[("rust/answers.json", &b"{}"[..])],
             "in place of rust/answers.json",
         ),
         (copy, &[("app.json", uniform)], "uniform renderer draws no"),
-        (&*opens, &[], "openURL"),
         (
             module,
             &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
             "alongside a script",
-        ),
-        (
-            module,
-            &[(
-                "data/src/lib.rs",
-                &b"fn grants(&self) -> &str { \"secret.keep token\" }"[..],
-            )],
-            "secret.keep token",
         ),
     ] {
         let (code, message) = check(source, more);
@@ -599,61 +594,42 @@ fn seeded_linux_document_builds_require_a_linked_store() {
 }
 
 #[test]
-fn seeded_linux_rust_answers_require_the_current_inputs() {
-    let contract = include_str!("../../../apps/web-fixture/data/app.contract");
-    let manifest = include_bytes!("../../../apps/web-fixture/data/app.rust.json");
-    let entry = include_bytes!("../../../apps/web-fixture/data/rust/src/lib.rs");
-    let cargo = include_bytes!("../../../apps/web-fixture/data/rust/Cargo.toml");
+fn linux_takes_app_rs_whether_or_not_the_build_can_fix_its_answers() {
+    let contract = include_str!("../../../apps/web-fixture/data-rust/app.contract");
+    let manifest = include_bytes!("../../../apps/web-fixture/data-rust/app.json");
+    let entry = include_bytes!("../../../apps/web-fixture/data-rust/app.rs");
     let mut files: Vec<(&str, &[u8])> = vec![
         ("app.contract", contract.as_bytes()),
         ("app.json", manifest),
-        ("rust/Cargo.toml", cargo),
-        ("rust/src/lib.rs", entry),
+        ("app.rs", entry),
     ];
-    let refuse = |files: Files| {
-        for verb in ["check linux", "build linux --plan", "dev linux --once"] {
-            if !cfg!(all(target_os = "linux", target_arch = "x86_64")) && !verb.starts_with("check")
-            {
-                continue;
-            }
-            let (answer, dir) = run(&format!("exact {verb}"), files);
-            assert_ne!(answer.exit_code, 0);
-            assert!(
-                answer
-                    .findings
-                    .iter()
-                    .any(|f| f.message.contains("snapshot")),
-                "{verb} {:?}",
-                answer.findings
-            );
-            assert!(!dir.0.join("target/exact-linux").exists());
-        }
-    };
-    refuse(&files);
-    let raw = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../apps/web-fixture/data/rust/answers.json"),
-    )
-    .unwrap();
-    files.push(("rust/answers.json", &raw));
-    let (android, _) = run("exact check android", &files);
-    assert!(
-        super::finding(&android, "rust.module.package").is_none(),
-        "{:?}",
-        android.findings
-    );
     let (answer, dir) = run("exact check linux", &files);
     assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
     assert!(!dir.0.join("target").exists());
-    files.push(("app.ts", b""));
-    refuse(&files);
+    files.push((
+        "app.ts",
+        b"export function countLetters(_: string) { return 0; }",
+    ));
+    let (overlap, _) = run("exact check linux", &files);
+    assert_ne!(overlap.exit_code, 0);
     files.pop();
-    let changed = contract.replace("aaaaaabc", "new");
-    files[0].1 = changed.as_bytes();
-    refuse(&files);
-    files[0].1 = contract.as_bytes();
-    files[3].1 = br#"compile_error!("must not compile");"#;
-    refuse(&files);
+    files[2].1 = br#"use exact_app::Error;
+exact_app::export!(Letters: countLetters);
+#[derive(Default)]
+struct Letters {
+    n: std::cell::Cell<u32>,
+}
+impl Letters {
+    async fn count_letters(&self, _text: String) -> Result<f64, Error> {
+        let v = self.n.get();
+        self.n.set(v + 1);
+        Ok(f64::from(v))
+    }
+}
+"#;
+    // The build cannot fix this answer, so the app asks its library as it runs.
+    let (stateful, _) = run("exact check linux", &files);
+    assert_eq!(stateful.exit_code, 0, "{:?}", stateful.findings);
 }
 
 #[test]

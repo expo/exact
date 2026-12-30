@@ -82,7 +82,7 @@ mod hook_selection;
 #[path = "host_hooks.rs"]
 mod host_hooks;
 #[path = "row_raster.rs"]
-mod row_raster;
+pub(super) mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 #[path = "page_ground.rs"]
 mod page_ground;
@@ -609,6 +609,7 @@ pub(super) struct SwiftHooks {
     pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -659,6 +660,7 @@ pub(super) struct SwiftHooks {
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
     pub surface_colours: bool,
+    pub surface_editor: bool,
     pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
@@ -1019,6 +1021,27 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
+        out.when(
+            self.pointer_events && !self.touch_facts,
+            r#"
+@MainActor struct TouchFacts {
+  @inline(__always) func sample(_: UITouch, _: UIEvent, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
+  @inline(__always) func flags(_ device: Int) -> Int { device }
+  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.context_events && !self.touch_facts,
+            r#"
+@MainActor struct MenuFacts {
+  @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
+  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
+  @inline(__always) func value(_ point: String) -> String { point }
+}
+"#,
+        );
         out.when(
             self.pointer_events && !self.pointer_samples,
             r#"

@@ -121,6 +121,10 @@ pub struct App {
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
+    /// Compiled app code (`app.rs`, `app.c`) packaged beside the executable (LLP 1279).
+    #[cfg(feature = "app-code")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_code: Option<crate::AppCode>,
     /// Their bytecode, once the build has compiled them.
     #[serde(skip)]
     pub module: Vec<u8>,
@@ -298,6 +302,8 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         dev,
         uniform: json["renderer"] == "uniform",
         script: root.join("app.ts").is_file(),
+        #[cfg(feature = "app-code")]
+        app_code: None,
         module: Vec::new(),
         streams: String::new(),
         #[cfg(feature = "modules")]
@@ -359,6 +365,10 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     if app.picture_cache.is_some() {
         return true;
     }
+    #[cfg(feature = "app-code")]
+    if app.app_code.is_some() && app.dev && plan.router.is_some() {
+        return true;
+    }
     #[cfg(feature = "script")]
     if !app.module.is_empty() && downloads(&app.module) {
         return true;
@@ -394,6 +404,8 @@ fn first(refusals: Vec<Refusal>) -> String {
 
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
+    #[cfg(feature = "video")]
+    art.check_video(runner)?;
     if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
         return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
     }
@@ -450,5 +462,7 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }
+    #[cfg(feature = "video")]
+    art.check_video(runner)?;
     Ok((header.app, plan, art))
 }

@@ -1,9 +1,9 @@
 //! The generated TypeScript seam follows the plan types.
 //! @ref LLP 1027 D5 — a wrong-shaped answer is a build refusal.
 
-use std::path::{Path, PathBuf};
+use crate::folder::Folder;
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CONTRACT: &str = r#"
 type Item = {
@@ -23,31 +23,6 @@ component App:
   view:
     text `${items.length}`
 "#;
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "exact-types-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-
-    fn write(&self, file: &str, text: &str) {
-        std::fs::write(self.0.join(file), text).unwrap();
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.0).unwrap();
-    }
-}
 
 /// The app interface of `storage.fs.compressImage` (LLP 1069.002 A1) as
 /// docs/reference.md gives it: the declaration apps type-check against says
@@ -100,12 +75,12 @@ fn compress_image_is_declared_as_the_docs_give_it() {
 
 #[test]
 fn the_cli_emits_types_and_refuses_bad_inputs_without_touching_last_good_output() {
-    let fixture = Fixture::new();
+    let fixture = Folder::new();
     fixture.write("app.contract", CONTRACT);
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_contract"))
             .args(args)
-            .current_dir(&fixture.0)
+            .current_dir(&fixture)
             .output()
             .unwrap()
     };
@@ -120,7 +95,7 @@ fn the_cli_emits_types_and_refuses_bad_inputs_without_touching_last_good_output(
     );
     assert_eq!(
         stdout.stdout,
-        std::fs::read(fixture.0.join("app.d.ts")).unwrap()
+        std::fs::read(fixture.join("app.d.ts")).unwrap()
     );
     for args in [
         vec!["types"],
@@ -155,7 +130,7 @@ fn the_cli_emits_types_and_refuses_bad_inputs_without_touching_last_good_output(
     );
     assert_eq!(
         stdout.stdout,
-        std::fs::read(fixture.0.join("app.d.ts")).unwrap()
+        std::fs::read(fixture.join("app.d.ts")).unwrap()
     );
 }
 
@@ -317,22 +292,22 @@ fn unknown_handlers_continue_through_siblings_children_and_timer_targets() {
 
 #[test]
 fn types_check_is_read_only_and_build_reports_only_changed_declarations() {
-    let fixture = Fixture::new();
+    let fixture = Folder::new();
     fixture.write("app.contract", CONTRACT);
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_contract"))
             .args(args)
-            .current_dir(&fixture.0)
+            .current_dir(&fixture)
             .output()
             .unwrap()
     };
     let check = || run(&["types", "--check", "app.contract"]);
     assert_eq!(check().status.code(), Some(1));
-    assert!(!fixture.0.join("app.contract.d.ts").exists());
+    assert!(!fixture.join("app.contract.d.ts").exists());
     fixture.write("app.contract.d.ts", "stale");
     assert_eq!(check().status.code(), Some(1));
     assert_eq!(
-        std::fs::read_to_string(fixture.0.join("app.contract.d.ts")).unwrap(),
+        std::fs::read_to_string(fixture.join("app.contract.d.ts")).unwrap(),
         "stale"
     );
     // Under --json the array is the whole reply: the declaration is rewritten unsaid.
@@ -369,7 +344,7 @@ fn refreshes_does_not_declare_a_typescript_overlay_hook() {
 
 #[test]
 fn mutation_source_types_follow_compiled_sends_in_imported_and_inlined_actions() {
-    let fixture = Fixture::new();
+    let fixture = Folder::new();
     fixture.write(
         "composer.contract",
         "component Composer\n  props\n    post: action\n  state taps = 0\n  action activate\n    taps = taps + 1\n    post()\n  view\n    button \"Post\" press=activate\n",
@@ -378,7 +353,7 @@ fn mutation_source_types_follow_compiled_sends_in_imported_and_inlined_actions()
         "app.contract",
         "use Composer from \"./composer.contract\"\ncomponent App\n  resource status = status() as shape bool\n  mutation posted as shape bool\n  mutation changed as shape bool\n  action post\n    send posted = post-note()\n  action change\n    send changed = change-note()\n  view\n    column\n      Composer(post=post)\n      Composer(post=post)\n      button \"Change\" press=change\n",
     );
-    let plan = contract::compile_path(&fixture.0.join("app.contract")).unwrap();
+    let plan = contract::compile_path(&fixture.join("app.contract")).unwrap();
     let declarations = contract::typescript(&plan).unwrap();
     assert!(
         declarations.contains("export type MutationSource = \"change-note\" | \"post-note\";"),

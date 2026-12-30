@@ -31,6 +31,9 @@ pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::M
     Some(exact_plan::MutationsId(index as u32))
 }
 
+/// The prefix of the locals that hold the fields of merged updates.
+const FIELD: &str = "@field";
+
 /// Combine self-updates after analysis has proved their fields disjoint (LLP 1249 D3).
 /// Both the Plan and Lean consume this block.
 pub fn merge_updates<'a>(
@@ -94,7 +97,7 @@ pub fn merge_updates<'a>(
                 let Expr::NamedArg(key, value, site) = arg else {
                     unreachable!()
                 };
-                let name = format!("@field{i}_{}", at.len());
+                let name = format!("{FIELD}{i}_{}", at.len());
                 at.push(Stmt::Let {
                     name: name.clone(),
                     expr: *value.clone(),
@@ -167,11 +170,15 @@ impl Lowerer<'_> {
         if let Some(sites) = &mut self.sites {
             sites.current_action = Some(action);
         }
+        self.held = Default::default();
         let result = self.block(action, &mut asm, body, scope, &mut 0, None);
         if let Some(sites) = &mut self.sites {
             sites.current_action = None;
         }
         result?;
+        if !self.held.fits() && calls::has_call(body) {
+            return Err(self.oversized(action));
+        }
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {
             // The runtime identifies a write by its action and instruction offset.
@@ -208,19 +215,34 @@ impl Lowerer<'_> {
         call_params: Option<usize>,
     ) -> Result<(), LowerError> {
         // The enclosing block already considered every expanded call.
+        let source = stmts;
         let stmts = match call_params {
             Some(_) => Cow::Borrowed(stmts),
             None => merge_updates(stmts, &self.types.shapes, |name| {
                 matches!(scope.lookup(name), Some((Ref::Slot(_), _)))
             }),
         };
+        let params = call_params.unwrap_or(0);
+        self.held.bindings += calls::authored(&stmts[..params]);
+        self.held.statements += stmts.len() - params;
+        if let Cow::Owned(merged) = &stmts {
+            // A merge opens calls, whose parameters stay bindings, adds locals for fields and
+            // turns a branch that chooses a field into an expression.
+            let bindings = calls::straight_bindings(source) - calls::straight_bindings(merged);
+            let field = |s: &&Stmt| matches!(s, Stmt::Let { name, .. } if name.starts_with(FIELD));
+            let added = |s: &&Stmt| field(s) || calls::binds_capture(s);
+            let (before, after) = (calls::arms(source), calls::arms(merged));
+            self.held.bindings += bindings + before.bindings - after.bindings;
+            self.held.statements += before.statements - after.statements;
+            self.held.statements -= bindings + merged.iter().filter(added).count();
+        }
         let mut scope = scope.clone();
         let mut bound = 0;
         for (i, stmt) in stmts.iter().enumerate() {
             if let Stmt::Let { name, expr, .. } = stmt {
                 // Expanded calls start with a let for each capture and argument.
                 // Collection write sites address those locals outside the plan.
-                if i < call_params.unwrap_or(0) && self.origin.is_none() {
+                if i < params && self.origin.is_none() {
                     if let Some((source, ty)) = expr::immutable_binding(self, expr, &scope, *locals)
                     {
                         scope.push(vec![(name.clone(), source, ty.clone())]);
@@ -518,15 +540,8 @@ impl Lowerer<'_> {
         else {
             unreachable!()
         };
-        let index = self.action_names.get(callee.as_str()).copied();
-        if let Some(i) = index.filter(|&i| {
-            self.components.active_def.is_none()
-                && self.origin.is_none()
-                && self.actions[i] != action
-                && self.b.plan().action(self.actions[i]).params.len as usize == args.len()
-                && calls::size(body) >= 16
-                && self.shareable(i, body)
-        }) {
+        if let Some(i) = self.shared(action, stmt) {
+            self.held.bindings += args.len();
             let params = &self.types.components[self.components.active_component].actions[i];
             for (arg, want) in args.iter().zip(params) {
                 let have = expr::compile(self, asm, arg, scope, locals)?;
@@ -535,6 +550,7 @@ impl Lowerer<'_> {
             asm.call_action_prop(self.actions[i], arguments(args.len(), *span)?);
             return Ok(());
         }
+        let index = self.action_names.get(callee.as_str()).copied();
         let outer = self.sites.as_mut().map(|sites| {
             let own = index.and_then(|i| sites.actions.get(i)).map(|a| a.instance);
             std::mem::replace(&mut sites.callee, own)
@@ -760,6 +776,7 @@ impl Lowerer<'_> {
                     "startActivity" | "updateActivity" | "endActivity"
                 );
                 let declared_params = self.source_params.get(source.as_str()).cloned();
+                let motion = source == exact_plan::PERMISSION_SEND;
                 let shares = source == exact_plan::SHARE_SEND;
                 let args = if shares {
                     expr::command_args(source, args)
@@ -811,6 +828,15 @@ impl Lowerer<'_> {
                 self.record_host_call(action, asm, *span);
                 if shares {
                     self.record_share_files(action, asm, args[3]);
+                }
+                if motion {
+                    if let (Some(sites), [_, Some(Expr::Str(canvas, _))]) =
+                        (&mut self.sites, args.as_slice())
+                    {
+                        sites
+                            .motion_canvases
+                            .insert((action, asm.position() as usize), canvas.clone());
+                    }
                 }
                 asm.send(m, source, arguments(count, *span)?);
             }
@@ -1182,6 +1208,68 @@ fn arguments(count: usize, span: Span) -> Result<u16, LowerError> {
 const OPTIONAL_EVENTS: [&str; 4] = ["FocusEvent", "KeyboardEvent", "MouseEvent", "PointerEvent"];
 
 impl Lowerer<'_> {
+    /// The index of the action whose stored body the call `stmt` in `caller` runs, or `None` if
+    /// the caller holds a copy.
+    fn shared(&self, caller: ActionsId, stmt: &Stmt) -> Option<usize> {
+        let Stmt::Call {
+            action, args, body, ..
+        } = stmt
+        else {
+            return None;
+        };
+        let index = *self.action_names.get(action.as_str())?;
+        (self.shares_actions()
+            && self.actions[index] != caller
+            && self.b.plan().action(self.actions[index]).params.len as usize == args.len()
+            && calls::size(body) >= 16
+            && self.shareable(index, body))
+        .then_some(index)
+    }
+
+    /// A component compiled once and the plan of a collection expand every call.
+    fn shares_actions(&self) -> bool {
+        self.components.active_def.is_none() && self.origin.is_none()
+    }
+
+    /// The refusal of `action`, whose lowered body holds `self.held`.
+    fn oversized(&self, action: ActionsId) -> LowerError {
+        let index = self.actions.iter().position(|&id| id == action);
+        let index = index.expect("a lowered action is declared");
+        let once = self.components.active_def;
+        let mut defs = self.components.defs.values();
+        let actions = match defs.find(|def| Some(def.id) == once) {
+            Some(def) => &def.component.actions,
+            None => &self.root.actions,
+        };
+        let shared = |stmt: &Stmt| self.shared(action, stmt).is_some();
+        let (mut message, span) = match calls::oversized(actions, index, shared) {
+            Some(refusal) => (refusal.message, refusal.span),
+            // The updates of one record merge into the caller, with the calls that make them.
+            None => (
+                format!(
+                    "`{}` holds {} statements and {} argument bindings. The limit is {} of each. It holds a copy of each called action that updates a record it also updates elsewhere. Update the record in one place.",
+                    calls::shown(&actions[index].name),
+                    self.held.statements,
+                    self.held.bindings,
+                    calls::LIMIT
+                ),
+                actions[index].span,
+            ),
+        };
+        message += if self.origin.is_some() {
+            " An app with a synced collection holds a copy of each called action."
+        } else if once.is_some() {
+            " A component that keeps its own frame, as one with `key=` or with a task in a repeated row does, holds a copy of each action that it calls."
+        } else {
+            " A call to an action of at least 16 statements and parameters counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event."
+        };
+        LowerError {
+            id: "syntax-call-size",
+            message,
+            span,
+        }
+    }
+
     /// Whether the body of the root action at `index` can run apart from its callers. A host
     /// finds the commands, requests and event reads of a handler in the handler's own body.
     fn shareable(&self, index: usize, body: &[Stmt]) -> bool {

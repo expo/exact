@@ -1339,7 +1339,7 @@ fn only_section_disclosures_link_the_list_accessory() {
     for (view, linked) in [(button, false), (section.as_str(), true)] {
         let bindings = host_without("").emit(&plan(view)).unwrap();
         if linked {
-            assert!(crate::selection::uikit_native_hints(&plan(view), false));
+            assert!(crate::selection::native_hints(&plan(view)));
         }
         let path = crate::root().join("apple/panes/SectionDisclosure.swift");
         assert_eq!(bindings.required_sources.contains(&path), linked, "{view}");
@@ -1402,5 +1402,63 @@ fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
         assert_eq!(bindings.header.contains("recovery_order"), controls, "{view}");
         assert_eq!(bindings.swift.contains("extension SceneControlBase { override var canBecomeFocused:"), custom, "{view}");
         assert_eq!(bindings.required_cfgs.contains(&"exact_control_focus"), controls, "{view}");
+    }
+}
+
+#[test]
+fn keyboard_paint_links_without_pointer_tracking() {
+    for (state, focus, hover) in [
+        ("", false, false),
+        (":hover:\n        opacity=0.5", false, true),
+        (":focus-visible:\n        scale=1.02", true, false),
+        (":focus-visible:\n        outline=\"none\"", true, false),
+        (
+            ":focus-visible:\n        outline-style=\"none\"",
+            true,
+            false,
+        ),
+        (
+            ":focus-visible:\n        outline=\"2px solid AccentColor\"",
+            true,
+            false,
+        ),
+        (
+            ":focus-visible:\n        opacity=0.5\n      :hover:\n        scale=1.02",
+            true,
+            true,
+        ),
+    ] {
+        let page = plan(&format!(
+            "button appearance=\"none\" press=go:\n      {state}\n      text \"Open card\""
+        ));
+        let bindings = host_without(if hover { "" } else { "hover" })
+            .emit(&page)
+            .unwrap();
+        let linked = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
+        assert_eq!(linked("FocusLook.swift"), focus, "{state}");
+        assert_eq!(bindings.required_cfgs.contains(&"exact_focus_look"), focus);
+        assert_eq!(bindings.required_cfgs.contains(&"exact_hover_look"), hover);
+        assert_eq!(bindings.header.contains("_snapshot_hover_look"), hover);
+        assert_eq!(
+            bindings.swift.matches("func paintHover(").count(),
+            usize::from(focus || hover)
+        );
+    }
+}
+
+#[test]
+fn suppressing_a_keyboard_outline_needs_the_appearance_presenter() {
+    for prop in ["outline", "outline-style"] {
+        let page = plan(&format!(
+            "row role=\"button\" press=go:\n      :focus-visible:\n        {prop}=\"none\"\n      text \"Open card\""
+        ));
+        assert!(crate::selection::focus_look(&page));
+        let missing = refusals(Host::default(), &page);
+        for method in ["native_hints", "appearance"] {
+            assert!(
+                missing.iter().any(|(name, _)| name == method),
+                "{prop}: {missing:?}"
+            );
+        }
     }
 }

@@ -1,4 +1,5 @@
-//! Send the account provider's answer through the activity to the HTTP backend.
+//! Send requests through the activity to the HTTP backend: with the account provider's answer, and
+//! after the settings of the same action.
 use super::*;
 
 #[test]
@@ -11,21 +12,49 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
     let host = root.join("hybrid/app/src/main/java/exact/android");
     let account = fs::read_to_string(root.join("tool/src/native_views/Account.kt")).unwrap();
     let replies = fs::read_to_string(host.join("OwnerReplies.kt")).unwrap();
+    let settings = fs::read_to_string(host.join("settings/Settings.kt")).unwrap();
+    let settled = &settings[settings.find("fun ExactActivity.settingsSaved").unwrap()
+        ..settings.find("internal class SettingsNative").unwrap()];
     // Stand in for the browser, network and elapsed clock. Keep the exchange,
     // subject check, ticket settlement and dispatch in the same JVM.
     let login = &account[account.find("internal class Login").unwrap()
         ..account.find("private fun base64").unwrap()];
     let exchange = &account
         [account.find("private fun exchange").unwrap()..account.find("private fun read(").unwrap()];
+    let store = &account[account.find("private class GrantStore").unwrap()..];
+    let store = store
+        .replace("android.content.Context", "ExactModuleContext")
+        .replace(
+            r#"android.util.AtomicFile(java.io.File(app.noBackupFilesDir, "exact.account"))"#,
+            "FileSlot(app)",
+        )
+        .replace(r#"android.util.Log.e("Exact", "#, "app.errors.add(")
+        .replace("org.json.JSONArray", "Strings");
+    let store = format!(
+        "{}private fun keys() = app\n    private fun newKey() = app.newKey()\n    {}{}",
+        &store[..store.find("private fun keys()").unwrap()],
+        &store[store.find("fun load()").unwrap()..store.find("private fun newKey()").unwrap()],
+        &store[store.find("private fun encrypt(").unwrap()..]
+    );
     let dispatch = &replies[replies.find("fun ExactActivity.dispatchHttp").unwrap()..];
+    let bearer = fs::read_to_string(host.join("localcalls/BearerHttp.kt")).unwrap();
+    let bearer = &bearer[bearer.find("fun ExactActivity.dispatchBearer").unwrap()..];
     let source = format!(
-        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = exchange(\"code\")\n{exchange}}}\nprivate {dispatch}",
+        "{}\n{login}private fun signIn(context: ExactModuleContext): Login? = if (context.cancel) null else exchange(\"code\")\n{exchange}}}\n{store}\nprivate {settled}private {dispatch}\nprivate {bearer}",
         include_str!("AccountTest.kt")
     )
+    .replace("internal fun ExactActivity.sendHttp", "private fun ExactActivity.sendHttp")
+    .replace("private fun checked(", "fun checked(")
     .replace("internal class Account(", "private class Account(val provider: ExactModuleContext,")
-    .replace("android.os.SystemClock.elapsedRealtime()", "provider.now");
+    .replace("android.os.SystemClock.elapsedRealtime()", "provider.now")
+    .replace(r#"Uri.parse(authorization).getQueryParameter("resource")"#, "resource");
     let seeds = [
         ("real", "", ""),
+        (
+            "settings first",
+            " && priority == HTTP_PRIORITY_HIGH",
+            " && false",
+        ),
         ("substitution", "key to bearer", "key to value"),
         (
             "rewritten origin",
@@ -46,6 +75,47 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
             "require(!record.has(key) || record.get(key) == sub)",
             "Unit",
         ),
+        (
+            "renew expired bearer",
+            "exchange(tokenForm(form), initial)",
+            "throw IOException()",
+        ),
+        ("preserve 401", "renew(answer)", "renew(null)"),
+        (
+            "renewal subject",
+            "require(previous == null || previous.subject == subject)",
+            "",
+        ),
+        ("sent grant", "if (!attempted) initial = login", ""),
+        ("late 401", "login !== initial", "false"),
+        ("shared renewal", "pending.add(done)", "done(false)"),
+        (
+            "restore rotated grant",
+            "login = disk.load()",
+            "login = Login()",
+        ),
+        (
+            "invalid grant",
+            r#"response.opt("error") == "invalid_grant""#,
+            "false",
+        ),
+        (
+            "erase grant",
+            "save(next)",
+            "if (next.subject.isNotEmpty()) save(next)",
+        ),
+        (
+            "provider binding",
+            "Strings(config)",
+            "Strings(emptyList<String>())",
+        ),
+        (
+            "invalidated key",
+            "catch (_: java.security.InvalidKeyException)",
+            "catch (_: java.security.KeyStoreException)",
+        ),
+        ("retry GET", "answer.status == 401", "false"),
+        ("retry POST", "else if (mayRetry)", "else if (true)"),
         ("expired token", "now >= expires", "now > expires"),
         (
             "signed out",

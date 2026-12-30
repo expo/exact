@@ -2,7 +2,7 @@
 //! history a load replaced, and not yet taken, is not forwarded with the loaded
 //! world's publications.
 
-mod support;
+use crate::support;
 
 use exact_game_core::{data, Cue, Inbound, InputEvent, InputKind, Player};
 use exact_game_plant_life::host::{self, Told};

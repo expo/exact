@@ -9,6 +9,8 @@ use std::path::Path;
 pub(crate) mod client;
 #[path = "app_data_code.rs"]
 pub(crate) mod code;
+#[path = "app_data_code_bake.rs"]
+pub(crate) mod code_bake;
 #[path = "app_data_esm.rs"]
 pub(crate) mod esm;
 #[path = "app_data_rust.rs"]
@@ -122,6 +124,7 @@ pub(crate) fn specialize(
         }
         return specialize_app_code(
             compiled,
+            map,
             app,
             manifest,
             &names,
@@ -263,7 +266,8 @@ pub(crate) fn specialize(
 
 #[allow(clippy::too_many_arguments)]
 fn specialize_app_code(
-    compiled: &exact_plan::Plan,
+    compiled: &mut exact_plan::Plan,
+    map: &contract::SourceMap,
     app: &Path,
     manifest: &serde_json::Value,
     names: &[String],
@@ -300,7 +304,7 @@ fn specialize_app_code(
             "Remove dataActor from app.json or remove compiled app code",
         ));
     }
-    if !manifest["rust"]["module"].is_null() {
+    if !manifest["rust"]["module"].is_null() && !exact_library_build::drawing_only_module(app) {
         return Err(refuse(
             diagnostic::STATIC,
             format!("An app with {file} cannot also use rust.module; remove rust.module from app.json or remove {file}."),
@@ -398,26 +402,6 @@ fn specialize_app_code(
     }
 
     let ts_uses_direct = has_ts && exact_js_ts_build::calls::imports_direct(app);
-    let mut blocked_sources: Vec<String> = lang_sources
-        .iter()
-        .flat_map(|(_, used, _)| used.iter().cloned())
-        .collect();
-    if ts_uses_direct {
-        blocked_sources.extend(ts_sources.iter().cloned());
-    }
-    code::check_build_time_rendering(compiled, manifest, &blocked_sources, file).map_err(
-        |why| {
-            refuse(
-                diagnostic::STATIC,
-                why,
-                "Use client rendering for pages that call compiled app code",
-            )
-        },
-    )?;
-    esm::admit_resources(compiled, names)
-        .map_err(|why| refuse(diagnostic::STATIC, why, "Check resource declarations"))?;
-
-    let account = crate::admission::auth::declared(compiled);
     let inspected_direct = exact_library_build::direct::inspect(app).map_err(|why| {
         refuse(
             diagnostic::APP_CODE,
@@ -436,9 +420,52 @@ fn specialize_app_code(
         functions: inspected_direct.functions,
     };
     let has_direct = !direct_surface.functions.is_empty();
+
+    let all_compiled_sources: Vec<String> = lang_sources
+        .iter()
+        .flat_map(|(_, used, _)| used.iter().cloned())
+        .collect();
+    let langs_present: Vec<code::Language> = lang_sources.iter().map(|(l, _, _)| *l).collect();
+    code_bake::specialize_build_time(
+        compiled,
+        map,
+        app,
+        manifest,
+        &langs_present,
+        &all_compiled_sources,
+        &ts_sources,
+        ts_uses_direct,
+        has_direct,
+        &grants,
+        resolve,
+    )?;
+    for (_, used, _) in &mut lang_sources {
+        *used = code_bake::remaining_sources(compiled, used);
+    }
+    let mut remaining_names: Vec<String> = lang_sources
+        .iter()
+        .flat_map(|(_, used, _)| used.iter().cloned())
+        .collect();
+    remaining_names.extend(ts_sources.iter().cloned());
+    if !remaining_names.is_empty() {
+        esm::admit_resources(compiled, &remaining_names)
+            .map_err(|why| refuse(diagnostic::STATIC, why, "Check resource declarations"))?;
+    }
+
+    let account = crate::admission::auth::declared(compiled);
     let release = !development && !check_only;
 
     let any_compiled_sources = lang_sources.iter().any(|(_, used, _)| !used.is_empty());
+    if !any_compiled_sources && ts_sources.is_empty() && (!has_direct || !ts_uses_direct) {
+        return Ok(Some(Input::AppCode {
+            ts_inputs: esm::Inputs::new(),
+            ts_sources,
+            code_files,
+            direct: None,
+            module: esm::AppModule::default(),
+        }));
+    }
+
     if !any_compiled_sources && (!has_direct || !ts_uses_direct) {
         let (ts_path, ts_bytes) = ts_entry.expect("app.ts owns all sources");
         let (ts_inputs, ts_module) = esm::prepare_with_direct(

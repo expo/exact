@@ -1,5 +1,7 @@
 //! `select multiple`: what it takes, and the hosts that refuse it.
 
+use crate::folder::Folder;
+
 const APP: &str = r#"component App:
   state deck = true
   state verbs = false
@@ -15,8 +17,7 @@ const APP: &str = r#"component App:
 
 #[test]
 fn only_the_web_takes_an_unpaired_multiple_select() {
-    let dir = std::env::temp_dir().join(format!("exact-multiple-select-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, APP).unwrap();
     contract::compile_path_ported_for_target(&path, "web").unwrap();
@@ -39,7 +40,6 @@ fn only_the_web_takes_an_unpaired_multiple_select() {
             "{errors:?}"
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -132,8 +132,7 @@ component App:
         for t in tokens key=t.id:
           option t.label value=t.id selected=t.active
 "#;
-    let dir = std::env::temp_dir().join(format!("search-tokens-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, source).unwrap();
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
@@ -167,5 +166,4 @@ component App:
             .unwrap();
         assert!(errors[0].message.contains(fix), "{errors:?}");
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

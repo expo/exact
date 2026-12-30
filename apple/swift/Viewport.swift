@@ -1176,7 +1176,7 @@ extension SessionView {
     session.map(exact_session_viewport_cover) ?? false
   }
   var samplesBeforeOpen: Bool {
-    viewportCover || readsGlassAvailability(self)
+    viewportCover || readsOpeningDisplay(self)
   }
 
   func fitViewport(cover: Bool) {
@@ -1245,8 +1245,10 @@ extension SessionView {
     }
     // Flushing layout before reading view-local insets lets two rotations restore the held pair.
     let (size, insets) = (openingSize ?? contentRect.size, safeAreaInsets)
-    let font = Float(
-      UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
+    let font =
+      previewFont(self)
+      ?? Float(
+        UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize)
     guard size.width > 0, size.height > 0 else {
       return publish ? nil : "lay out a positive viewport before opening"
     }
@@ -1285,10 +1287,11 @@ extension SessionView {
 
 // Default zero-cost viewport sample hooks when `FoldHost.swift` is not linked (`P9`).
 // Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
+@inline(__always) private func previewFont(_: some UIView) -> Float? { nil }
 private func reportWindowCorners(_: some UIView, _: UnsafeMutableRawPointer) -> Int32 { 0 }
 private func reportDisplayCorner(_: some UIView, _: UnsafeMutableRawPointer) -> Int32 { 0 }
 private func prepareFoldHost(_: some UIView) {}
-private func readsGlassAvailability(_: some UIView) -> Bool { false }
+private func readsOpeningDisplay(_: some UIView) -> Bool { false }
 private func sampleSheetPresenter(_: some UIView) {}
 private func settleWindowPlacement(_: some UIView, from _: CGSize) {}
 

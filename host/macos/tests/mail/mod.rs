@@ -1462,3 +1462,16 @@ fn pinch_on_appkit() {
         include_str!("PinchWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "pastes into an empty list through the standard Edit menu in an AppKit window"]
+fn focused_lists_paste_cards() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Paste",
+            include_str!("../../../../modules/packages/clipboard/tests/cards.contract"),
+            include_str!("ListPasteWindow.swift"),
+        );
+    }
+}

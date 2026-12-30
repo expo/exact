@@ -1,6 +1,6 @@
 # Write app logic in Rust
 
-An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code on a Mac, an iPhone and Android, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
+An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), and [`app.blood`](blood.md); each source or direct function lives in one file.
 
@@ -71,34 +71,31 @@ struct App {
 }
 
 impl App {
-    async fn trips(&self) -> Result<Vec<Trip>, Error> {
-        let mut trips = vec![trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
-        trips.extend(self.added.get());
-        Ok(trips)
+    async fn trips(&self) -> Result<Table<Trip>, Error> {
+        let trips = [trip("Harbor", 4.0, 14.0), trip("Forest", 18.0, 52.0)];
+        Ok(trips.into_iter().chain(self.added.get()).collect())
     }
 
     async fn summarize(&self, trips: Table<Trip>, least: f64) -> Result<Summary, Error> {
-        Ok(trips.rows(|rows| {
-            let mut summary = Summary {
-                count: 0.0,
-                km: 0.0,
-                fastest: "none".into(),
-            };
-            let mut best = 0.0;
-            for trip in rows {
-                if trip.km() < least {
-                    continue;
-                }
-                summary.count += 1.0;
-                summary.km += trip.km();
-                let speed = trip.km() / trip.minutes();
-                if speed > best {
-                    best = speed;
-                    summary.fastest = trip.name().into();
-                }
+        let mut summary = Summary {
+            count: 0.0,
+            km: 0.0,
+            fastest: "none".into(),
+        };
+        let mut best = 0.0;
+        for trip in trips.iter() {
+            if trip.km() < least {
+                continue;
             }
-            summary
-        }))
+            summary.count += 1.0;
+            summary.km += trip.km();
+            let speed = trip.km() / trip.minutes();
+            if speed > best {
+                best = speed;
+                summary.fastest = trip.name().into();
+            }
+        }
+        Ok(summary)
     }
 
     async fn add_trip(&self, name: String, km: f64) -> Result<Saved, Error> {
@@ -159,10 +156,11 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `T?` | `Option<T>` |
 | `type Trip = { .. }` | `struct Trip`, with the same fields in Rust's spelling |
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
-| `T[]` as a result | `Vec<T>` |
-| `T[]` as a parameter | `Table<T>` if `T` is a record of numbers, booleans and strings, otherwise `Vec<T>` |
+| `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
 
-A `Table` is a list that Exact shares without making a Rust value for each row. `trips.rows(|rows| ..)` lends you the rows, and `trips.to_vec()` copies them. The rows are gone at the next `.await`. To use them after it, call `trips.keep().await?`, which keeps the same memory until you drop it.
+A `Table` is a list that Exact and your code share without a copy. Read it with `trips.iter()`, `trips.get(0)` or `trips.to_vec()`. Make one from any iterator with `.collect()`, from a `Vec` with `Table::from(rows)`, or row by row with `TableBuilder`. `trips.edit()` gives you a table to change, and copies the rows only if someone else still holds them.
+
+You can keep a `Table` across an `.await`, in a `State`, or on another thread. A clone shares the same rows. A table holds up to 4 GiB in an installed app. On the web, one call passes at most 16 MiB of tables, and `app.rs` keeps at most 256 MiB.
 
 ## Keep values between calls
 
@@ -216,7 +214,7 @@ component App:
 ```
 
 ```rust app.rs
-use exact_app::{http, Error};
+use exact_app::{http, Error, Table};
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -227,7 +225,7 @@ const NOTES: &str = "http://127.0.0.1:4801/notes";
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Vec<Note>, Error> {
+    async fn notes(&self) -> Result<Table<Note>, Error> {
         http::get(NOTES).send().await?.json()
     }
 
@@ -248,7 +246,11 @@ impl App {
 - A reply has a `status`, `headers`, `header(name)` and `body`. A status such as 404 is a reply and not an error.
 - `reply.json()` uses the names and defaults of your Contract types. It skips fields that the type does not name. If a value does not fit, the error has the code `E_JSON` and says where, as in `at /items/1/title`.
 - A request to a server that `grants` does not list fails with the code `E_NETWORK`.
-- A request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes.
+- On a Mac, an iPhone and Android, plain HTTP reaches only the device itself and its local network, whatever you grant. Use HTTPS for any other server.
+- To reach one device on the local network, grant its address, as in `net.fetch http://[fd00::7]:1400`, and use the same address in the URL. On Android, a grant for plain HTTP must name the IP address, also for a server on the device itself: `127.0.0.1` and not `localhost`.
+- To reach any device on the local network, grant `net.fetch local-network`. The URL then needs a private or link-local IP address, or a name that ends in `.local`. This grant does not cover a server on the device itself. On Android, it also opens plain HTTP for the rest of the app, such as pictures and web views.
+- To send plain HTTP to another device from an iPhone, also write the reason that iOS shows the person in `host.ios.localNetworking`. On a Mac, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`.
+- On a Mac, an iPhone and Android, a request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes. On the web, Exact sets no time limit unless you write `timeout(duration)`.
 
 ### Do several things at once
 
@@ -269,11 +271,15 @@ spawn(async {
 });
 ```
 
-All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone, Linux, Windows and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
 
 ### Allow web pages
 
-On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A reply that redirects is an error there.
+On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). Three more rules apply there:
+
+- A reply that redirects is an error. Request the final address.
+- A reply larger than 16 MiB is an error. Ask the server for the data in smaller parts.
+- The web refuses `net.fetch local-network` in an app with `app.rs`. List the origin of each server under `grants` instead.
 
 ## Report a failure
 
@@ -299,7 +305,7 @@ Exact adds the rest, so the file can hold only `[dependencies]` and dependencies
 
 ## Use threads and the system
 
-On a Mac, an iPhone and Android, `app.rs` is ordinary native code. It can start threads, open sockets and call the system's own libraries. `exact_app::thread(|| ..).await?` runs a closure on another thread and gives you its result, while other calls go on.
+On a Mac, an iPhone, Android, Linux and Windows, `app.rs` is ordinary native code. It can start threads, open sockets and call the system's own libraries. `exact_app::thread(|| ..).await?` runs a closure on another thread and gives you its result, while other calls go on.
 
 `grants` cover what the code asks Exact to do, such as `http::get`. They do not confine what native code or its crates do by themselves, so choose crates as you would for any native app.
 
@@ -307,7 +313,7 @@ On the web, `app.rs` runs on the page's own thread, without threads or sockets. 
 
 ## Call Rust from TypeScript
 
-`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings and rows, and returns a number, a boolean, or a record of them.
+`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings, `Rows<'_, T>` or `Table<T>`, and returns a number, a boolean, a record of them, or a `Table<T>` (handed back to `app.ts` as the same zero-copy table handle `exact:table` reads).
 
 ```json app.json
 {
@@ -375,17 +381,36 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 
 ## Where it runs
 
-| Host | `app.rs` |
-| --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet. Use [Rust data requests](rust-data.md) or `app.ts` |
-| Apple Watch | No |
-| `exact test`, `exact test web` | Yes |
+| Host | `app.rs` | What you need |
+| --- | --- | --- |
+| Mac, iPhone, Apple Watch, widgets (iPhone, Apple Watch, Mac), Android, web | Yes | [Rust](https://rust-lang.org/tools/install) and the host's usual Exact tools |
+| Linux | Yes | Rust, a C compiler (`cc`), GTK 4 (`libgtk-4-1 >= 4.14`), and `libsoup-3.0-0` when `app.json` grants `net.fetch` (pre-installed on GNOME/GTK desktops and declared automatically in `.deb` packages) |
+| Windows | Yes | Rust and Visual Studio's "Desktop development with C++" build tools (MSVC). Standalone `app.rs` builds need no `clang-cl`; combining `app.rs` with `app.ts` also needs `clang-cl` (`CC_x86_64_pc_windows_msvc`) when building a host from source |
+| `exact test`, `exact test web` | Yes | Rust (hostless `exact test` builds and runs `app.rs` natively) |
+
+On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only when `net.fetch` is granted) with HTTP/2, system certificates and GNOME/environment proxy settings. On Windows, requests use Windows' asynchronous WinHTTP client (linked only when `net.fetch` is granted) with HTTP/2 and HTTP/3, system certificates and Windows proxy settings.
+
+### Widgets and Apple Watch
+
+When an app declares a `watch` entry or `widgets` with a `refresh` source exported by `app.rs`, Exact links the compiled app code library into the watch app and into the iPhone, Apple Watch, and Mac widget extensions. The watch app and widget extensions get the full library session — including `http`, tables, and concurrent calls — without artificial Exact limits.
+
+WidgetKit enforces its own operating-system limits on every widget extension:
+
+- **Reload budget:** WidgetKit caps timeline reloads per widget (typically 40–70 reloads per day under normal use) and ignores further reload requests until the budget replenishes ([Keeping a widget up to date](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date)).
+- **Execution time and networking:** Timeline reloads run briefly in the background; extensions must complete requests promptly or hand long downloads to background `URLSession` tasks ([Making network requests in a widget extension](https://developer.apple.com/documentation/widgetkit/making-network-requests-in-a-widget-extension)).
+- **Extension memory:** Widget extensions have a tight system memory limit (approximately 30 MB on iOS and watchOS); exceeding it terminates the extension ([Creating a widget extension](https://developer.apple.com/documentation/widgetkit/creating-a-widget-extension)).
+
+### Answers fixed at build time
+
+For web pages rendered at build time (`render=build` or `web.url_states`) and for first-frame baking, Exact compiles `app.rs` for the build machine and calls its pure sources natively during the build. A source that sends an HTTP request, reads the system clock, or keeps state between calls is never fixed silently: build-time web rendering refuses it with the reason, and native hosts leave it live at runtime.
+
+### Current limits
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
-- collections, signed updates, `dataActor`, and a crate in `rust.module.package`
-- on an iPhone, also `background_tasks`, a canvas that Rust draws, and a prebuilt host pack
-- on the web, a page that is rendered when you build it
+- collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
+- on an iPhone, also `background_tasks`, a Rust 3D world, and a prebuilt host pack
+
+On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 
 `exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.

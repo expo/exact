@@ -29,7 +29,11 @@ pub(super) const UNIFORM_FLAGS: &str =
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    pub custom_sidebar: bool,
+    pub provider_images: bool,
     pub clipboard_rgba: bool,
+    pub clipboard_read_image: bool,
+    pub clipboard_write_image: bool,
     pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,
     originals: BTreeMap<String, PathBuf>,
     /// The providers that the program loads.
@@ -135,6 +139,9 @@ pub fn package() -> Result<Package, String> {{
     pub fn identity(&self, protocol: &str) -> [u8; 32] {
         let mut digest = Sha256::new();
         digest.update(protocol);
+        if self.custom_sidebar {
+            digest.update(b"custom-sidebar");
+        }
         for (path, data) in &self.files {
             digest.update(Sha256::digest(path.as_bytes()));
             digest.update(Sha256::digest(data));

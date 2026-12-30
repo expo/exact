@@ -67,7 +67,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
-        self.resize_placed_at::<true>(next, gap, Some(window), native, false)
+        let mut width = next.width;
+        if self.view.sites.custom_sidebar() {
+            if let Some(frames) = frames {
+                width = (f64::from(frames.content.width) / frames.page_zoom) as f32;
+            }
+        }
+        self.resize_placed_at::<true>(next, gap, Some(window), native, false, width)
     }
 
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
@@ -81,7 +87,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             next.font = viewport.font;
             next.safe_area = insets;
             let gap = self.window.layout_env().keyboard_gap;
-            return self.resize_placed_at::<true>(next, gap, None, None, false);
+            return self.resize_placed_at::<true>(next, gap, None, None, false, next.width);
         }
         self.log.resize_refused = None;
         let Some(values) = LayoutEnv::edges_units(inset_edges(insets)) else {
@@ -139,6 +145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.viewport,
                 self.window.body,
                 Sample {
+                    points: self.window.points.unwrap_or(env.viewport),
                     preferences: self.window.preferences(),
                     ..Sample::from_env(&env)
                 },

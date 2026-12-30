@@ -15,7 +15,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let mut sample = self.viewport_sample();
             sample.keyboard_height = height;
             // This is already a queued turn. Later input must stay behind it.
-            match self.resize_placed_at::<false>(sample, 0., None, None, true) {
+            match self.resize_placed_at::<false>(sample, 0., None, None, true, sample.width) {
                 Verdict::Accepted | Verdict::Idle => {}
                 refused => return refused,
             }

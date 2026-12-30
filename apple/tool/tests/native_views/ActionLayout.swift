@@ -14,11 +14,16 @@ import UIKit
     window.rootViewController = root
     root.view.addSubview(row)
     window.makeKeyAndVisible()
-    let items = [
-      FitAction(
-        id: "hard", titles: ["Beaucoup trop difficile", "Trop\ndifficile"], symbol: "minus"),
-      FitAction(id: "easy", titles: ["Trop facile", "Trop\nfacile"], symbol: nil),
-    ]
+    func grades(disabled: Bool) -> [FitAction] {
+      [
+        FitAction(
+          id: "hard", titles: ["Beaucoup trop difficile", "Trop\ndifficile"], disabled: disabled,
+          symbol: "minus"),
+        FitAction(
+          id: "easy", titles: ["Trop facile", "Trop\nfacile"], disabled: disabled, symbol: nil),
+      ]
+    }
+    let items = grades(disabled: false)
     try instance.update(.init(items: items, spacing: 8))
     row.layoutIfNeeded()
     precondition(sizes.isEmpty)
@@ -42,15 +47,33 @@ import UIKit
     // This simulator executable has no application to dispatch target-action.
     let action = buttons[1].actions(forTarget: row, forControlEvent: .primaryActionTriggered)!
       .first!
+    buttons[0].accessibilityTraits.insert(.selected)
+    let frames = buttons.map(\.frame)
+    try instance.update(.init(items: grades(disabled: true), spacing: 8))
+    precondition(buttons[0].accessibilityTraits.contains(.selected))
+    for button in buttons {
+      precondition(!button.isEnabled)
+      precondition(button.accessibilityTraits.contains(.notEnabled))
+      _ = row.perform(NSSelectorFromString(action), with: button)
+    }
+    precondition(events.isEmpty && buttons.map(\.frame) == frames)
+    precondition(check(600, 0) == initial)
+    precondition(check(268, 1) > initial && buttons.map(\.frame) == frames)
+    try instance.update(.init(items: items, spacing: 8))
+    precondition(
+      buttons.allSatisfy { $0.isEnabled && !$0.accessibilityTraits.contains(.notEnabled) })
+    precondition(buttons[0].accessibilityTraits.contains(.selected))
     _ = row.perform(NSSelectorFromString(action), with: buttons[1])
     precondition(events.count == 1 && events[0].contains("activated") && events[0].contains("easy"))
     precondition(check(600, 0) == initial)
     let long = FitAction(
-      id: "hard", titles: ["A very long word and a lot of words to wrap here"], symbol: "minus")
-    let short = FitAction(id: "easy", titles: ["Two"], symbol: nil)
+      id: "hard", titles: ["A very long word and a lot of words to wrap here"], disabled: true,
+      symbol: "minus")
+    let short = FitAction(id: "easy", titles: ["Two"], disabled: false, symbol: nil)
     try instance.update(.init(items: [long, short], spacing: 8))
     row.frame.size.width = 208
     row.layoutIfNeeded()
+    precondition(!buttons[0].isEnabled && buttons[1].isEnabled)
     let label = buttons[0].titleLabel!
     precondition(label.frame.height > initial && buttons[0].bounds.contains(label.frame))
     precondition(sizes.last?.height == buttons[0].bounds.height)

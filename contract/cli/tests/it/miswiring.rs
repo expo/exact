@@ -3,6 +3,7 @@
 //! host would refuse or ignore at run time; each names its repair, fails no
 //! build, and what the compiler cannot see through is given the benefit.
 
+use crate::folder::Folder;
 /// The ids and lines of the warnings `src` earns, after checking that it
 /// still compiles.
 fn warned(src: &str) -> Vec<(String, u32)> {
@@ -397,14 +398,11 @@ fn a_navigation_split_where_no_host_reads_it_is_named_with_its_repair() {
 const IMAGE: &str = "lower-image-source";
 
 /// The warnings of a file that uses a package part (`exact:content`), as a build prints them.
-fn warned_file(name: &str, src: &str) -> Vec<(String, u32, String)> {
-    let dir = std::env::temp_dir().join(format!("exact-miswiring-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn warned_file(src: &str) -> Vec<(String, u32, String)> {
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, src).unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
-    let _ = std::fs::remove_dir_all(&dir);
     if let Err(e) = result {
         panic!("a warning never fails a build: {e:?}\n{src}");
     }
@@ -419,7 +417,7 @@ fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair(
     // habit-tracker, `EmptyState(symbol="sparkles")` drew a blank, and event-rsvp's
     // `symbol="calendar"` the same; the warning points at the call's own line.
     let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\" alt=\"\"\n      image \"banner\" alt=\"\"\n";
-    let got = warned_file("blank", src);
+    let got = warned_file(src);
     assert_eq!(
         got.iter()
             .map(|(id, line, _)| (id.as_str(), *line))

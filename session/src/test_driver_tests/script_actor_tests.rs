@@ -699,7 +699,7 @@ test "Pacific":
 }
 
 /// `script` after the names that the build binds in an actor's bundle.
-fn with_globals(script: &str) -> String {
+pub(super) fn with_globals(script: &str) -> String {
     const NAMES: &str = include_str!("../../../js/ts-build/src/exact-actor.mjs");
     let (names, _) = NAMES.rsplit_once("export {").unwrap();
     format!(
@@ -1262,7 +1262,7 @@ component App:
 }
 
 #[test]
-fn a_reset_fails_actor_pages_and_members_without_replaying_them() {
+fn a_reset_fails_actor_pages_and_asks_for_members_again() {
     let script = with_globals(
         r#"
 async function batch(cursor) {
@@ -1306,14 +1306,14 @@ component App:
         ("grants.txt", "net.fetch https://api.example.test"),
         (
             "app.test.contract",
-            r#"test "one answer per page or member":
+            r#"test "waiting for a page and for members":
   clock +5
   expect text "page" == "0/true/false"
   expect text "parts" == ",/true/false"
   tap "reset"
   clock +10
   expect text "page" == "0/false/true"
-  expect text "parts" == ",/false/true"
+  expect text "parts" == "a,b/false/false"
 "#,
         ),
     ]);

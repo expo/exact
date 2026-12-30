@@ -8,6 +8,11 @@ struct MacosCodeState {
     files: BTreeSet<PathBuf>,
 }
 
+struct PreviewKey {
+    plan: String,
+    setup: Option<String>,
+}
+
 pub(super) struct MacosRunner {
     pub(super) store: Option<preview::Store>,
     pub(super) data_dir: Option<PathBuf>,
@@ -21,6 +26,7 @@ pub(super) struct MacosRunner {
     current_executable: Option<PathBuf>,
     code: Option<MacosCodeState>,
     running: Option<MacosDigest>,
+    preview_key: Option<Box<PreviewKey>>,
     pub(super) child: Option<Child>,
     pub(super) active: bool,
 }
@@ -42,6 +48,21 @@ impl MacosDigest {
     }
 }
 
+fn stage_preview(dir: &Path, preview: &build::Preview) -> Result<(), String> {
+    let display = serde_json::to_vec(&preview.launch.display).map_err(|e| e.to_string())?;
+    fs::write(dir.join("preview.json"), display)
+        .and_then(|_| fs::write(dir.join("next.sites"), &preview.sites))
+        .and_then(|_| fs::rename(dir.join("next.sites"), dir.join("app.sites")))
+        .map_err(|e| e.to_string())
+}
+
+fn update_preview(dir: &Path, preview: &build::Preview) -> Result<(), BuildError> {
+    stage_preview(dir, preview)?;
+    ios::preview(dir, &preview.launch.display).map_err(|e| e.to_string())?;
+    eprintln!("exact dev (macOS): updated the open preview");
+    Ok(())
+}
+
 impl MacosRunner {
     pub(super) fn new(app: PathBuf) -> Self {
         let cache_dir = dev_cache(&app, "dev-macos");
@@ -58,6 +79,7 @@ impl MacosRunner {
             current_executable: None,
             code: None,
             running: None,
+            preview_key: None,
             child: None,
             active: false,
         }
@@ -99,10 +121,15 @@ impl MacosRunner {
             return Ok(());
         }
         if !reset {
-            if let Some(result) = self.reload_app_code(inputs) {
+            if let Some(result) = self
+                .reload_preview(inputs)
+                .or_else(|| self.reload_app_code(inputs))
+            {
                 return result;
             }
         }
+        // Invalidate the shortcut before a full build in case a native edit fails.
+        self.preview_key = None;
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
         let next_gen = self.generation + 1;
         let mut paths = Vec::new();
@@ -121,10 +148,10 @@ impl MacosRunner {
             self.preview.as_deref(),
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
-        let (mut product, setup) = product?;
+        let (mut product, preview) = product?;
         let candidate = preview::prepare(
             &self.app,
-            setup.as_deref(),
+            preview.as_ref().and_then(|p| p.launch.setup()),
             self.store.as_ref(),
             reset,
             preview::Target::Mac {
@@ -132,6 +159,12 @@ impl MacosRunner {
             },
         )
         .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
+        let key = preview.as_ref().map(|p| {
+            Box::new(PreviewKey {
+                plan: product.plan_digest.clone(),
+                setup: p.launch.setup().map(str::to_owned),
+            })
+        });
         let built = MacosDigest::of(&product.bundle);
         if !reset
             && candidate.is_none()
@@ -140,6 +173,10 @@ impl MacosRunner {
             && built == self.running
         {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+            if let (Some(preview), Some(dir)) = (&preview, &self.listener) {
+                self.preview_key = key;
+                return update_preview(dir.path(), preview);
+            }
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
         }
@@ -152,7 +189,10 @@ impl MacosRunner {
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
         if let (false, Some(running), Some(new)) = (reset, &self.running, &built) {
-            let swaps = running.host == new.host && running.code.is_some() && new.code.is_some();
+            let swaps = preview.is_none()
+                && running.host == new.host
+                && running.code.is_some()
+                && new.code.is_some();
             let bundle = self.current_bundle.clone().filter(|_| swaps);
             if let Some(bundle) = bundle {
                 let from = product.bundle.join(app_code::BUNDLED);
@@ -167,13 +207,36 @@ impl MacosRunner {
         self.spawn_and_swap(
             product.bundle,
             product.executable,
-            candidate,
+            (candidate, preview.as_ref()),
             folder,
             next_gen,
             built,
         )?;
+        self.preview_key = key;
         self.code = self.snapshot_code_state();
         Ok(())
+    }
+
+    // A fresh link can change the executable even with identical Swift sources.
+    fn reload_preview(&mut self, inputs: &mut InputWatch) -> Option<Result<(), BuildError>> {
+        let name = self.preview.clone()?;
+        if !self.is_running() {
+            return None;
+        }
+        let key = self.preview_key.as_ref()?;
+        let dir = self.listener.as_ref()?;
+        let mut paths = Vec::new();
+        let edit = build::Preview::edit(
+            &self.app,
+            &name,
+            inputs.changed()?,
+            &key.plan,
+            key.setup.as_deref(),
+            &mut paths,
+        )?;
+        // Keep native dependencies observed by the last full build.
+        inputs.observe(SourceTarget::Macos, paths, false);
+        Some(update_preview(dir.path(), &edit))
     }
 
     /// Rebuilds only `AppCode.dylib` when a save touches compiled app code alone, skipping
@@ -250,7 +313,7 @@ impl MacosRunner {
             host,
             code: Some(new_code),
         });
-        Some(self.spawn_and_swap(bundle, executable, None, folder, next_gen, digest))
+        Some(self.spawn_and_swap(bundle, executable, (None, None), folder, next_gen, digest))
     }
 
     fn snapshot_code_state(&self) -> Option<MacosCodeState> {
@@ -295,23 +358,33 @@ impl MacosRunner {
         &mut self,
         bundle: PathBuf,
         executable: PathBuf,
-        candidate: Option<preview::Store>,
+        (mut candidate, preview): (Option<preview::Store>, Option<&build::Preview>),
         folder: Option<PathBuf>,
         next_gen: u64,
         built: Option<MacosDigest>,
     ) -> Result<(), BuildError> {
+        let handoff = preview::Handoff::stage(&mut candidate, self.store.as_ref())
+            .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &bundle))?;
         let mut command = Command::new(&executable);
+        #[cfg(test)]
+        if preview.is_some() {
+            command.arg("--exact-background");
+        }
         command.env_remove(DATA_DIR);
         if let Some(store) = candidate.as_ref().or(self.store.as_ref()) {
             command.env(DATA_DIR, store.folder.path());
         } else if let Some(folder) = folder {
             command.env(DATA_DIR, folder);
         }
-        let listener = make_listener(self.sharing.is_some()).map_err(|e| e.to_string())?;
+        let listener = make_listener(self.sharing.is_some() || preview.is_some())
+            .map_err(|e| e.to_string())?;
+        if let (Some(preview), Some(dir)) = (preview, &listener) {
+            stage_preview(dir.path(), preview)?;
+        }
         if let Some(socket) = listener_socket(&listener) {
             command.arg("--host-socket").arg(socket);
         }
-        let child = match command
+        let mut child = match command
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()
@@ -325,6 +398,19 @@ impl MacosRunner {
             }
         };
         let pid = child.id();
+        if let (Some(handoff), Some(store), Some(preview)) = (handoff, &mut candidate, preview) {
+            if let Err(why) = handoff.finish(store) {
+                let _ = child.kill();
+                let _ = child.wait();
+                Self::prune_generation_bundle(&self.cache_dir, &bundle);
+                let location = preview.setup_location.as_deref().unwrap_or("app.contract");
+                return Err(format!(
+                    "{location}: Preview setup {}: {why}",
+                    preview.launch.setup().unwrap()
+                )
+                .into());
+            }
+        }
         // New generation is live: now stop the old process and clean up its generation directory.
         let prev_child = self.child.replace(child);
         let prev_bundle = self.current_bundle.replace(bundle.clone());

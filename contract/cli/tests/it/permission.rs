@@ -1,4 +1,5 @@
 //! `send answer = requestPermission("accelerometer", "world")` (LLP 1183.000 F5).
+use crate::folder::Folder;
 use std::path::Path;
 
 const APP: &str = r#"type Page = { platform: string }
@@ -60,7 +61,7 @@ fn the_other_calls_of_that_name_keep_their_meaning() {
 }
 
 #[test]
-fn a_host_that_does_not_ask_refuses_the_send_where_it_can_run() {
+fn desktop_hosts_refuse_the_send_where_it_can_run() {
     let path = Path::new("app.contract");
     let refused = |source: &str, host: &str| {
         let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
@@ -73,7 +74,7 @@ fn a_host_that_does_not_ask_refuses_the_send_where_it_can_run() {
     let guarded = format!("    if page.platform == \"web\":\n  {send}");
     let guarded = APP.replace(&send, &guarded);
     assert!(refused(APP, "web").is_empty());
-    for host in ["ios", "macos", "android", "linux", "windows"] {
+    for host in ["macos", "linux", "windows"] {
         let errors = refused(APP, host);
         let [error] = &errors[..] else {
             panic!("{host}: {errors:?}");
@@ -84,7 +85,7 @@ fn a_host_that_does_not_ask_refuses_the_send_where_it_can_run() {
     }
 }
 
-/// A native product links nothing that answers the send, so its plan must not hold one.
+/// A web guard leaves the send out of every native plan.
 #[test]
 fn a_build_for_another_host_leaves_out_a_guarded_send() {
     let ask = format!("send answer = {ASK}");
@@ -94,8 +95,7 @@ fn a_build_for_another_host_leaves_out_a_guarded_send() {
         press,
         &format!("if page.platform == \"web\":\n        {press}"),
     );
-    let dir = std::env::temp_dir().join(format!("contract-permission-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     for source in [action, view] {
         std::fs::write(&path, source).unwrap();
@@ -116,5 +116,82 @@ fn a_build_for_another_host_leaves_out_a_guarded_send() {
             assert_eq!(holds, held, "{host}");
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mobile_motion_needs_a_game_for_the_named_canvas() {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, APP).unwrap();
+    for name in ["other", "world"] {
+        let manifest = serde_json::json!({
+            "app": {"id":"org.example.dice","name":"Dice"},
+            "worlds": {(name): "exact-game-plant-life"}
+        });
+        dir.write("app.json", &manifest.to_string());
+        for host in ["ios", "android"] {
+            let result = contract::compile_path_ported_for_target(&path, host);
+            if name == "world" {
+                let contract::PortCompiled::Ordinary(plan, map) = result.unwrap() else {
+                    panic!("the app has no collection");
+                };
+                contract::check_plan_target(&plan, host, Some(&map), &path).unwrap();
+                assert!(sources(&plan).contains(&exact_plan::PERMISSION_SEND));
+            } else {
+                let errors = result.err().expect("missing world");
+                let [error] = errors.as_slice() else {
+                    panic!("{errors:?}")
+                };
+                assert_eq!(error.id, "permission-target");
+                assert_eq!(error.span.line, 6);
+                assert!(error.message.contains("worlds"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_saved_plan_needs_a_game_manifest_to_ask_about_motion() {
+    let path = Path::new("app.plan");
+    let (plan, map) = contract::compile_path_source_mapped(Path::new("app.contract"), APP).unwrap();
+    for host in ["ios", "android"] {
+        for source in [None, Some(&map)] {
+            let result = contract::check_plan_target(&plan, host, source, path);
+            assert!(
+                result
+                    .unwrap_err()
+                    .iter()
+                    .any(|e| e.id == "permission-target"),
+                "{host}"
+            );
+        }
+    }
+}
+
+#[test]
+fn motion_checks_the_canvas_argument_even_when_the_key_names_another_canvas() {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    dir.write("app.json", r#"{"app":{"id":"org.example.dice","name":"Dice"},"worlds":{"world":"exact-game-plant-life"}}"#);
+    for (canvas, key) in [("world", "other"), ("other", "world")] {
+        let send = format!(
+            r#"requestPermission("accelerometer", "{canvas}") key=("accelerometer" + "{key}")"#
+        );
+        let app = APP
+            .replace("shape string", "shape string parallel")
+            .replace("world()", &format!("{canvas}()"))
+            .replace(ASK, &send);
+        std::fs::write(&path, app).unwrap();
+        for host in ["ios", "android"] {
+            let result = contract::compile_path_ported_for_target(&path, host);
+            if canvas == "world" {
+                result.unwrap();
+            } else {
+                assert_eq!(
+                    result.err().expect("missing game")[0].id,
+                    "permission-target"
+                );
+            }
+        }
+    }
 }

@@ -1293,6 +1293,11 @@ component App:
         let refusal = emit_android(&plan).expect_err("the field would stay behind");
         assert!(refusal.contains("cannot move this `input`"), "{refusal}");
     }
+    let resting = source.replace(
+        "class=Moving",
+        r#"transform="skewX(10deg)" transition="transform 0s""#,
+    );
+    emit_android(&contract::compile(&resting).unwrap()).unwrap();
     let look = source.replace(
         " class=Moving:",
         ":\n      :hover:\n        animation=\"sway 1s\"",

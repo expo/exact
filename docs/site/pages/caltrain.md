@@ -1,8 +1,9 @@
 # Caltrain
 
 Caltrain shows train departures, a station picker with search, nearby stations
-and a line map. It has no JavaScript: Contract draws the app, and a Rust crate
-supplies its data. Its `app.json` also declares a widget and two Live Activities.
+and a line map. It has no JavaScript: Contract draws the app, and [`app.rs`](rust.md)
+supplies its schedule data. Its `app.json` also declares a widget (for iPhone,
+Apple Watch, and Mac), two Live Activities, and an Apple Watch app.
 
 The schedule is invented and built in, so the app needs no server.
 
@@ -64,7 +65,7 @@ exact test
 And run the Rust tests from the root of the checkout:
 
 ```sh
-cargo test -p caltrain -p caltrain-data
+cargo test -p caltrain -p caltrain-schedule -p caltrain-data
 ```
 
 See [testing](testing.md) for more steps and expectations.
@@ -74,17 +75,20 @@ See [testing](testing.md) for more steps and expectations.
 | File | What it holds |
 | --- | --- |
 | `app.contract` | The views, the routes and the actions |
-| `data/` | The Rust crate that answers each `resource`, and draws the map |
-| `logic/` | A small crate that exports the data crate as the app's module |
-| `widget.contract` | The Next Trains widget, for the Home Screen and the Lock Screen |
+| `app.rs` | Typed compiled app code (`exact_app::export!`) that answers every `resource` and widget `refresh` |
+| `schedule/` | Zero-dependency Rust crate (`caltrain-schedule`) with the corridor timetable shared by `app.rs` and the map drawer |
+| `data/` | Canvas 2D line map drawer (`map`) over `caltrain-schedule` |
+| `logic/` | Drawing-only `export_draw!` crate that exports the Canvas 2D line map |
+| `harness/` | Workspace Rust integration test crate (`caltrain`) |
+| `widget.contract` | The Next Trains widget, for iPhone, Apple Watch, and Mac |
 | `activities.contract` | The departure and service alert Live Activities |
-| `watch.contract` | An Apple Watch station picker and departure board that query the bundled schedule offline |
+| `watch.contract` | An Apple Watch station picker and departure board backed by `app.rs` offline |
 | `deck/` | The HTML page that `/web-deck` opens in an `iframe` |
 | `deck.contract` | That `iframe`. `deck.ios.contract`, `deck.macos.contract` and `deck.android.contract` draw the same card in Contract |
 | `projector/` | The Linux GTK adapter that draws the map and train cards |
 | `app.json` | The manifest that names all of them |
 
-In Contract, a `resource` calls a function of the data crate by name and states
+In Contract, a `resource` calls a function of `app.rs` by name and states
 the type of the answer:
 
 ```text
@@ -92,15 +96,13 @@ resource station = station(selectedId, location) as shape Station
 resource northBoard = board(selectedId, "north", nowMs) as shape Departure[]
 ```
 
-When `selectedId` or `nowMs` changes, the resource asks again. In `data/`, one
-`query` function receives the name and the arguments.
+When `selectedId` or `nowMs` changes, the resource asks again. In `app.rs`, each
+exported source is a typed `async fn` method on `App` using generated
+`exact_types` structs.
 
-Once the device clock answers, the app asks the crate for `nextTrains` and
-renews the timeline every hour. The widget reads
-[the dated entries saved by the app](../../@main/contract/reference/APP-JSON.md#iphone-widgets)
-and can show the next departures while the app is closed.
-
-The [app.json reference](../../@main/contract/reference/APP-JSON.md#system-integration)
+The widget extensions (iPhone, Apple Watch, and Mac) link the compiled `app.rs`
+library directly and call `nextTrains` during timeline refresh. The [app.json
+reference](../../@main/contract/reference/APP-JSON.md#system-integration)
 describes the `widgets` and `live_activities` entries.
 
 ## Build for Linux
@@ -140,23 +142,21 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 
 ## Check a platform
 
-On a Mac, `exact dev ios` opens the app in the Simulator and
-`exact build android` writes an APK. In both, the crate
-[answers the resources](rust-data.md#live-queries) while the app runs. On iOS it
-also draws the track and the trains of the line map. Android shows
-[only the stations](rust-data.md#draw-a-canvas-with-the-same-crate) there.
-The sky and the panel with the next stop are drawn by shaders, so on these
-platforms you see their text without the effects.
+On a Mac, `exact dev ios` opens the app in the Simulator, `exact build macos --release --unsigned`
+builds the Mac app and Mac widget extension, and `exact build android` writes an
+APK. On all of them, `app.rs` compiles to native code (`AppCode.dylib`, static
+library, or `libexact_app_code.so`) and answers every resource while the app
+runs. On iOS the drawing-only `logic/` crate (`export_draw!`) draws the track
+and the trains of the line map over the shared `schedule/` crate. Android
+presents the canvas children directly. The sky and the panel with the next stop
+are drawn by shaders, so on these platforms you see their text without the
+effects.
 
-The Apple Watch app reads the schedule directly from the data crate. To run it on
-a paired simulator, [build it from a checkout](https://github.com/expo/exact/blob/main/apps/caltrain/README.md#run-the-watch-app).
+The Apple Watch app and watch widget extension link compiled `app.rs` directly.
+To run the watch app on a paired simulator,
+[build it from a checkout](https://github.com/expo/exact/blob/main/apps/caltrain/README.md#run-the-watch-app).
 Tap **Change station** to choose a stop. The watch remembers it when you
 reopen the app. The times come from the example schedule.
-
-To check the Rust resources on the web, you also need `exact-web-bake`.
-If you installed only the CLI, run `cargo build --locked -p exact-web-bake` at
-the root of the checkout, then `export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"`
-before returning to `apps/caltrain`.
 
 | Command | What it refuses |
 | --- | --- |

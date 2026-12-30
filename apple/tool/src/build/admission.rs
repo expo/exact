@@ -84,6 +84,7 @@ pub(super) fn admit(
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(..)
+            | BuildAction::ModulePreview(..)
             | BuildAction::PhoneHost
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
@@ -115,13 +116,14 @@ pub(super) fn admit(
             )
             .map_err(Failure::check)?;
         app_worlds.extend(given.shaders.rows());
-        let shares = !shared_host
-            && selected_canvas.is_none()
-            && app_worlds.is_empty()
-            && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
-        let standalone = shares && origin.is_none();
+        let gpu = !app_worlds.is_empty();
+        let canvas = selected_canvas.is_some()
+            || (!gpu && selection::app_drawers_requested(&compiled.0, app_dir, compile_only));
+        let app = !shared_host && !canvas;
+        let standalone = app && origin.is_none() && standalone_drawing(&manifest.json, gpu);
         // Only the scene of an account origin opens the inbox.
-        let shares = shares && origin.as_ref().is_none_or(|o| o.account.is_some());
+        let shares =
+            standalone || (app && !gpu && origin.as_ref().is_some_and(|o| o.account.is_some()));
         manifest
             .admit_data_actor(shares, development)
             .map_err(|why| Failure::finding(why, &fix))?;
@@ -151,11 +153,14 @@ pub(super) fn admit(
             compiled.0.encode()
         };
         if !shared_host {
-            let has_canvas = selected_canvas.is_some()
-                || !app_worlds.is_empty()
-                || selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
-            app_code::check_ios(app_dir, &compiled.0, manifest, origin.is_some(), has_canvas)
-                .map_err(|why| Failure::finding(why, &fix))?;
+            app_code::check_ios(
+                app_dir,
+                &compiled.0,
+                manifest,
+                origin.is_some(),
+                canvas || gpu,
+            )
+            .map_err(|why| Failure::finding(why, &fix))?;
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
@@ -183,15 +188,14 @@ pub(super) fn admit(
                 .map_err(Failure::check)?
                 .map(Box::new);
         }
-        let has_world = !app_worlds.is_empty();
-        reject_if!(has_world && resident.is_some() =>
+        reject_if!(gpu && resident.is_some() =>
             Failure::check(super::resident::DRAWS_IN_RUST));
-        own.set_worlds(has_world);
+        own.set_worlds(gpu);
         if let Some(why) = canvas_refusals(&compiled.0, app_worlds).into_iter().next() {
             return Err(Failure::check(why));
         }
         // Before the kind refusals: this one names each canvas and its surface.
-        if selected_canvas.is_none() && !has_world {
+        if selected_canvas.is_none() && !gpu {
             app_canvas = selection::app_canvas(
                 &compiled.0,
                 app_dir,
@@ -204,7 +208,7 @@ pub(super) fn admit(
         if let Some((_, message)) = button_metrics::target_error(&compiled.0, manifest) {
             return Err(Failure::finding(message, &fix));
         }
-        if !has_canvas && !has_world {
+        if !has_canvas && !gpu {
             crate::recorded_canvas::check_plan(&compiled.0)
                 .map_err(|error| Failure::finding(error, &fix))?;
         }
@@ -226,7 +230,7 @@ pub(super) fn admit(
             }
         }
         if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
-            let ordinary = origin.is_none() && !has_canvas && !has_world;
+            let ordinary = origin.is_none() && !has_canvas && !gpu;
             if ordinary && (own.is_tier2() || own.promote_tier2()) {
                 own.config.uniform = true;
             } else {
@@ -258,7 +262,7 @@ pub(super) fn admit(
             &compiled,
             app_dir,
             has_canvas,
-            has_world,
+            gpu,
             session.map(|session| (manifest, session)),
             refusals,
             &check,

@@ -119,7 +119,7 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
 
 #[test]
 fn video_controls_require_a_dedicated_development_host() {
-    let cache = include_str!("build.rs")
+    let cache = include_str!("build_dev.rs")
         .split_once("pub fn dev_host_cache_key(")
         .unwrap()
         .1;
@@ -290,6 +290,14 @@ fn seeded_the_updates_setting_links_every_expression() {
             .emit_links(&plan, true, None, &mut Default::default())
             .unwrap();
         assert_eq!(links.contains("lower: exact_core_eval::lower"), any);
+        assert_eq!(links.contains("update_lengths::parse"), any);
+        assert_eq!(selected.viewport, any);
+        let (header, swift) = crate::links::emit_with_updates(&selected, true, false, true);
+        assert_eq!(header.contains("exact_apple_check_update("), any);
+        assert_eq!(swift.contains("exact_apple_check_update("), any);
+        let flags = archive.product_rustflags();
+        assert!(!flags.contains(&"exact_delivery_check"));
+        assert_eq!(flags.contains(&"exact_check_update"), any);
         // An update that a build with the setting signs asks for it by name.
         assert_eq!(selected.capabilities().contains("core.any_expression"), any);
     }

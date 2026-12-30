@@ -88,6 +88,7 @@ pub const Library = extern struct {
     turn: *const fn (?*anyopaque, ?*const Batch, ?*Batch) callconv(.c) i32,
     release: *const fn (?*anyopaque) callconv(.c) void,
     close: *const fn (?*anyopaque) callconv(.c) void,
+    drop_view: ?*const fn (u64) callconv(.c) void = null,
 };
 
 // --- Native libc-backed allocator (no Zig sysroot needed on macOS/iOS/Android) & wasm_allocator ---

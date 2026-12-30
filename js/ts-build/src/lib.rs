@@ -23,7 +23,10 @@ use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a
 /// presence policy on a host that applies none.
 pub use exact_js_admit::secrets::{secret_store, unapplied_policy, Reservations};
-pub use exact_js_admit::{app_grant_export, check_app_grants, GrantExport, GrantedCapabilities};
+pub use exact_js_admit::{
+    app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
+    CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
+};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
@@ -500,6 +503,9 @@ fn build_staged(
             include_str!("stream-decoder.mjs"),
         )?;
     }
+    if snapshot.work.convex && !publication.actor() {
+        return Err(BuildError::new("contract-ts-admission", CONVEX_NEEDS_ACTOR));
+    }
     if publication.actor() {
         fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
     }
@@ -687,13 +693,18 @@ pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, B
 
 /// Compile an admitted [`BuiltBundle`] into verified `ibex3` `.ibc` bytecode (`LLP 1208` S1).
 pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
-    if built.secrets.is_some() {
-        return Err(BuildError::new(
-            "contract-ts-admission",
-            "This host cannot load `exact:secrets`. Remove the import from this target's entry.",
-        ));
-    }
+    refuse_secrets(built)?;
     compile_with_reservations(built, &Default::default())
+}
+
+fn refuse_secrets(built: &BuiltBundle) -> Result<(), BuildError> {
+    if built.secrets.is_none() {
+        return Ok(());
+    }
+    Err(BuildError::new(
+        "contract-ts-admission",
+        "This host cannot load `exact:secrets`. Remove the import from this target's entry.",
+    ))
 }
 
 /// A caller with the full Contract and manifest must supply their reserved names.

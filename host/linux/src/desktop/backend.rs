@@ -79,6 +79,10 @@ pub(super) trait Backend {
     fn take_motions(&mut self) -> Vec<(u32, u32)> {
         Vec::new()
     }
+    /// The size that the window reports, with a sidebar beside the page.
+    fn window_size(&self) -> (u32, u32) {
+        self.surface().view.size
+    }
     /// Tell the app what its window reports. A game and a drawing cannot read it.
     fn follow_window(&mut self, _facts: WindowFacts) -> Result<(), String> {
         Ok(())
@@ -98,6 +102,11 @@ pub(super) trait Backend {
     /// The web addresses that actions asked to open.
     #[cfg(feature = "web-links")]
     fn take_links(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The seconds to which actions moved videos with `fastSeek`, each with its node.
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
         Vec::new()
     }
     /// The texts of `postMessage`, oldest first.
@@ -159,6 +168,16 @@ pub(super) trait Backend {
     #[cfg(feature = "transfers")]
     fn transfer(&mut self, _: &mut drag::Session, _: drag::Event) -> Result<(), String> {
         Ok(())
+    }
+    /// Whether the app has the files that were dropped on it. `None` reports a failed copy.
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        _: &mut drag::Session,
+        _: &drag::Landing,
+        _: Option<&str>,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
     fn blur(&mut self) -> Option<crate::host::Editor> {
         None
@@ -266,6 +285,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_links(&mut self) -> Vec<String> {
         std::mem::take(&mut self.links)
     }
+    #[cfg(feature = "videos")]
+    fn take_seeks(&mut self) -> Vec<(u32, f64)> {
+        self.take_seeks()
+    }
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.messages)
@@ -290,6 +313,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             joins_press: true,
             presented: self.presented(),
         }
+    }
+    fn window_size(&self) -> (u32, u32) {
+        self.size()
     }
     fn provider(&self) -> &impl Http {
         self.provider()
@@ -321,6 +347,17 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         } else {
             self.settle()
         }
+    }
+    #[cfg(feature = "transfers")]
+    fn land(
+        &mut self,
+        session: &mut drag::Session,
+        landing: &drag::Landing,
+        copies: Option<&str>,
+    ) -> Result<bool, String> {
+        let taken = session.land(&mut self.engine, landing, copies)?;
+        self.settle()?;
+        Ok(taken)
     }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)
@@ -379,6 +416,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 event.apply(&mut self.engine)?;
                 self.settle()
             }
+            #[cfg(feature = "videos")]
+            Action::Played(event) => {
+                event.apply(&mut self.engine)?;
+                self.settle()
+            }
             #[cfg(feature = "commands")]
             Action::Active(focused) => {
                 if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted {
@@ -415,6 +457,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
+            #[cfg(feature = "custom-sidebar")]
+            Action::Sidebar(sb) => self.set_custom_sidebar(Some(sb)),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
             Action::Hint(opener) => {
                 self.show_hint(opener.map(|t| t.node));

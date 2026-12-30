@@ -180,6 +180,8 @@ pub struct SourceIr {
     pub params: Vec<SourceParamIr>,
     /// Return type from the dispatch plan (or whole plan when pruned on this host).
     pub ret: Option<TypeRef>,
+    /// Present when the return type is a list of flat Contract records (`Table<R>`).
+    pub ret_table: Option<TableIr>,
     pub scalar_count: usize,
     pub table_count: usize,
 }
@@ -192,6 +194,8 @@ pub enum DirectParamIr {
         schema_id: u64,
         stride: usize,
         has_null_mask: bool,
+        /// `true` when the function takes an owned `Table<R>` instead of borrowed `Rows<'_, R>`.
+        owned: bool,
     },
     Number,
     Bool,
@@ -206,6 +210,12 @@ pub enum DirectReturnIr {
     Record {
         name: String,
         layout: DirectReturnLayoutIr,
+    },
+    Table {
+        record: String,
+        schema_id: u64,
+        stride: usize,
+        has_null_mask: bool,
     },
 }
 
@@ -423,6 +433,7 @@ pub fn build(
                 in_whole_plan: false,
                 params: Vec::new(),
                 ret: None,
+                ret_table: None,
                 scalar_count: 0,
                 table_count: 0,
             });
@@ -431,11 +442,13 @@ pub fn build(
 
     // 5. Direct functions.
     let mut direct_functions = Vec::with_capacity(direct.functions.len());
-    for (func, &fallible) in direct.functions.iter().zip(&direct.fallible) {
+    for (fn_idx, (func, &fallible)) in direct.functions.iter().zip(&direct.fallible).enumerate() {
+        let owned_flags = direct.owned_table_params.get(fn_idx);
         let params = func
             .params
             .iter()
-            .map(|p| match p {
+            .enumerate()
+            .map(|(p_idx, p)| match p {
                 DirectParam::Table(schema) => {
                     let laid = schema.row_layout();
                     DirectParamIr::Table {
@@ -443,6 +456,10 @@ pub fn build(
                         schema_id: laid.schema_id,
                         stride: laid.stride,
                         has_null_mask: laid.has_null_mask,
+                        owned: owned_flags
+                            .and_then(|v| v.get(p_idx))
+                            .copied()
+                            .unwrap_or(false),
                     }
                 }
                 DirectParam::Number => DirectParamIr::Number,
@@ -466,6 +483,15 @@ pub fn build(
                             .map(|(f, &off)| (f.name.clone(), f.kind, off))
                             .collect(),
                     },
+                }
+            }
+            DirectReturn::Table(schema) => {
+                let laid = schema.row_layout();
+                DirectReturnIr::Table {
+                    record: schema.name.clone(),
+                    schema_id: laid.schema_id,
+                    stride: laid.stride,
+                    has_null_mask: laid.has_null_mask,
                 }
             }
         };
@@ -828,6 +854,13 @@ fn build_source(
         }
     }
     let ret = Some(ctx.type_ref(plan, row.ty)?);
+    let ret_table = if flat_list_layout(plan, row.ty).is_some() {
+        let elem = plan.type_(row.ty).elem.ok_or("flat list missing elem")?;
+        let rec_name = plan.str(plan.type_(elem).name).to_owned();
+        ctx.table_ir(plan, elem, &rec_name)
+    } else {
+        None
+    };
     Ok(SourceIr {
         name: name.to_owned(),
         active,
@@ -835,6 +868,7 @@ fn build_source(
         in_whole_plan,
         params,
         ret,
+        ret_table,
         scalar_count,
         table_count,
     })

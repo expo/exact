@@ -456,7 +456,6 @@ impl<E: Engine> SessionState<E> {
     }
 
     #[cfg(any(
-        test,
         exact_mac_store,
         exact_live_queries,
         exact_app_library,
@@ -917,6 +916,57 @@ session_entries!(
     any(not(feature = "captured-archive"), exact_apple_canvas)
 );
 
+/// # Safety
+/// The calling window owns the live session.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_departure(raw: *mut c_void) -> u64 {
+    let session = &*raw.cast::<SessionState<CoreEngine>>();
+    session
+        .engine
+        .as_ref()
+        .and_then(|s| s.engine.departure_ticket())
+        .unwrap_or(0)
+}
+
+/// # Safety
+/// The calling window owns the live session exclusively.
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_answer_departure(
+    raw: *mut c_void,
+    ticket: u64,
+    discard: bool,
+    #[cfg(exact_host_appkit)] saved: bool,
+) -> bool {
+    #[cfg(not(exact_host_appkit))]
+    let saved = false;
+    let answer = departure_answer(discard, saved);
+    let session = &mut *raw.cast::<SessionState<CoreEngine>>();
+    let settle = session.settler();
+    let result = session.engine().and_then(|s| {
+        let verdict = s.engine.answer_departure(ticket, answer);
+        if verdict == Verdict::Dropped {
+            return Ok(());
+        }
+        settle(s);
+        match verdict {
+            Verdict::Accepted => Ok(()),
+            other => Err(s.engine.turn_error(other)),
+        }
+    });
+    session.record(result)
+}
+
+#[cfg(all(exact_leave_reply, not(exact_apple_canvas)))]
+pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
+    match (discard, saved) {
+        (true, false) => DepartureAnswer::Discard,
+        (false, true) => DepartureAnswer::Saved,
+        _ => DepartureAnswer::KeepEditing,
+    }
+}
+
 #[cfg(test)]
 mod snapshot_tests;
 // The current engine's sessions, made through its link registry.
@@ -985,6 +1035,7 @@ input_constructors!(exact_session_create, false);
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
 #[path = "../inset_readers.rs"]
 pub mod inset_readers;
+mod list_entries;
 #[cfg(all(
     any(exact_host_appkit, target_os = "ios", test),
     not(exact_core_no_std)
@@ -1041,6 +1092,7 @@ use canvas as exact_engine_selected;
 pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
     #[cfg(any(
         all(test, not(exact_core_product)),
+        exact_bundled_plan,
         all(exact_host_appkit, exact_core_product, not(exact_core_no_std))
     ))]
     {
@@ -1325,6 +1377,12 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
     emit: Option<ExactReorderRowEmit>,
 );
 
+#[cfg(any(
+    feature = "actor-sockets",
+    all(feature = "data-actor", any(exact_app_socket, test))
+))]
+#[path = "mac_calls/sockets.rs"]
+pub mod actor_sockets;
 #[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
 pub mod app_bundle;
 #[cfg(feature = "gestures")]
@@ -1355,8 +1413,6 @@ pub mod tier2_text;
 pub mod update_script;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
-#[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
-mod watch_queries;
 
 macro_rules! selected_session {
     ($engine:ty) => {

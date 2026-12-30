@@ -238,6 +238,7 @@ extension SessionView {
       registerStatusBarPort(self, view)
       applyBoxEdges(view, boxEdges(snapshot, id))
       applyViewMargins(self, view, id)
+      bindFocusEffect(self, view, id)
       updateHover(view, n)
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
@@ -620,3 +621,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 
 @inline(__always) private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 @inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }
+
+@MainActor private func bindFocusEffect<T>(_: T, _: UIView, _: UInt32) {}

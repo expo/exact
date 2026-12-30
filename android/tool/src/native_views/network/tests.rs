@@ -34,6 +34,29 @@ fn seeded_only_a_grant_that_reaches_a_local_address_opens_plain_http() {
         })
     };
     let check = |grants, attribute, file, all| read(dump(""), grants, attribute, file, all);
+    let entries = HashMap::from([(FILE, &b""[..])]);
+    let local = "        E: domain (line=1)\n            T: '127.0.0.1'\n";
+    let relay = module(&[PLAIN[0]]);
+    let video = with_video(PlainHttp::NONE, true);
+    for plain in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let config = config(plain, &video).unwrap();
+        stage(folder.path(), "<application/>", &config).unwrap();
+        let xml = std::fs::read_to_string(folder.path().join("xml/exact_network.xml")).unwrap();
+        assert!(xml.contains("<domain>127.0.0.1</domain>"));
+        assert_eq!(xml.contains(NAME), plain);
+        let module = plain.then_some(relay.as_slice());
+        let check_video =
+            |xml| verify_with_app_code(&tree(named), &entries, module, &video, false, |_| Ok(xml));
+        let xml = if plain {
+            dump(local)
+        } else {
+            dump("").replace(NAME, LOOPBACK)
+        };
+        check_video(xml.clone()).unwrap();
+        check_video(xml.replace(LOOPBACK, "example.com")).unwrap_err();
+        check_video(dump("")).unwrap_err();
+    }
     for grant in PLAIN {
         check(Some(grant), named, true, false).unwrap();
         for (attribute, file) in [("", false), (named, false), ("", true)] {
@@ -233,8 +256,15 @@ fn compiled_code_opens_the_addresses_of_its_grants_and_no_others() {
         "net.fetch http://example.com",
     ]);
     let opened = config(false, &hosts.plain_http()).unwrap();
+    let video = with_video(hosts.plain_http(), true);
+    assert_eq!(config(false, &video).unwrap(), opened);
+    let other = grants(&["net.fetch http://[fd00::7]:1400"]).plain_http();
+    assert_eq!(config(false, &with_video(other, true)).unwrap(), opened);
     assert!(opened.contains("<domain>127.0.0.1</domain><domain>fd00::7</domain></domain-config>"));
-    assert!(!opened.contains("example.com") && !opened.contains(NAME), "{opened}");
+    assert!(
+        !opened.contains("example.com") && !opened.contains(NAME),
+        "{opened}"
+    );
     let network = grants(&["net.fetch local-network"]).plain_http();
     assert!(config(true, &network).unwrap().contains("<base-config"));
     let closed = grants(&["net.fetch https://api.example.com"]).plain_http();

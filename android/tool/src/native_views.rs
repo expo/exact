@@ -8,8 +8,9 @@ use providers::{
 };
 pub(crate) mod activities;
 pub(crate) mod car;
+mod catalog;
+pub(crate) mod wear;
 use crate::Result;
-use exact_grants::PlainHttp;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::local::bluetooth;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
@@ -355,12 +356,15 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let web = protocol::web_links(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
-    let car = car::declared(app, &config)?;
+    let (car, messaging) = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
+    let catalog = catalog::declared(app, &config)?;
     if push::used(plan) {
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -407,6 +411,15 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
+    if car.is_some() || catalog.is_some() || messaging {
+        car::check_descriptor(&mut libraries);
+    }
+    if let Some(browser) = catalog {
+        browser.check(has_module)?;
+    }
+    if let Some(wear) = wear {
+        wear.check(&mut libraries, has_module);
+    }
     if let Some(car) = car {
         car::check(&car, &mut libraries);
     }
@@ -414,7 +427,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         language_model::shared_lock(&root, plan)?;
         libraries.check_package_removals(language_model::MANIFEST);
     }
-    if vision::provider(plan).is_some() {
+    if vision::faces(plan) {
         libraries.check_package_removals(vision::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
@@ -497,14 +510,20 @@ pub(crate) fn stage_or_check_with_cleartext(
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
     }
-    let app_code_plain_http = match allow_cleartext {
-        true => PlainHttp::NONE,
-        false => crate::app_code::plain_http(app, &config)?,
+    let plain_http = if allow_cleartext {
+        None
+    } else {
+        let http = network::with_video(
+            crate::app_code::plain_http(app, &config)?,
+            exact_core_plan::native_tables::video_start(plan),
+        );
+        network::config(network::sends(module)?, &http)
     };
-    let plain_http = network::config(network::sends(module)?, &app_code_plain_http);
     let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
-    let car = car::declared(app, &config)?;
+    let (car, messaging) = car::declared(app, &config)?;
+    let wear = wear::declared(app, &config)?;
+    let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
@@ -518,6 +537,9 @@ pub(crate) fn stage_or_check_with_cleartext(
         || picture
         || rtl
         || car.is_some()
+        || messaging
+        || catalog.is_some()
+        || wear.is_some()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
@@ -561,8 +583,9 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut camera = false;
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
-    let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some())?
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = if has_module {
+        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
     } else {
         Default::default()
     };
@@ -576,11 +599,14 @@ pub(crate) fn stage_or_check_with_cleartext(
             }
             media_linked = true;
             let (schema, asked) = granted(plan, id, &root)?;
-            if let Some(view) = schema.views.first() {
+            let reports = if let Some(view) = schema.views.first() {
                 let tag = local::view_tag(id, &view.name);
                 views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
-            }
-            let staged = media::stage(id, &schema, &asked, dir)?;
+                exact_core_plan::native_tables::handles_view_event(plan, &tag, "settingschange")
+            } else {
+                false
+            };
+            let staged = media::stage(id, &schema, &asked, dir, reports)?;
             shared_take = staged.shared_take;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
@@ -674,7 +700,17 @@ pub(crate) fn stage_or_check_with_cleartext(
         if local::provider_interface(id) == notifications::PACKAGE_ID {
             // An app that only removes reminders asks for nothing.
             let (schema, permission) = granted(plan, id, &root)?;
-            write(dir, "ReminderProvider.kt", notifications::ANDROID_SOURCE)?;
+            let source = notifications::ANDROID_SOURCE;
+            if local::notification_clicks(plan) {
+                write(dir, "reminder-clicks", "")?;
+                write(
+                    dir,
+                    "ReminderProvider.kt",
+                    source.replace("REMINDER_CLICKS = false", "REMINDER_CLICKS = true"),
+                )?;
+            } else {
+                write(dir, "ReminderProvider.kt", source)?;
+            }
             let settings = if pushes {
                 // A build can override the package that app.json names.
                 let package = crate::hybrid_verify::build_package()
@@ -732,14 +768,20 @@ pub(crate) fn stage_or_check_with_cleartext(
             if pushes {
                 held.push_str("    private val push = exact.modules.exact_notifications.PushProvider(reminders)\n");
             }
-            for permission in permission {
-                for operation in [local::SCHEDULE, local::SUBSCRIBE] {
-                    if schema.operations.iter().any(|op| op.name == operation) {
-                        prompts.push_str(&prompt(id, operation, &permission));
+            for op in &schema.operations {
+                if op.requires_user_activation {
+                    presentations.push_str(&presented(
+                        id,
+                        &op.name,
+                        &kotlin_literals(&permission)?,
+                    ));
+                } else if matches!(op.name.as_str(), local::SCHEDULE | local::SUBSCRIBE) {
+                    for name in &permission {
+                        prompts.push_str(&prompt(id, &op.name, name));
                     }
                 }
-                permissions.insert(permission);
             }
+            permissions.extend(permission);
             let receiver = match targets[..] {
                 [_, _] => "(if (operation.contains(\"Push\", true)) push::invokeExact else reminders::invokeExact)".into(),
                 [one] => format!("{one}.invokeExact"),
@@ -758,7 +800,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         } else if local::provider_interface(id) == vision::ID {
             let (mut schema, _) = granted(plan, id, &root)?;
             retain_reached(&mut schema);
-            for (name, source) in vision::sources(&root)? {
+            for (name, source) in vision::sources(&root, plan)? {
                 write(dir, name, &source)?;
                 sources += 1;
             }
@@ -991,7 +1033,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     // Link after the app's modules so none can use a standard package's approvals.
     let shared =
         language_model::link_shared(&mut libraries, &root, plan, credentials, dir, min_sdk)?;
-    if !shared && vision::provider(plan).is_some() {
+    if !shared && vision::faces(plan) {
         libraries.link_package(
             vision::ID,
             &vision::PROJECT,
@@ -1052,6 +1094,19 @@ pub(crate) fn stage_or_check_with_cleartext(
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
+    if car.is_some() || catalog.is_some() || messaging {
+        car::check_descriptor(&mut libraries);
+    }
+    if messaging {
+        car::stage_messaging(dir, &mut libraries)?;
+    }
+    if let Some(browser) = &catalog {
+        browser.check(has_module)?;
+        browser.stage(dir, &mut libraries)?;
+    }
+    if let Some(wear) = wear {
+        wear.stage(dir, &mut libraries, has_module)?;
+    }
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;
         permissions.extend(car::permission(&car.category));
@@ -1062,7 +1117,8 @@ pub(crate) fn stage_or_check_with_cleartext(
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
-    let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
+    let (mut contributions, package, digest) =
+        libraries.publish(dir, permissions, playback, rtl)?;
     if photo_library {
         // Android 13 replaced the permission with one for each kind of media.
         contributions.push(BundleContribution::AndroidReadExternalStorageThrough32);
@@ -1095,8 +1151,16 @@ pub(crate) fn stage_or_check_with_cleartext(
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());
     }
-    if let Some(car) = &car {
-        contributions.push(car::metadata(car, &dir.join(channels::RESOURCES))?);
+    if car.is_some() || catalog.is_some() {
+        write(dir, "CarHosts.kt", include_str!("native_views/CarHosts.kt"))?;
+    }
+    if car.is_some() || catalog.is_some() || messaging {
+        contributions.push(car::metadata(
+            car.as_ref(),
+            catalog.is_some(),
+            messaging,
+            &dir.join(channels::RESOURCES),
+        )?);
     }
     let declares_extensions = contributions.iter().any(|item| {
         matches!(item, BundleContribution::AndroidComponent(c) if c.element == "uses-library"
@@ -1139,6 +1203,11 @@ pub(crate) fn stage_or_check_with_cleartext(
         &contributions,
         legacy,
     )?;
+    if local::notification_clicks(plan) {
+        // Only an immutable intent issued by this app can enter through the private alias.
+        let alias = r#"<activity-alias android:name="exact.android.ReminderTap" android:targetActivity="exact.android.ExactActivity" android:exported="false"/>"#;
+        manifest = manifest.replace("</application>", &format!("{alias}\n    </application>"));
+    }
     if let Some(package) = &package {
         manifest = manifest.replace("${applicationId}", package);
     }
@@ -1213,7 +1282,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {
-        let linked = libraries.resources.link(dir, &release, package.is_some())?;
+        let linked = libraries.resources.link(dir, &release, digest)?;
         let notices = if libraries.notices.is_empty() {
             None
         } else {
@@ -1366,7 +1435,7 @@ pub(crate) fn check_release_class(
 
 pub(crate) mod app_icon;
 pub(crate) mod channels;
-mod gradle;
+pub(crate) mod gradle;
 mod language_model;
 mod libraries;
 pub(crate) mod library;

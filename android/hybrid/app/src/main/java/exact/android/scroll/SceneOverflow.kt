@@ -158,6 +158,7 @@ internal class ReadingRow(port: SceneNode, row: SceneNode, val offset: Float, re
     val endDue = request != null && request.reportDue && !request.layoutOnly
     val owner = ScrollOwner(port)
     val width = port.width
+    val height = port.height
     val id = row.id
     val token = row.inputIdentity()
 }
@@ -244,7 +245,8 @@ internal fun SceneState.restoreReadingRows(): Boolean {
     var moved = false
     for ((id, anchor) in saved) {
         val port = nodes[id] ?: continue
-        if (anchor == null || port.width == anchor.width || !anchor.owner.matches(port) ||
+        // The keyboard changes the height alone, and the top edge then stays where it is.
+        if (anchor == null || port.width == anchor.width && port.height != anchor.height || !anchor.owner.matches(port) ||
             !plainList(port) || wroteScroll(id, false)) continue
         val row = nodes[anchor.id] ?: continue
         if (row.inputToken !== anchor.token || row.height <= 0f || row.width <= 0f || row.unseen) continue

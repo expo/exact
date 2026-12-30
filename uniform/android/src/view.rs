@@ -1,10 +1,11 @@
 //! One view: the scene it is given, and what is drawn of it.
 use crate::{
     bitmap::Bitmap,
+    fields::Fields,
     letters::{Drawn, Font},
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Look, Surface, hurry},
+    surface::{Gpu, Look, Surface, ends, hurry},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
@@ -139,6 +140,7 @@ pub struct View {
     workers: Workers<Kept>,
     /// The sources of the pictures that the host can give again, by their numbers.
     given: QuickMap<u32, String>,
+    fields: Fields,
     /// The engine's faces of Android's fonts, by their index, and those that were opened.
     faces: Vec<String>,
     fonts: QuickMap<u32, Option<Font>>,
@@ -191,6 +193,7 @@ impl View {
             texts: Texts::default(),
             workers: Workers::start(|| ()),
             given: QuickMap::default(),
+            fields: Fields::default(),
             faces: vec![],
             fonts: QuickMap::default(),
             own: HashMap::new(),
@@ -385,6 +388,32 @@ impl View {
         self.workers.insert(number, Kept::Bitmap(bitmap));
     }
 
+    /// Takes the nodes of all text fields in scrollers.
+    pub fn set_fields(&mut self, nodes: &[u32]) {
+        if self.fields.set(nodes, &mut self.pictures) {
+            self.again();
+        }
+    }
+
+    /// Whether the host is to draw a text field for whole frames.
+    pub fn lacks_field(&self, node: u32) -> bool {
+        self.fields.lacks(node, |surface, key| {
+            let surface = self.surfaces.get(&surface);
+            surface.is_some_and(|surface| surface.tiles.has(key))
+        })
+    }
+
+    /// Takes a picture of a text field in a scroller.
+    pub fn draw_field(&mut self, node: u32, bitmap: &Bitmap) {
+        let pixels = bitmap.pixels();
+        if self
+            .fields
+            .draw(node, bitmap.size, pixels, &mut self.pictures)
+        {
+            self.again();
+        }
+    }
+
     /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether
     /// a whole frame is on the screen, so that the host's window shows nothing.
     pub fn rest(&mut self) -> bool {
@@ -435,6 +464,22 @@ impl View {
         if let Some(number) = self.pictures.remove(source) {
             self.workers.remove(number);
             self.given.remove(&number);
+            self.end_pictures(&[number]);
+        }
+    }
+
+    /// Frees the textures of pictures that nothing names any longer. Without this they would stay until
+    /// there is no room for others.
+    fn end_pictures(&mut self, numbers: &[u32]) {
+        let mut frame = ends(std::iter::empty());
+        let ended = self.ended.iter_mut().map(|(_, surface)| surface);
+        for surface in self.surfaces.values_mut().chain(ended) {
+            for number in numbers {
+                surface.tiles.end_picture(*number, &mut frame);
+            }
+        }
+        if !frame.commands.is_empty() {
+            self.gpu.give(frame, vec![]);
         }
     }
 
@@ -484,6 +529,7 @@ impl View {
             scale,
             by,
             fill: None,
+            fields: false,
         };
         loop {
             let busy = self.show(top, [0; 2], size, ground, look);
@@ -522,6 +568,8 @@ impl View {
             self.begin(PAGE);
             self.changed();
         }
+        let ended = self.fields.take_ended();
+        self.end_pictures(&ended);
         self.split();
         self.take();
         let look = Look {
@@ -529,6 +577,7 @@ impl View {
             scale,
             by: [0.; 2],
             fill: None,
+            fields: !self.fields.is_empty(),
         };
         let screen = [0, 0, size.width as i32, size.height as i32];
         let mut stands = vec![];
@@ -542,6 +591,12 @@ impl View {
                 break;
             }
         }
+        self.fields.give(|surface, key, pixels| {
+            let surface = self.surfaces.get_mut(&surface);
+            if let Some(surface) = surface.filter(|surface| !surface.tiles.has(&key)) {
+                surface.tiles.give(key, pixels);
+            }
+        });
         let port = pulled.and_then(|(node, _)| self.port(node, PAGE, [0; 2], screen, scale));
         if port.is_some_and(|port| port.round.is_some()) {
             return None;
@@ -877,6 +932,9 @@ impl View {
 
     /// Asks for pictures. The host gives again what is missing, and has this drawn then.
     fn ask(&mut self, surface: &mut Surface, wanted: Vec<RasterKey>) {
+        // The host draws a field when it shows.
+        let wanted = wanted.into_iter().filter(|key| !self.fields.has(key));
+        let wanted: Vec<RasterKey> = wanted.collect();
         let there = wanted.iter().filter(|key| self.workers.has(key));
         surface.asked.extend(there);
         self.workers.ask(wanted);
@@ -927,8 +985,16 @@ impl View {
                 self.faded.extend(faded.map(|faded| faded.node));
             }
         }
-        let (pictures, vectors) = (&self.pictures, &self.vectors);
         let mut display = Cow::Borrowed(&read.display);
+        if look.fields
+            && display
+                .iter()
+                .any(|drawing| self.fields.holds(drawing.node))
+        {
+            let display = display.to_mut().iter_mut();
+            self.fields.show(display, look.scale, &mut self.pictures);
+        }
+        let (pictures, vectors) = (&self.pictures, &self.vectors);
         if let Some(fill) = look.fill {
             let own = display.to_mut().iter_mut().filter(|it| it.node == node);
             for drawing in own {
@@ -949,6 +1015,9 @@ impl View {
             },
         );
         refused.into_iter().for_each(|why| self.say(why));
+        if look.fields {
+            self.fields.place(node, &page.images);
+        }
         if let Err(why) = surface.tiles.show(&page) {
             self.say(why);
         }

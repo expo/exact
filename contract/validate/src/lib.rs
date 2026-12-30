@@ -352,8 +352,8 @@ fn eval_ast_stmts(
                 if source == exact_plan::SHARE_SEND {
                     return Err("share send outside Stage 2".into());
                 }
-                if source == exact_plan::PERMISSION_SEND {
-                    return Err("permission send outside Stage 2".into());
+                if exact_plan::GAME_SENDS.contains(&source.as_str()) {
+                    return Err("game send outside Stage 2".into());
                 }
                 let &mid = ctx
                     .px

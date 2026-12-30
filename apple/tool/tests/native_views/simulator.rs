@@ -232,6 +232,7 @@ fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
         [
             out.join("LocalReadingTextBindings.swift"),
             module.join("apple/Reading.swift"),
+            module.join("apple/ReadingFont.swift"),
             module.join("ios/ReadingView.swift"),
             repo_root().join("apple/tool/tests/native_views/ReadingLayout.swift"),
         ]
@@ -1000,7 +1001,7 @@ fn readings_follow_the_original_replacement_range() -> exact_apple_tool::Result<
             "swiftc",
             "-parse-as-library",
             types.to_str().unwrap(),
-            app.join("modules/reading-editor/ios/ReadingDocument.swift")
+            app.join("modules/reading-editor/apple/ReadingDocument.swift")
                 .to_str()
                 .unwrap(),
             "apple/tool/tests/native_views/DocumentEdits.swift",

@@ -334,7 +334,7 @@ fn route_rust_resource<'a>(
         .find_map(|name| rust.get(name.as_str()).copied())
 }
 
-fn exact_root() -> PathBuf {
+pub(super) fn exact_root() -> PathBuf {
     let sdk = contract::root::sdk_root();
     if sdk.join("app-library/sdk/Cargo.toml").is_file() {
         return sdk.canonicalize().unwrap_or_else(|_| sdk.to_path_buf());
@@ -784,7 +784,8 @@ fn generate_esm(
     let mut rows = Vec::with_capacity(rust_sources.len());
     let mut needs_writer = false;
     let mut needs_empty_args = false;
-    let mut needs_ibsl = false;
+    let mut needs_ibsl_enc = false;
+    let mut needs_ibsl_dec = false;
     for name in rust_sources {
         let row = plan
             .sources
@@ -795,10 +796,13 @@ fn generate_esm(
         for pid in row.params.iter() {
             let ty = plan.source_params[pid.0 as usize].ty;
             if exact_slab::flat_list_layout(plan, ty).is_some() {
-                needs_ibsl = true;
+                needs_ibsl_enc = true;
             } else {
                 scalar_count += 1;
             }
+        }
+        if exact_slab::flat_list_layout(plan, row.ty).is_some() {
+            needs_ibsl_dec = true;
         }
         if scalar_count == 0 {
             needs_empty_args = true;
@@ -815,10 +819,19 @@ fn generate_esm(
         quote(&format!("./{carrier_file}"))
     )
     .unwrap();
+    let needs_ibsl = needs_ibsl_enc || needs_ibsl_dec;
     if needs_ibsl {
+        let mut imports = Vec::new();
+        if needs_ibsl_enc {
+            imports.push("encodeIbsl as $ibsl");
+        }
+        if needs_ibsl_dec {
+            imports.push("decodeIbsl as $dibsl");
+        }
         writeln!(
             js,
-            "import {{encodeIbsl as $ibsl}} from {};",
+            "import {{{}}} from {};",
+            imports.join(","),
             quote(&format!("./{runtime_file}"))
         )
         .unwrap();
@@ -907,13 +920,24 @@ fn generate_esm(
             format!(",[{}]", table_exprs.join(","))
         };
         let decode = decode_value(plan, row.ty, 0)?;
-        writeln!(
-            body,
-            "async function $f{i}({}){{{encode}const $r=new $Rd(await $ask({},{args_expr}{tables_arg})),$v={decode};$r.end();return $v;}}",
-            params.join(","),
-            quote(name),
-        )
-        .unwrap();
+        if let Some(ret_layout) = exact_slab::flat_list_layout(plan, row.ty) {
+            let spec = ibsl_spec_js(plan, row.ty, &ret_layout)?;
+            writeln!(
+                body,
+                "async function $f{i}({}){{{encode}const $b=await $ask({},{args_expr}{tables_arg});if($b.byteLength>=64&&$b[0]===73&&$b[1]===66&&$b[2]===83&&$b[3]===76)return $dibsl($b,{spec});const $r=new $Rd($b),$v={decode};$r.end();return $v;}}",
+                params.join(","),
+                quote(name),
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                body,
+                "async function $f{i}({}){{{encode}const $r=new $Rd(await $ask({},{args_expr}{tables_arg})),$v={decode};$r.end();return $v;}}",
+                params.join(","),
+                quote(name),
+            )
+            .unwrap();
+        }
     }
 
     js.push_str(LIBRARY_JS);

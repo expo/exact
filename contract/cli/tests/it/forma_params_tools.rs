@@ -1,19 +1,9 @@
 //! @ref LLP 1121 D15: what the tools say of a param: by its full name, at its declaration,
 //! and folded with the design wherever the design is read.
 
-use std::path::{Path, PathBuf};
+use crate::folder::Folder;
+use std::path::Path;
 use std::process::Command;
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-tools-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    for (file, text) in files {
-        let at = dir.join(file);
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, text).unwrap();
-    }
-    dir.join("app.contract")
-}
 
 fn forma(args: &[&str], app: &Path) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_contract"))
@@ -41,7 +31,7 @@ fn check_eval_and_ir_name_a_param_in_full_at_its_declaration() {
       text "x" font="param.body"
 "##;
     let design = "forma t\n\ntheme\n  accent.fill = #0a7aff\n";
-    let path = app("check", &[("app.contract", src), ("app.forma", design)]);
+    let path = Folder::app(&[("app.contract", src), ("app.forma", design)]);
     let (ok, out, err) = forma(&["check"], &path);
     assert!(ok, "{out}{err}");
     assert!(
@@ -72,7 +62,7 @@ fn check_eval_and_ir_name_a_param_in_full_at_its_declaration() {
     );
     // A bad kind's refusal is the param's, at its declaration.
     let bad = "component App\n  params\n    a: length = \"#fff\"\n  view\n    column padding=\"param.a\"\n      text \"x\"\n";
-    let path = app("bad", &[("app.contract", bad), ("app.forma", design)]);
+    let path = Folder::app(&[("app.contract", bad), ("app.forma", design)]);
     let (ok, _, err) = forma(&["check"], &path);
     assert!(!ok);
     assert!(
@@ -91,7 +81,7 @@ fn a_dial_only_a_param_reads_is_read_by_check() {
       text "x"
 "##;
     let design = "forma t\n\ndials\n  roundness: number = 1 in 0..2\n";
-    let path = app("dial", &[("app.contract", src), ("app.forma", design)]);
+    let path = Folder::app(&[("app.contract", src), ("app.forma", design)]);
     let (ok, out, err) = forma(&["check"], &path);
     assert!(ok, "{out}{err}");
     let (ok, _, err) = forma(&["ir"], &path);
@@ -107,7 +97,7 @@ fn a_lint_after_an_earlier_refusal_names_a_param_in_full() {
     column background-color="param.gap"
       text missing
 "##;
-    let path = app("lint", &[("app.contract", src)]);
+    let path = Folder::app(&[("app.contract", src)]);
     let all = contract::compile_path_all(&path, false).err().unwrap();
     assert!(
         all.iter().all(|e| !e.message.contains("param.f")),
@@ -120,10 +110,7 @@ fn a_component_without_params_makes_a_short_name_ambiguous() {
     let a = "component Card\n  params\n    radius: length = \"4px\"\n  view\n    column border-radius=\"param.radius\"\n      text \"a\"\n";
     let b = "component Card\n  view\n    column\n      text \"b\"\n";
     let root = "use Card from \"./a.contract\"\nuse Card as Other from \"./b.contract\"\n\ncomponent App\n  view\n    column\n      Card()\n      Other()\n";
-    let path = app(
-        "plain",
-        &[("app.contract", root), ("a.contract", a), ("b.contract", b)],
-    );
+    let path = Folder::app(&[("app.contract", root), ("a.contract", a), ("b.contract", b)]);
     let params = contract::forma_params::params_of(&path);
     let e = contract_lower::params::resolve(&params.tokens, &params.identities, "Card.radius")
         .unwrap_err();
@@ -142,14 +129,11 @@ fn a_package_file_is_its_package_s_however_it_is_reached() {
     ];
     for (i, uses) in orders.iter().enumerate() {
         let root = format!("{uses}\ncomponent App\n  view\n    column\n      A()\n      B()\n");
-        let path = app(
-            &format!("route{i}"),
-            &[
-                ("app.contract", &root),
-                ("node_modules/pkg/package.json", manifest),
-                ("node_modules/pkg/index.contract", card),
-            ],
-        );
+        let path = Folder::app(&[
+            ("app.contract", &root),
+            ("node_modules/pkg/package.json", manifest),
+            ("node_modules/pkg/index.contract", card),
+        ]);
         let params = contract::forma_params::params_of(&path);
         let ids: Vec<&str> = params.tokens.iter().map(|p| p.identity.as_str()).collect();
         assert_eq!(ids, ["pkg/index.contract#Card"], "order {i}");
@@ -167,10 +151,7 @@ fn an_icon_param_naming_another_reads_its_svg_as_a_source() {
       image "symbol:param.glyph"
 "##;
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M0 0h24v24H0z"/></svg>"#;
-    let path = app(
-        "svg",
-        &[("app.contract", src), ("assets/icons/mark.svg", svg)],
-    );
+    let path = Folder::app(&[("app.contract", src), ("assets/icons/mark.svg", svg)]);
     let graph = contract::source_graph(&path);
     let all = format!("{graph:?}");
     assert!(all.contains("mark.svg"), "{all}");
@@ -185,10 +166,7 @@ fn an_images_rows_take_params_and_only_its_symbol_source_names_one() {
   view
     image "https://example.com/photo.png" background-color="param.fill"
 "##;
-    let path = app(
-        "img-row",
-        &[("app.contract", styled), ("app.forma", design)],
-    );
+    let path = Folder::app(&[("app.contract", styled), ("app.forma", design)]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let branches = r##"component App
   params
@@ -199,10 +177,7 @@ fn an_images_rows_take_params_and_only_its_symbol_source_names_one() {
       image (show ? "symbol:star" : "https://example.com/param.fill")
       text "x" font-family=`"${"param.fill"}", system-ui`
 "##;
-    let path = app(
-        "img-branch",
-        &[("app.contract", branches), ("app.forma", design)],
-    );
+    let path = Folder::app(&[("app.contract", branches), ("app.forma", design)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let strings = format!("{:?}", plan.strings);
     assert!(
@@ -222,14 +197,11 @@ fn a_linked_package_is_its_package_s_and_its_diagnostics_its_file_s() {
     ];
     for (i, uses) in orders.iter().enumerate() {
         let root = format!("{uses}\ncomponent App\n  view\n    column\n      A()\n      B()\n");
-        let path = app(
-            &format!("linked{i}"),
-            &[
-                ("app.contract", &root),
-                ("vendor/pkg/package.json", manifest),
-                ("vendor/pkg/index.contract", card),
-            ],
-        );
+        let path = Folder::app(&[
+            ("app.contract", &root),
+            ("vendor/pkg/package.json", manifest),
+            ("vendor/pkg/index.contract", card),
+        ]);
         let dir = path.parent().unwrap();
         std::fs::create_dir_all(dir.join("node_modules")).unwrap();
         std::os::unix::fs::symlink(dir.join("vendor/pkg"), dir.join("node_modules/pkg")).unwrap();
@@ -253,7 +225,7 @@ fn a_design_named_apart_is_admitted_alone() {
       text "x"
 "##;
     let bad = "forma t\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  Canvas = light-dark(#ffffff, #000000)\n    when dark-style=dim: light-dark(#ffffff, #161e27)\n";
-    let path = app("apart", &[("app.contract", src), ("bad.forma", bad)]);
+    let path = Folder::app(&[("app.contract", src), ("bad.forma", bad)]);
     let out = Command::new(env!("CARGO_BIN_EXE_contract"))
         .args(["forma", "check"])
         .arg(path.parent().unwrap().join("bad.forma"))
@@ -283,7 +255,7 @@ component Swatch
   view
     text "x" color=paint
 "##;
-    let path = app("let", &[("app.contract", derive)]);
+    let path = Folder::app(&[("app.contract", derive)]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-param-scope", "{e:?}");
     // An image source's `match` arms, each a symbol's.
@@ -293,23 +265,20 @@ component Swatch
   view
     image (match some(true) { case some(x) => "symbol:param.glyph", case none => "symbol:star" })
 "##;
-    let path = app("match", &[("app.contract", matched)]);
+    let path = Folder::app(&[("app.contract", matched)]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     // No design file: check builds the app, so its params are checked.
     let control = "component App\n  params\n    fill: color = \"#ffffff\"  control=\"slider\"\n  view\n    text \"x\" color=\"param.fill\"\n";
-    let path = app("nodesign", &[("app.contract", control)]);
+    let path = Folder::app(&[("app.contract", control)]);
     let (ok, _, err) = forma(&["check"], &path);
     assert!(!ok && err.contains("forma-param-control"), "{err}");
     // A design named apart folds no neighbouring param.
     let read = "component App\n  params\n    fill: color = \"accent.fill\"\n  view\n    text \"x\" color=\"param.fill\"\n";
-    let path = app(
-        "other",
-        &[
-            ("app.contract", read),
-            ("app.forma", "forma t\n\ntheme\n  accent.fill = #ffffff\n"),
-            ("other.forma", "forma other\n"),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", read),
+        ("app.forma", "forma t\n\ntheme\n  accent.fill = #ffffff\n"),
+        ("other.forma", "forma other\n"),
+    ]);
     let out = Command::new(env!("CARGO_BIN_EXE_contract"))
         .args(["forma", "check"])
         .arg(path.parent().unwrap().join("other.forma"))
@@ -340,14 +309,11 @@ component Child
   view
     image picture
 "##;
-    let path = app("let-source", &[("app.contract", shared)]);
+    let path = Folder::app(&[("app.contract", shared)]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     // A Contract that does not load: check builds it and says why.
     let spare = "component App\n  params\n    fill: color = \"#ffffff\"\n    spare: color = \"#000000\"\n  view\n    text \"x\" color=\"param.fill\"\n";
-    let path = app(
-        "failed",
-        &[("app.contract", spare), ("app.forma", "forma t\n")],
-    );
+    let path = Folder::app(&[("app.contract", spare), ("app.forma", "forma t\n")]);
     let (ok, _, err) = forma(&["check"], &path);
     assert!(!ok && err.contains("forma-param-unused"), "{err}");
     // A param in an image source's condition is a computation: refused.
@@ -358,7 +324,7 @@ component Child
     column background-color="param.fill"
       image ("param.fill" == "#ffffff" ? "symbol:heart" : "symbol:star")
 "##;
-    let path = app("img-cond", &[("app.contract", cond)]);
+    let path = Folder::app(&[("app.contract", cond)]);
     let e = contract::compile_path(&path).unwrap_err();
     assert_eq!(e.id, "forma-param-scope", "{e:?}");
 }
@@ -404,7 +370,7 @@ fn linked(root: &std::path::Path, dir: &str, manifest: &str) -> std::path::PathB
 #[cfg(unix)]
 #[test]
 fn an_unnamed_package_outside_the_app_is_refused_even_inside_a_named_directory() {
-    let root = std::env::temp_dir().join(format!("exact3-tools-unnamed-{}", std::process::id()));
+    let root = Folder::new();
     for outer in [None, Some(r#"{"name": "outer"}"#)] {
         let path = linked(&root, "libs", r#"{"exports": {".": "./index.contract"}}"#);
         if let Some(outer) = outer {
@@ -448,7 +414,6 @@ fn an_unnamed_package_outside_the_app_is_refused_even_inside_a_named_directory()
         ids,
         ["@x/a/index.contract#Card", "@x/b/index.contract#Card"]
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A package's own test app inside it (`packages/geolocation/test/fixture`)
@@ -456,8 +421,7 @@ fn an_unnamed_package_outside_the_app_is_refused_even_inside_a_named_directory()
 #[cfg(unix)]
 #[test]
 fn a_package_holding_its_own_test_app_names_its_files_by_its_name() {
-    let root = std::env::temp_dir().join(format!("exact3-tools-holding-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = Folder::new();
     let pkg = root.join("pkg");
     std::fs::create_dir_all(pkg.join("test/fixture/node_modules/@x")).unwrap();
     std::fs::write(
@@ -477,15 +441,13 @@ fn a_package_holding_its_own_test_app_names_its_files_by_its_name() {
     let params = contract::forma_params::params_of(&path);
     let ids: Vec<&str> = params.tokens.iter().map(|p| p.identity.as_str()).collect();
     assert_eq!(ids, ["@x/pkg/index.contract#Card"]);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Navigation names an explicitly linked source where its link sits.
 #[cfg(unix)]
 #[test]
 fn a_file_linked_into_the_app_is_the_apps_own_named_where_it_sits() {
-    let root = std::env::temp_dir().join(format!("exact3-tools-linked-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let root = Folder::new();
     std::fs::create_dir_all(root.join("corpus")).unwrap();
     std::fs::create_dir_all(root.join("app")).unwrap();
     std::fs::write(root.join("corpus/fixture.contract"), "component Card\n  params\n    radius: length = \"4px\"\n  view\n    column border-radius=\"param.radius\"\n      text \"c\"\n\ncomponent App\n  view\n    column\n      Card()\n").unwrap();
@@ -539,5 +501,4 @@ fn a_file_linked_into_the_app_is_the_apps_own_named_where_it_sits() {
     .unwrap();
     let e = contract::compile_path(&app).unwrap_err();
     assert_eq!(e.id, "contract-use-path", "{e:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }

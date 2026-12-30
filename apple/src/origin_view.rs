@@ -28,11 +28,11 @@ impl View {
         .is_some()
     }
 
-    /// The engine that a view shows, for an entry that only reads it.
+    /// The engine that a view shows, for an entry that posts nothing.
     fn engine(&mut self) -> Result<Reached<'_>, String> {
         let shown = self.shown()?;
         Ok(Reached {
-            engine: shown.engine(),
+            engine: shown.engine_mut(),
         })
     }
 
@@ -85,7 +85,7 @@ impl View {
 }
 
 struct Reached<'a> {
-    engine: &'a exact_apple_session::CoreEngine,
+    engine: &'a mut exact_apple_session::CoreEngine,
 }
 
 type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
@@ -161,6 +161,40 @@ entry!(exact_origin_view_delivery_checked | exact_account_view_delivery_checked(
     s.verdict("check the delivery state", |engine| engine.delivery_checked(status, seq, staged), &[Verdict::Accepted])
 });
 
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_export_nav | exact_account_view_export_nav(s, len: *mut usize) -> *const u8 {
+    *len = 0;
+    if !s.can_save_window() {
+        return ptr::null();
+    }
+    let Some(record) = s.engine().ok().and_then(|view| view.engine.export_nav_snapshot()) else {
+        return ptr::null();
+    };
+    s.output = record;
+    *len = s.output.len();
+    s.output.as_ptr()
+});
+
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_origin_view_restore_nav | exact_account_view_restore_nav(s, bytes: *const u8, len: usize) -> bool {
+    if !s.can_save_window() || bytes.is_null() || len == 0 {
+        return false;
+    }
+    let mut ran = false;
+    let result = s.shown().and_then(|engine| {
+        let before = engine.next_turn_index();
+        let result = engine.engine_mut().restore_nav_snapshot(slice::from_raw_parts(bytes, len));
+        engine.settle(before);
+        ran = engine.next_turn_index() != before;
+        result
+    });
+    if ran {
+        s.prune();
+        s.post_released();
+    }
+    s.remember(result).is_some()
+});
+
 entry!(exact_origin_view_error | exact_account_view_error(s, len: *mut usize) -> *const u8 {
     s.output = std::mem::take(&mut s.error).into();
     *len = s.output.len();
@@ -225,12 +259,9 @@ entry!(exact_origin_view_acknowledge_dialogs | exact_account_view_acknowledge_di
     }).is_some()
 });
 
-// As on the account path, this core neither distinguishes interactive reports
-// nor rebinds a row in place. Keep both callbacks on the origin session.
-// The door's engine reads its scroll reports at rest, so whether a scroll is a person's own
-// changes nothing it does.
+// A list lets go of its end only for a movement of the reader's own.
 entry!(exact_origin_view_scroll_interactive | exact_account_view_scroll_interactive(v, active: bool) -> () {
-    let _ = (v, active);
+    let _ = v.engine().map(|reached| reached.engine.set_scroll_interactive(active));
 });
 
 // The door's engine never rebinds a row to another key, so no image or scroll view of a
@@ -258,6 +289,8 @@ macro_rules! measured_entries {
                 export_name = concat!($prefix, "update_scroll_geometry")
             );
             exact_apple_session::viewport_entries!(@shared $prefix, View, all());
+            #[cfg(all(target_os = "macos", exact_native))]
+            exact_apple_session::appkit_inset_entry!(@window $prefix, View);
             exact_apple_session::controller_entry!($prefix, View, all());
 
             /// # Safety

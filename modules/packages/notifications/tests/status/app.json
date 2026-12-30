@@ -1,0 +1,6 @@
+{
+  "app": {"id": "org.example.imports", "name": "Imports"},
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"],
+  "permissions": {"android.permission.POST_NOTIFICATIONS": "Show completed imports."}
+}

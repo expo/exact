@@ -300,6 +300,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
             DirectReturnIr::Number => "double".to_owned(),
             DirectReturnIr::Bool => "bool".to_owned(),
             DirectReturnIr::Record { name, .. } => c_type_name(name),
+            DirectReturnIr::Table { .. } => "exact_view".to_owned(),
         };
         let mut sig_params = Vec::new();
         let mut reads = String::new();

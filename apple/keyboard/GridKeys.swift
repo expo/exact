@@ -172,5 +172,8 @@ extension SessionView {
     default: return
     }
     if let next { focusControl(next) }
+    showKeyboardLook(self)
   }
 }
+
+@MainActor private func showKeyboardLook<T>(_: T) {}

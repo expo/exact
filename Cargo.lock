@@ -572,13 +572,13 @@ dependencies = [
 name = "caltrain"
 version = "0.1.0"
 dependencies = [
- "caltrain-data",
+ "caltrain-schedule",
  "contract",
  "exact-core-engine",
  "exact-core-plan",
- "exact-data-seam",
  "exact-engine-api",
- "exact-engine-carrier",
+ "exact-library-build",
+ "exact-library-session",
  "exact-plan",
  "exact-scene",
 ]
@@ -587,6 +587,7 @@ dependencies = [
 name = "caltrain-data"
 version = "0.1.0"
 dependencies = [
+ "caltrain-schedule",
  "exact-data-seam",
 ]
 
@@ -597,6 +598,10 @@ dependencies = [
  "caltrain-data",
  "exact-logic-abi",
 ]
+
+[[package]]
+name = "caltrain-schedule"
+version = "0.1.0"
 
 [[package]]
 name = "castaway"
@@ -786,6 +791,7 @@ dependencies = [
  "exact-layout-flex",
  "exact-layout-grid",
  "exact-library-build",
+ "exact-library-session",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -812,6 +818,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "syn 2.0.119",
+ "tempfile",
  "toml",
  "url",
 ]
@@ -1292,16 +1299,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
-name = "duo-lab-data"
-version = "0.1.0"
-dependencies = [
- "exact-data-seam",
- "exact-logic-abi",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "ecdsa"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1694,12 +1691,14 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-js-value",
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
  "exact-schema",
  "exact-svg-parse",
  "jni",
+ "serde_json",
 ]
 
 [[package]]
@@ -1731,13 +1730,17 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-module-schema",
+ "exact-origin-start",
  "exact-plan",
  "exact-scene",
  "exact-secrets",
+ "exact-service-http",
  "exact-store-api",
  "exact-store-file-host",
  "getrandom 0.4.4",
+ "libc",
  "serde_json",
+ "socket2",
  "tempfile",
  "ureq",
  "url",
@@ -2409,6 +2412,7 @@ dependencies = [
  "exact-scene",
  "exact-schema",
  "exact-service-http",
+ "exact-slab",
  "exact-stdlib",
  "exact-text",
  "exact-vector",
@@ -2662,6 +2666,7 @@ dependencies = [
  "exact-scene",
  "exact-scene-images",
  "exact-session",
+ "exact-slab",
  "serde",
  "serde_json",
  "tempfile",
@@ -2860,9 +2865,7 @@ dependencies = [
  "contract",
  "exact-core-engine",
  "exact-core-plan",
- "exact-data-seam",
  "exact-engine-api",
- "exact-engine-carrier",
  "exact-plan",
  "exact-scene",
  "exact-schema",
@@ -3304,6 +3307,7 @@ version = "0.1.0"
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
@@ -3425,12 +3429,15 @@ dependencies = [
  "exact-gpu-manifest",
  "exact-gpu-painter",
  "exact-gpu-vulkan",
+ "exact-grants",
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-js-value",
  "exact-layout",
+ "exact-library-build",
+ "exact-library-session",
  "exact-linux",
  "exact-linux-api",
  "exact-markdown",
@@ -3452,12 +3459,14 @@ dependencies = [
  "exact-sdui-server",
  "exact-sdui-wire",
  "exact-secrets",
+ "exact-service-authority",
  "exact-service-http",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",
  "exact-text",
+ "exact-toolchain-api",
  "exact-trust",
  "exact-uniform-linux",
  "exact-uniform-text",
@@ -3467,6 +3476,7 @@ dependencies = [
  "getrandom 0.4.4",
  "gstreamer",
  "gstreamer-app",
+ "gstreamer-video",
  "gtk4",
  "image",
  "libloading",
@@ -3488,6 +3498,7 @@ dependencies = [
  "url",
  "wayland-client",
  "wayland-protocols",
+ "x11rb",
  "xcursor",
 ]
 
@@ -3522,6 +3533,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "url",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3619,6 +3632,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "png",
  "ring",
  "rustix",
  "serde",
@@ -4502,6 +4516,7 @@ dependencies = [
  "base64",
  "brotli",
  "brotlic",
+ "caltrain-schedule",
  "contract",
  "contract-difftest",
  "contract-lower",
@@ -4528,6 +4543,7 @@ dependencies = [
  "exact-js-ts-build",
  "exact-kernel-style",
  "exact-library-build",
+ "exact-library-session",
  "exact-location",
  "exact-markdown",
  "exact-module-schema",
@@ -4949,6 +4965,7 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "fearless_simd",
  "memmap2",
 ]
 
@@ -5025,12 +5042,9 @@ dependencies = [
 name = "exact-web-bake"
 version = "0.1.0"
 dependencies = [
- "caltrain",
  "contract",
- "exact-core-engine",
  "exact-core-plan",
  "exact-data-seam",
- "exact-engine-api",
  "exact-plan",
  "exact-static-web",
  "quote",
@@ -5094,12 +5108,16 @@ dependencies = [
  "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-library-build",
  "exact-linux",
  "exact-linux-api",
+ "exact-pkg-clipboard",
  "exact-pkg-screen-capture",
  "exact-plan",
  "exact-scene",
  "exact-schema",
+ "exact-toolchain-api",
+ "exact-uniform",
  "exact-uniform-windows",
  "exact-vector",
  "exact-windows-editor",
@@ -5129,6 +5147,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-kernel-style",
  "exact-linux-api",
+ "exact-motion",
  "exact-plan",
  "exact-schema",
  "exact-vector",
@@ -5152,6 +5171,7 @@ dependencies = [
  "exact-linux",
  "exact-linux-api",
  "exact-module-schema",
+ "exact-motion",
  "exact-plan",
  "exact-plan-observe",
  "exact-scene",
@@ -5180,6 +5200,7 @@ dependencies = [
  "exact-layout",
  "exact-layout-unit",
  "exact-markdown",
+ "exact-schema",
  "exact-text",
  "exact-text-tables",
  "ropey",
@@ -5596,6 +5617,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link 0.2.1",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5902,6 +5933,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "gstreamer-video"
+version = "0.24.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72d9ba5295b206563a990a087c6541d57f650dcd4be4ca8a5a149a758e8df8a0"
+dependencies = [
+ "cfg-if",
+ "futures-channel",
+ "glib",
+ "gstreamer",
+ "gstreamer-base",
+ "gstreamer-video-sys",
+ "libc",
+ "thiserror",
+]
+
+[[package]]
+name = "gstreamer-video-sys"
+version = "0.24.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20236fa412d7a50e59aa234b46828a99e3e5f06c4f80d271a49ecd2a1d3bfcbe"
+dependencies = [
+ "glib-sys",
+ "gobject-sys",
+ "gstreamer-base-sys",
+ "gstreamer-sys",
+ "libc",
+ "system-deps",
+]
+
+[[package]]
 name = "gtk4"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6067,14 +6128,6 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
-
-[[package]]
-name = "hello-data"
-version = "0.1.0"
-dependencies = [
- "exact-data-seam",
- "exact-plan",
-]
 
 [[package]]
 name = "hermit-abi"
@@ -6908,6 +6961,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
+ "png",
  "zune-core",
  "zune-jpeg",
 ]
@@ -8156,6 +8210,7 @@ dependencies = [
  "base64",
  "indexmap",
  "quick-xml 0.43.0",
+ "serde",
  "time",
 ]
 
@@ -10659,6 +10714,23 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 dependencies = [
  "either",
 ]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "x509-cert"

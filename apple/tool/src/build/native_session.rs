@@ -247,6 +247,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if exact_core_plan::confirms_leave(plan) {
+            return Err(Failure::check(
+                "Use the standalone UIKit app builder to present `-exact-confirm-leave`.",
+            ));
+        }
         if commands.show_picker {
             return Err(Failure::check(
                 "command.showPicker requires the iOS product builder to link the native picker controls",
@@ -340,7 +345,7 @@ impl Host {
         let scrolls = selection::native(plan, "Scroll");
         need.scroll_touch = scrolls && presses;
         need.scroll = scrolls || host.scroll_touch;
-        need.native_hints = selection::uikit_native_hints(plan, true)
+        need.native_hints = selection::native_hints(plan)
             || need.needs_native_hints(plan)
             || host.needs_native_hints(plan)
             || flags.field_policy
@@ -521,6 +526,7 @@ impl Host {
                 (scroll_clip, "exact_scroll_clip"),
                 (exact_core_plan::hover_looks(plan), "exact_hover_look"),
                 (super::hover_look::pointer(plan), "exact_hover_pointer"),
+                (selection::focus_look(plan), "exact_focus_look"),
                 (hooks.scroll_zoom, "exact_scroll_zoom"),
                 (hooks.image_fade, "exact_image_fade"),
                 (hooks.inset_clip, "exact_inset_clip"),
@@ -678,10 +684,15 @@ impl Host {
                 super::swift_link::link_label_layout(files);
             }
         }
-        if exact_core_plan::hover_looks(plan) {
-            super::hover_look::emit(false, header, swift);
-            files.swift(true, "hover/HoverLook");
-        }
+        super::hover_look::emit_uikit(
+            exact_core_plan::hover_looks(plan),
+            selection::focus_look(plan),
+            false,
+            hooks.scene_content,
+            files,
+            header,
+            swift,
+        );
         if scroll_clip {
             super::scroll_clip::emit(false, header, swift);
             files.swift(true, "clip/ScrollPaint");

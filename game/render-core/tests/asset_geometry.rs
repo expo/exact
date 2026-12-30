@@ -565,3 +565,92 @@ fn bounded_uploads_draw_the_last_triangle_after_loss() {
         );
     }
 }
+
+#[test]
+fn complete_mesh_swap_retires_buffers_and_replays_only_the_latest_contents() {
+    #[derive(Default)]
+    struct Swaps(Option<GeometryId>, usize);
+    impl Producer for Swaps {
+        fn register(&mut self, r: &mut Registrar<'_>) {
+            r.name("swaps");
+            r.texture(1, [2, 1], vec![0; 8]);
+            r.look::<Sprite>();
+            self.0 = Some(r.geometry(&[VertexFormat::Float32x3], vec![1; 36], Some(vec![0, 1, 2])));
+            r.shader("@vertex fn v(@location(0) p:vec3f)->@builtin(position) vec4f{return vec4f(p,1);}@fragment fn f()->@location(0) vec4f{return vec4f(1);}");
+            r.pipeline(Pipeline::new(Role::Color, "v", &[VertexFormat::Float32x3]).fragment("f"));
+        }
+        fn sync(&mut self, changes: &Changes<'_>, out: &mut Records<'_>) {
+            if !changes.of::<Sprite>().any(|(_, value)| value.is_some()) {
+                return;
+            }
+            let id = self.0.unwrap();
+            match self.1 {
+                0 => out.replace_mesh(id, vec![2; 65537 * 12], vec![0, 1, 65536]),
+                1 => out.replace_mesh(id, vec![3; 36], vec![2, 1, 0]),
+                2 => out.vertices(id, 1, &[4; 12]),
+                _ => {
+                    out.replace_texture(1, vec![5; 8]);
+                    out.replace_texture(1, vec![6; 8]);
+                }
+            }
+            self.1 += 1;
+        }
+        fn draw(&self, _: Role, _: &mut Pass<'_>) {}
+        fn report(&self, _: &ViewMath, _: &mut Reported<'_>) {}
+    }
+    let mut r = Renderer::new(Capabilities::default(), 1, 20);
+    r.add(Swaps::default());
+    let mut v = view(8, 8);
+    let mut sim = stage(0);
+    advance(&mut r, &mut sim, &mut [&mut v], 1);
+    let mut frame = r.frame(&sim, &v, 1., target(0, 1));
+    let texture = |frame: &Frame| {
+        let mut writes = frame.commands.iter().filter_map(|c| match c {
+            Command::WriteTexture(h, _, bytes, 8, 0) => {
+                let start = bytes.offset as usize;
+                Some((
+                    *h,
+                    frame.bytes[start..start + bytes.length as usize].to_vec(),
+                ))
+            }
+            _ => None,
+        });
+        let write = writes.next().unwrap();
+        assert!(writes.next().is_none());
+        write
+    };
+    let image = texture(&frame).0;
+    for bytes in [12, 8] {
+        let old = [BufferUsage::VERTEX, BufferUsage::INDEX].map(|u| allocation(&frame, u).0);
+        sim = stage(1);
+        advance(&mut r, &mut sim, &mut [&mut v], 1);
+        frame = r.frame(&sim, &v, 1., target(0, 1));
+        for h in old {
+            assert!(frame.commands.iter().any(|c| matches!(c,
+                Command::Destroy(Kind::Buffer, id) if id.index == h.index)));
+        }
+        assert_eq!(allocation(&frame, BufferUsage::INDEX).1, bytes);
+    }
+    let vertex = allocation(&frame, BufferUsage::VERTEX).0;
+    sim = stage(1);
+    advance(&mut r, &mut sim, &mut [&mut v], 1);
+    let partial = r.frame(&sim, &v, 1., target(0, 1));
+    assert_eq!(writes(&partial, vertex), [(12, &[4u8; 12][..])]);
+    sim = stage(1);
+    advance(&mut r, &mut sim, &mut [&mut v], 1);
+    let pixels = r.frame(&sim, &v, 1., target(0, 1));
+    assert_eq!(texture(&pixels), (image, vec![6; 8]));
+    assert!(writes(&pixels, vertex).is_empty());
+    assert!(writes(&pixels, allocation(&frame, BufferUsage::INDEX).0).is_empty());
+    r.rebuild(2);
+    let replay = r.frame(&sim, &v, 1., target(0, 2));
+    let (vertex, size) = allocation(&replay, BufferUsage::VERTEX);
+    assert_eq!(size, 36);
+    assert_eq!(texture(&replay).1, vec![6; 8]);
+    assert_eq!(
+        writes(&replay, allocation(&replay, BufferUsage::INDEX).0),
+        [(0, &[2, 0, 1, 0, 0, 0, 0, 0][..])]
+    );
+    let expected = [[3; 12], [4; 12], [3; 12]].concat();
+    assert_eq!(writes(&replay, vertex), [(0, expected.as_slice())]);
+}

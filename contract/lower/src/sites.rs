@@ -226,6 +226,8 @@ pub struct Sites {
     pub sheet_placement: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
+    /// The literal canvas argument of each motion request, independent of its mutation key.
+    pub motion_canvases: std::collections::BTreeMap<(exact_plan::ActionsId, usize), String>,
     /// Calls that can share app files. A computed list has no literal entries.
     pub share_files:
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
@@ -246,8 +248,6 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
-    /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
-    pub apple_atoms: Option<Span>,
     /// First field whose decorations change its font, with the name of one and its property.
     pub decoration_font: Option<(Span, String, &'static str)>,
     /// The `::backdrop` of each dialog that has one, for host admission.
@@ -552,6 +552,55 @@ pub(crate) fn carries(event: &str, ty: &Ty, shapes: &Shapes) -> bool {
         }
     }
     visit(event, ty, shapes, &mut BTreeSet::new())
+}
+
+/// Compact the plan's strings. The bytes of a body name its strings by id, so the functions
+/// expanded in it move to the new bytes.
+pub(crate) fn compact_strings(plan: &mut exact_plan::Plan, sites: Option<&mut Sites>) {
+    let mut none = Expansions::new();
+    let expansions = sites.map_or(&mut none, |sites| &mut sites.expansions);
+    let mut held = Vec::new();
+    if !expansions.is_empty() {
+        plan.each_code(&mut |code| {
+            if let Some(functions) = expansions.remove(plan.code(code)) {
+                held.push((code, functions));
+            }
+        });
+    }
+    plan.compact_strings();
+    for (code, functions) in held {
+        expansions.insert(plan.code(code).to_vec(), functions);
+    }
+}
+
+#[test]
+fn compact_strings_keeps_the_functions_expanded_in_a_body() {
+    use exact_plan::{asm, builder::PlanBuilder, TypeKind};
+    let mut b = PlanBuilder::new(1, 0);
+    let ty = b.primitive(TypeKind::String);
+    b.str("dead");
+    let mut body = asm::Asm::new();
+    body.str(b.str("live"));
+    let function = asm::Expansion {
+        start: 0,
+        end: body.position(),
+        locals: 0,
+        params: Vec::new(),
+        result: TypeKind::String,
+    };
+    body.expansions.push(function.clone());
+    let init = b.code(body);
+    b.slot("title", ty, init);
+    let mut sites = Sites {
+        expansions: std::mem::take(&mut b.expansions),
+        ..Sites::default()
+    };
+    let mut plan = b.finish().unwrap();
+    let before = plan.code(init).to_vec();
+    compact_strings(&mut plan, Some(&mut sites));
+    assert_ne!(plan.code(init), before);
+    let expected = Expansions::from([(plan.code(init).to_vec(), vec![function])]);
+    assert_eq!(sites.expansions, expected);
 }
 
 impl Sites {

@@ -1,5 +1,8 @@
 //! Apple build admission for a compiled collection envelope.
 
+#[path = "origin_records.rs"]
+mod origin_records;
+
 use super::{Failure, Result};
 use crate::selection::OriginArchive;
 use contract::{CompileError, CompiledCollection, PortCompiled, SourceMap};
@@ -128,14 +131,10 @@ pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
         ));
     }
-    let_or_return!(Some(package) = rust_snapshot::fixed_package(app).map_err(|e| e.detail)? =>
-        Ok(plan));
-    rust_snapshot::apply(app, &package, &plan).map_err(|error| {
-        format!(
-            "Rust snapshot failed. {}. Prepare rust/answers.json with exact-web-bake snapshot APP.",
-            error.detail
-        )
-    })
+    if let Some(folded) = rust_snapshot::fold_app_code(app, &plan)? {
+        return Ok(folded);
+    }
+    Ok(plan)
 }
 
 pub(super) fn admit_mapped(
@@ -272,7 +271,12 @@ fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static st
     if super::images::uses_images(plan) || crate::selection::native(plan, "Svg") {
         return Some("images or vector drawings");
     }
-    if !plan.fetches.is_empty() || !plan.mutations.is_empty() {
+    if !plan.fetches.is_empty()
+        || plan
+            .mutations
+            .iter()
+            .any(|m| plan.str(m.name) != "@local/effects")
+    {
         return Some("HTTP requests");
     }
     super::account_origin::unsupported(plan, true)
@@ -400,8 +404,7 @@ impl HostCalls {
     /// Bind each entry of `prefix` to the name that the host calls.
     pub(super) fn bind(&self, prefix: &str, header: &mut String, registry: &mut String) {
         if self.records {
-            header.push_str(&format!("const uint8_t *{prefix}export_nav(void *, size_t *);\nbool {prefix}restore_nav(void *, const uint8_t *, size_t);\n"));
-            registry.push_str(&format!("let exact_session_export_nav = {prefix}export_nav\nlet exact_session_restore_nav = {prefix}restore_nav\n"));
+            origin_records::bind(prefix, header, registry);
         }
         if self.native {
             header.push_str(&format!("bool {prefix}native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool {prefix}native_decision(void *, ExactSceneNativeDecision *);\n"));

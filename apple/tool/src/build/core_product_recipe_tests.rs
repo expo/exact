@@ -1121,6 +1121,7 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             package: "sample-data".into(),
             constructor: "sample_data::Queries".into(),
             stateful: false,
+            queries: true,
             drawing: false,
             supply: exact_engine_carrier::Supply::Sdk,
             grants: String::new(),
@@ -1333,3 +1334,90 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
 
 #[path = "viewport_recipe_tests.rs"]
 mod viewport;
+
+#[test]
+fn resident_links_the_departure_reply() {
+    let resident = prebuilt::Recipe::new(ResidentKind::Core);
+    assert!(resident
+        .rust_flags(true, None)
+        .contains("exact_leave_reply"));
+}
+
+#[test]
+fn only_editors_that_ask_link_the_departure_reply() {
+    let source = include_str!("../../tests/navigation/departure/app.contract");
+    let plain = source.replace(r#" -exact-confirm-leave=(draft != "")"#, "");
+    for (app, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(app).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        if expected {
+            assert!(own.is_core());
+        }
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_leave_reply")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_world_refuses_the_departure_prompt_at_check_and_build() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.json"), r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let source = include_str!("../../tests/navigation/departure/app.contract")
+        .replace("sidebar", "inset-grouped");
+    let plan = contract::compile(&source).unwrap();
+    let refusals = crate::admit::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let refusal = refusals
+        .iter()
+        .find(|e| e.message.contains("-exact-confirm-leave"))
+        .unwrap();
+    for (canvas, world, origin) in [
+        (false, true, false),
+        (true, false, false),
+        (false, false, true),
+    ] {
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected.set_worlds(world);
+        let error = selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (canvas, false, origin))
+            .unwrap_err();
+        let remedy = refusal.guidance.as_ref().unwrap();
+        assert_eq!(error.to_string(), format!("{} {remedy}", refusal.message));
+    }
+}
+
+#[test]
+fn only_paged_uikit_products_link_the_bundle_pointer() {
+    let mut plan = contract::compile("component App\n  state n = 0\n  view\n    text n\n").unwrap();
+    for (paged, updates) in [(false, false), (false, true), (true, false)] {
+        if paged {
+            let mut code = plan.code.to_vec();
+            code.resize(320 * 1024, 0);
+            plan.code = code.into();
+        }
+        for own in [Own::Core, Own::Tier2] {
+            let mut selected = Selected::of(&BuildAction::LinkOwn(own));
+            selected.config.uikit.delivery_check = updates;
+            let (_, mut swift) = register(&mut selected, &plan, false, false, false, ("", ""));
+            selected.select_plan_updates(updates, None, &mut swift);
+            let paged = paged || updates;
+            assert!(selected
+                .links
+                .as_ref()
+                .unwrap()
+                .starts_with(exact_plan::code_links::header(paged)));
+            let archive = selected.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_bundled_plan")),
+                paged
+            );
+            assert_eq!(swift.contains("@_cdecl(\"exact_mac_bundled_plan\")"), paged);
+        }
+    }
+}

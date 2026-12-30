@@ -13,11 +13,26 @@ use std::{
 /// The program's name in a build's report.
 pub(super) const PROGRAM: &str = "exact-windows-provider";
 
-/// Names the C compiler that the interpreter of app.ts needs.
-const CLANG: &str = "CC_x86_64_pc_windows_msvc";
+struct Msvc {
+    clang: &'static str,
+    component: &'static str,
+}
+
+fn msvc(arch: &str) -> Msvc {
+    match arch {
+        "aarch64" => Msvc {
+            clang: "CC_aarch64_pc_windows_msvc",
+            component: "Microsoft.VisualStudio.Component.VC.Tools.ARM64",
+        },
+        _ => Msvc {
+            clang: "CC_x86_64_pc_windows_msvc",
+            component: "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        },
+    }
+}
 
 /// Where the C++ compiler and the linker come from.
-pub(in crate::ops) const CPP: &str = "\"Desktop development with C++\" from https://visualstudio.microsoft.com/visual-cpp-build-tools/";
+pub(in crate::ops) const CPP: &str = "\"Desktop development with C++\" (on Arm, include the ARM64 build tools) from https://visualstudio.microsoft.com/visual-cpp-build-tools/";
 
 const PACKAGE: &str = r#"
 pub mod api;
@@ -66,7 +81,7 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
-    stage(root, plan, app, false)
+    stage(root, plan, app, false, false)
 }
 
 pub(super) fn stage(
@@ -74,17 +89,28 @@ pub(super) fn stage(
     plan: &Plan,
     app: &mut api::App,
     testing: bool,
+    portable: bool,
 ) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
+    let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
+    let app_code_host = app.app_code.is_some()
+        && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
     if uniform {
         drawn(plan)?;
-    } else if !testing && !modules && plan.surfaces.is_empty() && queries.is_none() {
+    } else if !custom_sidebar
+        && !testing
+        && !modules
+        && plan.surfaces.is_empty()
+        && queries.is_none()
+        && !app_code_host
+    {
         return Ok(None);
     }
     let mut stage = Stage::default();
+    stage.custom_sidebar = custom_sidebar;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -127,6 +153,8 @@ pub(super) fn stage(
                     Target::Windows,
                 )?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
+                stage.clipboard_read_image = schema.slice(local::clipboard::PASTE).is_some();
+                stage.clipboard_write_image = schema.slice(local::clipboard::IMAGE).is_some();
                 stage.files.insert(
                     IMAGE.into(),
                     serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
@@ -196,6 +224,17 @@ pub(super) fn stage(
         ));
         stage.queries = Some((selected, names));
     }
+    if app.app_code.is_some() {
+        identity.push_str(" app-code");
+    }
+    stage.provider_images = !stage.libraries.is_empty()
+        && plan
+            .nodes
+            .iter()
+            .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
+    if stage.provider_images {
+        identity.push_str(" images");
+    }
     let digest = match uniform {
         true => stage.identity(&format!("{identity} uniform")),
         false => stage.identity(&identity),
@@ -235,7 +274,7 @@ fn queries(
         ));
     }
     let grants = contract::data_grants(root)?;
-    let mut selected = live::resource_queries(root, package, plan, false)
+    let mut selected = live::admit(root, package, false)
         .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
     selected.grants = grants;
     Ok(Some(selected))
@@ -260,9 +299,11 @@ fn drawn(plan: &Plan) -> Result<(), String> {
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.
-pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
+pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String> {
     let cargo = crate::ops::release::windows::cargo_path();
-    let mut missing = Vec::new();
+    let clang_env = msvc(std::env::consts::ARCH).clang;
+    let set_clang = format!("LLVM's clang-cl for app.ts, with {clang_env}=clang-cl set");
+    let mut missing: Vec<&str> = Vec::new();
     if cargo.is_none() {
         missing.push("Rust from https://rustup.rs");
     }
@@ -270,18 +311,32 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
         missing.push(CPP);
     }
     let clang = || {
-        let compiler = std::env::var_os(CLANG)?;
+        let compiler = std::env::var_os(clang_env)?;
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    if runner >= api::Runner::Script && clang().is_none() {
-        missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
+    if needs_clang(runner, script) && clang().is_none() {
+        missing.push(&set_clang);
     }
     let cargo = cargo
         .filter(|_| missing.is_empty())
         .ok_or_else(|| missing_tools(&missing))?;
     source()?;
     Ok(cargo)
+}
+
+/// Whether the program has the engine of app.ts, whose C++ needs clang-cl.
+fn needs_clang(runner: api::Runner, script: bool) -> bool {
+    matches!(
+        runner,
+        api::Runner::Script
+            | api::Runner::ScriptAppCode
+            | api::Runner::ScriptAppCodeHttp
+            | api::Runner::Video
+    ) || (matches!(
+        runner,
+        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
+    ) && script)
 }
 
 fn missing_tools(missing: &[&str]) -> String {
@@ -305,10 +360,7 @@ pub(in crate::ops) fn linker() -> bool {
     let query = Path::new(&programs).join("Microsoft Visual Studio/Installer/vswhere.exe");
     let found = Command::new(query)
         .args(["-products", "*", "-property", "installationPath"])
-        .args([
-            "-requires",
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-        ])
+        .args(["-requires", msvc(std::env::consts::ARCH).component])
         .output();
     found.is_ok_and(|found| found.status.success() && !found.stdout.is_empty())
 }
@@ -378,7 +430,12 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner, testing, embedded): (&api::App, api::Runner, bool, Option<&[u8]>),
+    (app, runner, testing, embedded): (
+        &api::App,
+        api::Runner,
+        bool,
+        Option<(&[u8], Option<&Path>)>,
+    ),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -392,8 +449,14 @@ pub(super) fn link(
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();
-        let hash = digest(&folder.join(&file))?;
-        libraries.push((file, hash));
+        let path = folder.join(&file);
+        let (hash, decoder) = if stage.provider_images {
+            let bytes = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+            (Sha256::digest(&bytes).into(), library.image_decoder(&bytes))
+        } else {
+            (digest(&path)?, None)
+        };
+        libraries.push((file, hash, decoder));
     }
     let source = source()?;
     let lock = source.join("Cargo.lock");
@@ -410,8 +473,9 @@ pub(super) fn link(
         };
     }
     let uniform = uniform(root)?;
-    let (mut stage, manifest) = program(
-        (stage, uniform, embedded.is_some()),
+    let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
+    let (mut stage, manifest) = program_for(
+        (stage, uniform, embedded.is_some(), app_code),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -420,11 +484,17 @@ pub(super) fn link(
             .digest
             .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
-    if let Some(bytes) = embedded {
+    if let Some((bytes, app_code_dll)) = embedded {
         stage.files.insert("src/app.exact".into(), bytes.to_vec());
+        if let Some(dll) = app_code_dll {
+            let bytes = std::fs::read(dll).map_err(|e| format!("{}: {e}", dll.display()))?;
+            stage
+                .files
+                .insert(format!("src/{}", api::APP_CODE_FILE), bytes);
+        }
         for name in libraries
             .iter()
-            .map(|(name, _)| name.as_str())
+            .map(|(name, ..)| name.as_str())
             .chain(surfaces.map(|_| "surface.dll"))
         {
             let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
@@ -519,35 +589,95 @@ fn sysroot(cwd: &Path) -> Result<PathBuf, String> {
     Ok(root.into())
 }
 
+#[cfg(test)]
 fn program(
     (stage, uniform, portable): (&Stage, bool, bool),
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32])],
+    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
+    program_for(
+        (stage, uniform, portable, None),
+        source,
+        runner,
+        identity,
+        libraries,
+        surface,
+    )
+}
+
+fn program_for(
+    (stage, uniform, portable, app_code): (&Stage, bool, bool, Option<(bool, bool)>),
+    source: &Path,
+    runner: api::Runner,
+    identity: &str,
+    libraries: &[(String, [u8; 32], Option<&str>)],
+    surface: Option<([u8; 32], bool)>,
+) -> Result<(Stage, String), String> {
+    let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
     let (feature, variant) = match runner {
         api::Runner::Plain => ("standard", "Plain"),
+        api::Runner::AppCode => ("app-code", "AppCode"),
+        api::Runner::AppCodeHttp => ("app-code-http", "AppCodeHttp"),
         api::Runner::Script => ("script", "Script"),
+        api::Runner::ScriptAppCode => ("script-app-code", "ScriptAppCode"),
+        api::Runner::ScriptAppCodeHttp => ("script-app-code-http", "ScriptAppCodeHttp"),
+        api::Runner::Web if standalone_app_code => ("web-only", "Web"),
         api::Runner::Web => ("web", "Web"),
+        api::Runner::Streams if standalone_app_code => ("streams-only", "Streams"),
         api::Runner::Streams => ("streams", "Streams"),
+        api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
+        api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
+    if stage.custom_sidebar {
+        feature.push_str(r#", "custom-sidebar""#);
+    }
+    if let Some((script, http)) = app_code {
+        if !matches!(
+            runner,
+            api::Runner::AppCode
+                | api::Runner::AppCodeHttp
+                | api::Runner::ScriptAppCode
+                | api::Runner::ScriptAppCodeHttp
+        ) {
+            let extra = match (script, http) {
+                (true, true) => r#", "script-app-code-http""#,
+                (true, false) => r#", "script-app-code""#,
+                (false, true) => r#", "app-code-http""#,
+                (false, false) => r#", "app-code""#,
+            };
+            feature.push_str(extra);
+        }
+    }
     let mut lookup = String::new();
     if portable {
         feature.push_str(r#", "portable""#);
         extra_args.push_str(r#", include_bytes!("app.exact")"#);
+        if app_code.is_some() {
+            extra_args.push_str(&format!(r#", include_bytes!({:?})"#, api::APP_CODE_FILE));
+        }
     }
+    let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
+    if stage.provider_images && !decoders.is_empty() {
+        feature.push_str(r#", "provider-images""#);
+        extra_args.push_str(&format!(", &{decoders:?}"));
+    }
+    let libraries: Vec<_> = libraries
+        .iter()
+        .map(|(name, hash, _)| (name, hash))
+        .collect();
     if !libraries.is_empty() {
         lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
         if portable {
             lookup.push_str("match name {\n");
-            for (name, digest) in libraries {
+            for (name, digest) in &libraries {
                 lookup.push_str(&format!(
                     "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
                 ));
@@ -578,7 +708,12 @@ fn program(
         feature.push_str(r#", "clipboard-rgba""#);
     }
     if stage.files.contains_key(IMAGE) {
-        feature.push_str(r#", "clipboard-image""#);
+        if stage.clipboard_read_image {
+            feature.push_str(r#", "clipboard-read-image""#);
+        }
+        if stage.clipboard_write_image {
+            feature.push_str(r#", "clipboard-image""#);
+        }
         extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
     }
     let mut dependencies = String::new();

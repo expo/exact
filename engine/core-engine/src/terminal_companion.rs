@@ -16,11 +16,20 @@ use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 mod details;
 mod facts;
 mod input;
+#[cfg(feature = "gtk-video")]
+mod video;
 pub use facts::*;
+#[cfg(feature = "gtk-video")]
+pub use video::VideoFacts;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Whether one native editor serves all fields in this window.
+    pub fn windows_forms(&self) -> bool {
+        self.admitted.links().windows_forms()
+    }
+
     pub fn bubbles_presses(&self) -> bool {
         self.admitted.links().windows_events()
     }
@@ -146,7 +155,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             node,
             generation: self.slot_generation(row.id)?,
             source: carried_str(row, PropId::Src).unwrap_or_default(),
-            paused: !matches!(props.get(PropId::Paused as u16), Some(Column::Bool(false))),
+            paused: match props.get(PropId::Paused as u16) {
+                Some(Column::Bool(paused)) => *paused,
+                _ => !carried_bool(Some(props.as_ref()), PropId::Autoplay),
+            },
         })
     }
 
@@ -251,6 +263,45 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         facts
     }
 
+    fn field_preferences(
+        &self,
+        row: &TextNode,
+        control: Option<&str>,
+        colour: Option<[u32; 2]>,
+    ) -> Option<Box<FieldPreferences>> {
+        let columns = row.properties.carried();
+        #[cfg_attr(not(feature = "field-decorations"), allow(unused_mut))]
+        let mut prefs = preferences(columns.as_deref(), control, colour);
+        #[cfg(feature = "field-decorations")]
+        if (columns.as_deref())
+            .and_then(|set| carried::column_text(set, PropId::Decorations))
+            .is_none()
+        {
+            return prefs;
+        }
+        #[cfg(feature = "field-decorations")]
+        if let Ok(Some(painted)) = crate::decorations::resolve(
+            &self.plan,
+            &row.properties,
+            self.admitted.links().columns,
+            &string(row, StringProperty::Value).unwrap_or_default(),
+            None,
+        ) {
+            let spans = painted
+                .into_iter()
+                .map(
+                    |(range, [flags, light, dark, back, night])| FieldDecoration {
+                        range: [range.start, range.end],
+                        flags,
+                        colour: [light, dark],
+                        background: [back, night],
+                    },
+                );
+            prefs.get_or_insert_default().decorations = Some(spans.collect());
+        }
+        prefs
+    }
+
     fn has_terminal_metadata_change<const SPARSE: bool>(
         &self,
         previous: &TerminalCompanion,
@@ -258,6 +309,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_ref() else {
             return false;
         };
+        if self.selected_custom_sidebar() != previous.custom_sidebar() {
+            return true;
+        }
         let reader = session.style_reader();
         #[cfg_attr(not(exact_translate_math), allow(unused_mut))]
         let Some(mut updates) = reader
@@ -287,14 +341,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(feature = "desktop-audio")]
             if let Some(old) = previous.audio.get(&node_num) {
                 if self.track(node_num, row).as_ref() != Some(old)
-                    || audio_volume(row) != previous.audio_volume.get(&node_num).copied()
-                    || audio_rate(row) != previous.audio_rate.get(&node_num).copied()
+                    || playback_settings(row).as_ref()
+                        != previous.playback.get(&node_num).map(Box::as_ref)
                 {
                     return true;
                 }
             }
             let columns = row.properties.carried();
             let columns = columns.as_deref();
+            #[cfg(feature = "gtk-video")]
+            if let Some(old) = previous.videos.get(&node_num) {
+                if VideoFacts::read(columns).as_ref() != Some(old) {
+                    return true;
+                }
+            }
             if carried_int(columns, PropId::TabIndex) != prev.tab_index
                 || carried_bool(columns, PropId::RetainFocus) != prev.retain_focus
                 || text(columns, PropId::Dataset) != prev.dataset
@@ -319,7 +379,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
-            if preferences(columns, control, colour) != prev.preferences
+            if self.field_preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(columns) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || widget(columns) != prev.widget
@@ -777,7 +837,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch(node, event, payload, &[])
     }
 
-    fn companion_dispatch(
+    pub(super) fn companion_dispatch(
         &mut self,
         node: u32,
         event: EventKind,
@@ -1067,13 +1127,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         meta.image_source = Some(track.source.clone());
                     }
                     companion.audio.insert(node_num, track);
-                    if let Some(rate) = audio_rate(row) {
-                        companion.audio_rate.insert(node_num, rate);
-                    }
-                    if let Some(level) = audio_volume(row) {
-                        companion.audio_volume.insert(node_num, level);
+                    if let Some(settings) = playback_settings(row) {
+                        companion.playback.insert(node_num, Box::new(settings));
                     }
                 }
+            }
+            #[cfg(feature = "gtk-video")]
+            if matches!(site_info, Some((exact_scene::Kind::Video, _))) {
+                companion
+                    .videos
+                    .extend(VideoFacts::read(columns).map(|facts| (node_num, facts)));
             }
             meta.role_log = row.properties.role() == Some(exact_scene::Role::Log as u32)
                 || row.properties.has_role_token("log");
@@ -1188,8 +1251,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
             if let Some(scope) = paint.as_ref().and_then(|p| p.colour_scope()) {
                 companion
+                    .presentation
+                    .get_or_insert_default()
                     .scopes
-                    .get_or_insert_with(Default::default)
                     .insert(node_num, scope);
             }
             meta.navigation = navigation(row);
@@ -1215,7 +1279,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
                 let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
-                meta.preferences = preferences(columns, control, colour);
+                meta.preferences = self.field_preferences(row, control, colour);
             }
             if let Some(opacity) = paint.as_ref().and_then(|p| p.opacity) {
                 meta.opacity = opacity;
@@ -1299,6 +1363,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(meta) = companion.nodes.get_mut(&owner) {
                 Arc::make_mut(meta).height_owner = true;
             }
+        }
+        if let Some(id) = self.selected_custom_sidebar() {
+            companion
+                .presentation
+                .get_or_insert_default()
+                .custom_sidebar = Some(id);
         }
         companion
     }

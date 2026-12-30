@@ -75,7 +75,7 @@ impl Palette {
         companion: &TerminalCompanion,
         node: Option<u32>,
     ) -> Self {
-        if companion.scopes.is_none() {
+        if !companion.has_colour_scopes() {
             return self;
         }
         let path: Vec<_> = std::iter::successors(node, |&id| scene.parent(id)).collect();
@@ -133,6 +133,17 @@ impl Palette {
         meta: Option<&TerminalNodeMeta>,
     ) -> u32 {
         let (own, styled) = meta.map_or((1.0, false), |m| (m.opacity, m.disabled_styled));
+        self.faded(parent, node, styled, own)
+    }
+
+    /// As [`Self::opacity`], for a node that shows at `own` now.
+    pub(super) fn faded(
+        self,
+        parent: u32,
+        node: &exact_scene::Node,
+        styled: bool,
+        own: f32,
+    ) -> u32 {
         let styled = styled || self.contrast().is_some();
         (parent as f32 * node.drawn_opacity(own, styled).clamp(0.0, 1.0)).round() as u32
     }

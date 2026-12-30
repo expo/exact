@@ -303,11 +303,18 @@ fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
 
 #[test]
 fn appkit_reports_the_system_scheme_under_window_overrides() {
+    // Both collection products enter the viewport through this SessionView method.
+    let session = include_str!("../swift/SessionView.swift");
+    let start = session.find("  func mountPreparedOriginSession(").unwrap();
+    let mount = session[start..].split_once("\n  }").unwrap().0;
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
         include_str!("../../../apple/glass/Availability.swift"),
         include_str!("../swift/ScreenOrientation.swift"),
+        "extension SessionView {",
+        mount,
+        "  }\n}",
         include_str!("SystemScheme.swift"),
     ]);
 }
@@ -361,6 +368,41 @@ fn check_viewport(parts: &[&str]) -> String {
         .unwrap()
         .success());
     source
+}
+
+#[test]
+fn a_preview_keeps_its_layout_and_sheets_after_an_edit() {
+    let between = |source: &str, start: &str, end: &str| {
+        let from = source.find(start).unwrap();
+        let to = from + source[from..].find(end).unwrap();
+        source[from..to].to_owned()
+    };
+    let mut selected = exact_macos::select::dynamic_dev_selection("14.0");
+    selected.viewport = false;
+    let links = exact_macos::build::emit_links(&selected).1;
+    let controls = include_str!("../swift/Controls.swift");
+    let source = [
+        include_str!("PreviewWindow.swift"),
+        include_str!("../../../apple/preview/PreviewDisplay.swift"),
+        include_str!("../swift/Preview.swift"),
+        &between(controls, "extension NSView {", "final class MacBoxContent"),
+        &between(&links, "@MainActor struct AppViewport", "\n}\n"),
+        "\n}\n",
+    ]
+    .join("\n");
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    fs::write(&main, source).unwrap();
+    let display = r#"{"width":320,"height":400,"text-scale":1.5}"#;
+    fs::write(dir.path().join("preview.json"), display).unwrap();
+    assert!(Command::new("xcrun")
+        .arg("swift")
+        .arg(&main)
+        .arg("--host-socket")
+        .arg(dir.path().join("edit"))
+        .status()
+        .unwrap()
+        .success());
 }
 
 #[test]
@@ -495,6 +537,9 @@ fn build_window_fixture(
     fs::write(&entry, format!("{fixture}\n{exercise}")).unwrap();
     let mut compile = Command::new("xcrun");
     compile.args(["--sdk", "macosx", "swiftc"]);
+    if name == "PageMenu" {
+        compile.args(["-D", "DEVELOPMENT"]);
+    }
     compile
         .args(exact_macos::select::swift_defines(&selected))
         .args([
@@ -681,6 +726,7 @@ private let macSendSplitWidth = ";
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
+        (name == "ListCollected", "OriginStartup"),
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
         (selected.video_picture, "MacVideoPicture"),
@@ -776,7 +822,7 @@ private let macSendSplitWidth = ";
         "Pictures" => Some("-lLocalLibrary"),
         "Pads" => Some("-lLocalGamepad"),
         "Definitions" => Some("-lExactDictionary"),
-        "Pasteboard" | "Article" | "Copied" => Some("-lExactClipboard"),
+        "Pasteboard" | "Article" | "Copied" | "ListPaste" => Some("-lExactClipboard"),
         _ => None,
     } {
         compile
@@ -841,13 +887,18 @@ private let macSendSplitWidth = ";
             compile.args(["-framework", framework]);
         }
     }
-    let core = if selected.tier2 {
-        "rust-core-tier2"
-    } else {
-        "rust-core"
+    // The archive of a collection has its own directory.
+    let origin = fs::read_dir(&work)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .find(|entry| entry.starts_with("rust-origin-"));
+    let (core, piece) = match (&origin, selected.tier2) {
+        (Some(origin), _) => (origin.as_str(), "origin"),
+        (_, true) => ("rust-core-tier2", product.piece.as_str()),
+        _ => ("rust-core", product.piece.as_str()),
     };
     let target = exact_macos::select::macos_target_triple();
-    let library = format!("release/libexact_apple_{}.a", product.piece);
+    let library = format!("release/libexact_apple_{piece}.a");
     let status = compile
         .arg(work.join("Clock.o"))
         .arg(work.join(core).join(target).join(library))

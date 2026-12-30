@@ -19,7 +19,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app gestures=0 has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_live_updates=0
+rustflags= app_dir=app gestures=0 has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_live_updates=0 has_reminder_clicks=0
 {questions}
 {flags}
 done
@@ -34,7 +34,10 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-visibility",
+        "--has-file-drops",
         "--has-sizing-titles",
+        "--has-file-folders",
         "--has-select",
         "--has-live-options",
         "--has-option-groups",
@@ -59,6 +62,7 @@ printf '%s' "$rustflags""#
         "--has-resize",
         "--has-load-sizes",
         "--has-list-strip",
+        "--has-list-transitions",
         "",
     ]
     .map(build);
@@ -66,7 +70,10 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_canvas_visibility ",
+            "--cfg exact_file_error --cfg exact_android_file_drops ",
             "--cfg exact_sizing_titles ",
+            "--cfg exact_file_folders ",
             "--cfg exact_select_control ",
             "--cfg exact_live_options ",
             "--cfg exact_option_groups ",
@@ -91,6 +98,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_geometry_observers ",
             "--cfg exact_load_sizes ",
             "--cfg exact_list_strip ",
+            "--cfg exact_list_transitions ",
             ""
         ]
     );

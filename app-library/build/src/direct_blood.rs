@@ -221,6 +221,7 @@ pub(crate) fn inspect_blood_direct(
         functions,
         fallible,
         owners,
+        owned_table_params: Vec::new(),
     })
 }
 

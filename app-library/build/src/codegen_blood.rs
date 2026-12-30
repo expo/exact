@@ -1147,6 +1147,9 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr) {
                  \x20   }\n}\n\n",
             );
         }
+        DirectReturnIr::Table { .. } => {
+            out.push_str("        -2\n    }\n}\n\n");
+        }
         DirectReturnIr::Record { layout, .. } => {
             let _ = writeln!(
                 out,

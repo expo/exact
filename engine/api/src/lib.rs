@@ -131,6 +131,14 @@ pub enum WindowPlacement {
     Separate,
 }
 
+/// Only an explicit discard can remove a visit that still has edits after a save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepartureAnswer {
+    KeepEditing,
+    Discard,
+    Saved,
+}
+
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
 /// Never stored in `scene/tables/scene.json` so whole-snapshot replay cannot double-fire it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -515,6 +523,72 @@ pub enum FailureKind {
     Status,
     Decode,
 }
+/// Shared read-only bytes that cross the host and engine boundary without copying (for example
+/// an IBSL v1 table owned or borrowed by a compiled app library, LLP 1279 D4).
+#[derive(Clone)]
+pub struct SharedBytes(alloc::sync::Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl SharedBytes {
+    pub fn new<T: AsRef<[u8]> + Send + Sync + 'static>(bytes: T) -> Self {
+        Self(alloc::sync::Arc::new(bytes))
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        (*self.0).as_ref()
+    }
+}
+
+impl core::ops::Deref for SharedBytes {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for SharedBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl From<Vec<u8>> for SharedBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new(bytes)
+    }
+}
+
+impl core::fmt::Debug for SharedBytes {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("SharedBytes")
+            .field(&self.as_slice().len())
+            .finish()
+    }
+}
+
+impl PartialEq for SharedBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SharedBytes {}
+
+impl Serialize for SharedBytes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedBytes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<u8>::deserialize(deserializer).map(Self::new)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     Response {
@@ -531,6 +605,9 @@ pub enum Reply {
     /// When the interim engine's data layer rejects a value of another type or a call answer for
     /// HTTP work, delivery spends the capability and reports `ReplyRefused`.
     Called(Result<Vec<u8>, CallFailure>),
+    /// The answer to a [`Call`] as an IBSL v1 table shared without a copy (LLP 1279 D4).
+    /// Turned into the engine's values in one pass without the plan's value encoding in between.
+    CalledTable(SharedBytes),
     /// The terminal answer to a [`DurableWork`] item, delivered to a `Kind::Durable(Recovery)`
     /// capability. Delivered to one-shot HTTP or app-call work, it is refused as `Called` is for
     /// HTTP work: `ReplyRefused` where the interim engine's data layer rejects it on a one-shot

@@ -2,6 +2,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_plan::Value;
 #[cfg(unix)]
 use std::os::unix::fs::symlink as symlink_file;
@@ -78,16 +79,9 @@ fn a_use_in_a_text_has_no_path_to_resolve_from() {
     assert_eq!(e.id, "contract-use-unresolved");
 }
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("exact3-use-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 #[test]
 fn an_unknown_name_an_unreadable_file_and_a_cycle_are_refused_by_name() {
-    let dir = temp_dir("refusals");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("row.contract"),
         "component Row\n  props\n    n: number\n  view\n    text `${n}`\n",
@@ -120,7 +114,6 @@ fn an_unknown_name_an_unreadable_file_and_a_cycle_are_refused_by_name() {
     let e = contract::compile_path(&dir.join("a.contract")).unwrap_err();
     assert_eq!(e.id, "contract-use-cycle", "{e}");
     assert!(e.message.contains("to a third file"), "{e}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Two shapes with identical fields but different names remain distinct: `Port[]` does
@@ -128,7 +121,7 @@ fn an_unknown_name_an_unreadable_file_and_a_cycle_are_refused_by_name() {
 /// shared one, and that edit compiles.
 #[test]
 fn two_shapes_with_the_same_fields_are_told_a_shape_is_its_name() {
-    let dir = temp_dir("nominal");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("lib.contract"),
         "type PortRow = {\n  name: string,\n  on: bool,\n}\n\ncomponent PortList:\n  props:\n    rows: PortRow[]\n  view:\n    column:\n      for r in rows key=r.name:\n        text r.name\n",
@@ -149,12 +142,11 @@ fn two_shapes_with_the_same_fields_are_told_a_shape_is_its_name() {
     );
     std::fs::write(dir.join("app.contract"), app("", ", PortRow")).unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap_or_else(|e| panic!("{e}"));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_name_this_file_declares_and_uses_is_refused_and_as_renames_it() {
-    let dir = temp_dir("dup");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("row.contract"),
         "component Row\n  props\n    n: number\n  view\n    text `${n}`\n",
@@ -173,12 +165,11 @@ fn a_name_this_file_declares_and_uses_is_refused_and_as_renames_it() {
     )
     .unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn uses_are_dot_relative_contained_and_relative_to_the_using_file() {
-    let base = temp_dir("containment");
+    let base = Folder::new();
     let app = base.join("app");
     std::fs::create_dir_all(app.join("lib")).unwrap();
     let outside = base.join("outside.contract");
@@ -249,7 +240,6 @@ fn uses_are_dot_relative_contained_and_relative_to_the_using_file() {
     )
     .unwrap();
     contract::compile_path(&entry).unwrap();
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -257,7 +247,7 @@ fn two_files_of_the_same_names_load_together_and_each_reads_its_own() {
     // LLP 1091 D1/D4/D5: a shape, a fn, a style, keyframes and a component
     // of one name in each file. The root keeps its names; the library's are
     // renamed where they are written.
-    let dir = temp_dir("same-names");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("ui.contract"),
         "type Item = {\n  n: number,\n}\nfn clamp(x: number) -> number = x + 100\nstyle Pad:\n  padding-top=10\nkeyframes pulse:\n  to opacity=0\ncomponent Card:\n  view:\n    column testId=\"ui-card\" class=Pad width=clamp(Item(n=1).n) animation=\"pulse 1s\"\ncomponent Button:\n  view:\n    Card()\n",
@@ -292,12 +282,11 @@ fn two_files_of_the_same_names_load_together_and_each_reads_its_own() {
     assert_eq!(app.padding_top, exact_kernel_style::Dimension::Points(20.0));
     assert_eq!(ui.width, exact_kernel_style::Dimension::Points(101.0));
     assert_eq!(app.width, exact_kernel_style::Dimension::Points(2.0));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_name_reached_only_through_another_file_is_refused_with_its_use() {
-    let dir = temp_dir("transitive");
+    let dir = Folder::new();
     std::fs::write(
         dir.join("icons.contract"),
         "component Icon\n  view\n    text \"i\"\n",
@@ -324,7 +313,6 @@ fn a_name_reached_only_through_another_file_is_refused_with_its_use() {
     )
     .unwrap();
     contract::compile_path(&dir.join("app.contract")).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// LLP 1091 D1 for an app written before module scope:
@@ -335,7 +323,7 @@ fn a_name_reached_only_through_another_file_is_refused_with_its_use() {
 /// written by hand give. What no rule decides is said, never written.
 #[test]
 fn the_missing_use_lines_are_named_and_written() {
-    let dir = temp_dir("missing");
+    let dir = Folder::new();
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     write("icons.contract", "component Icon\n  view\n    text \"i\"\n");
     write(
@@ -424,7 +412,6 @@ fn the_missing_use_lines_are_named_and_written() {
         ),
         "{left}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A root split into files that names none of them: its neighbours are read too, so
@@ -432,7 +419,7 @@ fn the_missing_use_lines_are_named_and_written() {
 /// named, not passed over.
 #[test]
 fn a_root_that_names_no_file_has_its_lines_written() {
-    let dir = temp_dir("unnamed");
+    let dir = Folder::new();
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     write("model.contract", "type Pattern = {\n  name: string,\n}\n");
     write(
@@ -444,7 +431,7 @@ fn a_root_that_names_no_file_has_its_lines_written() {
     let widget = "component Widget\n  view\n    Row(p=Pattern(name=\"w\"))\n";
     write("widget.contract", widget);
     write("broken.contract", "component\n");
-    let shared_dir = temp_dir("unnamed-shared");
+    let shared_dir = Folder::new();
     let shared = "component Shared\n  view\n    Row(p=Pattern(name=\"s\"))\n";
     std::fs::write(shared_dir.join("x.contract"), shared).unwrap();
     symlink_file(shared_dir.join("x.contract"), dir.join("shared.contract")).unwrap();
@@ -483,8 +470,6 @@ fn a_root_that_names_no_file_has_its_lines_written() {
             .all(|(p, _)| p.starts_with(dir.canonicalize().unwrap())),
         "{written:?}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&shared_dir);
 }
 
 /// app → Panel, panel → Widget, widget → Panel and Icon. The
@@ -493,7 +478,7 @@ fn a_root_that_names_no_file_has_its_lines_written() {
 /// a file the root's.
 #[test]
 fn a_file_reached_only_through_a_refused_cycle_is_not_written() {
-    let dir = temp_dir("cycle-reach");
+    let dir = Folder::new();
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     write("icon.contract", "component Icon\n  view\n    text \"i\"\n");
     let widget = "component Widget\n  view\n    column\n      Panel()\n      Icon()\n";
@@ -523,28 +508,15 @@ fn a_file_reached_only_through_a_refused_cycle_is_not_written() {
             .any(|e| e.message.contains("would make a cycle")),
         "{refused:?}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn missing_use_only_offers_the_formatter_for_app_files() {
-    for (name, package, root, card, label) in [
-        (
-            "pkg-import",
-            true,
-            "node_modules/@demo/ui",
-            "@demo/ui/panel",
-            "@demo/ui",
-        ),
-        (
-            "app-import",
-            false,
-            "ui",
-            "./ui/panel.contract",
-            "./ui/index.contract",
-        ),
+    for (package, root, card, label) in [
+        (true, "node_modules/@demo/ui", "@demo/ui/panel", "@demo/ui"),
+        (false, "ui", "./ui/panel.contract", "./ui/index.contract"),
     ] {
-        let app = crate::diagnostics::App::new(name);
+        let app = crate::diagnostics::App::new();
         if package {
             app.write(&format!("{root}/package.json"), r#"{"name":"@demo/ui","version":"1.0.0","exports":{".":"./index.contract","./panel":"./panel.contract"}}"#);
         }
@@ -570,7 +542,7 @@ fn missing_use_only_offers_the_formatter_for_app_files() {
 
 #[test]
 fn child_resource_errors_name_the_component_at_its_declaration() {
-    let app = crate::diagnostics::App::new("child-declaration");
+    let app = crate::diagnostics::App::new();
     let main = app.write("app.contract", "use Comments as Viewer from \"./ui.contract\"\ncomponent App\n  view\n    column\n      for x in [1] key=x\n        Viewer()\n      Comments()\ncomponent Comments\n  view\n    text \"Hi\"\n");
     for (body, id, message) in [
         ("resource now = exactDelivery() as shape Time", "type-child-resource", "`Comments` is a child"),
@@ -611,7 +583,7 @@ fn a_root_action_does_not_capture_another_components_standard_call() {
         ("length", "`${words.length}`"),
         ("round", "`${round(n)}`"),
     ];
-    let dir = temp_dir("standard");
+    let dir = Folder::new();
     let shown = |action: &str, call: &str| {
         let child = format!(
             "component Child(words: string[], word: string, n: number):\n  derive line = {call}\n  view:\n    if line != \"\":\n      text `<${{line}}>` testId=\"line\"\n"
@@ -643,7 +615,6 @@ fn a_root_action_does_not_capture_another_components_standard_call() {
     for (name, call) in CALLS {
         assert_eq!(shown(name, call), shown("other", call), "{name}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Lines that call `lib.contract` through `as` and through a namespace.
@@ -652,7 +623,7 @@ const NAMESPACE_APP: &str = "component App:\n  state place = lib_home()\n  state
 
 #[test]
 fn a_namespace_use_compiles_to_the_plan_of_the_names_it_calls() {
-    let files = crate::diagnostics::App::new("namespace");
+    let files = crate::diagnostics::App::new();
     files.write("lib.contract", NAMESPACE_LIB);
     let plan = |source: String| {
         contract::compile_path(&files.write("app.contract", &source)).map(|plan| plan.encode())
@@ -670,7 +641,7 @@ fn a_namespace_use_compiles_to_the_plan_of_the_names_it_calls() {
 
 #[test]
 fn a_namespace_use_refuses_a_missing_member_and_a_taken_alias() {
-    let files = crate::diagnostics::App::new("namespace-refused");
+    let files = crate::diagnostics::App::new();
     files.write("lib.contract", NAMESPACE_LIB);
     let refused = |source: &str| {
         let e = contract::compile_path(&files.write("app.contract", source)).unwrap_err();
@@ -744,7 +715,7 @@ fn a_namespace_use_refuses_a_missing_member_and_a_taken_alias() {
 
 #[test]
 fn a_namespace_use_does_not_reach_a_style() {
-    let files = crate::diagnostics::App::new("namespace-style");
+    let files = crate::diagnostics::App::new();
     files.write(
         "lib.contract",
         "style chip(on: bool):\n  opacity=(on ? 1 : 0.5)\n",
@@ -764,7 +735,7 @@ fn a_namespace_use_does_not_reach_a_style() {
 
 #[test]
 fn a_namespace_alias_differs_from_the_names_that_a_file_shares() {
-    let files = crate::diagnostics::App::new("namespace-shared");
+    let files = crate::diagnostics::App::new();
     files.write("lib.contract", "fn trim(a: string) -> string = a\n");
     let line = "use * as lib from \"./lib.contract\"\n";
     let component = "component App:\n  view:\n    text(\"a\")\n";
@@ -797,7 +768,7 @@ fn a_namespace_alias_differs_from_the_names_that_a_file_shares() {
 
 #[test]
 fn a_namespace_use_brings_only_the_package_operations_it_calls() {
-    let files = crate::diagnostics::App::new("namespace-package");
+    let files = crate::diagnostics::App::new();
     files.write(
         "app.json",
         r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["@exact/clipboard","local/cards"],"grants":["clipboard.write"]}"#,
@@ -827,7 +798,7 @@ fn a_namespace_use_brings_only_the_package_operations_it_calls() {
 
 #[test]
 fn a_missing_name_gets_its_own_line_beside_a_namespace_use() {
-    let files = crate::diagnostics::App::new("namespace-missing");
+    let files = crate::diagnostics::App::new();
     files.write("lib.contract", NAMESPACE_LIB);
     let app = "component App:\n  view:\n    column:\n      text(lib.unused())\n      text(label(lib.home(), 1))\n";
     let line = "use * as lib from \"./lib.contract\"\n";
@@ -843,7 +814,7 @@ fn a_missing_name_gets_its_own_line_beside_a_namespace_use() {
 
 #[test]
 fn a_symbol_reference_through_a_namespace_is_its_member_once() {
-    let files = crate::diagnostics::App::new("namespace-symbols");
+    let files = crate::diagnostics::App::new();
     files.write("lib.contract", NAMESPACE_LIB);
     let entry = files.write(
         "app.contract",

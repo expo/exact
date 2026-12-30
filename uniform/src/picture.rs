@@ -1,4 +1,6 @@
 use crate::{Bytes, Corners, Group, Image, Item, Letter, LetterKey, Page, Shape};
+#[cfg(target_arch = "x86_64")]
+use fearless_simd::{Level, Simd};
 use std::{borrow::Cow, collections::HashMap, ops::Range};
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
@@ -72,9 +74,17 @@ impl Page {
 /// letters as pictures or outlines, and those are here too.
 #[derive(Default)]
 pub struct Pictures {
-    sizes: HashMap<String, (u32, [u32; 2])>,
+    sizes: HashMap<String, Size>,
     next: u32,
     letters: HashMap<LetterKey, Letter>,
+}
+
+#[derive(Clone, Copy)]
+struct Size {
+    number: u32,
+    natural: [u32; 2],
+    #[cfg(feature = "reduced-pictures")]
+    pixels: [u32; 2],
 }
 
 impl Pictures {
@@ -87,18 +97,38 @@ impl Pictures {
         assert!(size[0] > 0 && size[1] > 0, "{source}: an empty picture");
         let picture = self.next;
         self.next += 1;
-        self.sizes.insert(source.into(), (picture, size));
+        self.sizes.insert(
+            source.into(),
+            Size {
+                number: picture,
+                natural: size,
+                #[cfg(feature = "reduced-pictures")]
+                pixels: size,
+            },
+        );
         picture
+    }
+
+    #[cfg(feature = "reduced-pictures")]
+    pub(crate) fn reduced(&mut self, source: &str, pixels: [u32; 2]) {
+        let size = self.sizes.get_mut(source).unwrap();
+        assert!(
+            pixels
+                .iter()
+                .zip(size.natural)
+                .all(|(&n, max)| n > 0 && n <= max)
+        );
+        size.pixels = pixels;
     }
 
     /// The size of a source's picture.
     pub fn size(&self, source: &str) -> Option<[u32; 2]> {
-        self.sizes.get(source).map(|(_, size)| *size)
+        self.sizes.get(source).map(|size| size.natural)
     }
 
     /// Forgets a picture, and gives its number.
     pub fn remove(&mut self, source: &str) -> Option<u32> {
-        self.sizes.remove(source).map(|(picture, _)| picture)
+        self.sizes.remove(source).map(|size| size.number)
     }
 
     /// Adds what a glyph of one of the platform's fonts draws.
@@ -115,8 +145,13 @@ impl Pictures {
         self.letters.get(key)
     }
 
-    pub(crate) fn find(&self, source: &str) -> Option<(u32, [u32; 2])> {
-        self.sizes.get(source).copied()
+    pub(crate) fn find(&self, source: &str) -> Option<(u32, [u32; 2], [u32; 2])> {
+        let size = self.sizes.get(source)?;
+        #[cfg(feature = "reduced-pictures")]
+        let pixels = size.pixels;
+        #[cfg(not(feature = "reduced-pictures"))]
+        let pixels = size.natural;
+        Some((size.number, size.natural, pixels))
     }
 }
 
@@ -246,33 +281,33 @@ impl RasterKey {
         }
     }
 
-    /// The key of the picture of `natural` size as it is, and how the shader enlarges it to this
+    /// The key for the supplied pixels, and how the shader enlarges them to this
     /// raster. None where the raster is as good: it is small, or not much larger than the picture, or
     /// the picture does not fill the box.
-    pub(crate) fn enlarged(&self, natural: [u32; 2]) -> Option<(Self, Enlarged)> {
+    pub(crate) fn enlarged(&self, pixels: [u32; 2]) -> Option<(Self, Enlarged)> {
         let [shape, whole] = [self.shape, self.whole].map(|edges| edges.map(f32::from_bits));
-        let [width, height] = natural.map(|side| (side as f32).to_bits());
+        let [width, height] = pixels.map(|side| (side as f32).to_bits());
         let edges = [0, 0, width, height];
         let own = Self {
             picture: self.picture,
-            size: natural,
+            size: pixels,
             shape: edges,
             whole: edges,
         };
         let one = f64::from(1 << PLACE);
         let step = [0, 1].map(|axis| {
             let long = f64::from(whole[axis + 2]) - f64::from(whole[axis]);
-            f64::from(natural[axis]) / long * one
+            f64::from(pixels[axis]) / long * one
         });
         let from = [0, 1].map(|axis| (0.5 - f64::from(whole[axis])) * step[axis] + one / 2.);
         let fills = (0..2).all(|i| whole[i] <= shape[i] && whole[i + 2] >= shape[i + 2]);
         (fills
             && self.pixels() >= LARGE.max(own.pixels() * TIMES)
             && step.iter().all(|step| *step <= one)
-            && natural.iter().all(|side| *side < WIDEST))
+            && pixels.iter().all(|side| *side < WIDEST))
         .then(|| {
             let [from, step] = [from, step].map(|places| places.map(|it| it.round() as u32));
-            let size = natural;
+            let size = pixels;
             (own, Enlarged { from, step, size })
         })
     }
@@ -307,7 +342,6 @@ impl RasterKey {
     pub fn resample_into(&self, picture: &Picture, out: &mut [u8], pitch: usize) -> bool {
         let area = picture.size.map(|side| side as usize);
         assert_eq!(picture.pixels.len(), area[0] * area[1] * 4);
-        let pixels = picture.pixels.as_chunks::<4>().0;
         if self.is_as_it_is(picture) {
             let row = area[0] * 4;
             for (to, from) in out.chunks_mut(pitch).zip(picture.pixels.chunks(row)) {
@@ -315,6 +349,22 @@ impl RasterKey {
             }
             return true;
         }
+        #[cfg(target_arch = "x86_64")]
+        if let Some(avx2) = Level::new().as_avx2() {
+            return avx2.vectorize(
+                #[inline(always)]
+                || self.mean_into(picture, out, pitch),
+            );
+        }
+        self.mean_into(picture, out, pitch)
+    }
+
+    /// As [`Self::resample_into`], for a raster that has other pixels than the picture. This and what
+    /// it calls is inlined, so that it has the instructions of its caller.
+    #[inline(always)]
+    pub(crate) fn mean_into(&self, picture: &Picture, out: &mut [u8], pitch: usize) -> bool {
+        let area = picture.size.map(|side| side as usize);
+        let pixels = picture.pixels.as_chunks::<4>().0;
         let [across, down] = [0, 1].map(|axis| {
             let side = |edges: &[u32; 4]| [axis, axis + 2].map(|i| f32::from_bits(edges[i]));
             let sides = (side(&self.shape), side(&self.whole));
@@ -360,6 +410,7 @@ const ROWS: usize = 16;
 
 /// The weighted means of a picture `width` pixels wide, down and then across. `lines` gives rows of
 /// it. A sum down, shifted right by `BY`, is 256 times a channel of the result.
+#[inline(always)]
 fn mean<'a, T: Copy + Into<u32> + 'a, const BY: u32>(
     lines: impl Fn(Range<usize>) -> Cow<'a, [T]>,
     width: usize,
@@ -435,6 +486,7 @@ fn mean<'a, T: Copy + Into<u32> + 'a, const BY: u32>(
 
 /// Adds the weighted values of `lines` to `from`, and gives `out` what `end` makes of each sum. It takes four
 /// lines at a time, whose values a processor weighs side by side. `sums` is room for those of more lines.
+#[inline(always)]
 fn add<'a, T: Copy + Into<u32> + 'a, U>(
     sums: &mut [u32],
     from: u32,
@@ -459,6 +511,7 @@ fn add<'a, T: Copy + Into<u32> + 'a, U>(
 }
 
 /// Adds the last one to four lines to what `before` gives for each place.
+#[inline(always)]
 fn finish<'a, T: Copy + Into<u32> + 'a, U>(
     parts: &[u16],
     mut line: impl FnMut() -> &'a [T],
@@ -478,6 +531,7 @@ fn finish<'a, T: Copy + Into<u32> + 'a, U>(
     }
 }
 
+#[inline(always)]
 fn last<T: Copy + Into<u32>, U, const N: usize>(
     parts: [u16; N],
     lines: [&[T]; N],
@@ -491,6 +545,7 @@ fn last<T: Copy + Into<u32>, U, const N: usize>(
     }
 }
 
+#[inline(always)]
 fn weighed<T: Copy + Into<u32>, const N: usize>(
     parts: &[u16; N],
     lines: &[&[T]; N],

@@ -44,7 +44,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
 "#,
         );
     }
-    if selected.imports_files() || selected.archive_plan.paste {
+    if selected.imports_files() || selected.field_paste {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules
 @discardableResult @MainActor func registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool {
   let host = AppModuleHost.owned(by: view)
@@ -105,6 +105,7 @@ struct MacImageOriginal {
             r#"
 struct MacNativeKeyViews {
   @inline(__always) func changed(_ resolve: (UInt32) -> NSView?) -> Bool { false }
+  @inline(__always) func recordLinks() {}
   @inline(__always) func reset() {}
   @inline(__always) func record(_ id: UInt32, in host: SessionView, target: NSView?) {}
 }

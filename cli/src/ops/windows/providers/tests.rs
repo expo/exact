@@ -67,13 +67,23 @@ export async function size(): Promise<number> {
                 "app.contract",
                 "component App:\n  mutation size as shape number\n  action go:\n    send size = size()\n  view:\n    button \"Go\" press=go\n",
             ),
-            (MODULE, "module:\n  async shrink(image: bytes) -> bytes\n"),
+            (
+                MODULE,
+                "module:\n  async shrink(image: bytes) -> bytes\n  stream frames: bytes lossless(2)\n",
+            ),
             ("modules/meter/rust/lib.rs", "// The build compiles it."),
             ("app.ts", script),
         ];
         compiled(r#""id":"org.exact.one"}"#, &files)
     };
     assert!(build(CALL).unwrap().is_some());
+    const READ: &str = r#"import { frames } from "local/meter";
+export async function size(): Promise<number> {
+  for await (const frame of frames()) return frame.length;
+  return 0;
+}
+"#;
+    assert!(build(READ).unwrap().is_some());
     let sends = CALL
         .replacen("\n", "\nimport { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n", 1)
         .replace(".length", ".length + fetch(\"https://a.test\").length");
@@ -134,6 +144,11 @@ fn seeded_a_shared_rust_provider_brings_its_crates() {
 
     let first = compiled(&action, READ, &[lock("version = 4\n")]).unwrap();
     assert!(first.is_some());
+    let picture = format!("{action}        image \"app:/data/modules/meter/a\" alt=\"Meter\"\n");
+    assert_ne!(
+        first,
+        compiled(&picture, READ, &[lock("version = 4\n")]).unwrap()
+    );
     let other = compiled(&action, READ, &[lock("version = 3\n")]).unwrap();
     assert_ne!(first, other);
     // A provider for Windows alone comes first, and reads no lock.
@@ -175,6 +190,52 @@ fn windows_modules_leave_cargo_room_for_import_libraries() {
     }
 }
 
+fn guide_block(start: &str) -> &'static str {
+    include_str!("../../../../../modules/PACKAGES.md")
+        .split("\n```")
+        .filter_map(|part| part.split_once('\n'))
+        .map(|(_, code)| code)
+        .find(|code| code.starts_with(start))
+        .unwrap()
+}
+
+#[test]
+fn a_picture_paste_links_only_the_reader_and_needs_a_read_grant() {
+    let source = contract::root::checkout();
+    let fixture = source.join("modules/packages/clipboard/tests/paste-picture");
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        guide_block("use readImage,"),
+    )
+    .unwrap();
+    fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    let package = super::super::compile(app.path(), false).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
+    assert_eq!(schema.operations.len(), 1);
+    let read = &schema.operations[0];
+    assert_eq!(read.name, "readImage");
+    assert!(read.requires_user_activation && read.requires_foreground);
+    let (_, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "picture",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("clipboard-read-image"));
+    assert!(!manifest.contains("clipboard-image"));
+
+    let write = fixture.with_file_name("image").join("app.json");
+    fs::copy(write, app.path().join("app.json")).unwrap();
+    let error = super::super::compile(app.path(), false).err().unwrap();
+    assert!(error.contains("clipboard.read"), "{error}");
+}
+
 #[test]
 fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
     let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
@@ -187,6 +248,7 @@ fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
         serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
     assert_eq!(schema.operations.len(), 1);
     assert_eq!(schema.operations[0].name, "writeImage");
+    assert!(stage.clipboard_write_image && !stage.clipboard_read_image);
 }
 
 #[test]
@@ -241,6 +303,58 @@ component App:
         .set_len((64 << 20) + 1)
         .unwrap();
     assert!(compile("example").err().unwrap().contains("64 MiB"));
+}
+
+#[test]
+fn an_app_with_pictures_on_the_clipboard_plays_no_video() {
+    let modules = contract::root::checkout().join("modules/packages/clipboard/tests");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::copy(
+        modules.join("image/assets/badge.png"),
+        root.join("assets/badge.png"),
+    )
+    .unwrap();
+    fs::write(root.join("assets/clip.mp4"), b"clip").unwrap();
+    for (fixture, names, answer, call) in [
+        (
+            "image",
+            "writeImage",
+            "unit parallel",
+            "writeImage(source=\"assets/badge.png\")",
+        ),
+        (
+            "paste-picture",
+            "readImage, ClipboardImage",
+            "ClipboardImage",
+            "readImage()",
+        ),
+    ] {
+        fs::copy(
+            modules.join(fixture).join("app.json"),
+            root.join("app.json"),
+        )
+        .unwrap();
+        let page = format!(
+            r#"use {names} from "@exact/clipboard"
+component App:
+  mutation answer as shape {answer}
+  action run:
+    send answer = {call}
+  view:
+    column:
+      video "assets/clip.mp4"
+      button "Run" press=run
+"#
+        );
+        fs::write(root.join("app.contract"), page).unwrap();
+        let error = super::super::compile(root, false).err().unwrap();
+        assert!(
+            error.contains("without `readImage` or `writeImage`"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -499,11 +613,12 @@ fn windows_test_links_the_picture_cache_runner() {
 
 #[test]
 fn portable_program_includes_only_its_own_package_and_libraries() {
-    let stage = super::Stage::default();
     let source = contract::root::checkout();
-    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
-    let main = |portable| {
-        let (files, _) = super::program(
+    let main = |portable, images, decoder| {
+        let mut stage = super::Stage::default();
+        stage.provider_images = images;
+        let libraries = [("exact_module_meter.dll".into(), [2; 32], decoder)];
+        let (files, manifest) = super::program(
             (&stage, false, portable),
             &source,
             super::api::Runner::Standard,
@@ -512,10 +627,17 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             Some(([1; 32], true)),
         )
         .unwrap();
-        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+        assert_eq!(
+            manifest.contains("provider-images"),
+            images && decoder.is_some()
+        );
+        let code = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+        assert_eq!(code.contains(r#"&["meter"]"#), images && decoder.is_some());
+        code
     };
-    assert!(!main(false).contains("include_bytes!"));
-    let code = main(true);
+    assert!(!main(false, true, None).contains("include_bytes!"));
+    assert!(!main(false, false, Some("meter")).contains("include_bytes!"));
+    let code = main(true, true, Some("meter"));
     syn::parse_file(&code).unwrap();
     for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
         assert!(
@@ -523,6 +645,72 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             "{code}"
         );
     }
+}
+
+#[test]
+fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalone() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    for (runner, expected_feature) in [
+        (super::api::Runner::Web, "\"web-only\""),
+        (super::api::Runner::Streams, "\"streams-only\""),
+        (super::api::Runner::Sockets, "\"sockets-only\""),
+    ] {
+        let (_, manifest) = super::program_for(
+            (&stage, false, false, Some((false, true))),
+            &source,
+            runner,
+            "id",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(
+            manifest.contains(expected_feature)
+                && manifest.contains("\"app-code-http\"")
+                && !manifest.contains("\"script\""),
+            "{runner:?}: {manifest}"
+        );
+    }
+
+    let (_, with_ts) = super::program_for(
+        (&stage, false, false, Some((true, false))),
+        &source,
+        super::api::Runner::Web,
+        "id",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(
+        with_ts.contains("\"web\"") && with_ts.contains("\"script-app-code\""),
+        "{with_ts}"
+    );
+
+    let (files, portable_manifest) = super::program_for(
+        (&stage, false, true, Some((false, false))),
+        &source,
+        super::api::Runner::AppCode,
+        "id",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+    syn::parse_file(&main).unwrap();
+    assert!(
+        portable_manifest.contains("\"portable\""),
+        "{portable_manifest}"
+    );
+    assert!(
+        portable_manifest.contains("\"app-code\""),
+        "{portable_manifest}"
+    );
+    assert!(main.contains(r#"include_bytes!("app.exact")"#), "{main}");
+    assert!(
+        main.contains(r#"include_bytes!("exact_app_code.dll")"#),
+        "{main}"
+    );
 }
 
 #[test]
@@ -569,8 +757,25 @@ fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
 }
 
 #[test]
+fn windows_build_tools_match_the_processor() {
+    let arm = super::msvc("aarch64");
+    assert_eq!(arm.clang, "CC_aarch64_pc_windows_msvc");
+    assert_eq!(
+        arm.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+    );
+    let x64 = super::msvc("x86_64");
+    assert_eq!(x64.clang, "CC_x86_64_pc_windows_msvc");
+    assert_eq!(
+        x64.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+    );
+}
+
+#[test]
 fn plain_windows_tests_name_the_build_prerequisites() {
-    let tools = super::missing_tools(&["Rust"]);
+    let tools = super::missing_tools(&["Rust", super::CPP]);
+    assert!(tools.contains("ARM64"), "{tools}");
     let source = super::missing_source(std::path::Path::new("windows-sdk"));
     assert!(
         tools.contains("Windows tests") && source.contains("Windows tests"),
@@ -767,25 +972,16 @@ fn reader_links_only_the_services_it_grants() {
 fn pixels_need_the_modules_clipboard_grant() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let guide = include_str!("../../../../../modules/PACKAGES.md");
-    let block = |start| {
-        guide
-            .split("\n```")
-            .filter_map(|part| part.split_once('\n'))
-            .map(|(_, code)| code)
-            .find(|code| code.starts_with(start))
-            .unwrap()
-    };
     let module = root.join("modules/snip");
     fs::create_dir_all(module.join("windows")).unwrap();
     fs::write(
         module.join("windows/lib.rs"),
-        block("use super::api::{write_rgba"),
+        guide_block("use super::api::{write_rgba"),
     )
     .unwrap();
-    fs::write(root.join("app.contract"), block("use copySelection ")).unwrap();
+    fs::write(root.join("app.contract"), guide_block("use copySelection ")).unwrap();
     fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"packages":["local/snip"],"grants":["clipboard.write"]}"#).unwrap();
-    let declaration = block("module:\n  requires clipboard.write\n  async copySelection");
+    let declaration = guide_block("module:\n  requires clipboard.write\n  async copySelection");
     for granted in [false, true] {
         let source = if granted {
             declaration.to_owned()
@@ -809,4 +1005,37 @@ fn pixels_need_the_modules_clipboard_grant() {
         assert_eq!(manifest.contains("clipboard-rgba"), granted);
         assert!(!manifest.contains("clipboard-image"));
     }
+}
+
+#[test]
+fn custom_sidebar_selects_the_windows_program_only_for_an_aside() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    for (name, sidebar) in [("hello", false), ("custom-sidebar", true)] {
+        let package = super::super::compile(&root.join("apps").join(name), false).unwrap();
+        assert_eq!(package.modules.is_some(), sidebar, "{name}");
+        if let Some((stage, _)) = package.modules {
+            let (_, manifest) = super::program(
+                (&stage, false, false),
+                root,
+                package.runner,
+                "sidebar",
+                &[],
+                None,
+            )
+            .unwrap();
+            assert!(manifest.contains("custom-sidebar"));
+        }
+    }
+}
+
+#[test]
+fn seeded_only_a_program_that_runs_typescript_needs_clang() {
+    use super::api::Runner;
+    // The video program has the engine of app.ts in every app.
+    assert!(super::needs_clang(Runner::Video, false));
+    assert!(super::needs_clang(Runner::Sockets, true));
+    assert!(!super::needs_clang(Runner::Sockets, false));
+    assert!(!super::needs_clang(Runner::Standard, false));
 }

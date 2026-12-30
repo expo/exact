@@ -1226,6 +1226,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                     "{rty} rv_ = ({val_expr}); exact_cpp_write_direct_{rty}_(out, rv_);"
                 )
             }
+            DirectReturnIr::Table { .. } => {
+                format!("exact_view rv_ = ({val_expr}).into_direct_view_(); memcpy(out, &rv_, sizeof(exact_view));")
+            }
         }
     };
     let invoke = if f.fallible {

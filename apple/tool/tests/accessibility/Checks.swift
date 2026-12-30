@@ -23,6 +23,7 @@ final class AccessibilityChecks {
   weak var host: SessionView?
   var reference: ReferenceScreen?
   var heldDelete: UIAccessibilityCustomAction?
+  weak var removedControl: UIControl?
   var readerBeforePress: AnyObject?
   var failures: [String] = [], records: [[String: Any]] = []
   var step = 0, attempts = 0, waitingFor: UInt64 = 0

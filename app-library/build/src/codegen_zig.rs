@@ -804,6 +804,12 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 }
             }
         }
+        DirectReturnIr::Table { .. } => {
+            out.push_str(
+                "    const dst: *exact.abi.View = @ptrCast(@alignCast(out_raw));\n\
+                 \x20   dst.* = res.intoDirectView();\n",
+            );
+        }
     }
     out.push_str("    return 0;\n}\n\n");
 }

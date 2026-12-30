@@ -116,6 +116,17 @@ pub(crate) fn build_direct_module(
                     .collect();
                 format!("{{size:{},fields:[{}]}}", c.size, list.join(","))
             }
+            exact_js_api::direct::DirectReturn::Table(schema) => {
+                let layout = schema.row_layout();
+                let cols = table_cols_js(schema, &layout);
+                format!(
+                    "{{kind:'T',sLo:{},sHi:{},stride:{},hasNull:{},cols:[{cols}]}}",
+                    layout.schema_id as u32,
+                    (layout.schema_id >> 32) as u32,
+                    layout.stride,
+                    u8::from(layout.has_null_mask),
+                )
+            }
         };
         if multi {
             writeln!(
@@ -179,28 +190,14 @@ pub(crate) fn build_direct_module(
         let mut entries = Vec::with_capacity(surface.tables.len());
         for schema in &surface.tables {
             let layout = schema.row_layout();
-            let cols: Vec<String> = schema
-                .columns
-                .iter()
-                .zip(&layout.cols)
-                .map(|(col, laid)| {
-                    format!(
-                        "[{},{},{},{}]",
-                        quote(&col.name),
-                        laid.kind as u8,
-                        u8::from(laid.nullable),
-                        laid.offset
-                    )
-                })
-                .collect();
+            let cols = table_cols_js(schema, &layout);
             entries.push(format!(
-                "[{}]:r=>$d.makeTable({},{},{},{},[{}],r)",
+                "[{}]:r=>$d.makeTable({},{},{},{},[{cols}],r)",
                 quote(&schema.name),
                 layout.schema_id as u32,
                 (layout.schema_id >> 32) as u32,
                 layout.stride,
                 u8::from(layout.has_null_mask),
-                cols.join(","),
             ));
         }
         writeln!(
@@ -221,6 +218,27 @@ pub(crate) fn build_direct_module(
     assets.insert(runtime_path, runtime_js.into_bytes());
     assets.insert(carrier_path, CARRIER_JS.to_vec());
     Ok((direct_file, assets, wasm_paths))
+}
+
+fn table_cols_js(
+    schema: &exact_js_api::direct::TableSchema,
+    layout: &exact_slab::RowLayout,
+) -> String {
+    schema
+        .columns
+        .iter()
+        .zip(&layout.cols)
+        .map(|(col, laid)| {
+            format!(
+                "[{},{},{},{}]",
+                quote(&col.name),
+                laid.kind as u8,
+                u8::from(laid.nullable),
+                laid.offset
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Combines an optional `app.ts` `AppModule` with one or more compiled-language `AppModule`s into

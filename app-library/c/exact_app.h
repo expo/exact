@@ -4,7 +4,8 @@
  *     EXACT_EXPORT(App, greeting, addNote);
  * And optional synchronous direct functions called from `app.ts`:
  *     EXACT_EXPORT_DIRECT(total);
- * The same file compiles natively (macOS, iOS, Android, hostless) and to freestanding wasm32. */
+ * The same file compiles natively (macOS, iOS, watchOS, Android, Linux, Windows, hostless) and to
+ * freestanding wasm32. */
 #ifndef EXACT_APP_H
 #define EXACT_APP_H
 
@@ -228,10 +229,54 @@ static inline void *realloc(void *p, size_t size) {
     return q;
 }
 #endif
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <stdlib.h>
+#include <string.h>
 #else
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#endif
+
+#if defined(__wasm__)
+typedef int exact_lock_t_;
+typedef int exact_cond_t_;
+static inline void exact_lock_init_(exact_lock_t_ *l) { (void)l; }
+static inline void exact_lock_destroy_(exact_lock_t_ *l) { (void)l; }
+static inline void exact_lock_acquire_(exact_lock_t_ *l) { (void)l; }
+static inline void exact_lock_release_(exact_lock_t_ *l) { (void)l; }
+static inline void exact_cond_init_(exact_cond_t_ *c) { (void)c; }
+static inline void exact_cond_destroy_(exact_cond_t_ *c) { (void)c; }
+static inline void exact_cond_broadcast_(exact_cond_t_ *c) { (void)c; }
+static inline void exact_cond_wait_(exact_cond_t_ *c, exact_lock_t_ *l) { (void)c; (void)l; }
+#elif defined(_WIN32)
+typedef CRITICAL_SECTION exact_lock_t_;
+typedef CONDITION_VARIABLE exact_cond_t_;
+static inline void exact_lock_init_(exact_lock_t_ *l) { InitializeCriticalSection(l); }
+static inline void exact_lock_destroy_(exact_lock_t_ *l) { DeleteCriticalSection(l); }
+static inline void exact_lock_acquire_(exact_lock_t_ *l) { EnterCriticalSection(l); }
+static inline void exact_lock_release_(exact_lock_t_ *l) { LeaveCriticalSection(l); }
+static inline void exact_cond_init_(exact_cond_t_ *c) { InitializeConditionVariable(c); }
+static inline void exact_cond_destroy_(exact_cond_t_ *c) { (void)c; }
+static inline void exact_cond_broadcast_(exact_cond_t_ *c) { WakeAllConditionVariable(c); }
+static inline void exact_cond_wait_(exact_cond_t_ *c, exact_lock_t_ *l) {
+    SleepConditionVariableCS(c, l, INFINITE);
+}
+#else
+typedef pthread_mutex_t exact_lock_t_;
+typedef pthread_cond_t exact_cond_t_;
+static inline void exact_lock_init_(exact_lock_t_ *l) { pthread_mutex_init(l, NULL); }
+static inline void exact_lock_destroy_(exact_lock_t_ *l) { pthread_mutex_destroy(l); }
+static inline void exact_lock_acquire_(exact_lock_t_ *l) { pthread_mutex_lock(l); }
+static inline void exact_lock_release_(exact_lock_t_ *l) { pthread_mutex_unlock(l); }
+static inline void exact_cond_init_(exact_cond_t_ *c) { pthread_cond_init(c, NULL); }
+static inline void exact_cond_destroy_(exact_cond_t_ *c) { pthread_cond_destroy(c); }
+static inline void exact_cond_broadcast_(exact_cond_t_ *c) { pthread_cond_broadcast(c); }
+static inline void exact_cond_wait_(exact_cond_t_ *c, exact_lock_t_ *l) { pthread_cond_wait(c, l); }
 #endif
 
 #include "exact_json.h"
@@ -355,10 +400,8 @@ typedef struct {
     bool turning;
     size_t held_count;
     exact_u64_node_ *free_handles;
-#ifndef __wasm__
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-#endif
+    exact_lock_t_ mu;
+    exact_cond_t_ cv;
 } exact_shared_;
 
 struct exact_kept {
@@ -752,9 +795,7 @@ static inline exact_bytes exact_kept_bytes(exact_kept *k) {
 static inline void exact_kept_release(exact_kept *k) {
     if (!k) return;
     exact_shared_ *sh = k->shared;
-#ifndef __wasm__
-    pthread_mutex_lock(&sh->mu);
-#endif
+    exact_lock_acquire_(&sh->mu);
     size_t rem = --k->refs;
     if (rem == 0) {
         exact_u64_node_ *node = (exact_u64_node_ *)malloc(sizeof(exact_u64_node_));
@@ -764,9 +805,9 @@ static inline void exact_kept_release(exact_kept *k) {
         sh->free_handles = node;
         if (sh->held_count > 0) sh->held_count--;
         bool turning = sh->turning;
+        exact_cond_broadcast_(&sh->cv);
+        exact_lock_release_(&sh->mu);
 #ifndef __wasm__
-        pthread_cond_broadcast(&sh->cv);
-        pthread_mutex_unlock(&sh->mu);
         if (!turning && sh->host.wake) sh->host.wake(sh->host.context, sh->host.opening);
 #else
         if (!turning) exact_wasm_wake(sh->host.opening);
@@ -775,9 +816,7 @@ static inline void exact_kept_release(exact_kept *k) {
         free(k);
         return;
     }
-#ifndef __wasm__
-    pthread_mutex_unlock(&sh->mu);
-#endif
+    exact_lock_release_(&sh->mu);
 }
 
 /* --- Core open / turn / release / close implementation --- */
@@ -787,10 +826,8 @@ static inline void *exact_rt_open_(const exact_host *host, exact_hooks_ hooks) {
     exact_shared_ *sh = (exact_shared_ *)calloc(1, sizeof(exact_shared_));
     if (!rt || !sh) { free(rt); free(sh); return NULL; }
     sh->host = *host;
-#ifndef __wasm__
-    pthread_mutex_init(&sh->mu, NULL);
-    pthread_cond_init(&sh->cv, NULL);
-#endif
+    exact_lock_init_(&sh->mu);
+    exact_cond_init_(&sh->cv);
     rt->shared = sh;
     rt->hooks = hooks;
     return rt;
@@ -855,13 +892,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
     work->views = NULL;
     work->view_count = 0;
 
-#ifndef __wasm__
-    pthread_mutex_lock(&rt->shared->mu);
+    exact_lock_acquire_(&rt->shared->mu);
     rt->shared->turning = true;
-    pthread_mutex_unlock(&rt->shared->mu);
-#else
-    rt->shared->turning = true;
-#endif
+    exact_lock_release_(&rt->shared->mu);
 
     exact_val_r r = { events->records.data, events->records.length, 0 };
     uint32_t count = 0;
@@ -1039,13 +1072,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                 kept->handle = handle;
                 kept->bytes = matched->bytes;
                 kept->refs = mcount;
-#ifndef __wasm__
-                pthread_mutex_lock(&rt->shared->mu);
+                exact_lock_acquire_(&rt->shared->mu);
                 rt->shared->held_count++;
-                pthread_mutex_unlock(&rt->shared->mu);
-#else
-                rt->shared->held_count++;
-#endif
+                exact_lock_release_(&rt->shared->mu);
             }
             while (matched) {
                 exact_pending_keep_ *k = matched;
@@ -1066,12 +1095,21 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         }
     }
 
-    /* Emit up to EXACT_RECORDS - 1 and EXACT_BYTES into rt->out_records / rt->out_views. */
+    /* Emit work records. On wasm32, split across turns under EXACT_WASM_RECORDS / EXACT_WASM_BYTES;
+     * native hosts impose no batch record or byte limit. */
     exact_buf_init(&rt->out_records);
     exact_val_w_list(&rt->out_records, 0u);
     uint32_t emitted = 0;
     size_t body_bytes = 0;
-    size_t room = EXACT_RECORDS - 1u;
+#ifdef __wasm__
+    size_t room = EXACT_WASM_RECORDS - 1u;
+    size_t max_bytes = EXACT_WASM_BYTES;
+    size_t max_records = EXACT_WASM_RECORDS;
+#else
+    size_t room = (size_t)UINT32_MAX - 1u;
+    size_t max_bytes = SIZE_MAX;
+    size_t max_records = (size_t)UINT32_MAX;
+#endif
     bool more = false;
 
     while (rt->keep_queue && emitted < room) {
@@ -1085,14 +1123,10 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
     }
 
     exact_u64_node_ *frees = NULL;
-#ifndef __wasm__
-    pthread_mutex_lock(&rt->shared->mu);
-#endif
+    exact_lock_acquire_(&rt->shared->mu);
     frees = rt->shared->free_handles;
     rt->shared->free_handles = NULL;
-#ifndef __wasm__
-    pthread_mutex_unlock(&rt->shared->mu);
-#endif
+    exact_lock_release_(&rt->shared->mu);
     while (frees && emitted < room) {
         exact_u64_node_ *n = frees;
         frees = n->next;
@@ -1104,16 +1138,12 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
     }
     if (frees) {
         more = true;
-#ifndef __wasm__
-        pthread_mutex_lock(&rt->shared->mu);
-#endif
+        exact_lock_acquire_(&rt->shared->mu);
         exact_u64_node_ *tail = frees;
         while (tail->next) tail = tail->next;
         tail->next = rt->shared->free_handles;
         rt->shared->free_handles = frees;
-#ifndef __wasm__
-        pthread_mutex_unlock(&rt->shared->mu);
-#endif
+        exact_lock_release_(&rt->shared->mu);
     }
 
     size_t view_cap = 0;
@@ -1122,7 +1152,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         size_t extra_rec = item->record.len + (item->kind == EXACT_SEND ? 20u : 0u);
         size_t extra_body = item->has_body ? item->body_len : 0u;
         size_t projected = rt->out_records.len + extra_rec + body_bytes + extra_body + 64u;
-        if (emitted >= room || projected > EXACT_BYTES) {
+        if (emitted >= room || projected > max_bytes) {
             if (emitted == 0) {
                 /* Single item too large by itself: fail it cleanly. */
                 rt->work_head = item->next;
@@ -1210,16 +1240,11 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         emitted++;
     }
 
-#ifndef __wasm__
-    pthread_mutex_lock(&rt->shared->mu);
+    exact_lock_acquire_(&rt->shared->mu);
     rt->shared->turning = false;
     bool late_free = rt->shared->free_handles != NULL;
-    pthread_mutex_unlock(&rt->shared->mu);
-#else
-    rt->shared->turning = false;
-    bool late_free = rt->shared->free_handles != NULL;
-#endif
-    if (late_free && !more && emitted < EXACT_RECORDS) {
+    exact_lock_release_(&rt->shared->mu);
+    if (late_free && !more && emitted < max_records) {
         exact_val_w_list(&rt->out_records, 1u);
         exact_val_w_f64(&rt->out_records, (double)EXACT_AGAIN);
         emitted++;
@@ -1274,11 +1299,11 @@ static inline void exact_rt_close_(void *raw) {
     exact_rt_release_(rt);
     exact_shared_ *sh = rt->shared;
 #ifndef __wasm__
-    pthread_mutex_lock(&sh->mu);
-    while (sh->held_count > 0) pthread_cond_wait(&sh->cv, &sh->mu);
-    pthread_mutex_unlock(&sh->mu);
-    pthread_cond_destroy(&sh->cv);
-    pthread_mutex_destroy(&sh->mu);
+    exact_lock_acquire_(&sh->mu);
+    while (sh->held_count > 0) exact_cond_wait_(&sh->cv, &sh->mu);
+    exact_lock_release_(&sh->mu);
+    exact_cond_destroy_(&sh->cv);
+    exact_lock_destroy_(&sh->mu);
 #endif
     while (sh->free_handles) {
         exact_u64_node_ *f = sh->free_handles;
@@ -1317,12 +1342,16 @@ static inline void exact_app_encode_exports_all_(
     lib->function_count = fn_count;
 }
 
+#ifndef EXACT_DROP_VIEW
+#define EXACT_DROP_VIEW NULL
+#endif
+
 /* --- Internal entry emission macro used by generated `exact_types.h` --- */
 #ifdef __wasm__
 #define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     static exact_library exact_app_library_ = {                                                   \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
-        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN)};                                          \
+        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), (EXACT_DROP_VIEW)};                       \
     static uint8_t *exact_app_reserve_buf_;                                                       \
     static size_t exact_app_reserve_cap_;                                                         \
     EXACT_EXTERN_C_ __attribute__((export_name("exact_library")))                                 \
@@ -1368,11 +1397,29 @@ static inline void exact_app_encode_exports_all_(
     EXACT_EXTERN_C_ __attribute__((export_name("exact_close")))                                   \
     void exact_wasm_close(void *app) { (CLOSE_FN)(app); }                                         \
     extern int exact_app_export_end_(void)
+#elif defined(_WIN32)
+#define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
+    static exact_library exact_app_library_ = {                                                   \
+        EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
+        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), (EXACT_DROP_VIEW)};                       \
+    static BOOL CALLBACK exact_app_init_once_(PINIT_ONCE once, PVOID param, PVOID *ctx) {         \
+        (void)once; (void)param; (void)ctx;                                                       \
+        exact_app_encode_exports_all_(                                                            \
+            &exact_app_library_, (SRCS), (NSRCS), (FNNAMES), (FNDIGESTS), (FNPTRS), (NFNS));      \
+        return TRUE;                                                                              \
+    }                                                                                             \
+    EXACT_EXTERN_C_ const exact_library *SYM(const exact_platform *platform) {                    \
+        (void)platform;                                                                           \
+        static INIT_ONCE once = INIT_ONCE_STATIC_INIT;                                            \
+        InitOnceExecuteOnce(&once, exact_app_init_once_, NULL, NULL);                             \
+        return &exact_app_library_;                                                               \
+    }                                                                                             \
+    extern int exact_app_export_end_(void)
 #else
 #define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     static exact_library exact_app_library_ = {                                                   \
         EXACT_LIBRARY_VERSION, sizeof(exact_library), {NULL, 0}, NULL, 0,                         \
-        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN)};                                          \
+        (OPEN_FN), (TURN_FN), (RELEASE_FN), (CLOSE_FN), (EXACT_DROP_VIEW)};                       \
     static void exact_app_init_(void) {                                                           \
         exact_app_encode_exports_all_(                                                            \
             &exact_app_library_, (SRCS), (NSRCS), (FNNAMES), (FNDIGESTS), (FNPTRS), (NFNS));      \

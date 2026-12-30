@@ -31,6 +31,23 @@ fn android_host_pack_requires_plain_contract_during_admission() {
     }
 }
 
+#[test]
+fn only_an_apk_to_give_away_is_signed_with_the_key_of_the_app() {
+    let signs = |args: &[&str], store: &str| {
+        let args = [&["build", "android"], args].concat();
+        let args: Vec<_> = args.into_iter().map(String::from).collect();
+        let (_, request) = crate::parse::parse(&crate::grammar(), &args, Path::new("app")).unwrap();
+        release_keystore(&request, Some(store.into()))
+    };
+    let beside = Some(PathBuf::from("app/keys/own.p12"));
+    assert_eq!(signs(&["--release"], "keys/own.p12"), beside);
+    assert_eq!(signs(&["--profile", "app-drop"], "keys/own.p12"), beside);
+    assert_eq!(signs(&["--release"], "/own.p12"), Some("/own.p12".into()));
+    assert_eq!(signs(&["--release"], ""), None);
+    assert_eq!(signs(&[], "keys/own.p12"), None);
+    assert_eq!(signs(&["--profile", "direct"], "keys/own.p12"), None);
+}
+
 /// Replacing the file would leave its second name with the old text.
 #[cfg(unix)]
 #[test]
@@ -199,7 +216,7 @@ fn seeded_development_publication() {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "links an iOS app, a WidgetKit extension and a share target with Xcode"]
+#[ignore = "links an iOS app, a WidgetKit extension, a share target and a compiled keyboard with Xcode"]
 fn signed_extension_publication() {
     signing_fixture("link");
 }

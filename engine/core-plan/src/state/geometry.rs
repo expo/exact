@@ -638,6 +638,7 @@ struct Entry {
 
 pub(crate) struct Samples {
     project: Project,
+    resolved_at: Option<u64>,
     safe: bool,
     keyboard: bool,
     chain: bool,
@@ -691,6 +692,7 @@ impl Samples {
         Ok((!entries.is_empty()).then(|| {
             Box::new(Self {
                 project,
+                resolved_at: None,
                 entries,
                 views,
                 scrolls,
@@ -729,14 +731,33 @@ fn slot_matches(reader: &ReaderProjection, slot: SlotId, name: &str) -> bool {
 // Resolve all missing targets in one pass, including two shapes reading the same box.
 fn targets<'a>(
     plan: &'a Plan,
+    core: &CoreSession,
     reader: &ReaderProjection,
     samples: &Samples,
 ) -> Option<BTreeMap<&'a str, Option<SlotId>>> {
+    if samples.resolved_at == Some(reader.epoch()) {
+        return None;
+    }
+    // Only an edit to a named node can supply a previously missing target.
+    // The pending edits describe the difference from the last acknowledged scene.
+    let still_missing = || {
+        let base = core.scene_base();
+        base.frozen.is_none()
+            && samples.resolved_at == Some(base.acknowledged)
+            && core.pending_edit_ids().all(|id| {
+                reader
+                    .get(id)
+                    .is_none_or(|row| row.properties.string(StringProperty::Id).is_none())
+            })
+    };
+    let mut had_miss = false;
     if samples.entries.iter().all(|&(index, ref entry)| {
+        had_miss |= entry.target.is_none();
         entry
             .target
-            .is_some_and(|id| slot_matches(reader, id, target_name(plan, index)))
-    }) {
+            .is_none_or(|id| slot_matches(reader, id, target_name(plan, index)))
+    }) && (!had_miss || still_missing())
+    {
         return None;
     }
     let (mut ids, mut missing) = (BTreeMap::new(), 0usize);
@@ -748,13 +769,7 @@ fn targets<'a>(
             slot
         });
     }
-    for index in 0..reader.len() {
-        if missing == 0 {
-            break;
-        }
-        let Some(row) = reader.node_at(index) else {
-            continue;
-        };
+    reader.visit_named(|row| {
         if let Some(id) = row.properties.string(StringProperty::Id) {
             id.with_str(|name| {
                 if let Some(slot @ None) = ids.get_mut(name) {
@@ -763,7 +778,8 @@ fn targets<'a>(
                 }
             });
         }
-    }
+        missing != 0
+    });
     Some(ids)
 }
 
@@ -1114,7 +1130,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let state = self.state.as_ref().unwrap();
             let samples = state.geometry.as_ref().unwrap();
             let reader = self.reader();
-            let ids = targets(&self.plan, &reader, samples);
+            let ids = targets(&self.plan, &self.core, &reader, samples);
             let generation = reader.epoch().max(samples.generation + 1);
             let mut updates = Vec::new();
             for (pos, &(index, ref entry)) in samples.entries.iter().enumerate() {
@@ -1225,6 +1241,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 updates.push((pos, index, target, reading, answer));
             }
             if updates.is_empty() {
+                // The answers now refer to this exact reader, including any misses.
+                let state = self.state.as_mut().unwrap();
+                state.geometry.as_mut().unwrap().resolved_at = Some(reader.epoch());
                 break;
             }
             if turn == 8 {
@@ -1280,6 +1299,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     rebind(&mut samples.view_targets, id);
                 }
             }
+            samples.resolved_at = None;
             samples.generation = generation;
         }
         Ok(())

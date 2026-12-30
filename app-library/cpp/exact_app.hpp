@@ -410,13 +410,9 @@ public:
     explicit Kept(exact_kept *k) noexcept : raw_(k) {}
     Kept(const Kept &o) noexcept : raw_(o.raw_) {
         if (raw_) {
-#ifndef __wasm__
-            pthread_mutex_lock(&raw_->shared->mu);
+            exact_lock_acquire_(&raw_->shared->mu);
             raw_->refs++;
-            pthread_mutex_unlock(&raw_->shared->mu);
-#else
-            raw_->refs++;
-#endif
+            exact_lock_release_(&raw_->shared->mu);
         }
     }
     Kept(Kept &&o) noexcept : raw_(std::exchange(o.raw_, nullptr)) {}
@@ -426,13 +422,9 @@ public:
             if (raw_) exact_kept_release(raw_);
             raw_ = o.raw_;
             if (raw_) {
-#ifndef __wasm__
-                pthread_mutex_lock(&raw_->shared->mu);
+                exact_lock_acquire_(&raw_->shared->mu);
                 raw_->refs++;
-                pthread_mutex_unlock(&raw_->shared->mu);
-#else
-                raw_->refs++;
-#endif
+                exact_lock_release_(&raw_->shared->mu);
             }
         }
         return *this;

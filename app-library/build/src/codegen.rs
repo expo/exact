@@ -706,47 +706,82 @@ fn emit_record(
             };
             writeln!(out, "            {rf}: {owned_expr},").unwrap();
         }
-        writeln!(out, "        }}\n    }}\n}}").unwrap();
-
-        // WriteRow impl for building IBSL v1 tables in Rust.
+        writeln!(out, "        }}\n    }}").unwrap();
         writeln!(
             out,
-            "impl ::exact_app::slab::WriteRow for {rust_name} {{\n    \
-                 fn write_row(&self, dst: &mut ::exact_app::slab::RowBuf<'_>) -> ::core::result::Result<(), &'static ::core::primitive::str> {{"
+            "    fn str_bytes(&self) -> ::core::primitive::usize {{"
+        )
+        .unwrap();
+        let mut str_terms = Vec::new();
+        for col in &table.columns {
+            if col.kind != ColKind::Str {
+                continue;
+            }
+            let rf = field_name(&col.name);
+            let term = match (col.nullable, col.string_enum.is_some()) {
+                (false, false) => format!("self.{rf}.len()"),
+                (false, true) => format!("self.{rf}.as_str().len()"),
+                (true, false) => format!("self.{rf}.as_deref().map_or(0, str::len)"),
+                (true, true) => format!("self.{rf}.map_or(0, |v| v.as_str().len())"),
+            };
+            str_terms.push(term);
+        }
+        if str_terms.is_empty() {
+            writeln!(out, "        0").unwrap();
+        } else {
+            writeln!(out, "        {}", str_terms.join(" + ")).unwrap();
+        }
+        writeln!(
+            out,
+            "    }}\n    fn write_row<S: ::exact_app::slab::RowSink>(&self, sink: &mut S) -> ::core::result::Result<(), &'static ::core::primitive::str> {{"
         )
         .unwrap();
         for col in &table.columns {
             let rf = field_name(&col.name);
             let off = col.offset;
             let idx = col.field_index;
-            let write_val = |expr: &str| match (col.kind, col.string_enum.is_some()) {
-                (ColKind::F64, _) => format!("dst.write_f64({off}, {expr})?"),
-                (ColKind::Bool, _) => format!("dst.write_bool({off}, {expr})"),
-                (ColKind::Str, true) => format!("dst.write_str({off}, ({expr}).as_str())?"),
-                (ColKind::Str, false) => format!("dst.write_str({off}, {expr})?"),
-                _ => unreachable!(),
-            };
-            if col.nullable {
-                let bind = match (col.kind, col.string_enum.is_some()) {
-                    (ColKind::Str, false) => format!("ref v"),
-                    _ => "v".to_owned(),
-                };
-                let expr = match (col.kind, col.string_enum.is_some()) {
-                    (ColKind::Str, false) => "v.as_str()",
-                    _ => "v",
-                };
-                writeln!(
-                    out,
-                    "        match self.{rf} {{ ::core::option::Option::None => dst.write_null({idx}), ::core::option::Option::Some({bind}) => {{ {}; }} }}",
-                    write_val(expr)
-                )
-                .unwrap();
-            } else {
-                let expr = match (col.kind, col.string_enum.is_some()) {
-                    (ColKind::Str, false) => format!("self.{rf}.as_str()"),
-                    _ => format!("self.{rf}"),
-                };
-                writeln!(out, "        {};", write_val(&expr)).unwrap();
+            match (col.kind, col.nullable) {
+                (ColKind::F64, false) => {
+                    writeln!(out, "        sink.write_f64({off}, self.{rf})?;").unwrap();
+                }
+                (ColKind::F64, true) => {
+                    writeln!(
+                        out,
+                        "        match self.{rf} {{ ::core::option::Option::Some(v) => sink.write_f64({off}, v)?, ::core::option::Option::None => sink.write_null({idx}) }}"
+                    )
+                    .unwrap();
+                }
+                (ColKind::Bool, false) => {
+                    writeln!(out, "        sink.write_bool({off}, self.{rf});").unwrap();
+                }
+                (ColKind::Bool, true) => {
+                    writeln!(
+                        out,
+                        "        match self.{rf} {{ ::core::option::Option::Some(v) => sink.write_bool({off}, v), ::core::option::Option::None => sink.write_null({idx}) }}"
+                    )
+                    .unwrap();
+                }
+                (ColKind::Str, false) => {
+                    writeln!(out, "        sink.write_str({off}, self.{rf}.as_str())?;").unwrap();
+                }
+                (ColKind::Str, true) => {
+                    if col.string_enum.is_some() {
+                        writeln!(
+                            out,
+                            "        match self.{rf} {{ ::core::option::Option::Some(v) => sink.write_str({off}, v.as_str())?, ::core::option::Option::None => sink.write_null({idx}) }}"
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(
+                            out,
+                            "        match self.{rf}.as_deref() {{ ::core::option::Option::Some(v) => sink.write_str({off}, v)?, ::core::option::Option::None => sink.write_null({idx}) }}"
+                        )
+                        .unwrap();
+                    }
+                }
+                (ColKind::I64 | ColKind::U32 | ColKind::Unit, _) => {
+                    unreachable!("non-app flat column kind filtered by flat_record_layout")
+                }
             }
         }
         writeln!(out, "        ::core::result::Result::Ok(())\n    }}\n}}").unwrap();

@@ -131,7 +131,7 @@ pub use windows_sys;
 /// its files in a folder of its own under `folder`.
 pub fn link(
     identity: &'static str,
-    packages: fn() -> Result<Vec<Package>, String>,
+    packages: impl FnOnce() -> Result<Vec<Package>, String>,
     folder: impl FnOnce(&App) -> Option<PathBuf>,
 ) -> impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String> {
     link_page(identity, move |_| packages(), folder)
@@ -165,6 +165,22 @@ fn link_page(
         )?;
         page.modules = Some(services);
         Ok(())
+    }
+}
+
+/// Register only the providers whose compiled libraries supply a decoder.
+#[cfg(feature = "provider-images")]
+pub fn install_decoders(page: &mut Standard, names: &[&str]) {
+    let (Some(artwork), Some(services)) = (&mut page.artwork, &page.modules) else {
+        return;
+    };
+    if artwork.folder.is_some() {
+        let mut decoders = Default::default();
+        services.add_decoders(&mut decoders, |slug| names.contains(&slug));
+        if !decoders.is_empty() {
+            let art = std::sync::Arc::make_mut(artwork);
+            art.decoders.get_or_insert_with(Default::default).0 = decoders;
+        }
     }
 }
 
@@ -307,7 +323,7 @@ fn portable_cache_requires_absolute_local_app_data() {
 }
 
 #[cfg(feature = "portable")]
-fn embedded_library(
+pub(crate) fn embedded_library(
     name: &str,
     digest: [u8; 32],
     bytes: &[u8],
@@ -331,9 +347,12 @@ pub fn main(
     packages: fn() -> Result<Vec<Package>, String>,
     libraries: &[(&str, [u8; 32])],
     #[cfg(feature = "portable")] embedded: &[u8],
+    #[cfg(all(feature = "portable", feature = "app-code"))] app_code: &[u8],
+    #[cfg(feature = "provider-images")] decoders: &[&str],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
-    #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
+    #[cfg(any(feature = "clipboard-image", feature = "clipboard-read-image"))]
+    _clipboard: &'static [u8],
     #[cfg(feature = "queries")] names: &'static [&'static str],
     #[cfg(feature = "queries")] queries: fn(&App) -> Result<Queries, String>,
 ) {
@@ -341,52 +360,69 @@ pub fn main(
     let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
-    #[cfg(all(feature = "clipboard-image", windows))]
+    #[cfg(all(
+        any(feature = "clipboard-image", feature = "clipboard-read-image"),
+        windows
+    ))]
     let load = link_page(
         identity,
         move |page| {
             let mut linked = packages()?;
             let art = page.artwork.clone().ok_or("missing clipboard pictures")?;
-            linked.push(Package::linked(clipboard, move || {
-                Box::new(exact_windows::clipboard::Pictures(art))
+            linked.push(Package::linked(_clipboard, move || {
+                Box::new(exact_windows::clipboard::Pictures::new(art))
             })?);
             Ok(linked)
         },
         folder,
     );
-    #[cfg(not(all(feature = "clipboard-image", windows)))]
+    #[cfg(not(all(
+        any(feature = "clipboard-image", feature = "clipboard-read-image"),
+        windows
+    )))]
     let load = link(identity, packages, folder);
     #[cfg(feature = "portable")]
     let embedded = Some(embedded);
     #[cfg(not(feature = "portable"))]
     let embedded = None;
-    crate::start(runner, embedded, move |request, app, plan, page| {
-        if embedded.is_none() && request == crate::Request::Verify && !libraries.is_empty() {
-            let program = std::env::current_exe().map_err(|e| e.to_string())?;
-            verify_libraries(&program, libraries)?;
-        }
-        #[cfg(feature = "surfaces")]
-        {
-            #[cfg(feature = "portable")]
-            let library = embedded_library("surface.dll", digest, surface)?;
-            #[cfg(not(feature = "portable"))]
-            let library = {
-                let file = std::env::current_exe()
-                    .map_err(|e| e.to_string())?
-                    .with_file_name("surface.dll");
-                let held =
-                    verify_library(&file, digest).map_err(|e| format!("surface.dll: {e}"))?;
-                (file, held)
-            };
-            page.surface = Some(library.into());
-        }
-        load(app, plan, page)?;
-        #[cfg(feature = "queries")]
-        {
-            page.queries = Some(Box::new(Provider::new(request, names, || queries(app))?));
-        }
-        Ok(())
-    });
+    #[cfg(all(feature = "portable", feature = "app-code"))]
+    let app_code = Some(app_code);
+    #[cfg(not(all(feature = "portable", feature = "app-code")))]
+    let app_code = None;
+    crate::start(
+        runner,
+        embedded,
+        app_code,
+        move |request, app, plan, page| {
+            if embedded.is_none() && request == crate::Request::Verify && !libraries.is_empty() {
+                let program = std::env::current_exe().map_err(|e| e.to_string())?;
+                verify_libraries(&program, libraries)?;
+            }
+            #[cfg(feature = "surfaces")]
+            {
+                #[cfg(feature = "portable")]
+                let library = embedded_library("surface.dll", digest, surface)?;
+                #[cfg(not(feature = "portable"))]
+                let library = {
+                    let file = std::env::current_exe()
+                        .map_err(|e| e.to_string())?
+                        .with_file_name("surface.dll");
+                    let held =
+                        verify_library(&file, digest).map_err(|e| format!("surface.dll: {e}"))?;
+                    (file, held)
+                };
+                page.surface = Some(library.into());
+            }
+            load(app, plan, page)?;
+            #[cfg(feature = "provider-images")]
+            install_decoders(page, decoders);
+            #[cfg(feature = "queries")]
+            {
+                page.queries = Some(Box::new(Provider::new(request, names, || queries(app))?));
+            }
+            Ok(())
+        },
+    );
 }
 
 #[cfg(feature = "surfaces")]

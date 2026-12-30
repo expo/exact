@@ -913,9 +913,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// A reset is local unless the app broadcasts an authentication fence.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_data_actor, exact_app_library, not(exact_core_product))
+    ))]
     pub fn navigation_epoch(&self) -> u64 {
-        self.window.navigation_epoch + self.window.app.as_ref().map_or(0, |app| app.auth_epoch())
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        let local = self.window.navigation_epoch;
+        #[cfg(not(any(exact_data_actor, not(exact_core_product))))]
+        let local = 0;
+        local + self.window.app.as_ref().map_or(0, |app| app.auth_epoch())
     }
 
     fn snapshot_epoch(&self) -> u64 {

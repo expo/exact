@@ -228,7 +228,13 @@ fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) ->
         .unwrap_or_default()
 }
 
+/// A memory fixture runs in the selected Swift provider's process.
+pub fn memory_setup(value: &str) -> Option<&str> {
+    value.strip_suffix(":memory")
+}
+
 fn valid_setup(value: &str) -> bool {
+    let value = memory_setup(value).unwrap_or(value);
     let Some((module, function)) = value.split_once('/') else {
         return false;
     };
@@ -504,6 +510,23 @@ pub(crate) fn isolate(manifest: &mut crate::Manifest) {
     }
 }
 
+/// The launcher keeps only explicit overrides. An omitted option follows the window,
+/// even if the verifier supplies a deterministic default for it.
+#[derive(Clone)]
+pub struct PreviewLaunch {
+    /// A Swift fixture relative to its module, and where the example names it.
+    pub(crate) setup: Option<Box<(String, Span)>>,
+    /// Validated overrides for the preview window.
+    pub display: serde_json::Value,
+}
+
+impl PreviewLaunch {
+    /// The Swift fixture, relative to its module.
+    pub fn setup(&self) -> Option<&str> {
+        self.setup.as_deref().map(|(name, _)| name.as_str())
+    }
+}
+
 /// Select before platform pruning and sizing so only the sample sizes its children.
 pub(crate) fn select(
     file: &File,
@@ -511,7 +534,7 @@ pub(crate) fn select(
     strings: Option<Arc<Strings>>,
     target: Option<&str>,
     prepare: impl FnOnce(&mut File) -> Result<(), Vec<CompileError>>,
-) -> Result<(File, Option<Box<(String, Span)>>), Vec<CompileError>> {
+) -> Result<(File, Box<PreviewLaunch>), Vec<CompileError>> {
     use crate::sources::name_error;
     let mut matches = file.previews().iter().filter(|p| p.name == name);
     let Some(p) = matches.next() else {
@@ -558,9 +581,17 @@ pub(crate) fn select(
     let mut base = file.clone();
     prepare(&mut base)?;
     let types = preview_types(&base, strings);
+    let mut display = options.to_json();
+    display
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| key != "now" && p.options.iter().any(|option| option.name == *key));
     Ok((
         build_preview_file((&base, file), types.as_ref(), p),
-        options.setup,
+        Box::new(PreviewLaunch {
+            setup: options.setup,
+            display,
+        }),
     ))
 }
 

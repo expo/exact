@@ -755,12 +755,23 @@ fn generated_calls_compile_against_the_listed_host_classes() {
     let jdk = tools::Jdk::resolve(&["java"]);
     let empty = dir.path().join("empty");
     std::fs::create_dir(&empty).unwrap();
-    let host = compile_generated_calls(&jdk, &empty, &[activity_types(dir.path())]);
+    let widgets = root.join("../hybrid/app/src/main/java/exact/android/WidgetValuesStub.kt");
+    let host = compile_generated_calls(&jdk, &empty, &[activity_types(dir.path()), widgets]);
     let mut list = std::process::Command::new("sh");
     list.args(["-euc", &script[start..start + end]])
         .env("stage", dir.path())
         .env("nv_stage", dir.path());
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    // The job of an app's own module.
+    let job = dir.path().join("score-tests-job");
+    std::fs::create_dir(&job).unwrap();
+    std::fs::write(
+        job.join("Job.kt"),
+        "package exact.local.score
+fun refresh(job: android.app.job.JobService) = exact.android.saveWidgetValues(job, \"score\", \"[]\")
+",
+    )
+    .unwrap();
     let calls = [
         "location/tests/nearby",
         "media/tests/clip",
@@ -768,10 +779,13 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         "photos/tests/choose",
         "photos/tests/find",
         "sensors/tests/page",
+        "score/tests/job",
     ]
     .map(|app| {
         let staged = dir.path().join(app.replace('/', "-"));
-        stage_package(&root.join("../../modules/packages").join(app), &staged);
+        if staged != job {
+            stage_package(&root.join("../../modules/packages").join(app), &staged);
+        }
         let mut calls = kotlinc();
         calls
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
@@ -1292,17 +1306,18 @@ fun main() {
     val field = Account::class.java.getDeclaredField("login").apply { isAccessible = true }
     field.set(account, Login("reader", "test"))
     val url = "https://example.org/me"
-    check(entry.authorization("auth.access_token", url) == "Bearer test")
+    check(entry.authorization("auth.access_token", url)?.value() == "Bearer test")
     check(entry.authorization("other", url) == null)
     check(entry.authorization("auth.access_token", "https://other.example/me") == null)
     val login = Login("reader", "test", 100)
     val resource = "https://example.org/books"
-    check(login.authorization(resource, "https://EXAMPLE.org:443/me", 99) == "Bearer test")
-    check(login.authorization(resource, resource, 100) == null)
-    check(Login().authorization(resource, resource, 1) == null)
+    check(login.allows(resource, "https://EXAMPLE.org:443/me"))
+    check(login.value(99) == "Bearer test")
+    check(login.value(100) == null)
+    check(Login().value(1) == null)
     for (url in listOf("https://example.org:444/", "http://example.org/",
         "https://example.org@other.test/", "https://example.org.other.test/", "invalid")) {
-        check(login.authorization(resource, url, 1) == null)
+        check(!login.allows(resource, url))
     }
 }
 "#,
@@ -1428,65 +1443,4 @@ fn bluetooth_location_explanation_follows_the_minimum_sdk() {
     }
 }
 
-#[test]
-#[ignore = "requires Gradle and the Android SDK"]
-fn only_a_face_reader_links_the_detector() {
-    if ran_with_kotlin("native_views_tests::only_a_face_reader_links_the_detector") {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for (app, reads) in [
-        ("modules/packages/vision/tests/visitor", true),
-        ("apps/hello", false),
-    ] {
-        let out = dir.path().join(if reads { "visitor" } else { "hello" });
-        crate::native_views::stage_or_check(
-            &android_plan(&root.join(app)),
-            &root.join(app),
-            Some(&out),
-            None,
-            true,
-        )
-        .unwrap();
-        if reads {
-            let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
-            assert!(manifest.contains("face.internal.FaceRegistrar"));
-            assert!(!manifest.contains("android.permission.INTERNET"));
-            let source = std::fs::read_to_string(out.join("Faces.kt")).unwrap();
-            assert!(source.contains(r#"listOf<String>("app:/data")"#));
-        }
-        assert_eq!(out.join("Faces.kt").is_file(), reads);
-        assert_eq!(out.join("jni/libface_detector_v2_jni.so").is_file(), reads);
-    }
-}
-
-#[test]
-fn face_reader_pins_only_the_folders_it_can_read() {
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../modules/packages/vision/tests/visitor");
-    let plan = android_plan(&fixture);
-    let app = tempfile::tempdir().unwrap();
-    let manifest = std::fs::read_to_string(fixture.join("app.json")).unwrap();
-    let record = |grant: &str| {
-        std::fs::write(
-            app.path().join("app.json"),
-            manifest.replace("fs.read app:/data", grant),
-        )
-        .unwrap();
-        crate::native_views::push::record(app.path(), &plan)
-            .unwrap()
-            .unwrap()
-    };
-    let installed = record("fs.read app:/data");
-    assert_ne!(installed, record("fs.read app:/tmp"));
-    for (grant, prefix) in [
-        ("app:/", "app:"),
-        ("app:/data/visitor.jpg", "app:/data/visitor.jpg"),
-    ] {
-        assert_ne!(installed, record(&format!("fs.read {grant}")));
-        let grants = exact_module_schema::local::vision::folders(app.path()).unwrap();
-        assert_eq!(grants, [prefix.to_owned()].into());
-    }
-    assert_eq!(record("fs.write app:/tmp"), record("fs.write app:/data"));
-}
+mod vision;

@@ -27,7 +27,7 @@ mod atoms;
 pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms, plan_uses_markdown_field};
 mod decorations;
-pub use decorations::check_decorations;
+pub use decorations::{check_decorations, check_node_decorations};
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -56,11 +56,11 @@ pub use native::{
     each_uikit_style, emit, emit_android, emit_appkit, emit_appkit_development, emit_apple_product,
     emit_apple_with_sites, emit_images, emit_images_tier2, emit_module_development, emit_native,
     emit_native_with_colours, emit_tier2, emit_uikit, emit_uikit_development, enable_plan_updates,
-    length_refusals, linked_styles, paint_refusal, refused_filter, uikit_filter_repair,
-    uikit_paint_repair, unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
-    PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_FILTER_REPAIR,
-    ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE, MOTION_REPAIR,
-    MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    length_refusals, linked_styles, paint_refusal, reads_update_length, refused_filter,
+    uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps, IosArchive,
+    PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps,
+    ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE,
+    MOTION_REPAIR, MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod open_colours;
@@ -161,10 +161,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
-        confirm_leave: exact_core_plan::binds_column(
-            plan,
-            exact_core_plan::vocab::PropId::ConfirmLeave as u16,
-        ),
+        confirm_leave: exact_core_plan::confirms_leave(plan),
         visit_visible: plan.covered_slot().is_some(),
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
@@ -365,8 +362,10 @@ fn link_product<const EMIT: bool>(
     }
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
-    let session =
-        reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
+    let visible = android && exact_core_plan::visibility::selected(used) && canvas_visibility(p);
+    let session = visible
+        || reach == Reach::Expressions
+        || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
@@ -659,6 +658,7 @@ fn link_product<const EMIT: bool>(
         choices,
         exact_core_plan::needs_offset_bases(used),
         terminal_surface,
+        reach == Reach::Expressions,
         style_links,
         host,
         &mut sites.paint,
@@ -672,6 +672,7 @@ fn link_product<const EMIT: bool>(
     if android && unread_filter {
         return Err(ANDROID_FILTER_REPAIR.into());
     }
+    let motion_permission = has("send.@requestPermission");
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
@@ -687,7 +688,8 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends = has("send.sources") || has("send.@share") || activity;
+            let call_sends =
+                has("send.sources") || has("send.@share") || motion_permission || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -814,9 +816,12 @@ fn link_product<const EMIT: bool>(
     }
     let placed =
         host == AdmissionHost::AppKit && plan::native_tables::plan_uses_menu_placement(p, "status");
-    if !own.is_empty() || placed {
+    if !own.is_empty() || placed || visible {
         let base = if panels { "TAB_COLUMNS" } else { "COLUMNS" };
         own = format!("exact_core_plan::ColumnLink {{ {own}..exact_core_plan::{base} }}");
+        if visible {
+            own.push_str(".with_canvas_visibility()");
+        }
         own = match placed {
             true => format!("Some(&const {{ {own}.with_status_items() }})"),
             false => format!("Some(&{own})"),
@@ -870,6 +875,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
+            || motion_permission
             || apple && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
@@ -906,4 +912,17 @@ fn link_product<const EMIT: bool>(
         native::shrink_text(&mut out);
     }
     Ok((out, uses_data, property_mask))
+}
+
+/// Literal measurement boxes already hide through the passive text projection.
+pub fn canvas_visibility(plan: &Plan) -> bool {
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let passive = mounts.hidden_content(&leaf);
+    plan.nodes.iter().enumerate().any(|(i, node)| {
+        exact_core_plan::node_bindings(plan, &node)
+            .any(|b| exact_core_plan::visibility::declaration(&b))
+            && !passive(exact_plan::NodesId(i as u32))
+    })
 }

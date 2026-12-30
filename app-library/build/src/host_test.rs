@@ -15,6 +15,7 @@ use std::{
 pub struct BuiltHostLibrary {
     pub language: Language,
     pub library: PathBuf,
+    pub files: Vec<PathBuf>,
     pub rebuilt: bool,
 }
 
@@ -113,6 +114,7 @@ pub fn build_host_libraries(
                         results.push(BuiltHostLibrary {
                             language: lang,
                             library: cached_lib,
+                            files: saved_deps,
                             rebuilt: false,
                         });
                         continue;
@@ -188,6 +190,7 @@ pub fn build_host_libraries(
         results.push(BuiltHostLibrary {
             language: lang,
             library: cached_lib,
+            files: deps,
             rebuilt: true,
         });
     }

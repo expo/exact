@@ -226,6 +226,7 @@ pub(crate) fn inspect_zig_direct(
         functions,
         fallible,
         owners,
+        owned_table_params: Vec::new(),
     })
 }
 
