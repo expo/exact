@@ -120,7 +120,10 @@ fn compact_strings_remaps_tables_bytecode_commands_and_preserves_structure_and_n
 
     // Dead strings removed, duplicate collapsed, no stale StrIds remain.
     assert!(plan.strings.len() < before_len);
-    assert!(!plan.strings.iter().any(|s| s == "orphan_action#1" || s == "@capture:99:0"));
+    assert!(!plan
+        .strings
+        .iter()
+        .any(|s| s == "orphan_action#1" || s == "@capture:99:0"));
     assert_eq!(plan.strings.iter().filter(|&s| s == "shown").count(), 1);
     assert_eq!(plan.str(plan.slots[slot.0 as usize].name), "title");
     assert_eq!(plan.str(plan.derives[derive.0 as usize].name), "shown");
@@ -138,14 +141,47 @@ fn compact_strings_remaps_tables_bytecode_commands_and_preserves_structure_and_n
     owned.validate().unwrap();
     let leased: &'static [u8] = Box::leak(wire.into_boxed_slice());
     use exact_plan::input::IntoPlan;
-    let mapped = PlanInput::decode_mapped::<{ exact_plan::table_id::ALL_MASK }>(leased).unwrap().into_plan();
+    let mapped = PlanInput::decode_mapped::<{ exact_plan::table_id::ALL_MASK }>(leased)
+        .unwrap()
+        .into_plan();
     assert!(mapped.strings.is_lent());
     mapped.validate().unwrap();
     assert_eq!(mapped.str(mapped.derives[derive.0 as usize].name), "shown");
     // Verify remapped bytecode Opcode::Str and Opcode::Command operands resolve to live strings.
-    let ops: Vec<_> = exact_plan::bytecode::instructions(mapped.code(mapped.actions[action.0 as usize].body))
-        .map(Result::unwrap)
-        .collect();
+    let ops: Vec<_> =
+        exact_plan::bytecode::instructions(mapped.code(mapped.actions[action.0 as usize].body))
+            .map(Result::unwrap)
+            .collect();
     assert_eq!(mapped.str(StrId(ops[0].args[0] as u32)), "hello");
     assert_eq!(mapped.str(StrId(ops[1].args[0] as u32)), "focus");
+}
+
+#[test]
+fn compact_strings_leaves_a_plan_with_an_invalid_reference_unchanged() {
+    let mut b = PlanBuilder::new(1, 0);
+    let ty = b.primitive(TypeKind::String);
+    b.str("dead");
+    let init = b.constant(&exact_plan::Value::str("live"));
+    b.slot("title", ty, init);
+    let plan = b.finish().unwrap();
+    let invalid: [fn(&mut Plan); 3] = [
+        |p| p.slots[0].name = StrId(u32::MAX),
+        |p| p.code_mut()[1..5].fill(0xff),
+        // The body starts inside the operand of its first instruction.
+        |p| p.slots[0].init.offset += 1,
+    ];
+    for break_plan in invalid {
+        let mut broken = plan.clone();
+        break_plan(&mut broken);
+        let before = broken.encode();
+        broken.compact_strings();
+        assert!(broken.encode() == before);
+    }
+    let mut compact = plan.clone();
+    compact.compact_strings();
+    assert_eq!(compact.strings.len() + 1, plan.strings.len());
+    assert_eq!(
+        compact.structure().len() + 4 + "dead".len(),
+        plan.structure().len()
+    );
 }

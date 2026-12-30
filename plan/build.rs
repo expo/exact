@@ -1198,7 +1198,10 @@ fn main() {
         }
     }
     let _ = writeln!(w, " }}");
-    let _ = writeln!(w, "    /// Visit interned string ids in table fields for pool compaction.");
+    let _ = writeln!(
+        w,
+        "    /// Visit interned string ids in table fields for pool compaction."
+    );
     let _ = write!(
         w,
         "    pub fn each_table_string_mut(&mut self, f: &mut dyn FnMut(&mut u32)) {{"
