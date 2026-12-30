@@ -1067,6 +1067,7 @@ pub fn generate_rust_provider_with_programs(
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
+    let desktop = matches!(target, Target::Linux | Target::Windows);
     service::operations(
         host,
         &schema.enums,
