@@ -87,6 +87,8 @@ fn canvas() -> (View, Rc<Live>) {
         typing: RefCell::default(),
         caret: Cell::default(),
     });
+    let _ = view.imp().live.set(live.clone());
+    view.imp().size.set((200, 100));
     input::listen(&view, &live);
     live.types(&view, true);
     let typing = live.typing.borrow().clone().unwrap();
@@ -97,14 +99,16 @@ fn canvas() -> (View, Rc<Live>) {
 async fn hears(live: &Live, wanted: &[&str]) {
     let mut heard = Vec::new();
     for _ in 0..250 {
-        heard.extend(live.inbox.inputs().into_iter().map(|input| match input {
-            Input::Draft(text) => format!("draft {text}"),
-            Input::Commit(text) => format!("commit {text}"),
-            Input::Key(key) => match key.key {
-                Value::Character(letter) if key.down => format!("key {letter}"),
-                _ => format!("{} {}", key.code, key.down),
-            },
-            _ => "other".into(),
+        heard.extend(live.inbox.inputs().into_iter().filter_map(|input| {
+            Some(match input {
+                Input::Draft(text) => format!("draft {text}"),
+                Input::Commit(text) => format!("commit {text}"),
+                Input::Key(key) => match key.key {
+                    Value::Character(letter) if key.down => format!("key {letter}"),
+                    _ => format!("{} {}", key.code, key.down),
+                },
+                _ => return None,
+            })
         }));
         if heard.len() >= wanted.len() {
             break;

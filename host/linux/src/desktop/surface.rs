@@ -484,8 +484,7 @@ impl WidgetImpl for ViewData {
             let painted = clock.connect_after_paint(move |clock| {
                 let Some(view) = weak.upgrade() else { return };
                 // It also does when the canvas only moves.
-                let bounds = view.imp().bounds();
-                if view.imp().placed.replace(bounds) != bounds {
+                if view.imp().place() {
                     view.queue_draw();
                 }
                 if view.imp().snapped.replace(false) {
@@ -535,10 +534,9 @@ impl WidgetImpl for ViewData {
     fn snapshot(&self, frame: &gtk4::Snapshot) {
         // The scale can change without a new layout.
         self.resize();
-        let bounds = self.bounds();
-        self.placed.set(bounds);
+        self.place();
         if let Some(picture) = self.live().and_then(|live| live.picture.borrow().clone()) {
-            let [x, y, w, h] = bounds;
+            let [x, y, w, h] = self.placed.get();
             frame.append_texture(&picture, &graphene::Rect::new(x, y, w, h));
             self.snapped.set(true);
         }
@@ -550,6 +548,16 @@ impl ViewData {
     fn live(&self) -> Option<&Rc<Live>> {
         let live = self.live.get()?;
         (live.view.upgrade().as_ref() == Some(&*self.obj())).then_some(live)
+    }
+
+    /// Notes where the picture goes, and says whether that is a new place.
+    fn place(&self) -> bool {
+        let bounds = self.bounds();
+        let moved = self.placed.replace(bounds) != bounds;
+        if let Some(live) = self.live().filter(|_| moved) {
+            live.place_caret();
+        }
+        moved
     }
 
     /// The place and size of the picture in points. At a scale such as 1.25 the edges of a canvas

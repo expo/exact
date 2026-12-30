@@ -342,8 +342,8 @@ impl Live {
         let (Some(typing), Some(view)) = (self.typing(), self.view.upgrade()) else {
             return;
         };
-        let [left, top, ..] = view.imp().placed.get();
-        let [x, y, height] = self.caret.get().unwrap_or([0., view.height() as f32, 0.]);
+        let [left, top, _, below] = view.imp().placed.get();
+        let [x, y, height] = self.caret.get().unwrap_or([0., below, 0.]);
         let [x, y, height] = [x + left, y + top, height].map(|side| side.round() as i32);
         let place = gdk::Rectangle::new(x, y, 1, height);
         typing.context.set_cursor_location(&place);
