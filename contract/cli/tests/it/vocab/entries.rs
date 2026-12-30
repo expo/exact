@@ -30,6 +30,16 @@ fn reminder_help_names_the_linux_host_limits() {
 }
 
 #[test]
+fn midi_help_names_the_hosts_of_the_module() {
+    for name in ["requestMIDIAccess", "sendMIDI"] {
+        let text = stdout(&vocab(&[name]));
+        let help = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let hosts = "on the web and in standalone iOS, macOS and Android apps, run `exact module install midi`";
+        assert!(help.contains(hosts), "{name}: {text}");
+    }
+}
+
+#[test]
 fn search_tab_help_distinguishes_placement_from_focus() {
     let text = stdout(&vocab(&["search"]));
     let help = text.split_whitespace().collect::<Vec<_>>().join(" ");

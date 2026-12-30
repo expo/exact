@@ -336,7 +336,9 @@ fn midi_names_the_module_to_install_and_never_a_grant() {
                 let (out, _) = run(&format!("exact check {host}"), &files);
                 let said = format!("{:?}", out.findings);
                 assert_ne!(out.exit_code, 0, "{host}: {said}");
-                assert!(said.contains(install), "{host} {grant}: {said}");
+                for named in [install, "standalone iOS, macOS and Android apps"] {
+                    assert!(said.contains(named), "{host} {grant}: {said}");
+                }
                 for wrong in ["device.midi", "purpose.midi", "on the other hosts"] {
                     assert!(!said.contains(wrong), "{host} {grant}: {said}");
                 }

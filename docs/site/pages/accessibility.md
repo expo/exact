@@ -365,7 +365,7 @@ A link inside a paragraph is a stop too, and the focus ring follows the link's w
 
 On Android, Tab reaches text fields, buttons, links and other controls, and each `canvas` or `view` that takes keys, in reading order. It passes by a link inside a paragraph.
 
-On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids) is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with `role="tab"` in the tab list. The arrow keys move between them. If the group itself has a `keydown`, `keycapture` or `keyup` action, each control keeps its own stop and your action supplies the arrow keys.
+On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids) is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with `role="tab"` in the tab list. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a text field or an element in a nested group.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
