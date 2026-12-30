@@ -1,5 +1,4 @@
 import AppKit
-import ExactAppModules
 
 extension SceneNativeViewContainer: ExactButtonNavigation {
   var visitsButtons: Bool { macKeyboardNavigation || NSApp.isFullKeyboardAccessEnabled }
