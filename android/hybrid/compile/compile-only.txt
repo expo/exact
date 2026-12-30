@@ -50,6 +50,7 @@ FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FilePickerStubKt.class
+FocusGroupsStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
 FrameCountsStubKt.class

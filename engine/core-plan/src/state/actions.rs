@@ -278,6 +278,11 @@ impl<'a> Call<'a> {
         }
         Ok(Self(id, args))
     }
+
+    /// The decoder checked the action and the count of arguments.
+    pub(super) fn within(id: ActionsId, args: &'a [Value]) -> Self {
+        Self(id, args)
+    }
 }
 
 impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {

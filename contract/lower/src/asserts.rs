@@ -47,6 +47,7 @@ pub fn compile_assert_plan(
         .collect();
 
     let mut l = Lowerer {
+        saves_events: Default::default(),
         file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
@@ -242,6 +243,7 @@ pub fn compile_route_pages_plan(
         .collect();
 
     let mut l = Lowerer {
+        saves_events: Default::default(),
         file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),

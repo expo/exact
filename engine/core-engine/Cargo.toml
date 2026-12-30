@@ -149,6 +149,7 @@ contract = { path = "../../contract/cli" }
 contract-difftest = { path = "../../semantics/difftest" }
 exact-apple-session = { path = "../../apple" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-service-http = { path = "../../services/http" }
 serde = "1"
 tempfile = "3"
 

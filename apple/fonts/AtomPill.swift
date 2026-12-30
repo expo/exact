@@ -401,3 +401,7 @@ func pillWords(_ pill: Any?, _ words: PillWords) -> String? {
   default: pill.label
   }
 }
+
+func paragraphLabel(_ text: NSAttributedString, _ index: Int) -> String? {
+  (text.attribute(.attachment, at: index, effectiveRange: nil) as? AtomPill)?.label
+}
