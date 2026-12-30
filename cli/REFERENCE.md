@@ -5330,7 +5330,7 @@ exact build: Build an app.
 Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Mobile stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
 .deb (with --version) or zip. Share IPAs and APKs with --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
