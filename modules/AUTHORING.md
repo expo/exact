@@ -1974,10 +1974,22 @@ send the saved offsets and revision on submit, as in the
     prompt = none
 ```
 
-The editor sends one `changed` document. Undo restores the old reading
-before it undoes the insertion. The editor ignores corrections during
-conversion, for an older revision, or without an exact range match.
-An empty or unchanged reading also leaves history alone.
+To remove the reading or add one where the text has none, save the
+current revision and the UTF-16 range when the prompt opens. These
+actions target the second 生 in `🌱生と生`.
+
+```contract
+  action clearReading(savedRevision: number):
+    reading-editor.removeReading(target="sentence", revision=savedRevision, start=4, end=5)
+  action annotate(savedRevision: number, value: string):
+    reading-editor.addReading(target="sentence", revision=savedRevision, start=4, end=5, reading=value)
+```
+
+Each edit preserves text and selection, sends one `changed` document
+and takes one undo step. Use the new revision for the next edit.
+Additions must cover whole characters and cannot overlap a reading.
+Corrections and removals require an exact range match. The editor ignores
+empty or unchanged readings, stale revisions and commands during conversion.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
