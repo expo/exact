@@ -1,11 +1,43 @@
 //! Counted records split a batch's spans without changing their GPU bytes.
 use crate::batch::{Batch, CheckedBatch, Pass};
+use crate::producer::PipelineId;
+use crate::records::Record;
 
 pub(crate) fn draw(pass: &mut Pass<'_>, mut batch: Batch) {
-    let (mut pipeline, vertices) = batch.counted.take().expect("a counted batch");
+    let (pipeline, vertices) = batch.counted.take().expect("a counted batch");
+    whole(&batch);
+    let pipeline = admit(pass, pipeline, vertices);
+    split(pass, batch, |_, _| (pipeline, vertices));
+}
+
+impl Pass<'_> {
+    /// As [`Self::draw`] of a [`Batch::counted`] batch whose counted records use
+    /// several pipelines: `pick` gives a counted record its pipeline and its
+    /// vertices per repetition. Other records are drawn as `batch` states.
+    ///
+    /// # Panics
+    /// As [`Self::draw`], and when `batch` has a counted pipeline of its own.
+    pub fn draw_counted_by(&mut self, batch: Batch, pick: impl Fn(&Record) -> (PipelineId, u32)) {
+        if batch.counted.is_some() {
+            crate::refusal::counted_range();
+        }
+        whole(&batch);
+        split(self, batch, |pass, at| {
+            let (pipeline, vertices) = pick(pass.store.record_at(at));
+            (admit(pass, pipeline, vertices), vertices)
+        });
+    }
+}
+
+fn whole(batch: &Batch) {
     if batch.range.is_some() || batch.base_vertex != 0 {
         crate::refusal::counted_range();
     }
+}
+
+/// The pipeline the pass's target selects, or none when the pass declines it.
+#[inline]
+fn admit(pass: &Pass<'_>, mut pipeline: PipelineId, vertices: u32) -> Option<u32> {
     let selected = pass.filter.map_or(Some(pipeline.0), |filter| {
         filter(pass.registered, pipeline.0, pass.pass)
     });
@@ -25,6 +57,13 @@ pub(crate) fn draw(pass: &mut Pass<'_>, mut batch: Batch) {
         pass.check_role(p.role);
         pass.check_reads(p);
     }
+    selected
+}
+
+/// Draws each counted record on its own, through the pipeline and vertices that
+/// `pick` gives the instance at a position of the draw order.
+#[inline]
+fn split(pass: &mut Pass<'_>, batch: Batch, pick: impl Fn(&Pass<'_>, u32) -> (Option<u32>, u32)) {
     let counts = Counts::new(pass.store.counts(pass.scope, &batch.keys));
     #[cfg(all(test, debug_assertions))]
     let counts = Counts {
@@ -57,18 +96,12 @@ pub(crate) fn draw(pass: &mut Pass<'_>, mut batch: Batch) {
                     );
                 }
                 let Some((i, n)) = next else { break };
+                let (pipeline, vertices) = pick(pass, i);
                 let count = vertices
                     .checked_mul(n)
                     .unwrap_or_else(|| crate::refusal::counted_vertices());
-                if selected.is_some() {
-                    push(
-                        pass,
-                        &normal,
-                        pipeline.0,
-                        u32::MAX,
-                        (0, count, 0),
-                        (i, i + 1),
-                    );
+                if let Some(pipeline) = pipeline {
+                    push(pass, &normal, pipeline, u32::MAX, (0, count, 0), (i, i + 1));
                 }
                 at = i + 1;
             }

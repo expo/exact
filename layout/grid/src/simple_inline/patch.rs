@@ -483,7 +483,7 @@ impl Patch<'_, '_> {
         } else {
             let solved =
                 solve_childless_item(tree, ch, cs, &mut geometry, is_leaf, cold.leaf_memos)?;
-            insert_or_reuse_childless(arena, cold, slot, (ch, &info), &geometry.space, solved)
+            insert_or_reuse_childless(self.ctx, cold, slot, (ch, &info), &geometry.space, solved)
         };
         let placed = positioned_item_offset(&geometry, cs, child.size, calc)
             .filter(|_| child.proof != HeightProof::Unproved)

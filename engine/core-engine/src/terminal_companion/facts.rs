@@ -374,6 +374,9 @@ pub struct DesktopCommand<K> {
     pub checked: bool,
     /// The shortcuts this owner can actually use, in declaration order.
     pub keys: Vec<K>,
+    /// Its shortcuts that an earlier command owns. It can answer them while keyframes hide that
+    /// one, which only the presenter knows.
+    pub shared: Vec<K>,
 }
 
 impl TerminalNodeMeta {

@@ -164,7 +164,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             && !p.ends_with("world/ExactSurfaceHost.kt")
             && !p.ends_with("world/SurfaceNative.kt")
     });
-    // A release has no development loaders, an app without inline atoms no MarkdownLabels.kt.
+    // A release uses AppCode.kt, an app without inline atoms no MarkdownLabels.kt.
     let left_out = [
         "appcode/AppCodeDev.kt",
         "appcode/AppCodeKotlinDev.kt",
@@ -578,7 +578,6 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                         && !matches!(
                             n,
                             "MotionTracksStub.kt"
-                                | "AppCodeKotlinStub.kt"
                                 | "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
@@ -592,6 +591,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 // They stand in for parts of SelectMenu.kt.
                                 | "OptionGroupsStub.kt"
                                 | "OptionLinesStub.kt"
+                                // It needs the code that an app wrote.
+                                | "AppCodeKotlinStub.kt"
                         )
                 })
             }));

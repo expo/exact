@@ -259,7 +259,13 @@ pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: boo
         *body = format!("{check}({body},{})", crate::resource::quote(name));
     }
     if plan.facts.development {
-        *body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
+        // Count before the check so a refused evaluation still appears in the turn.
+        *body = if plan.derives.len() == 1 {
+            format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})")
+        } else {
+            crate::expr::Helper::DeriveWork.require(plan);
+            format!("($wd({id}),{body})")
+        };
     }
     check.is_some()
 }
