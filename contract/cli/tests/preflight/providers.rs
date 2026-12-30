@@ -326,6 +326,39 @@ fn a_workspace_member_cannot_select_a_provider_only_its_root_declares() {
     );
 }
 
+#[test]
+fn a_root_handler_must_accept_the_full_event_list() {
+    let app = App::new();
+    install(
+        &app.0,
+        "instrument",
+        "1.0.0",
+        &json!({"kind":"interface","name":"instrument","names":[
+            {"event":"picked","on":"root","raised":"emit","hold":1,"args":["string[4]"]}
+        ]}),
+    );
+    app.write("package.json", r#"{"dependencies":{"instrument":"1.0.0"}}"#);
+    app.manifest(&json!({"app":{"id":"example.events","name":"Events"},"packages":["instrument"]}));
+    let path = app.0.join("app.contract");
+    let source = r#"use picked from "instrument"
+component App:
+  state count = 0
+  action pick(ids: string[]):
+    count = ids.length
+  view:
+    column picked=pick:
+      text count.toString()
+"#;
+    let compile = |ty: &str| contract::compile_path_source(&path, &source.replace("string[]", ty));
+    for ty in ["string[5]", "string[]", "string[4]"] {
+        assert_eq!(compile(ty).unwrap().module_events.len(), 1);
+    }
+    assert_eq!(
+        compile("string[3]").unwrap_err().id,
+        "contract-event-handler"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn saved_event_attribution_cannot_drop_the_compiling_providers_grant() {

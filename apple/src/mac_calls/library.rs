@@ -33,6 +33,41 @@ impl Libraries {
         }
     }
 
+    /// An empty sibling sharing this instance's wake target and HTTP sender, used to stage
+    /// installation and roll back automatically if open-time checks fail.
+    pub fn sibling(&self) -> Self {
+        Self {
+            inner: SessionLibraries::new({
+                let weak = Arc::downgrade(&self._wake);
+                move || {
+                    if let Some(wake) = weak.upgrade() {
+                        wake.post(false);
+                    }
+                }
+            }),
+            _wake: self._wake.clone(),
+            #[cfg(exact_app_http)]
+            sender: self.sender.clone(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    #[cfg(exact_app_direct)]
+    pub fn libraries(&self) -> Vec<exact_library_session::Library> {
+        self.inner.libraries()
+    }
+
+    pub fn set_plan(&mut self, plan: &exact_plan::Plan) {
+        self.inner.set_plan(plan);
+    }
+
+    pub fn has_plan(&self) -> bool {
+        self.inner.has_plan()
+    }
+
     /// # Safety
     /// `app` is what the build linked for this app.
     pub unsafe fn install(&mut self, app: &AppLibraries) -> Result<(), String> {

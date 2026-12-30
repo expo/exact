@@ -320,6 +320,12 @@ impl Patch<'_, '_> {
                 for i in (lo..hi).filter(|i| !dirty.contains(i)) {
                     let slot = &mut prebuilts.slots[i - lo];
                     height = height.max(self.natural_height(i, slot, cold, budget)?);
+                    #[cfg(debug_assertions)]
+                    if let Some((id, _, run)) = *slot {
+                        let [now, placed] = [id, self.list.get(i)?.fragment]
+                            .map(|id| arena.with_space(id, |_, space| *space));
+                        assert!(run == 0 || now != placed, "a placed item is laid out again");
+                    }
                 }
             }
         }
@@ -423,9 +429,12 @@ impl Patch<'_, '_> {
             if geometry.fit_inline {
                 return None;
             }
-            let old = Some(self.list.get(i)?.fragment);
+            // The placed layout answers first. The cache can have lost it, as after a turn that was
+            // rolled back, and an item laid out again for the same question would give the boxes in
+            // it the records of a layout that is not placed.
+            let placed = Some((self.pf, i));
             let (space, child) = (geometry.space, (ch, &info));
-            let (id, run, _) = cold.layout_child(self.ctx, child, &space, None, old, budget)?;
+            let (id, run, _) = cold.layout_child(self.ctx, child, &space, placed, None, budget)?;
             // This releases one that it refuses.
             let height = arena.read_child(id, cs)?.size.height;
             *slot = Some((id, space.fixed[0], run));
@@ -483,7 +492,7 @@ impl Patch<'_, '_> {
         } else {
             let solved =
                 solve_childless_item(tree, ch, cs, &mut geometry, is_leaf, cold.leaf_memos)?;
-            insert_or_reuse_childless(arena, cold, slot, (ch, &info), &geometry.space, solved)
+            insert_or_reuse_childless(self.ctx, cold, slot, (ch, &info), &geometry.space, solved)
         };
         let placed = positioned_item_offset(&geometry, cs, child.size, calc)
             .filter(|_| child.proof != HeightProof::Unproved)

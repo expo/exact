@@ -112,14 +112,15 @@ const CONTEXT: &str = "  override var textInputContextIdentifier: String? {
 pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
         field_length: true,
+        keyboard_actions: true,
         field: true,
         search_field: true,
         padded_fields,
         alerts: true,
         ..SwiftHooks::default()
     };
-    let hints = text_input_hints(false, false, false);
-    let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n{NO_SELECTION}");
+    let hints = text_input_hints(true, false, false);
+    let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n");
     hooks.emit_control_hooks(&mut out);
     out
 }
@@ -200,7 +201,7 @@ impl SwiftHooks {
             ),
             (
                 self.search_field && !self.padded_fields,
-                "final class LimitedSearchField: UISearchTextField",
+                "class LimitedSearchField: UISearchTextField",
             ),
         ];
         for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {

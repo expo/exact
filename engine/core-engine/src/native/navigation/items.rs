@@ -136,8 +136,14 @@ impl RouteTree<'_> {
     }
 
     /// `search` says that the page's navigation item has room for a search controller.
-    pub(super) fn publish_toolbar(&self, sides: &mut Sides, route: u32, mut search: bool) {
-        let Some(&bar) = self.rows.children(route).last() else {
+    pub(super) fn publish_toolbar(
+        &self,
+        sides: &mut Sides,
+        route: u32,
+        page: u32,
+        mut search: bool,
+    ) {
+        let Some(&bar) = self.rows.children(page).last() else {
             return;
         };
         let row = &self.nav.nodes[&bar];
@@ -153,7 +159,7 @@ impl RouteTree<'_> {
             }
             let item = if props.facts & fact::SEARCH != 0 {
                 std::mem::take(&mut search).then(|| {
-                    let (flags, ..) = self.search_item(id, route, bar);
+                    let (flags, ..) = self.search_item(id, page, bar);
                     let flags = TOOL | flags | (u32::from(props.disabled) << 1);
                     (
                         ChromeItem::new(id, route, bar, ordinal as u32, flags, 0),

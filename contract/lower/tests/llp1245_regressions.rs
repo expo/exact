@@ -762,6 +762,14 @@ fn lower_with_options(
     source: &str,
     options: contract_lower::LowerOptions,
 ) -> Result<Plan, Vec<LowerError>> {
+    lower_options_at_tier(source, options, contract_lower::ComponentTier::Inline)
+}
+
+fn lower_options_at_tier(
+    source: &str,
+    options: contract_lower::LowerOptions,
+    tier: contract_lower::ComponentTier,
+) -> Result<Plan, Vec<LowerError>> {
     let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
@@ -772,7 +780,7 @@ fn lower_with_options(
         false,
         Profile::Web,
         None,
-        contract_lower::ComponentTier::Inline,
+        tier,
         options,
         None,
     )
@@ -1432,3 +1440,6 @@ component Child(tell: action(string)):
         assert_eq!(error.id, id, "{then}: {error}");
     }
 }
+
+#[path = "local_typography.rs"]
+mod local_typography;
