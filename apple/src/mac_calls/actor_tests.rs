@@ -787,7 +787,7 @@ fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
 
 #[test]
 fn seeded_data_actor_http_reset_cancels_the_active_task_and_blocks_redirects() {
-    use exact_js_ibex::capsec_carriers::HttpCalls;
+    use exact_service_http::HttpCalls;
     use std::sync::Arc;
     let mut scope = actor::Scope::default();
     let lease = scope.capture();

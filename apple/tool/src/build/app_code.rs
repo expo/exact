@@ -164,6 +164,8 @@ pub struct Build<'a> {
     pub work: PathBuf,
     pub target: &'a str,
     pub minimum: &'a str,
+    /// Pre-compiled host plan, avoiding a duplicate Contract compile on edits.
+    pub plan: Option<&'a exact_plan::Plan>,
 }
 
 impl<'a> Build<'a> {
@@ -179,6 +181,7 @@ impl<'a> Build<'a> {
             work,
             target: catalogue::target(true),
             minimum,
+            plan: None,
         }
     }
 
@@ -286,16 +289,32 @@ impl<'a> Build<'a> {
     }
 
     fn compile(&self, release: bool, lock: &WorkLock) -> Result<Built, String> {
-        self.package(|package| package.build_with_lock(release, lock))
+        let plans = if self.app.join("app.rs").is_file() {
+            let host = if self.target.ends_with("-darwin") {
+                "macos"
+            } else {
+                "ios"
+            };
+            Some(contract::app_code_plans(self.app, self.plan, Some(host))?)
+        } else {
+            None
+        };
+        self.package(plans.as_ref(), |package| {
+            package.build_with_lock(release, lock)
+        })
     }
 
     /// The files that the last development library was compiled from.
     pub fn files(&self) -> Vec<PathBuf> {
-        let built = self.package(|package| package.built(false));
+        let built = self.package(None, |package| package.built(false));
         built.map_or_else(|_| Vec::new(), |built| built.files)
     }
 
-    fn package<T>(&self, act: impl Fn(Package) -> Result<T, String>) -> Result<T, String> {
+    fn package<T>(
+        &self,
+        plans: Option<&exact_library_build::ContractPlans>,
+        act: impl Fn(Package) -> Result<T, String>,
+    ) -> Result<T, String> {
         act(Package {
             app: self.app,
             root: &root(),
@@ -304,6 +323,7 @@ impl<'a> Build<'a> {
             target: self.target,
             crate_type: CrateType::StaticLib,
             env: &[(apple_target(self.target)?.min_env, self.minimum)],
+            plans,
         })
     }
 }
