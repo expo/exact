@@ -92,6 +92,15 @@ impl Queries {
     pub fn linked<D: exact_data_seam::DataSource>(
         make: impl FnOnce() -> D + Send + 'static,
     ) -> Result<Self, String> {
+        Self::linked_with(make, exact_engine_carrier::Nothing)
+    }
+
+    /// Serve each need only while the window waits for this call.
+    #[cfg(feature = "linked-queries")]
+    pub fn linked_with<D: exact_data_seam::DataSource>(
+        make: impl FnOnce() -> D + Send + 'static,
+        mut host: impl SourceHost + Send + 'static,
+    ) -> Result<Self, String> {
         Self::worker(Queue::default(), move |owner| {
             let Some(Next::Query(first)) = owner.next() else {
                 return;
@@ -113,7 +122,11 @@ impl Queries {
                             answer.discard();
                             continue;
                         }
-                        let reply = source.answer(&call.source, &call.args);
+                        let reply = source.answer_with(
+                            &call.source,
+                            &call.args,
+                            &mut While(&mut host, &|| owner.waits_for(call.key)),
+                        );
                         if !owner.waits_for(call.key) {
                             answer.discard();
                         } else if let Reply::Called(result) = reply {
@@ -485,5 +498,83 @@ fn linked_queries_skip_cancelled_work_and_discard_a_running_reply() {
     assert!(matches!(
         mailbox.take(true).as_slice(),
         [Mail::Called(3, Ok(_))]
+    ));
+}
+
+#[cfg(all(test, feature = "linked-queries"))]
+#[test]
+fn linked_storage_checks_the_ticket_before_reading_or_keeping() {
+    use exact_data_seam::{
+        storage, Answer as ResultOf, DataError, DataSource, Outcome, Store, Value as Data,
+    };
+    use exact_engine_carrier::{Given, Need};
+    struct Reader(mpsc::Sender<()>, Receiver<()>);
+    impl DataSource for Reader {
+        fn grants(&self) -> &str {
+            "secret.keep token\nfs.read app:/data"
+        }
+        fn query(&mut self, name: &str, _: &[Data]) -> Result<Data, DataError> {
+            Err(DataError::UnknownSource(name.into()))
+        }
+        fn answer(&mut self, _: &mut Store, _: &str, _: &[Data]) -> Result<ResultOf, DataError> {
+            self.0.send(()).unwrap();
+            self.1.recv_timeout(DEADLINE).unwrap();
+            Ok(ResultOf::Later(storage::request(
+                "fs.readFile",
+                &[("path", "app:/data/note.txt")],
+            )))
+        }
+        fn parse(
+            &mut self,
+            store: &mut Store,
+            _: &str,
+            _: &[Data],
+            outcome: Outcome,
+        ) -> Result<ResultOf, DataError> {
+            assert_eq!(store.get("token"), Some("sample"));
+            assert_eq!(storage::file(outcome)?.as_deref(), Some(&b"note"[..]));
+            store.forget("token")?;
+            Ok(Data::Bool(true).into())
+        }
+    }
+    struct Host(mpsc::Sender<Need>);
+    impl SourceHost for Host {
+        fn give(&mut self, need: Need) -> Given {
+            self.0.send(need.clone()).unwrap();
+            match need {
+                Need::Read(_) => Given::Secrets([("token".into(), "sample".into())].into()),
+                Need::Storage(_) => Given::Stored(r#"{"base64":"bm90ZQ=="}"#.into()),
+                Need::Keep(_) => Given::Kept,
+            }
+        }
+    }
+    let (start, started) = mpsc::channel();
+    let (finish, wait) = mpsc::channel();
+    let (record, needs) = mpsc::channel();
+    let mut queries = Queries::linked_with(move || Reader(start, wait), Host(record)).unwrap();
+    let mailbox = Arc::new(Mailbox::default());
+    let (send, hear) = mpsc::channel();
+    mailbox.wake_with(Box::new(move || send.send(()).unwrap()));
+    for key in [1, 2] {
+        queries.call("note", &[], Answer::to(key, mailbox.clone()));
+        started.recv_timeout(DEADLINE).unwrap();
+        if key == 1 {
+            queries.cancel(key);
+        }
+        finish.send(()).unwrap();
+    }
+    hear.recv_timeout(DEADLINE).unwrap();
+    assert!(matches!(
+        mailbox.take(true).as_slice(),
+        [Mail::Called(2, Ok(_))]
+    ));
+    assert!(matches!(
+        needs.try_iter().collect::<Vec<_>>().as_slice(),
+        [
+            Need::Read(_),
+            Need::Read(_),
+            Need::Storage(_),
+            Need::Keep(_)
+        ]
     ));
 }

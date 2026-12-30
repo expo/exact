@@ -57,16 +57,22 @@ pub(super) fn lower_ops(
     let ordered = scope.inherits_steps
         || scope.page
         || transactional && !scope.alternatives && (scope.ordered || action) && needs_order();
-    let counted =
-        scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
+    let counted = scope.inherits_steps
+        || scope.page
+        || scope.counts_steps
+        || action && ops.iter().any(printer::joins_lists);
     let mut calls = if counted && !ordered { &[] } else { calls };
     let budget = counted.then_some(scope.page);
-    let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
-    let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
+    let direct = ops.iter().any(|i| plan.direct_call(i).is_some());
+    let defer_writes = scope.shared_stores
+        || direct
+        || action && analysis::defer_writes(plan, code, ops, ordered, transactional);
+    let straight_stores =
+        defer_writes && !scope.shared_stores && !direct && !ops.iter().any(|i| fns::target(i.op));
     // The loop that dispatches slot and operation pairs pays for itself
-    // only when it replaces several closures.
+    // only when it replaces several closures. A shared body adds closures.
     let stores = ops.iter().filter(|i| i.op == Opcode::StoreSlot).count();
-    let queued = defer_writes && !straight_stores && stores > 4;
+    let queued = defer_writes && !straight_stores && !scope.shared_stores && !direct && stores > 4;
     let mut deferred_stores = String::new();
     // Both arms can use the same function-scoped variables. At a join reserve
     // the larger range so later assignments cannot overwrite a captured value.
@@ -1156,22 +1162,45 @@ pub(super) fn lower_ops(
                     None
                 }
                 Opcode::Return => None,
-                // The use's callback for the prop runs the caller's action inside this turn.
                 Opcode::CallActionProp => {
-                    let (_, prop) = plan
-                        .component_action_prop(exact_plan::ActionsId(id))
-                        .filter(|(def, _)| scope.component_def.is_some_and(|d| d.0 == def.0))
-                        .ok_or("action prop outside its component")?;
-                    let at = (stack.len().checked_sub(i.args[1] as usize))
-                        .ok_or("action prop arguments")?;
-                    let mut args: Vec<String> =
-                        stack.split_off(at).into_iter().map(|v| v.js).collect();
-                    let handler = scope.command_site.as_ref().map(|site| site.event);
-                    if handler.is_some() || scope.callback_event {
-                        let action = exact_plan::ActionsId(id);
-                        args.extend(crate::commands::callback_event(plan, action, handler)?);
+                    let at = stack
+                        .len()
+                        .checked_sub(i.args[1] as usize)
+                        .ok_or("action arguments")?;
+                    let args = stack.split_off(at);
+                    let target = exact_plan::ActionsId(id);
+                    if let Some(nav) = navigation.as_mut() {
+                        let plain = callbacks.is_empty() && choices.is_empty() && joins.is_empty();
+                        nav.call(plan, target, &args, plain);
                     }
-                    statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
+                    let mut args: Vec<String> = args.into_iter().map(|v| v.js).collect();
+                    if let Some((def, prop)) = plan.component_action_prop(target) {
+                        if !scope.component_def.is_some_and(|d| d.0 == def.0) {
+                            return Err("action prop outside its component".into());
+                        }
+                        let handler = scope.command_site.as_ref().map(|site| site.event);
+                        if handler.is_some() || scope.callback_event {
+                            args.extend(crate::commands::callback_event(plan, target, handler)?);
+                        }
+                        statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
+                    } else {
+                        effects::shared_action(plan, target, transactional, scope, traps)?;
+                        statements
+                            .push_str(&format!("_a{id}(typeof k==='undefined'?null:k,$stores"));
+                        if effects::reads_fields(plan, target) {
+                            statements.push_str(choose(scope.gesture, ",e", ",{}"));
+                        }
+                        if crate::admission::clock::reads(plan, plan.action(target).body) {
+                            // Both bodies read the time of the turn once.
+                            let clock = choose(scope.timer_clock, "$clockAt", "actionElapsed()");
+                            statements.push_str(&format!(",{clock}"));
+                        }
+                        for arg in args {
+                            statements.push(',');
+                            statements.push_str(&arg);
+                        }
+                        statements.push_str(");");
+                    }
                     None
                 }
                 Opcode::Command => {
@@ -1313,7 +1342,7 @@ pub(super) fn lower_ops(
             // each required check before a local can discard its value.
             (true, 0) if action && (ordered || !needs_order()) => Ok(entry(String::new(), false)),
             (true, 1) => Ok(stack.pop().unwrap()),
-            (false, 0) if defer_writes && !queued => Ok(entry(
+            (false, 0) if defer_writes && !queued && !scope.shared_stores => Ok(entry(
                 format!("const $stores=[];{statements}for(const $store of $stores)$store();"),
                 false,
             )),
