@@ -9,11 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub fn save_widget_value(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     let entry = plan.type_(plan.type_(ty).elem?);
     let mut fields = entry.fields.iter().map(|id| plan.field(id));
-    if fields.any(|field| plan.str(field.name) == "props") {
-        save_entries(plan, ty, value)
-    } else {
-        save_rows(plan, ty, value)
-    }
+    let Some(props) = fields.find(|field| plan.str(field.name) == "props") else {
+        return save_rows(plan, ty, value);
+    };
+    save_entries(plan, props.ty, value)
 }
 
 /// A row without an `id` or with that of an earlier one cannot be chosen.

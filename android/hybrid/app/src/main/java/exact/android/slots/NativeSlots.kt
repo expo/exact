@@ -345,7 +345,7 @@ internal fun ExactActivity.openSlots(
                 renderRootOverride = child.node
                 // A tap beside the controls of the child belongs to the card.
                 passThroughUnclaimedTouches = true
-                if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS || PINCHES) pressViewport = page
+                if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS || PINCHES || FILE_DROPS) pressViewport = page
                 isAnnouncementSurfaceActive = { child.within.isAnnouncementSurfaceActive() }
             }
             canvas

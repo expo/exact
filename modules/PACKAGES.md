@@ -159,9 +159,9 @@ the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
 the macOS and Windows `loginItem` stream from `@exact/login-item`, the iOS, macOS and
 Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
-and web events `notificationshow` and `notificationclick` and the iOS event
-`pushmessage` from `@exact/notifications` and, on Android and the web, the
-`pushEvents` stream from the same package.
+and web event `notificationshow`, the iOS, macOS, Android and web event
+`notificationclick`, the iOS event `pushmessage` and the Android and web
+stream `pushEvents` from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
@@ -1154,7 +1154,12 @@ package, a Linux app can hold 32 MiB per picture and 64 MiB in total.
 The Linux build leaves out a picture that is larger, damaged or a symbolic
 link and names it in a warning. It stops if Contract names the picture. A Windows package can hold 64 MiB
 of pictures used only for copying. A picture shown on the page must also
-meet the display limits. On iOS, macOS and Windows, the copy is canceled if the app is in the background when the picture finishes loading or the clipboard has changed.
+meet the display limits.
+
+On iOS, macOS and Windows, the copy is canceled if the app is in the
+background when the picture finishes loading or the clipboard has changed.
+On Android, it fails if the app is in the background when the picture
+finishes loading. On Linux, it fails if the app's window is not active.
 
 A Windows Rust module can copy a capture from memory. List `local/snip`
 under `packages` and `clipboard.write` under `grants` in `app.json`.
@@ -1221,9 +1226,18 @@ component App:
     button (failed(copied) ? "Retry" : "Copy") press=copy
 ```
 
-On Windows, call `writeImage` from a Contract action. On the other hosts,
-you can also `await` it in `app.ts`. A file error
-leaves the clipboard unchanged and reports one of these codes.
+On Windows, call `writeImage` from a Contract action. On the other hosts, you
+can also `await` it in `app.ts` to learn whether the copy failed. A picture
+that the host cannot read or decode, or that is over a limit, leaves the
+clipboard unchanged.
+
+The error's `code` for such a picture depends on the host:
+
+- On Android, Linux and the web, it is one of the values below.
+- On iOS and macOS, it is `PAYLOAD_TOO_LARGE` for a picture over a limit. It
+  is `undefined` for an unreadable or damaged picture.
+
+Other failures can have no `code`. Show a general message for them.
 
 | Code | Reason |
 |---|---|
@@ -3325,7 +3339,7 @@ On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declare
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
-[run an action](#hear-a-reminder-tap) on iOS and macOS. On iOS, macOS, Android and Linux the path can end in a section of
+[run an action](#hear-a-reminder-tap) on iOS, macOS and Android. On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -3437,12 +3451,12 @@ and on an ordinary tap.
 | Root attribute | Host | When the handler runs |
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
-| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS and web | The person activates a local reminder without a destination |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android and web | The person activates a local reminder without a destination |
 | [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
 
 #### Hear a reminder tap
 
-On iOS, macOS and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+On iOS, macOS, Android and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
@@ -3451,8 +3465,13 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. `exact check` refuses `notificationclick` on Android, Linux and
-Windows. On Android and Linux, use `tapUrl` to open a page instead.
+the action. On Linux use `tapUrl` to open a page. Windows refuses the package.
+
+On Android a reminder with a handler stays available after the activity
+finishes. A tap starts the app if needed and runs the action once the root
+is ready. It counts as a user action. For the example above, tapping Visitor
+gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
+The body defaults to an empty string, as do `action` and `reply` on Android.
 
 In standalone iOS and macOS apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.

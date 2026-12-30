@@ -166,6 +166,9 @@ pub struct Siblings<V> {
 }
 
 struct Frame<V> {
+    // The corresponding children in a nearby row suggest read sets to share.
+    // A match never supplies a value or decides whether a site renders.
+    peers: Option<Rc<[Part<V>]>>,
     parents: Vec<Part<V>>,
     earlier: BTreeSet<usize>,
     prior_reuse: usize,
@@ -180,6 +183,8 @@ pub(super) struct Part<V> {
     first_else: bool,
     path: Rc<str>,
     reads: Option<Rc<BTreeSet<usize>>>,
+    // Store cell + 1 beside the flags when it fits. All other sets use reads.
+    one: Option<core::num::NonZeroU16>,
     children: Option<Rc<[Part<V>]>>,
     leaves: Option<Rc<Leaves<V>>>,
     bytes: usize,
@@ -193,7 +198,19 @@ pub(super) struct Part<V> {
 }
 
 impl<V> Part<V> {
+    fn unchanged(&self, changed: &BTreeSet<usize>) -> bool {
+        if let Some(one) = self.one {
+            !changed.contains(&((one.get() - 1) as usize))
+        } else {
+            self.reads.as_ref().is_none_or(|r| changed.is_disjoint(r))
+        }
+    }
+
     fn merge_reads(&self, reads: &mut BTreeSet<usize>) {
+        if let Some(one) = self.one {
+            reads.insert((one.get() - 1) as usize);
+            return;
+        }
         match &self.reads {
             Some(own) if reads.is_empty() => reads.clone_from(own),
             Some(own) if !reads.is_superset(own) => reads.extend(own.iter().copied()),
@@ -289,8 +306,7 @@ impl<V: Clone + Default> Siblings<V> {
     pub fn stand(&self) -> bool {
         !self.is_empty()
             && self.writes.is_empty()
-            && (self.parts.iter())
-                .all(|p| (p.reads.as_ref()).is_none_or(|r| self.changed.is_disjoint(r)))
+            && (self.parts.iter()).all(|p| p.unchanged(&self.changed))
     }
 
     /// Leave each write that `kept` refuses to the owner of the rows it is under.
@@ -371,8 +387,8 @@ impl<V: Clone + Default> Siblings<V> {
         self.renew_all()
     }
 
-    /// Keep rows only before the first changed key. Moving a later row
-    /// across a retained span would change its position among the siblings.
+    /// Keep the common prefix and any common suffix whose indices did not
+    /// change. Replace the middle together so no move crosses a retained row.
     pub fn occurrences(&mut self, paths: &[String], items: &[V], same: fn(&V, &V) -> bool) {
         if self.disabled {
             return;
@@ -387,20 +403,26 @@ impl<V: Clone + Default> Siblings<V> {
             .take_while(|(p, key)| &*p.path == key.as_str())
             .count();
         if prefix < self.parts.len() {
-            // Replace the whole tail as one span. On a trim include the
-            // last surviving row so there is a span to carry the old count.
+            // On a trim the last surviving row carries the old count.
             let start = prefix.min(paths.len().saturating_sub(1));
-            if start == 0 {
+            let mut end = self.parts.len();
+            if end == paths.len() {
+                while end > start + 1 && *self.parts[end - 1].path == paths[end - 1] {
+                    end -= 1;
+                }
+            }
+            if start == 0 && end == self.parts.len() {
                 self.parts.clear();
             } else {
+                let replacements = paths[start..end.min(paths.len())]
+                    .iter()
+                    .map(|s| Self::part(s));
                 let mut rows = 0;
-                for part in self.parts.drain(start..) {
+                for part in self.parts.splice(start..end, replacements) {
                     rows += part.rows;
                     self.retired.push(part.path);
                 }
-                let mut first = Self::part(&paths[start]);
-                first.rows = rows;
-                self.parts.push(first);
+                self.parts[start].rows = rows;
             }
         }
         if self.parts.len() != paths.len() {
@@ -477,11 +499,7 @@ impl<V: Clone + Default> Siblings<V> {
         part.reuse = !fresh
             && !part.volatile
             && part.bytes <= remaining
-            && (guard_unchanged
-                || part
-                    .reads
-                    .as_ref()
-                    .is_none_or(|r| self.changed.is_disjoint(r)))
+            && (guard_unchanged || part.unchanged(&self.changed))
             && !has_write_under(&self.writes, path)
             && retain(part.outer);
         if part.reuse {
@@ -491,7 +509,12 @@ impl<V: Clone + Default> Siblings<V> {
         }
         let mut children = self.spare.pop().unwrap_or_default();
         children.extend_from_slice(part.child_slice());
+        let peers = self
+            .peer(index)
+            .and_then(|p| p.children.clone())
+            .or_else(|| self.previous(index).and_then(|p| p.children.clone()));
         self.stack.push(Frame {
+            peers,
             parents: core::mem::replace(&mut self.parts, children),
             earlier: core::mem::take(reads),
             prior_reuse: self.reused,
@@ -500,6 +523,14 @@ impl<V: Clone + Default> Siblings<V> {
             volatile: false,
         });
         None
+    }
+
+    fn previous(&self, index: usize) -> Option<&Part<V>> {
+        index.checked_sub(1).map(|i| &self.parts[i])
+    }
+
+    fn peer(&self, index: usize) -> Option<&Part<V>> {
+        self.stack.last()?.peers.as_ref()?.get(index)
     }
 
     pub fn finish(
@@ -513,21 +544,39 @@ impl<V: Clone + Default> Siblings<V> {
             return;
         };
         let mut children = core::mem::replace(&mut self.parts, frame.parents);
-        let shared = reads.first().copied().map(|first| {
-            if self.recent.is_empty() {
-                self.recent.resize(64, None);
-            }
-            // The first cell and size select a slot. Only equality permits reuse.
-            let entry = &mut self.recent[(first ^ reads.len()) % 64];
-            if entry.as_deref() != Some(&*reads) {
-                let prior = self.parts[index].reads.as_ref();
-                *entry = Some(match prior {
-                    Some(prior) if prior.as_ref() == reads => prior.clone(),
-                    _ => Rc::new(core::mem::take(reads)),
-                });
-            }
-            entry.as_ref().unwrap().clone()
-        });
+        // A guard needs its set intact for the next short-circuit check.
+        let one = if reads.len() == 1 && !first_else {
+            u16::try_from(*reads.first().unwrap())
+                .ok()
+                .and_then(|i| i.checked_add(1))
+                .and_then(core::num::NonZeroU16::new)
+        } else {
+            None
+        };
+        let shared = reads
+            .first()
+            .copied()
+            .filter(|_| one.is_none())
+            .map(|first| {
+                if self.recent.is_empty() {
+                    self.recent.resize(64, None);
+                }
+                // The first cell and size select a slot. Only equality permits reuse.
+                let slot = (first ^ reads.len()) % 64;
+                if self.recent[slot].as_deref() != Some(&*reads) {
+                    let shared = self.parts[index]
+                        .reads
+                        .as_ref()
+                        .into_iter()
+                        .chain(self.previous(index).and_then(|p| p.reads.as_ref()))
+                        .chain(self.peer(index).and_then(|p| p.reads.as_ref()))
+                        .find(|r| r.as_ref() == reads)
+                        .cloned()
+                        .unwrap_or_else(|| Rc::new(core::mem::take(reads)));
+                    self.recent[slot] = Some(shared);
+                }
+                self.recent[slot].as_ref().unwrap().clone()
+            });
         let part = &mut self.parts[index];
         part.first_else = first_else;
         part.partial = self.reused > frame.prior_reuse;
@@ -537,10 +586,13 @@ impl<V: Clone + Default> Siblings<V> {
         }
         part.leaves = None;
         part.reads = shared;
-        // On a hit, the collected reads already cover an empty caller.
-        if reads.is_empty() || !frame.earlier.is_empty() {
+        part.one = one;
+        // On a match we still own both sets. Add the smaller one to the larger one.
+        if reads.len() <= frame.earlier.len() {
             *reads = frame.earlier;
             part.merge_reads(reads);
+        } else {
+            reads.extend(frame.earlier);
         }
         part.flat = frame.flat;
         part.rows = if part.flat {

@@ -446,11 +446,13 @@ impl Item {
         let [i, j] = c.sides(a);
         i64::from(self.margin[i].raw()) + i64::from(self.margin[j].raw())
     }
-    pub fn stretched(&self, c: &Container, line: U) -> U {
-        self.metrics.clamp(
-            1 - self.axis,
-            unit(i64::from(line.raw()) - self.margin_sum(c, 1 - c.main)),
-        )
+    pub fn stretched(&self, s: &BoxStyle, c: &Container, line: U) -> U {
+        let room = unit(i64::from(line.raw()) - self.margin_sum(c, 1 - c.main));
+        // A table's height limits leave out its captions, so it applies them itself.
+        if self.axis == 0 && s.display == Display::Table {
+            return room.max(ZERO);
+        }
+        self.metrics.clamp(1 - self.axis, room)
     }
     /// The line can be larger than the container used to measure the item.
     /// Reapply its limits to the preferred size before placing it on that line.
@@ -495,7 +497,7 @@ impl Item {
             space.stretch_fit[b] = self.cross_offer(c);
         }
         let cross = self.cross.or_else(|| {
-            stretch_line(c, self.stretch, self.single_line).map(|line| self.stretched(c, line))
+            stretch_line(c, self.stretch, self.single_line).map(|line| self.stretched(s, c, line))
         });
         if let Some(v) = cross {
             space.fixed[b] = Some((v, Definite(true)));
@@ -541,7 +543,8 @@ impl Item {
         let probe = !intrinsic_main
             && self.metrics.has_ratio()
             && (self.metrics.size[1].is_some() || fit && (fixed || self.stretch));
-        if !intrinsic_main && !fit && (fixed || self.stretch && self.single_line && !probe) {
+        let asks = intrinsic_main || fit || self.stretches_own_height(s);
+        if !asks && (fixed || self.stretch && self.single_line && !probe) {
             return None;
         }
         // A definite main preference still needs a content measurement
@@ -812,6 +815,9 @@ impl Item {
             }
             if s.max_size[0].is_intrinsic_keyword() {
                 self.cross_limit = CrossLimit::RatioMaximum(max);
+            } else if self.stretches_own_height(s) {
+                // Cells keep their narrowest width beyond a `max-width`.
+                self.cross_limit = CrossLimit::TableMinimum(sizes.min_content.max(min));
             }
             if let Some(cross) = self.cross_size_suggestion {
                 inline = cross.min(max).max(min);
@@ -1024,16 +1030,7 @@ impl Item {
                 let border = logical_size(s.writing, ctx.arena.with(id, |f| f.size));
                 let mut measured = border[a];
                 if a == 1 && !s.leaf_sizing.is_replaced() {
-                    // The item was measured without the height its ratio gives.
-                    let transferred = self.metrics.ratio(s, 1, border[0]);
-                    // In browsers it does not raise a table's own height at the width asked for.
-                    let asked = self.metrics.size[0].filter(|_| !s.size[0].is_intrinsic_keyword());
-                    let own = self.table_height(s).filter(|_| asked == Some(border[0]));
-                    // A table's minimum is not held to its maximum later.
-                    let most = self.metrics.max[1].filter(|_| s.display == Display::Table);
-                    let own = own.or(most);
-                    let transferred = transferred.min(own.or(transferred));
-                    measured = measured.max(transferred.unwrap_or(ZERO));
+                    measured = measured.max(self.ratio_height(s, border[0]).unwrap_or(ZERO));
                 }
                 let mut size = measured;
                 if let Some(base) = self
@@ -1176,7 +1173,9 @@ impl Item {
         // at the assigned height while child percentages stay indefinite.
         let refit = self.fits_column_at_height();
         space.ignore_own_size[a] = refit;
-        space.ignore_own_bounds[a] = s.has_intrinsic_bounds(a) || refit;
+        // In a column the limits hold for a table with its captions, and `main` is within them.
+        let table = a == 1 && s.display == Display::Table;
+        space.ignore_own_bounds[a] = s.has_intrinsic_bounds(a) || refit || table;
         if a == 1 && c.main == 0 && s.has_content_block_limits() {
             // Replay the original basis only when the intrinsic limit
             // determined the distributed size. Flexing can change it.
@@ -1189,7 +1188,7 @@ impl Item {
         }
         let fitted = self.transferred_cross(s, c, main);
         let cross = if let Some((line, definite)) = stretch {
-            Some((self.stretched(c, line), Definite(definite)))
+            Some((self.stretched(s, c, line), Definite(definite)))
         } else if let Some(size) = fitted {
             Some((size, Definite(true)))
         } else {

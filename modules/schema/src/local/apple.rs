@@ -647,14 +647,21 @@ pub fn apple_access(
         let name = approved_capability(&manifest, id, grant)?;
         if let Some(group) = install::group_id(name) {
             let host = target.as_str();
-            if !manifest["host"][host]["appGroups"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|id| id == group))
-            {
+            let entries = manifest["host"][host]["appGroups"].as_array();
+            let named = entries
+                .into_iter()
+                .flatten()
+                .find(|entry| *entry == group || target == Target::Ios && entry["id"] == group);
+            let Some(entry) = named else {
                 return Err(format!(
                     "{id} needs {name}. Add \"{group}\" to host.{host}.appGroups in app.json, for example \"appGroups\": [\"{group}\"]."
                 )
                 .into());
+            };
+            if let Some(owner) = entry["module"].as_str().filter(|owner| *owner != id) {
+                return Err(format!(
+                    "host.ios.appGroups assigns {group} to {owner}, but {id} requires {name}. Set module to {id} or remove the requirement."
+                ).into());
             }
         }
 

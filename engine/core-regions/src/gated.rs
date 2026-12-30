@@ -676,6 +676,21 @@ impl<G: Gate> Walk<'_, G> {
                     let child = call.frame.context.clone();
                     let next_slots = ScopePath::enter(&call.link);
                     call.frame.forward_siblings = split && call.can_split;
+                    if call.frame.forward_siblings {
+                        if let crate::Props::Captured(values) = &call.frame.props {
+                            if !values.is_empty() {
+                                // A handler can capture a prop without displaying it. Renew
+                                // every child when any captured argument changes.
+                                let args = Value::record(values.to_vec());
+                                let (parts, _) = call.frame.outer.siblings().unwrap();
+                                parts.bind_match(
+                                    position,
+                                    Some(&args),
+                                    exact_core_eval::equivalent,
+                                );
+                            }
+                        }
+                    }
                     let result = this.append(
                         (call.body, Cow::Owned(call.path)),
                         &mut call.frame,
