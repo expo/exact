@@ -310,8 +310,10 @@ pub(crate) fn bundle_module(
     let app_hash_json = serde_json::to_string(&app_hash).unwrap_or_else(|_| "\"app\"".into());
 
     let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
-    if page.retry_masks() {
-        raw_body.to_mut().push_str(include_str!("retry-masks.js"));
+    if let Some(retry) = page.retry_masks() {
+        raw_body
+            .to_mut()
+            .push_str(&crate::projection::props::artwork::mask_retry(retry));
     }
     let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
     raw_body.to_mut().push_str(&page_bar);
