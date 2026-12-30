@@ -34,8 +34,10 @@ extension AccountOriginEntries {
   ) -> AccountOriginEntries {
     var entries = AccountOriginEntries(
       begin: { host, plan in
-        exact_account_origin_begin(
+        let origin = exact_account_origin_begin(
           plan, record, support, appId, viewport.0, viewport.1, viewport.2, measure, host)!
+        installIbexSockets(origin)
+        return origin
       },
       pump: { exact_account_origin_pump($0) },
       mount: { exact_account_origin_mount($0) },
@@ -63,5 +65,7 @@ extension AccountOriginEntries {
     return entries
   }
 }
+
+private func installIbexSockets<T>(_ origin: T) {}
 
 private func linkAccountPictures<T>(_ entries: inout T) {}

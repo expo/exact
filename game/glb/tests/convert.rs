@@ -4,7 +4,7 @@ mod files;
 
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
 use exact_game_asset::model_picture::{Encoding, Mips};
-use exact_game_asset::{Catalogue, Kind, Model, Rect, Refused, Sampling};
+use exact_game_asset::{AssetBundle, Catalogue, Kind, Model, Rect, Refused, Sampling};
 use exact_game_asset_bake::{bake, gltf, Inputs, Memo, Named, Seeds};
 use exact_game_core::data;
 use exact_game_glb::{
@@ -509,6 +509,22 @@ fn converted_models_join_the_games_own_catalogue() {
 }
 
 #[test]
+fn a_bundle_holds_the_catalogue_and_every_record() {
+    let model = converted("m.glb", &files::pictured(&[files::painted(8, 8)]));
+    let names = catalogue(None, std::slice::from_ref(&model)).unwrap();
+    let packed = model.clone().bundle().unwrap();
+    let read = AssetBundle::decode(&packed).unwrap();
+    assert_eq!(read.families.len(), 1);
+    assert_eq!(read.families[0].catalogue, names);
+    let mut records = model.records();
+    records.sort();
+    assert_eq!(read.records, records);
+    let mut damaged = packed;
+    *damaged.last_mut().unwrap() ^= 1;
+    assert!(AssetBundle::decode(&damaged).is_err());
+}
+
+#[test]
 fn named_rectangles_of_the_games_catalogue_keep_their_places() {
     let model = converted("m.glb", &files::pictured(&[files::painted(8, 8)]));
     let alone = catalogue(None, std::slice::from_ref(&model)).unwrap();
@@ -625,6 +641,8 @@ fn compressed_layers_shrink_to_the_budget_and_join_only_matching_pools() {
         }
         model
     };
+    let refused = encode("a.glb", Encoding::Bc7).bundle();
+    assert_eq!(refused, Err(Refused::UnsupportedEncoding));
     let base = catalogue(None, &[encode("a.glb", Encoding::Astc8x8)]).unwrap();
     let join = |encoding| catalogue(Some(&base), &[encode("b.glb", encoding)]);
     join(Encoding::Astc8x8).unwrap();

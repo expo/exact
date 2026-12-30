@@ -355,7 +355,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             #[cfg(feature = "app-modules")]
             for (resource, sample) in samples {
-                staging.sample(turn, resource, sample, &mut settled_view)?;
+                staging.sample::<SELECT>(turn, resource, sample, &mut settled_view)?;
             }
             if did_reset && !self.plan.route_guards.is_empty() {
                 settled_view.clean = None;

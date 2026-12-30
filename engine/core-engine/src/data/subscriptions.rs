@@ -459,7 +459,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_mut() else {
             return false;
         };
-        let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
+        let Some(WorkTarget::Resource(index) | WorkTarget::Member { family: index, .. }) =
+            session.work_target(cap.record)
+        else {
             return false;
         };
         if session.call_page_budget(cap.record).is_some() || !session.retry_actor_read(index) {
@@ -523,14 +525,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Some(session) = self.session.as_ref() else {
                 return Verdict::OwnerGone;
             };
-            let Some(WorkTarget::Resource(index)) = session.work_target(cap.record) else {
-                return Verdict::AppRefused;
+            let resource = match session.work_target(cap.record) {
+                Some(WorkTarget::Resource(index)) => Some(index),
+                Some(WorkTarget::Member { .. }) => None,
+                _ => return Verdict::AppRefused,
             };
-            (
-                session.next_module_sequence(index),
-                vec![cap.clone()],
-                Some(index),
-            )
+            (session.next_sample(cap.record), vec![cap.clone()], resource)
         };
         if next != Some(sequence) {
             return Verdict::Dropped;
