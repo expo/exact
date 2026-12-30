@@ -62,7 +62,7 @@ export class LibraryFailure extends Error {
   }
 }
 
-const align8 = (n) => Math.ceil(n / 8) * 8;
+export const align8 = (n) => Math.ceil(n / 8) * 8;
 
 function asBytes(input) {
   if (input instanceof Uint8Array) return input;

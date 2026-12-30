@@ -377,7 +377,12 @@ fn specialize_app_code(
         }
     }
 
-    code::check_build_time_rendering(compiled, manifest, &rust_sources).map_err(|why| {
+    let ts_uses_direct = has_ts && exact_js_ts_build::calls::imports_direct(app);
+    let mut blocked_sources = rust_sources.clone();
+    if ts_uses_direct {
+        blocked_sources.extend(ts_sources.iter().cloned());
+    }
+    code::check_build_time_rendering(compiled, manifest, &blocked_sources).map_err(|why| {
         refuse(
             diagnostic::STATIC,
             why,
@@ -403,7 +408,7 @@ fn specialize_app_code(
     let has_direct = !direct_surface.functions.is_empty();
     let release = !development && !check_only;
 
-    if rust_sources.is_empty() && !has_direct {
+    if rust_sources.is_empty() && (!has_direct || !ts_uses_direct) {
         let (ts_path, ts_bytes) = ts_entry.expect("app.ts owns all sources");
         let (ts_inputs, ts_module) = esm::prepare(
             app,

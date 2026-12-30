@@ -74,7 +74,7 @@ pub(crate) fn build_trailer(
 }
 
 /// Render `exact-table.d.ts` declaring `Table<Row, Name>` and `table.<RecordName>(rows)`.
-pub(crate) fn render_table_dts(tables: &[TableSchema]) -> String {
+pub fn render_table_dts(tables: &[TableSchema]) -> String {
     let mut out = String::from(
         "declare module \"exact:table\" {\n\
          \x20 export interface Table<Row, Name extends string = string> {\n\
@@ -98,7 +98,7 @@ pub(crate) fn render_table_dts(tables: &[TableSchema]) -> String {
 }
 
 /// Render `exact-app.d.ts` declaring each direct function exported by `app.rs`.
-pub(crate) fn render_app_dts(functions: &[DirectFunction]) -> String {
+pub fn render_app_dts(functions: &[DirectFunction]) -> String {
     let mut out = String::from("declare module \"exact:app\" {\n");
     for func in functions {
         write!(out, "  export function {}(", func.name).unwrap();

@@ -298,9 +298,9 @@ pub(crate) fn prepare_with_direct(
                 return Ok(DIRECT_SENTINEL.to_owned());
             }
             if specifier == "exact:table" {
-                let Some(_) = direct_surface else {
-                    return Err("exact:table requires app.rs in the app directory".to_owned());
-                };
+                if direct_surface.is_none_or(|s| s.functions.is_empty()) {
+                    return Err(exact_js_api::direct::NO_DIRECT_TABLE_REFUSAL.to_owned());
+                }
                 for imported in &names {
                     if imported != "table" {
                         return Err(format!(
@@ -384,12 +384,52 @@ pub(crate) fn prepare_with_direct(
             "dataActor on the web cannot call a package from app.ts. Call it from Contract".into(),
         );
     }
+    let has_direct_imports = !direct_fns.is_empty() || direct_table;
+    let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
+    if bundled_with_direct {
+        // Esbuild wraps `local` in an IIFE (`bind`) and `account`/`client` in an async factory
+        // (`create`) where nested ES imports are illegal; route through a virtual bridge module
+        // reading `__exactDirect` and prepend the static ES import at the top of the output.
+        let bridge_idx = modules.len();
+        let bridge_rel = format!("./m{bridge_idx}.mjs");
+        for (js, _) in &mut modules {
+            if js.contains(DIRECT_SENTINEL) {
+                *js = js.replace(DIRECT_SENTINEL, &bridge_rel);
+            }
+        }
+        let mut bridge = String::new();
+        for name in &direct_fns {
+            bridge.push_str(&format!("export const {name}=__exactDirect.{name};\n"));
+        }
+        if direct_table {
+            bridge.push_str("export const table=__exactDirect.table;\n");
+        }
+        modules.push((bridge, BTreeSet::new()));
+        if let Some(maps) = &mut maps {
+            maps.push(MapWriter::default().finish("__exact_direct_bridge.mjs"));
+        }
+    }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
+        let mut contract_dts = contract::typescript(plan)?;
+        if let Some(surface) = direct_surface.filter(|_| has_direct_imports) {
+            if !surface.functions.is_empty() {
+                contract_dts.push('\n');
+                contract_dts.push_str(&exact_js_ts_build::direct::render_app_dts(
+                    &surface.functions,
+                ));
+            }
+            if !surface.tables.is_empty() {
+                contract_dts.push('\n');
+                contract_dts.push_str(&exact_js_ts_build::direct::render_table_dts(
+                    &surface.tables,
+                ));
+            }
+        }
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,
-            contract_dts: &contract::typescript(plan)?,
+            contract_dts: &contract_dts,
             expected_sources: required_exports,
             dep_root: None,
             grants,
@@ -424,7 +464,7 @@ pub(crate) fn prepare_with_direct(
     let mut direct_assets = BTreeMap::new();
     let mut direct_extra_modules = Vec::new();
     let mut direct_wasm_path = None;
-    if !direct_fns.is_empty() || direct_table {
+    if has_direct_imports {
         let Some(direct) = direct else {
             return Err("exact:app requires app.rs in the app directory".into());
         };
@@ -435,9 +475,13 @@ pub(crate) fn prepare_with_direct(
         } else {
             format!("./{direct_file}")
         };
-        for (js, _) in &mut modules {
-            if js.contains(DIRECT_SENTINEL) {
-                *js = js.replace(DIRECT_SENTINEL, &rel);
+        if bundled_with_direct {
+            modules[0].0 = format!("import * as __exactDirect from {rel:?};\n{}", modules[0].0);
+        } else {
+            for (js, _) in &mut modules {
+                if js.contains(DIRECT_SENTINEL) {
+                    *js = js.replace(DIRECT_SENTINEL, &rel);
+                }
             }
         }
         for path in extra.keys() {

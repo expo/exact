@@ -1,68 +1,92 @@
 // Direct-function and IBSL v1 table runtime for plain WebAssembly app libraries on the web
 // (LLP 1279 D1, D4). Tables are written once into Wasm linear memory via `exact_alloc`, passed
 // by address on synchronous main-thread calls, and reclaimed via `FinalizationRegistry`.
-// Never caches any view over `memory.buffer` so `memory.grow` stays safe.
+// All JS reads and UTF-8 encoding complete before any view over `memory.buffer` is taken.
 
-import { inspectModule, reserve } from './carrier.mjs';
+import { align8, inspectModule, reserve } from './carrier.mjs';
 
 const LIMIT_BYTES = 16 << 20;
 const UTF8_ENCODE = new TextEncoder();
-const TABLE_META = Symbol('exact.table');
+const UTF8_DECODE = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const DIRECT_ARG_SIZE = 16;
 const DIRECT_SCRATCH_CAP = 256;
-const align8 = (n) => Math.ceil(n / 8) * 8;
 
 function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
   if (!Array.isArray(rows)) throw new TypeError('expected an array of rows');
   const n = rows.length;
   const cLen = cols.length;
+  const rowsOff = 64 + n * 24;
+  const poolOff = rowsOff + n * stride;
+  if (!Number.isFinite(poolOff) || align8(poolOff) > LIMIT_BYTES) {
+    throw new RangeError('table exceeds 16 MiB limit');
+  }
+
+  // Pass 1: read, validate, and UTF-8-encode every row/field from JS before allocating or taking
+  // any view over `memory.buffer` (getters cannot observe or detach linear-memory views).
+  const vals = new Array(n * cLen);
+  const nLoArr = hasNull ? new Uint32Array(n) : null;
+  const nHiArr = hasNull ? new Uint32Array(n) : null;
   let poolLen = 0;
   let ascii = 1;
-  let enc = null;
-  let hasStr = false;
-  for (let c = 0; c < cLen; c++) {
-    if (cols[c][1] === 5) {
-      hasStr = true;
-      break;
-    }
-  }
-  if (hasStr) {
-    for (let r = 0; r < n; r++) {
-      const row = rows[r];
-      if (row == null || typeof row !== 'object') throw new TypeError('expected record row');
-      for (let c = 0; c < cLen; c++) {
-        const col = cols[c];
-        if (col[1] !== 5) continue;
-        const v = row[col[0]];
-        if (v == null) {
-          if (!col[2]) throw new TypeError(`missing required field ${col[0]}`);
-          continue;
+
+  for (let r = 0; r < n; r++) {
+    const row = rows[r];
+    if (row == null || typeof row !== 'object') throw new TypeError('expected record row');
+    let nLo = 0;
+    let nHi = 0;
+    const rowBase = r * cLen;
+    for (let c = 0; c < cLen; c++) {
+      const [name, kind, nullable] = cols[c];
+      const v = row[name];
+      if (v == null) {
+        if (!nullable) throw new TypeError(`missing required field ${name}`);
+        if (c < 32) nLo |= 1 << c;
+        else nHi |= 1 << (c - 32);
+        vals[rowBase + c] = null;
+        continue;
+      }
+      if (kind === 1) {
+        if (typeof v !== 'number' || !Number.isFinite(v)) {
+          throw new TypeError(`expected finite number for ${name}`);
         }
-        if (typeof v !== 'string') throw new TypeError(`expected string for ${col[0]}`);
-        let a = true;
+        vals[rowBase + c] = v;
+      } else if (kind === 4) {
+        if (typeof v !== 'boolean') throw new TypeError(`expected bool for ${name}`);
+        vals[rowBase + c] = v;
+      } else if (kind === 5) {
+        if (typeof v !== 'string') throw new TypeError(`expected string for ${name}`);
+        let isAscii = true;
         for (let k = 0; k < v.length; k++) {
           if (v.charCodeAt(k) >= 128) {
-            a = false;
+            isAscii = false;
             break;
           }
         }
-        if (a) {
+        if (isAscii) {
+          vals[rowBase + c] = v;
           poolLen += v.length;
         } else {
           ascii = 0;
           const u = UTF8_ENCODE.encode(v);
-          (enc ??= new Map()).set(r * cLen + c, u);
+          vals[rowBase + c] = u;
           poolLen += u.byteLength;
         }
+      } else {
+        throw new TypeError(`unsupported table column kind ${kind} for ${name}`);
       }
     }
+    if (hasNull) {
+      nLoArr[r] = nLo >>> 0;
+      nHiArr[r] = nHi >>> 0;
+    }
   }
-  const rowsOff = 64 + n * 24;
-  const poolOff = rowsOff + n * stride;
-  const total = Math.ceil((poolOff + poolLen) / 8) * 8;
+
+  const total = align8(poolOff + poolLen);
   if (!Number.isFinite(total) || total > LIMIT_BYTES) {
     throw new RangeError('table exceeds 16 MiB limit');
   }
+
+  // Pass 2: allocate and copy purely from the snapshotted JS primitives / Uint8Arrays.
   const { buf, ptr, finish, abort } = alloc(total);
   try {
     const out = new Uint8Array(buf, ptr, total);
@@ -84,56 +108,36 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
     let pAt = 0;
     for (let r = 0; r < n; r++) {
       dv.setUint32(64 + r * 24 + 8, 1, true);
-      const row = rows[r];
-      if (row == null || typeof row !== 'object') throw new TypeError('expected record row');
       const base = rowsOff + r * stride;
-      let nLo = 0;
-      let nHi = 0;
+      const rowBase = r * cLen;
+      if (hasNull) {
+        dv.setUint32(base, nLoArr[r], true);
+        dv.setUint32(base + 4, nHiArr[r], true);
+      }
       for (let c = 0; c < cLen; c++) {
-        const [name, kind, nullable, off] = cols[c];
-        const v = row[name];
-        if (kind === 6) {
-          if (nullable && v === null) {
-            if (c < 32) nLo |= 1 << c;
-            else nHi |= 1 << (c - 32);
-          }
-          continue;
-        }
-        if (v == null) {
-          if (!nullable) throw new TypeError(`missing required field ${name}`);
-          if (c < 32) nLo |= 1 << c;
-          else nHi |= 1 << (c - 32);
-          continue;
-        }
+        const v = vals[rowBase + c];
+        if (v === null) continue;
+        const [, kind, , off] = cols[c];
         if (kind === 1) {
-          if (typeof v !== 'number' || !Number.isFinite(v)) {
-            throw new TypeError(`expected finite number for ${name}`);
-          }
           dv.setFloat64(base + off, v, true);
         } else if (kind === 4) {
-          if (typeof v !== 'boolean') throw new TypeError(`expected bool for ${name}`);
           dv.setUint32(base + off, v ? 1 : 0, true);
         } else if (kind === 5) {
-          const u = enc?.get(r * cLen + c);
-          if (u !== undefined) {
-            const len = u.byteLength;
-            dv.setUint32(base + off, pAt, true);
-            dv.setUint32(base + off + 4, len, true);
-            out.set(u, poolOff + pAt);
-            pAt += len;
-          } else {
+          if (typeof v === 'string') {
             const len = v.length;
             dv.setUint32(base + off, pAt, true);
             dv.setUint32(base + off + 4, len, true);
             const dst = poolOff + pAt;
             for (let k = 0; k < len; k++) out[dst + k] = v.charCodeAt(k);
             pAt += len;
+          } else {
+            const len = v.byteLength;
+            dv.setUint32(base + off, pAt, true);
+            dv.setUint32(base + off + 4, len, true);
+            out.set(v, poolOff + pAt);
+            pAt += len;
           }
         }
-      }
-      if (hasNull) {
-        dv.setUint32(base, nLo >>> 0, true);
-        dv.setUint32(base + 4, nHi >>> 0, true);
       }
     }
     return finish();
@@ -141,6 +145,37 @@ function writeIbsl(rows, sLo, sHi, stride, hasNull, cols, alloc) {
     abort?.();
     throw err;
   }
+}
+
+function readIbslRow(buf, ptr, len, stride, hasNull, cols, index) {
+  const bytes = new Uint8Array(buf, ptr, len);
+  const dv = new DataView(buf, ptr, len);
+  const rowsOff = dv.getUint32(40, true);
+  const poolOff = dv.getUint32(44, true);
+  const base = rowsOff + index * stride;
+  const nLo = hasNull ? dv.getUint32(base, true) : 0;
+  const nHi = hasNull ? dv.getUint32(base + 4, true) : 0;
+  const row = {};
+  for (let c = 0; c < cols.length; c++) {
+    const [name, kind, nullable, off] = cols[c];
+    if (nullable) {
+      const bit = c < 32 ? (nLo & (1 << c)) : (nHi & (1 << (c - 32)));
+      if (bit !== 0) {
+        row[name] = null;
+        continue;
+      }
+    }
+    if (kind === 1) {
+      row[name] = dv.getFloat64(base + off, true);
+    } else if (kind === 4) {
+      row[name] = dv.getUint32(base + off, true) !== 0;
+    } else if (kind === 5) {
+      const sOff = dv.getUint32(base + off, true);
+      const sLen = dv.getUint32(base + off + 4, true);
+      row[name] = UTF8_DECODE.decode(bytes.subarray(poolOff + sOff, poolOff + sOff + sLen));
+    }
+  }
+  return row;
 }
 
 /** Encodes a flat record list into a standalone IBSL v1 byte buffer for `ask(..., tables)`. */
@@ -168,58 +203,105 @@ function readDirectReturn(memory, outPtr, ret) {
 /**
  * Opens one synchronous direct-function instance on the JS main thread (LLP 1279 D1, D4).
  * Tables are written once into linear memory via `exact_alloc` and reclaimed via `FinalizationRegistry`.
+ * After a Wasm trap, the next call or table construction opens a fresh instance; handles from
+ * before the trap fail with an error asking to make the table again.
  */
 export function openDirect(module, imports = []) {
-  const { exports: libraryExports, instance } = inspectModule(module);
-  const byName = new Map();
-  for (const entry of libraryExports) {
-    if (entry.function) byName.set(entry.name, entry.digest);
-  }
-  for (const [name, digest] of imports) {
-    const offered = byName.get(name);
-    if (offered === undefined || typeof instance.exports[`exact_function_${name}`] !== 'function') {
-      throw new Error(`app.ts imports direct function \`${name}\`, which app.rs does not offer.`);
-    }
-    if (offered !== digest) {
-      throw new Error(`app.ts imports direct function \`${name}\` with other types than app.rs offers.`);
-    }
-  }
-  if (
-    typeof instance.exports.exact_alloc !== 'function'
-    || typeof instance.exports.exact_free !== 'function'
-  ) {
-    throw new Error('the library does not export exact_alloc and exact_free');
-  }
-
-  const memory = instance.exports.memory;
-  const exactAlloc = instance.exports.exact_alloc;
-  const exactFree = instance.exports.exact_free;
-  let live = true;
+  // Per-instance handle table: cannot cross instances, leak a Symbol, or trigger Proxy traps.
+  const handles = new WeakMap();
+  let closed = false;
+  let instance = null;
+  let memory = null;
+  let exactAlloc = null;
+  let exactFree = null;
+  let scratchPtr = 0;
+  let libraryExports = null;
   let gen = 1;
 
-  const scratchPtr = exactAlloc(DIRECT_SCRATCH_CAP) >>> 0;
-  if (
-    scratchPtr === 0
-    || (scratchPtr & 7) !== 0
-    || scratchPtr + DIRECT_SCRATCH_CAP > memory.buffer.byteLength
-  ) {
-    throw new RangeError('the library reserved no scratch memory');
+  function openInstance() {
+    const inspected = inspectModule(module);
+    const inst = inspected.instance;
+    const ex = inspected.exports;
+    const byName = new Map();
+    for (const entry of ex) {
+      if (entry.function) byName.set(entry.name, entry.digest);
+    }
+    for (const [name, digest] of imports) {
+      const offered = byName.get(name);
+      if (offered === undefined || typeof inst.exports[`exact_function_${name}`] !== 'function') {
+        throw new Error(`app.ts imports direct function \`${name}\`, which app.rs does not offer.`);
+      }
+      if (offered !== digest) {
+        throw new Error(`app.ts imports direct function \`${name}\` with other types than app.rs offers.`);
+      }
+    }
+    if (
+      typeof inst.exports.exact_alloc !== 'function'
+      || typeof inst.exports.exact_free !== 'function'
+    ) {
+      throw new Error('the library does not export exact_alloc and exact_free');
+    }
+    const mem = inst.exports.memory;
+    const allocFn = inst.exports.exact_alloc;
+    const freeFn = inst.exports.exact_free;
+    const scratch = allocFn(DIRECT_SCRATCH_CAP) >>> 0;
+    if (
+      scratch === 0
+      || (scratch & 7) !== 0
+      || scratch + DIRECT_SCRATCH_CAP > mem.buffer.byteLength
+    ) {
+      throw new RangeError('the library reserved no scratch memory');
+    }
+    libraryExports = ex;
+    instance = inst;
+    memory = mem;
+    exactAlloc = allocFn;
+    exactFree = freeFn;
+    scratchPtr = scratch;
   }
+
+  function resetAfterTrap() {
+    instance = null;
+    memory = null;
+    exactAlloc = null;
+    exactFree = null;
+    scratchPtr = 0;
+    gen++;
+  }
+
+  function ensureInstance() {
+    if (closed) throw new Error('the library closed');
+    if (instance === null) openInstance();
+    return instance;
+  }
+
+  openInstance();
 
   const registry = typeof FinalizationRegistry === 'function'
     ? new FinalizationRegistry(({ ptr, len, g }) => {
-      if (live && g === gen) exactFree(ptr, len);
+      if (!closed && instance !== null && g === gen) exactFree(ptr, len);
     })
     : null;
 
   return {
     exports: libraryExports,
-    memory,
+    get memory() {
+      return memory;
+    },
 
     makeTable(sLo, sHi, stride, hasNull, cols, rows) {
-      return writeIbsl(rows, sLo, sHi, stride, hasNull, cols, (total) => {
-        if (!live) throw new Error('the library closed');
-        const ptr = exactAlloc(total) >>> 0;
+      if (closed) throw new Error('the library closed');
+      const n = Array.isArray(rows) ? rows.length : 0;
+      const colsCopy = cols.map((c) => c.slice());
+      return writeIbsl(rows, sLo, sHi, stride, hasNull, colsCopy, (total) => {
+        ensureInstance();
+        let ptr;
+        try {
+          ptr = exactAlloc(total) >>> 0;
+        } catch (err) {
+          resetAfterTrap();
+          throw new Error(`table allocation trapped: ${err.message}`);
+        }
         const buf = memory.buffer;
         if (ptr === 0 || (ptr & 7) !== 0 || ptr + total > buf.byteLength) {
           throw new RangeError('the library reserved no memory for table');
@@ -229,12 +311,30 @@ export function openDirect(module, imports = []) {
           buf,
           ptr,
           abort: () => {
-            if (live && g === gen) exactFree(ptr, total);
+            if (!closed && instance !== null && g === gen) exactFree(ptr, total);
           },
           finish: () => {
             const handle = Object.freeze({
-              [TABLE_META]: { ptr, len: total, g, sLo, sHi },
+              length: n,
+              get(index) {
+                if (closed) throw new Error('the library closed');
+                if (g !== gen || instance === null) {
+                  throw new Error(
+                    'table handle is from before a library restart; make the table again',
+                  );
+                }
+                if (
+                  typeof index !== 'number'
+                  || !Number.isInteger(index)
+                  || index < 0
+                  || index >= n
+                ) {
+                  throw new RangeError(`table index ${index} out of bounds (length ${n})`);
+                }
+                return readIbslRow(memory.buffer, ptr, total, stride, hasNull, colsCopy, index);
+              },
             });
+            handles.set(handle, { ptr, len: total, g, sLo, sHi });
             registry?.register(handle, { ptr, len: total, g });
             return handle;
           },
@@ -243,8 +343,8 @@ export function openDirect(module, imports = []) {
     },
 
     bind(name, params, ret) {
-      const fn = instance.exports[`exact_function_${name}`];
-      if (typeof fn !== 'function') {
+      const fnSym = `exact_function_${name}`;
+      if (typeof instance.exports[fnSym] !== 'function') {
         throw new Error(`app.ts imports direct function \`${name}\`, which app.rs does not offer.`);
       }
       const pLen = params.length;
@@ -255,83 +355,107 @@ export function openDirect(module, imports = []) {
       const useScratch = !hasStrings && argBytes + outBytes <= DIRECT_SCRATCH_CAP;
 
       return (...jsArgs) => {
-        if (!live) throw new Error('the library closed');
+        if (closed) throw new Error('the library closed');
         if (jsArgs.length !== pLen) {
-          throw new TypeError(`direct function ${name} expects ${pLen} arguments, got ${jsArgs.length}`);
+          throw new TypeError(
+            `direct function ${name} expects ${pLen} arguments, got ${jsArgs.length}`,
+          );
         }
+
+        // Validate and snapshot every JS argument before calling reserve() or taking buffer views.
+        const snap = new Array(pLen);
+        let extraBytes = 0;
+        for (let i = 0; i < pLen; i++) {
+          const p = params[i];
+          const v = jsArgs[i];
+          switch (p[0]) {
+            case 'T': {
+              const meta = v && typeof v === 'object' ? handles.get(v) : null;
+              if (!meta) {
+                throw new TypeError(`direct function ${name} expects a live table handle`);
+              }
+              if (meta.g !== gen) {
+                throw new TypeError(
+                  `direct function ${name}: table handle is from before a library restart; make the table again`,
+                );
+              }
+              if (meta.sLo !== p[1] || meta.sHi !== p[2]) {
+                throw new TypeError(`direct function ${name} table schema mismatch`);
+              }
+              snap[i] = meta;
+              break;
+            }
+            case 'N':
+              if (typeof v !== 'number' || !Number.isFinite(v)) {
+                throw new TypeError(`direct function ${name} expects a finite number argument`);
+              }
+              snap[i] = v;
+              break;
+            case 'B':
+              if (typeof v !== 'boolean') {
+                throw new TypeError(`direct function ${name} expects a boolean argument`);
+              }
+              snap[i] = v ? 1 : 0;
+              break;
+            case 'S': {
+              if (typeof v !== 'string') {
+                throw new TypeError(`direct function ${name} expects a string argument`);
+              }
+              const enc = UTF8_ENCODE.encode(v);
+              snap[i] = enc;
+              extraBytes += align8(enc.byteLength);
+              break;
+            }
+          }
+        }
+
+        const inst = ensureInstance();
+        const fn = inst.exports[fnSym];
         let base;
         let outPtr;
-        let strBytes = null;
         if (useScratch) {
           base = scratchPtr;
           outPtr = base + argBytes;
         } else {
-          let total = argBytes + outBytes;
-          if (hasStrings) {
-            strBytes = new Array(pLen);
-            for (let i = 0; i < pLen; i++) {
-              if (params[i][0] === 'S') {
-                const v = jsArgs[i];
-                if (typeof v !== 'string') throw new TypeError(`direct function ${name} expects a string argument`);
-                const enc = UTF8_ENCODE.encode(v);
-                strBytes[i] = enc;
-                total += align8(enc.byteLength);
-              }
-            }
-          }
+          const total = argBytes + outBytes + extraBytes;
           try {
-            base = reserve(instance, total);
+            base = reserve(inst, total);
           } catch (err) {
-            live = false;
-            gen++;
+            resetAfterTrap();
             throw new Error(`direct function ${name} trapped: ${err.message}`);
           }
           if (base === 0) throw new Error(`direct function ${name}: the library reserved no memory`);
           outPtr = base + argBytes;
         }
 
-        // Always take fresh views of `memory.buffer` before writing arguments.
+        // Take fresh views over `memory.buffer` only after all JS argument checks & reserve().
         const buf = memory.buffer;
         const dv = new DataView(buf);
         const mem = hasStrings ? new Uint8Array(buf) : null;
         let strCursor = outPtr + outBytes;
 
         for (let i = 0; i < pLen; i++) {
-          const p = params[i];
           const slot = base + i * DIRECT_ARG_SIZE;
-          const v = jsArgs[i];
-          switch (p[0]) {
-            case 'T': {
-              const meta = v && typeof v === 'object' ? v[TABLE_META] : null;
-              if (!meta || meta.g !== gen) {
-                throw new TypeError(`direct function ${name} expects a live table handle`);
-              }
-              if (meta.sLo !== p[1] || meta.sHi !== p[2]) {
-                throw new TypeError(`direct function ${name} table schema mismatch`);
-              }
+          const v = snap[i];
+          switch (params[i][0]) {
+            case 'T':
               dv.setUint32(slot, 1, true);
               dv.setUint32(slot + 4, 0, true);
-              dv.setUint32(slot + 8, meta.ptr, true);
-              dv.setUint32(slot + 12, meta.len, true);
+              dv.setUint32(slot + 8, v.ptr, true);
+              dv.setUint32(slot + 12, v.len, true);
               break;
-            }
             case 'N':
-              if (typeof v !== 'number') {
-                throw new TypeError(`direct function ${name} expects a number argument`);
-              }
               dv.setFloat64(slot, v, true);
               break;
             case 'B':
-              dv.setUint8(slot, v ? 1 : 0);
+              dv.setUint8(slot, v);
               break;
-            case 'S': {
-              const enc = strBytes[i];
-              if (enc.byteLength > 0) mem.set(enc, strCursor);
+            case 'S':
+              if (v.byteLength > 0) mem.set(v, strCursor);
               dv.setUint32(slot, strCursor, true);
-              dv.setUint32(slot + 4, enc.byteLength, true);
-              strCursor += align8(enc.byteLength);
+              dv.setUint32(slot + 4, v.byteLength, true);
+              strCursor += align8(v.byteLength);
               break;
-            }
           }
         }
 
@@ -339,8 +463,7 @@ export function openDirect(module, imports = []) {
         try {
           code = fn(base, outPtr);
         } catch (err) {
-          live = false;
-          gen++;
+          resetAfterTrap();
           throw new Error(`direct function ${name} trapped: ${err.message}`);
         }
         if (code !== 0) {
@@ -352,14 +475,21 @@ export function openDirect(module, imports = []) {
     },
 
     close() {
-      if (!live) return;
-      live = false;
+      if (closed) return;
+      closed = true;
       gen++;
-      try {
-        exactFree(scratchPtr, DIRECT_SCRATCH_CAP);
-      } catch {
-        // Ignore teardown failures on a trapped instance.
+      if (instance !== null) {
+        try {
+          exactFree(scratchPtr, DIRECT_SCRATCH_CAP);
+        } catch {
+          // Ignore teardown failures on a trapped instance.
+        }
       }
+      instance = null;
+      memory = null;
+      exactAlloc = null;
+      exactFree = null;
+      scratchPtr = 0;
     },
   };
 }
