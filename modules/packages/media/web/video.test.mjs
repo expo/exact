@@ -23,6 +23,7 @@ const recorder = (names, view, more = '') => `use ${names}startVideoRecording, s
 component App:
   state open = false
   state front = false
+  state on = true
   mutation started as shape unit
   mutation clip as shape RecordingOutput
 ${more}
@@ -32,21 +33,27 @@ ${more}
     send started = startVideoRecording(maxDuration=1000)
   action mute:
     setVideoRecordingMuted(muted=true)
+  action unmute:
+    setVideoRecordingMuted(muted=false)
   action finish:
     send clip = stopVideoRecording()
   action toggle:
     open = !open
   action turn:
     front = !front
+  action rest:
+    on = !on
   view:
     column:
 ${view}
       button "Record" press=begin
       button "Timed" press=timed
       button "Mute" press=mute
+      button "Unmute" press=unmute
       button "Stop" press=finish
       button "Toggle" press=toggle
       button "Turn" press=turn
+      button "Rest" press=rest
       text (match started { case Ok(_) => "recording", case Failed(e) => e.code, case Pending => "asking", case Idle => "idle" }) testId="started"
       text (failure(clip)?.code ?? "") testId="code"
       match clip:
@@ -58,7 +65,7 @@ ${view}
 `;
 const preview = `      box position="relative" width=320 height=320:
         if open:
-          camera-view facingMode=(front ? "user" : "environment") width="100%" height="100%" testId="finder"
+          camera-view active=on facingMode=(front ? "user" : "environment") width="100%" height="100%" testId="finder"
         box position="absolute" inset="20% 10%" background-color="#ff00ff"`;
 const sources = {
   coach: recorder('Viewfinder as camera-view, ', preview),
@@ -284,6 +291,14 @@ test('without a view the recorder opens the front camera, mute silences the clip
     const heard = await play();
     expect(heard.peak).toBeGreaterThan(0.05);
     expect(muted.last).toBeLessThan(1e-6);
+    await record();
+    await press('Mute');
+    await page.waitForFunction(() => !media.tracks.at(-2).enabled || !media.tracks.at(-1).enabled);
+    await press('Unmute');
+    await page.waitForFunction(() => media.tracks.at(-2).enabled && media.tracks.at(-1).enabled);
+    await Bun.sleep(1500);
+    await stop();
+    expect((await play()).last).toBeGreaterThan(0.05);
     // A page that nobody sees records nothing.
     await record();
     await page.evaluate(() => {
@@ -314,7 +329,63 @@ test('a refusal and a stop during the question leave nothing open', async () => 
     await page.waitForFunction(() => media.tracks.length === 2);
     await live('audio', 0);
     await live('video', 1);
+    // Mute during the question stops the start too.
+    await page.evaluate(() => { media.hold = true; media.answer = null; });
+    await press('Record');
+    await page.waitForFunction(() => media.answer);
+    await press('Mute');
+    await says('started', 'Cancelled');
+    await page.evaluate(() => { media.hold = false; media.answer(); });
+    await page.waitForFunction(() => media.tracks.length === 3);
+    await live('audio', 0);
     await record();
+  } finally { await page.close(); }
+}, 30000);
+
+test('a camera that keeps its mode records at the size of the view', async () => {
+  const {page, press, live, preview, record, stop} = await open('coach');
+  try {
+    await press('Toggle');
+    await preview(1920);
+    await page.evaluate(() => {
+      MediaStreamTrack.prototype.applyConstraints = async () => { throw new DOMException('Refused', 'OverconstrainedError'); };
+    });
+    await record();
+    await Bun.sleep(500);
+    const take = await stop();
+    expect([take.width, take.height]).toEqual([1920, 1080]);
+    await live('audio', 0);
+  } finally { await page.close(); }
+}, 30000);
+
+test('a view that is off leaves the camera to the recorder', async () => {
+  const {page, press, live, preview, record, stop} = await open('coach');
+  try {
+    await press('Toggle');
+    await preview(1920);
+    await press('Rest');
+    await live('video', 0);
+    await record();
+    await live('video', 1);
+    await Bun.sleep(500);
+    const take = await stop();
+    expect([take.width, take.height]).toEqual([1280, 720]);
+    await live('video', 0);
+    await live('audio', 0);
+  } finally { await page.close(); }
+}, 30000);
+
+test('a file whose boxes have no length is still collected', async () => {
+  const {page, record, stop} = await open('plain');
+  try {
+    await page.evaluate(() => {
+      const file = new Blob([new Uint8Array([0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0])]);
+      globalThis.MediaRecorder = class extends MediaRecorder {
+        set ondataavailable(take) { super.ondataavailable = () => take({data: file}); }
+      };
+    });
+    await record();
+    expect((await stop()).size % 16).toBe(0);
   } finally { await page.close(); }
 }, 30000);
 
@@ -347,9 +418,12 @@ test('a page loads the recorder only when it records video, and nothing else of 
   expect(scripts('coach')).toEqual(['camera.mjs', 'media.mjs', 'video.mjs', 'viewfinder.mjs']);
   expect(scripts('plain')).toEqual(['video.mjs']);
   expect(scripts('booth')).toEqual(['audio.mjs', 'media.mjs', 'video.mjs']);
+  // Only a player shows a clip, so an image of the same page has no code for one.
+  publish('poses', sources.plain.replace('      match clip:', '      image (front ? "/front.png" : "/back.png") alt="Pose"\n      match clip:'));
   const read = name => ['index.html', 'exact-modules.*.mjs', 'exact-pkg/media/*/*.mjs']
     .flatMap(files => [...new Bun.Glob(files).scanSync(join(work, name + '-site'))])
     .map(path => readFileSync(join(work, name + '-site', path), 'utf8')).join('');
   expect(read('coach')).toMatch(/_picked/);
+  expect(read('poses').match(/_picked\?\.get\(s\)/g)).toHaveLength(1);
   expect(read('photo')).not.toMatch(/_picked|new MediaRecorder|VideoRecording/);
 });

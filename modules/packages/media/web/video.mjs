@@ -1,5 +1,5 @@
 // The `video` slice of `@exact/media` on the web (LLP 1172.008.000 §3.5). It records the camera of the
-// live Viewfinder with the microphone, or opens a camera when the page has no view.
+// live Viewfinder with the microphone, or opens a camera when no view is active.
 
 export const MAX_RECORDING_DURATION_MS = 10 * 60 * 1000;
 
@@ -13,8 +13,11 @@ async function fragmented(blob) {
   for (let at = 0; at + 16 <= blob.size; ) {
     const head = new DataView(await blob.slice(at, at + 16).arrayBuffer());
     if (head.getUint32(4) === 0x6d6f6f66) return true;
-    const size = head.getUint32(0);
-    at += size === 1 ? Number(head.getBigUint64(8)) : size || Infinity;
+    let size = head.getUint32(0);
+    if (size === 1) size = Number(head.getBigUint64(8));
+    // The last box may give no length, and a file of another format can give any.
+    if (size < 8) return false;
+    at += size;
   }
   return false;
 }
@@ -58,8 +61,11 @@ class Take {
 export function createVideoMediaSession(context = {}, { finders = new Set(), busy = () => false } = {}) {
   let take = null, destroyed = false;
 
+  /** The view that has the camera or wants it. One that is off leaves the camera to the recorder. */
+  const front = () => [...finders].find((f) => f.running) ?? [...finders].find((f) => f.visible());
+
   async function live() {
-    const finder = [...finders].find((f) => f.running) ?? [...finders].find((f) => f.visible());
+    const finder = front();
     const video = await finder?.open();
     if (!video?.srcObject) throw refuse('CameraUnavailable', 'The camera is off.');
     return finder;
@@ -85,7 +91,7 @@ export function createVideoMediaSession(context = {}, { finders = new Set(), bus
     // Each is a wish. `none` asks for a size of the camera itself and not for a part of its picture.
     const wish = { width, height, frameRate, resizeMode: 'none' };
     let sound;
-    if (finders.size) {
+    if (front()) {
       await live();
       sound = await ask({ audio: true });
       // The view can turn to another camera while the browser asks for the microphone.
@@ -97,7 +103,8 @@ export function createVideoMediaSession(context = {}, { finders = new Set(), bus
       const before = mine.camera.getConstraints();
       // The view may have closed the camera.
       mine.restore = () => mine.camera.applyConstraints(before).catch(() => {});
-      await mine.camera.applyConstraints(wish);
+      // A camera that cannot change while it runs keeps its mode.
+      await mine.camera.applyConstraints(wish).catch(() => {});
     } else {
       sound = await ask({ audio: true, video: { facingMode, ...wish } });
       [mine.camera] = sound.getVideoTracks();
