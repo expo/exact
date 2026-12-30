@@ -471,6 +471,12 @@ required-features = ["query-clock"]
 test = false
 
 [[bin]]
+name = "exact-linux-query-commands"
+path = "src/query_commands_main.rs"
+required-features = ["query-clock", "commands"]
+test = false
+
+[[bin]]
 name = "exact-linux-timed-facts"
 path = "src/timed_facts_main.rs"
 required-features = ["wall-clock"]
