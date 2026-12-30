@@ -1177,7 +1177,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(any(not(exact_core_product), exact_text_ranges))]
                 CommitRange(commit) => Some(CommitRange(commit)),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
-                Format(id, words) => node(&id).map(|n| Format(n, words)),
+                // No node has the number 0, so the host finds no field and says so.
+                Format(id, words) => Some(Format(node(&id).unwrap_or(0), words)),
                 #[cfg(any(exact_page_scroll, not(exact_core_product)))]
                 ScrollBy(id, delta) if id.id.is_empty() => {
                     let scene = self.view.scene.snapshot();

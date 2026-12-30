@@ -191,7 +191,7 @@ fn caltrain_builds_schedule_and_widget_queries_in_one_portable_module() {
         Command::new(env!("CARGO_BIN_EXE_exact-web-bake"))
             .env("CARGO_TARGET_DIR", target.path())
             .arg("build")
-            .arg(app)
+            .arg(&app)
             .arg("caltrain-logic")
             .args([
                 "defaultLocation",
@@ -283,6 +283,66 @@ fn caltrain_builds_schedule_and_widget_queries_in_one_portable_module() {
             ])
         ])
     );
+    caltrain_session(&app, module);
+}
+
+fn caltrain_session(app: &Path, module: Module) {
+    use exact_core_engine::CoreEngine;
+    use exact_data_seam::{DataError, DataSource};
+    use exact_engine_api::{Answered, Engine, Event, Question, Verdict};
+
+    let compiled =
+        contract::compile_path_ported_for_target(&app.join("app.contract"), "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("expected the Caltrain app")
+    };
+    let mut queries = module.resource_queries(&plan);
+    // The host answers `exactTime`; the module must not.
+    assert!(matches!(
+        queries.query("exactTime", &[]),
+        Err(DataError::UnknownSource(_))
+    ));
+    for name in ["board", "nextTrains"] {
+        assert!(matches!(
+            queries.query(name, &[]),
+            Err(DataError::Interface(_))
+        ));
+    }
+    let mut inputs = caltrain::host_inputs();
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = CoreEngine::new(plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    assert!(caltrain::drain_calls(&mut engine, &mut queries) > 0);
+    caltrain::present(&mut engine);
+    let node = |engine: &mut CoreEngine, id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}")
+        };
+        node
+    };
+    for id in ["change-station", "station-sf"] {
+        let node = node(&mut engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        caltrain::drain_calls(&mut engine, &mut queries);
+        caltrain::present(&mut engine);
+    }
+    for (id, expected) in [
+        ("station-name", "San Francisco"),
+        ("board-north", "No more trains today"),
+    ] {
+        let node = node(&mut engine, id);
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing {id} text")
+        };
+        assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+    }
+    let mut south = 0;
+    engine.test_identifiers(None, |_, _, id| {
+        south += usize::from(id.starts_with("dep-sf-south"));
+    });
+    assert!(south > 3);
 }
 
 #[test]

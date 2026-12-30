@@ -967,6 +967,13 @@ impl Links {
             #[cfg(not(feature = "scroll-spacing"))]
             let spacing = false;
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if host == AdmissionHost::UIKit
+                && self.native.is_some_and(|t| t.sequence_observer)
+                && (key == "table.sequences" || key.starts_with("sequences."))
+            {
+                return Some(Lower::Metadata);
+            }
             // The GTK desktop selects `hideWindow` for one plan at a time.
             if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk)
                 && self

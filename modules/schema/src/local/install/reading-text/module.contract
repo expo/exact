@@ -18,4 +18,5 @@ module:
     prop highlighted: option<string[]> = null
     prop highlightColor: option<string> = null
     prop scale: number = 0.5
+    prop singleLine: boolean = false
     event activated(id: string)

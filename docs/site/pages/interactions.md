@@ -1464,6 +1464,28 @@ component Feed:
           text i.title
 ```
 
+For a grid of squares, make each row of the list a `row` of squares and compute the side from the width of the window:
+
+```contract
+type Viewport = {
+  width: number,
+}
+
+component Album:
+  resource size = exactViewport() as shape Viewport
+  state photos = range(1000)
+  derive side = floor((size.width - 8) / 3)
+  derive lines = range(ceil(photos.length / 3))
+  view:
+    list virtualized=true height=400 estimated-item-height=124:
+      for line in lines key=line:
+        row gap=4 padding=0 height=(side + 4):
+          for photo in photos.slice(line * 3, line * 3 + 3) key=photo:
+            box width=side height=side background-color="#8888AA"
+```
+
+On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
+
 On the web, iOS and macOS, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
 
 ```contract

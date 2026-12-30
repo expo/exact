@@ -261,6 +261,9 @@ fn commands_read_the_open_app_and_a_reload_keeps_it() {
     ] {
         folder.refuses(line, "a person owns the app");
     }
+    folder.refuses("clock ios +5", "then `exact open ios /`.");
+    let frames = "record ios pager --frames start";
+    folder.refuses(frames, "then `exact open ios / --live`.");
     folder.open(&mut sharing, "second", &second);
     folder.shows(5);
     assert_eq!(first.lock().unwrap().asked, Vec::<String>::new());
@@ -400,9 +403,13 @@ fn an_app_that_no_command_can_read_is_refused_by_the_reason() {
             done.findings
         );
     };
-    quit(&folder, "has no listener");
+    // Permission to press would not help, so neither `press` nor the `a` key speaks of it.
+    let cause = "the prebuilt host of `exact dev` lacks";
+    quit(&folder, cause);
+    folder.refuses("press ios more", cause);
+    folder.refuses("press ios more", "exact press web");
+    assert!(sharing.toggle_input().unwrap_err().contains(cause));
     folder.refuses("clock ios +5", "a person owns the app");
-    folder.refuses("press ios more", "needs permission");
     let socket = folder.dir.path().join("quit");
     drop(UnixListener::bind(&socket).unwrap());
     sharing.opened(Some(socket));
