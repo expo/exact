@@ -376,13 +376,14 @@ pub(super) fn fits_unwrapped(
     (left >= 0, held)
 }
 
-/// Whether a flexible column in `spanned` is wider than its exact share, by the part of a unit
-/// carried from those before it, or counts as wider. A minimum of that width holds the column
-/// (CSS Grid 2 §12.7.1).
+/// Whether a flexible column in `spanned`, `less` units narrower, is wider than its exact share, by
+/// the part of a unit carried from those before it, or counts as wider. A minimum of that width
+/// holds the column (CSS Grid 2 §12.7.1).
 #[cold]
 pub(super) fn exceeds_share(
     cols: &[crate::tracks::Track],
     spanned: &[crate::tracks::Track],
+    less: i64,
 ) -> bool {
     use crate::tracks::{add_fr_weight, exceeds_fr_share, Track};
     let width = |col: &Track| i64::from(col.base.raw());
@@ -393,14 +394,14 @@ pub(super) fn exceeds_share(
         weights = add_fr_weight(weights, col.weight());
     }
     let mut spanned = spanned.iter().filter(shares);
-    spanned.any(|col| exceeds_fr_share(width(col), col.weight(), widths, weights))
+    spanned.any(|col| exceeds_fr_share(width(col) - less, col.weight(), widths, weights))
 }
 
 /// The most that an item across `spanned` can take of the flexible columns of automatic minimum
-/// before a share of it is wider than its column, and before one is as wide. The shares are as
-/// the flex factors (CSS Grid 2 §12.5).
+/// before a share of it is wider than its column, or than that less one unit or two. The shares
+/// are as the flex factors (CSS Grid 2 §12.5).
 #[cold]
-fn held_by_factors(spanned: &[crate::tracks::Track]) -> [i64; 2] {
+fn held_by_factors(spanned: &[crate::tracks::Track]) -> [i64; 3] {
     use crate::tracks::{Breadth, Track};
     let shares = || {
         let flexible =
@@ -408,7 +409,7 @@ fn held_by_factors(spanned: &[crate::tracks::Track]) -> [i64; 2] {
         spanned.iter().filter(flexible)
     };
     let total: i128 = shares().map(|col| col.weight()).sum();
-    [0, 1].map(|less| {
+    [0, 1, 2].map(|less| {
         let most = |col: &Track| {
             let width = i128::from(col.base.raw()) - less;
             (col.weight() > 0).then(|| (width * total).div_euclid(col.weight()))
@@ -433,7 +434,7 @@ pub(crate) fn check_auto_min_col(
     budget: &mut Budget,
 ) -> Option<Option<LayoutUnit>> {
     let spanned = &cols[c0..c1];
-    let Some([mut allowed, narrower]) = room_for_minimum(spanned, col_gap) else {
+    let Some(room) = room_for_minimum(spanned, col_gap) else {
         return Some(None);
     };
     let mut ask = |allowed| match spanned {
@@ -443,27 +444,28 @@ pub(crate) fn check_auto_min_col(
             Some(i64::from(least?.raw()))
         }
     };
+    let mut allowed = room[0];
     let mut minimum = ask(allowed)?;
-    if minimum > narrower && exceeds_share(cols, spanned) {
-        allowed = narrower;
+    if minimum <= room[2] {
+        allowed = room[2];
+    } else if exceeds_share(cols, spanned, 0) {
+        // Rounded up by less than a unit, a column can still count as wider one unit narrower.
+        allowed = room[1 + usize::from(exceeds_share(cols, spanned, 1))];
         minimum = ask(allowed)?;
-    }
-    if minimum <= narrower {
-        allowed = narrower;
     }
     (minimum <= allowed).then(|| Some(crate::unit(allowed)))
 }
 
 /// The greatest minimum of an item over `spanned` that leaves flexible tracks as wide as they
-/// are, and the greatest that leaves them so if each is a unit narrower. `None` if no item can
-/// widen them. Over several tracks, the flexible ones take all that the others lack, and the
+/// are, and the greatest that leaves them so if each is a unit narrower, or two. `None` if no item
+/// can widen them. Over several tracks, the flexible ones take all that the others lack, and the
 /// automatic minimum is 0 (CSS Grid 2 §6.6, §12.5).
-fn room_for_minimum(spanned: &[crate::tracks::Track], gap: LayoutUnit) -> Option<[i64; 2]> {
+fn room_for_minimum(spanned: &[crate::tracks::Track], gap: LayoutUnit) -> Option<[i64; 3]> {
     use crate::tracks::Breadth;
     if let [track] = spanned {
         let width = i64::from(track.base.raw());
         let grows = track.min == Breadth::Auto && matches!(track.max, Breadth::Flex(_));
-        return grows.then_some([width, width - 1]);
+        return grows.then_some([width, width - 1, width - 2]);
     }
     let (mut flexible, mut least, mut room) = (0, i64::MAX, 0);
     let (mut weight, mut alike) = (0, true);
@@ -481,7 +483,7 @@ fn room_for_minimum(spanned: &[crate::tracks::Track], gap: LayoutUnit) -> Option
     }
     let gaps = i64::from(gap.raw()) * (spanned.len() as i64 - 1);
     let held = || match alike {
-        true => [least * flexible, (least - 1) * flexible],
+        true => [0, 1, 2].map(|less| (least - less) * flexible),
         false => held_by_factors(spanned),
     };
     (flexible > 0).then(|| held().map(|held| held + room + gaps))
