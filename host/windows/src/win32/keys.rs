@@ -1,21 +1,14 @@
 use crate::Held;
+#[cfg(any(feature = "surfaces", feature = "tray"))]
+use display::keymap::Value;
 use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::WM_SYSKEYDOWN};
-#[cfg(feature = "tray")]
+#[cfg(any(feature = "surfaces", feature = "tray"))]
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
-/// What a key typed, as `KeyboardEvent.key` has it.
-#[cfg(feature = "tray")]
-#[derive(Debug, PartialEq)]
-pub enum Typed {
-    Character(char),
-    /// An accent that waits for its letter.
-    Accent,
-}
-
 /// What the key that the window hears now has typed. `TranslateMessage` put it into the window's
-/// queue. None for a key with a name, and for one held with Control, Alt or the Windows key.
-#[cfg(feature = "tray")]
-pub fn typed(hwnd: HWND, held: Held) -> Option<Typed> {
+/// queue. An accent waits for its letter as [`Value::DEAD`]. None for a key that types nothing.
+#[cfg(any(feature = "surfaces", feature = "tray"))]
+pub fn typed(hwnd: HWND) -> Option<Value> {
     let (mut units, mut accent) = (Vec::new(), false);
     let mut msg = MSG::default();
     // Every key takes what it typed, so nothing is left for the next one.
@@ -32,11 +25,30 @@ pub fn typed(hwnd: HWND, held: Held) -> Option<Typed> {
     }
     // An accent and a letter that do not combine come as two characters.
     let character = char::decode_utf16(units).last().and_then(Result::ok);
-    let character = character.filter(|c| !c.is_control() && *c != ' ');
-    let typed = character.map(Typed::Character);
-    typed
-        .or(accent.then_some(Typed::Accent))
-        .filter(|_| held.types())
+    let character = character.filter(|c| !c.is_control());
+    let typed = character.map(Value::Character);
+    typed.or(accent.then_some(Value::DEAD))
+}
+
+/// What the key types in the keyboard's layout with AltGr (`graph`), or without Control and Alt.
+#[cfg(feature = "surfaces")]
+pub fn layout(key: u16, held: Held, graph: bool) -> Option<Value> {
+    let (mut keyboard, mut units) = ([0; 256], [0; 8]);
+    keyboard[usize::from(VK_SHIFT)] = if held.shift { 0x80 } else { 0 };
+    if graph {
+        keyboard[usize::from(VK_CONTROL)] = 0x80;
+        keyboard[usize::from(VK_MENU)] = 0x80;
+    }
+    // The low bit says that the lock is on.
+    keyboard[usize::from(VK_CAPITAL)] = unsafe { GetKeyState(VK_CAPITAL.into()) } as u8 & 1;
+    // The last argument keeps an accent that waits for its letter.
+    let count = unsafe { ToUnicode(key.into(), 0, keyboard.as_ptr(), units.as_mut_ptr(), 8, 4) };
+    let Ok(count) = usize::try_from(count) else {
+        return Some(Value::DEAD);
+    };
+    let character = char::decode_utf16(units[..count].iter().copied()).last()?;
+    let character = character.ok().filter(|c| !c.is_control());
+    character.map(Value::Character)
 }
 
 pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {

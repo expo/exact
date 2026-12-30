@@ -3,7 +3,7 @@
 //! @ref LLP 1055 D5 — each entry travels with its resolved keyframes, so a
 //! decoded row is complete without the plan.
 
-use super::codec::{Reader, Writer, TRANSFORM};
+use super::codec::{Reader, Writer, TRANSFORM, VISIBILITY};
 use crate::error::DecodeError;
 use crate::svg::TransformList;
 use exact_motion::animation::Keyframe;
@@ -65,7 +65,10 @@ impl Reader<'_> {
                         transform = list;
                         continue;
                     }
-                    let p = Property::from_wire(code).ok_or(DecodeError::BadAnimation)?;
+                    let p = match code {
+                        VISIBILITY => Property::Visibility,
+                        code => Property::from_wire(code).ok_or(DecodeError::BadAnimation)?,
+                    };
                     // Each value carries its property's components: one,
                     // four for `translate` (lengths, then percentages),
                     // four for a colour.
@@ -177,7 +180,10 @@ impl Writer {
                 }
                 self.u8((frame.values.len() + usize::from(frame.transform.is_some())) as u8);
                 for (p, v) in &frame.values {
-                    self.u8(*p as u8);
+                    self.u8(match p {
+                        Property::Visibility => VISIBILITY,
+                        p => *p as u8,
+                    });
                     for c in [v.x, v.y, v.z, v.w].into_iter().take(p.components()) {
                         self.f32(c as f32);
                     }

@@ -53,6 +53,11 @@ fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     let window: &[_] = &["capture", "brightness"];
     for (request, class, methods) in [
         (
+            r#"transform="skewX(10deg)" transition="transform 1s""#,
+            "ListNative",
+            &["observe"][..],
+        ),
+        (
             "wakelock=\"screen\"",
             "power.WakeNative",
             &["takeDelta"][..],
@@ -182,25 +187,47 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
     }
 }
 
-/// The verifier finds a control by its class name, which R8 would otherwise merge into another.
+/// R8 can merge a class whose name the APK verifier needs.
 #[test]
 fn a_release_build_keeps_the_class_of_each_drawn_control() {
     let rules = include_str!("../../../hybrid/app/proguard-rules.pro");
-    for class in [
-        "ProgressKt",
-        "TogglesKt",
-        "SliderKt",
-        "SpinbuttonKt",
-        "StateWordsKt",
-        "DescriptionKt",
-        "TimePickerKt",
-        "FileInputHost",
-        "ShowPickerKt",
-        "SurfaceKeyboard",
-    ] {
-        let rule = format!("-keep class exact.android.{class}");
-        assert!(rules.lines().any(|line| line == rule), "{class}");
+    // Only the sanitizers the app calls may survive shrinking.
+    assert!(rules.contains(
+        "-keepclasseswithmembernames class exact.modules.exact_clipboard.ExactClipboardSanitizer {"
+    ));
+    let delivery = include_str!("../../../hybrid/app/proguard-delivery.pro");
+    let widgets = include_str!("../../../hybrid/app/proguard-widgets.pro");
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let bridges = super::bridge_classes(&plan, &[], false, &Default::default())
+        .into_iter()
+        .map(|(class, _, _)| class)
+        .filter(|class| !class.ends_with("StubKt"))
+        .map(|class| format!("exact.android.{class}"));
+    let others = [
+        "exact.android.GestureController$StyleSlot",
+        super::super::APP_SURFACE_CLASS,
+        "exact.android.SurfaceNative",
+        "dev.exact.shell.ExactSurfaceText",
+        "exact.android.SurfaceKeyboard",
+        "exact.android.StreamNative",
+        "exact.android.SocketStream",
+    ];
+    let mut missing = Vec::new();
+    for class in bridges.chain(others.map(String::from)) {
+        let source = match class.as_str() {
+            "exact.android.ExactDelivery" | "exact.android.RefusalNative" => delivery,
+            "exact.android.WidgetValuesNative" => widgets,
+            _ => rules,
+        };
+        if !source.lines().any(|line| {
+            line.strip_prefix("-keep class ")
+                .and_then(|rest| rest.split_whitespace().next())
+                == Some(&class)
+        }) {
+            missing.push(class);
+        }
     }
+    assert!(missing.is_empty(), "missing keep rules for {missing:?}");
 }
 
 #[test]
@@ -208,6 +235,8 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
     let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
     let files: &[_] = &["FileInputHost"];
+    let folders: &[_] = &["FileInputHost", "FileFoldersKt"];
+    let drops: &[_] = &["DropHost"];
     let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
         ("text \"Hello\"", none),
@@ -216,19 +245,29 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
         ("input type=\"time\" aria-label=\"Time\"", time),
         ("input type=\"datetime-local\" aria-label=\"At\"", time),
         ("input type=\"file\" aria-label=\"Import\"", files),
+        (
+            r#"input type="file" webkitdirectory=true aria-label="Album""#,
+            folders,
+        ),
         (select, menu),
+        (
+            "column dropAccept=\"image/*\" drop=take:\n      text \"Drop here\"",
+            drops,
+        ),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+        let plan = contract::compile(&format!("component App:\n  state seen = false\n  action take:\n    seen = true\n  view:\n    {control}\n")).unwrap();
         let ships = |classes: &[&str]| {
             let dex = classes.iter().map(|c| format!("exact.android.{c}"));
             verify(&plan, false, &dex.collect(), "").is_ok()
         };
-        for present in [none, date, time, files, menu] {
+        for present in [none, date, time, files, folders, menu, drops] {
             assert_eq!(ships(present), picker == present, "{control}, {present:?}");
         }
         for stub in [
+            "FileFoldersStubKt",
             "ExactPickerHostStubKt",
             "FilePickerStubKt",
+            "FileDropsStubKt",
             "TimePickerStubKt",
             "SelectMenuStubKt",
         ] {
@@ -482,6 +521,29 @@ fn seeded_player_bridge_must_match_the_handlers_of_a_player() {
 }
 
 #[test]
+fn seeded_the_layer_bridge_must_match_a_plan_that_finds_points_and_opens_a_dialog() {
+    let dex = ["exact.android.LayerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_LayerNative_show";
+    let find = r#"at = elementsFromPoint(5, 5).join(" ")"#;
+    let ask = "      dialog id=\"ask\" aria-label=\"Ask\":\n        text \"Ask\"\n";
+    for (step, dialog, required) in [
+        (find, "", false),
+        (r#"at = "none""#, ask, false),
+        (find, ask, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state at = \"\"\n  action find:\n    {step}\n  view:\n    column:\n      button \"Find\" press=find\n{dialog}"
+        ))
+        .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
 fn seeded_viewport_bridges_match_their_fields() {
     for (class, fields) in [
         ("MotionNative", &["prefersReducedMotion: bool"][..]),
@@ -690,4 +752,11 @@ fn only_an_app_that_shows_a_file_has_the_viewer_and_its_provider() {
             );
         }
     }
+}
+
+#[test]
+fn the_list_transition_stub_never_ships() {
+    let plan = contract::compile("component App:\n  view:\n    box\n").unwrap();
+    let dex = ["exact.android.ListTransitionsStubKt".to_owned()].into();
+    assert!(verify(&plan, false, &dex, "").is_err());
 }

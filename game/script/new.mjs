@@ -3,7 +3,9 @@ import { chmodSync, constants, cpSync, existsSync, mkdirSync, readdirSync, readF
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 
-const HERE = import.meta.dir, STAGE = ['host.mjs', 'worker.mjs', 'fixture.wasm', 'stock.bin'];
+const HERE = import.meta.dir;
+/** The files of the 3D stage that a kit carries. */
+export const STAGE = ['host.mjs', 'worker.mjs', 'fixture.wasm', 'stock.bin'];
 const refuse = (what, fix) => { throw Error(`${what}; fix: ${fix}`); };
 
 /** The engine's files that the 3D stage may be built from: a change in one makes the stage old. */
@@ -24,11 +26,11 @@ function stage() {
   return at;
 }
 
-/** Writes the kit: the tool and the page's three modules, each bundled whole, with the stage and the CPU canvas beside them. */
-export async function kit(to) {
-  const dist = stage(), canvas = dirname(createRequire(import.meta.url).resolve('@napi-rs/canvas/package.json')), copy = (from, name) => cpSync(from, join(to, name), { recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE });
+/** Writes the kit: the tool and the page's modules, each bundled whole, with the 3D stage in `dist` and the CPU canvas beside them. */
+export async function kit(to, dist = stage()) {
+  const canvas = dirname(createRequire(import.meta.url).resolve('@napi-rs/canvas/package.json')), copy = (from, name) => cpSync(from, join(to, name), { recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE });
   mkdirSync(to, { recursive: true });
-  for (const [names, target] of [[['tool.mjs'], 'bun'], [['page.mjs', 'runtime.mjs', 'stand.mjs'], 'browser']]) for (const name of names) {
+  for (const [names, target] of [[['tool.mjs'], 'bun'], [['page.mjs', 'runtime.mjs', 'stand.mjs', 'motion.mjs'], 'browser']]) for (const name of names) {
     const built = await Bun.build({ entrypoints: [join(HERE, name)], target, minify: true, external: ['@napi-rs/canvas'] });
     writeFileSync(join(to, name), await built.outputs[0].text());
   }

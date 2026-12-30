@@ -19,6 +19,10 @@ use std::{
 mod bundle;
 #[path = "world_message.rs"]
 mod message;
+#[path = "world_model.rs"]
+pub(crate) mod model;
+#[path = "world_permission.rs"]
+pub(crate) mod permission;
 #[path = "world_shader.rs"]
 mod shader;
 #[path = "world_surface.rs"]
@@ -47,11 +51,21 @@ pub(crate) struct Worlds {
     /// The declarations of the colours that a canvas passes its surface, by its node, and what the
     /// colours say about the scheme of a page that has the canvas.
     colours: BTreeMap<usize, (String, Sides)>,
+    /// The nodes whose surface hears the drafts of an input method.
+    typed: BTreeSet<usize>,
     /// Whether a canvas is drawn from a worker of the page's origin.
     workers: bool,
+    /// Whether a game compiles its sound mixer on the page.
+    mixer: bool,
+    /// Whether the app grants its pages the motion of the device.
+    motion: bool,
 }
 
 impl Worlds {
+    pub(crate) fn types(&self, site: usize) -> bool {
+        self.typed.contains(&site)
+    }
+
     pub(crate) fn read(manifest: Option<&Value>, plan: &exact_plan::Plan) -> Result<Self, String> {
         let Some(manifest) = manifest else {
             return Ok(Self::default());
@@ -143,12 +157,14 @@ impl Worlds {
                 }
                 plan.facts.worlds.names.insert(name.clone());
                 plan.facts.worlds.workers |= bundle.delivery.worker;
+                plan.facts.worlds.mixer |= bundle.delivery.mixer;
                 plan.facts
                     .worlds
                     .bundles
                     .insert(name.clone(), bundle.delivery);
             }
         }
+        plan.facts.worlds.motion = permission::granted(manifest);
         shader::init(plan, map, app, inputs, assets, static_only)?;
         Ok(())
     }
@@ -180,6 +196,11 @@ impl Worlds {
 
     pub(crate) fn has_workers(&self) -> bool {
         self.workers
+    }
+
+    /// Whether the page compiles a game's mixer, so that its policy must admit Wasm.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.mixer
     }
 
     pub(crate) fn has_live_values(&self) -> bool {
@@ -501,7 +522,14 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
             bundles.values().any(|b| b.url.ends_with(".json")),
         );
         let mount = select_template(&mount, "frames", development);
-        let sending = crate::commands::selected(plan).game_message;
+        let selected = crate::commands::selected(plan);
+        let mount = select_template(
+            &mount,
+            "ask",
+            selected.permission_send || selected.model_send,
+        );
+        let mount = select_template(&mount, "models", selected.model_send);
+        let sending = selected.game_message;
         js.push_str(&select_template(&mount, "send", sending));
         js.push_if(sending, include_str!("world-send.js"));
     }

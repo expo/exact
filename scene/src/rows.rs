@@ -235,9 +235,9 @@ struct Chunk<R> {
 
 impl<R> Chunk<R> {
     #[inline]
-    fn from_drain(rows: &mut Vec<Pair<R>>) -> Self {
+    fn from_drain(rows: &mut Vec<Pair<R>>, start: usize) -> Self {
         let max_key = rows[rows.len() - 1].0;
-        Self { max_key, entries: ChunkBuf::Frozen(Arc::from_iter(rows.drain(..))) }
+        Self { max_key, entries: ChunkBuf::Frozen(Arc::from_iter(rows.drain(start..))) }
     }
 
     #[inline]
@@ -335,20 +335,36 @@ impl<R> Chunked<R> {
         }
     }
 
-    /// Move the rows of a block from `at` on to a new block behind it.
+    /// Divide an oversized block into blocks of at most `size` rows.
     #[inline(never)]
-    fn divide(&mut self, block: usize, at: usize)
+    fn divide(&mut self, block: usize, size: usize)
     where
         R: Clone,
     {
-        let ch = &mut self.chunks[block];
-        let entries = ch.entries_mut();
-        let right = entries.split_off(at);
+        let end = self.chunks.len();
+        let count = self.chunks[block].len();
+        // Take one block at a time from the end, leaving all earlier rows in place.
+        for at in (size..count).step_by(size).rev() {
+            let entries = self.chunks[block].entries_mut();
+            let chunk = if entries.len() - at == CHUNK_CAP {
+                Chunk::from_drain(entries, at)
+            } else {
+                Chunk::new_live(entries.last().unwrap().0, entries.split_off(at))
+            };
+            self.chunks.push(chunk);
+        }
+        let first = &mut self.chunks[block];
+        let entries = first.entries_mut();
         entries.shrink_to(CHUNK_CAP);
-        let last = entries[at - 1].0;
-        let right = Chunk::new_live(core::mem::replace(&mut ch.max_key, last), right);
-        ch.freeze_if_full();
-        self.chunks.insert(block + 1, right);
+        first.max_key = entries[size - 1].0;
+        first.freeze_if_full();
+        if self.chunks.len() == end + 1 {
+            self.chunks[block + 1..].rotate_right(1);
+        } else {
+            // The new blocks follow the old suffix in reverse. Swap the two ranges.
+            self.chunks[block + 1..end].reverse();
+            self.chunks[block + 1..].reverse();
+        }
     }
 
     fn shrink_list(&mut self) {
@@ -567,8 +583,18 @@ impl<R> Rows<R> {
         if self.is_empty() {
             return None;
         }
-        let (block, at) = self.find(*key).ok()?;
-        Some(&self.block(block)[at].1)
+        self.look_up(*key)
+    }
+
+    #[inline(never)]
+    fn look_up(&self, key: u64) -> Option<&(R, String)> {
+        let block = match &self.repr {
+            Repr::Empty => return None,
+            Repr::Flat(v) => v,
+            Repr::Chunked(c) => c.chunks.get(c.seek(key))?.as_slice(),
+        };
+        let at = search(block, key).ok()?;
+        Some(&block[at].1)
     }
 
     #[inline]
@@ -671,7 +697,7 @@ impl<R> Rows<R> {
             if let Repr::Flat(v) = &mut self.repr {
                 let last = v[c.len - 1].0;
                 c.chunks.push(if c.len == CHUNK_CAP {
-                    Chunk::from_drain(v)
+                    Chunk::from_drain(v, 0)
                 } else {
                     Chunk::new_live(last, core::mem::take(v))
                 });
@@ -767,15 +793,14 @@ impl<R> Rows<R> {
             }
             entries.push(pair);
         }
-        let (count, mut block) = (entries.len(), block);
+        let count = entries.len();
         let Repr::Chunked(c) = &mut self.repr else { return };
         c.len += count - before;
-        let size = count.div_ceil(count.div_ceil(CHUNK_CAP));
-        while c.chunks[block].len() > size {
-            c.divide(block, size);
-            block += 1;
+        if count <= CHUNK_CAP {
+            c.chunks[block].freeze_if_full();
+            return;
         }
-        c.chunks[block].freeze_if_full();
+        c.divide(block, count.div_ceil(count.div_ceil(CHUNK_CAP)));
     }
 
     /// Append ascending rows after the last key, in full blocks.
@@ -819,7 +844,7 @@ impl<R> Rows<R> {
         let mut scratch = Vec::new();
         for rows in rest.chunks(CHUNK_CAP) {
             texts.fill(&mut scratch, rows);
-            c.chunks.push(Chunk::from_drain(&mut scratch));
+            c.chunks.push(Chunk::from_drain(&mut scratch, 0));
         }
     }
 

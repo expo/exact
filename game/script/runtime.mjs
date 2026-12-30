@@ -20,6 +20,10 @@ export const CONTROLS = {
 const CODE = /^(Key[A-Z]|Digit\d|Arrow(Left|Right|Up|Down)|Space|Enter|Escape|Tab|Backspace|(Shift|Control|Alt)(Left|Right)|Minus|Equal|Comma|Period|Slash|Backquote|Bracket(Left|Right)|pad:\w+|mouse:[012]|wheel:(up|down))$/;
 const KNOWN = ['title', 'size', 'pixelated', 'background', 'controls', 'start', 'update', 'draw', 'scene', 'shapes', 'mouse', 'cursor', 'touch', 'portrait'];
 
+/** One shake of the phone, which a control may name beside its keys. */
+const SHAKE = 'Shake';
+/** Whether a checked game has a control that a shake presses, so its page reads the phone's motion. */
+export const shakes = game => Object.values(game.controls).flat().includes(SHAKE);
 /** Whether a name is a key's own, as `KeyP`. */
 export const isCode = name => CODE.test(name);
 const refuse = (what, fix) => { throw new GameError(`${what}; fix: ${fix}`); };
@@ -48,7 +52,7 @@ export function gameOf(module) {
   const size = game.size ?? [640, 360];
   for (const [name, box] of [['size', size], ['portrait', game.portrait ?? size]]) if (!Array.isArray(box) || box.length !== 2 || !box.every(n => Number.isInteger(n) && n >= 16 && n <= 4096)) refuse(`${name} is ${JSON.stringify(box)}`, `give whole numbers of game pixels, such as ${name}: ${name === 'size' ? '[640, 360]' : '[360, 640]'}`);
   const controls = { ...CONTROLS, ...game.controls };
-  for (const [name, codes] of Object.entries(controls)) for (const code of [codes].flat()) if (!CODE.test(code)) refuse(`control "${name}" has the key "${code}"`, "name keys by KeyboardEvent.code, such as 'KeyX', 'Space' or 'ArrowUp'");
+  for (const [name, codes] of Object.entries(controls)) for (const code of [codes].flat()) if (code !== SHAKE && !CODE.test(code)) refuse(`control "${name}" has the key "${code}"`, "name keys by KeyboardEvent.code, such as 'KeyX', 'Space' or 'ArrowUp', or write 'Shake' for a shake of the phone");
   for (const [name, label] of Object.entries(game.touch ?? {})) if (!Object.hasOwn(controls, name) || typeof label !== 'string') refuse(`touch has the button ${name}: ${JSON.stringify(label)}`, `name a control and what its button says, as touch: { a: 'Jump' }; the controls are ${Object.keys(controls).join(', ')}`);
   return { ...game, size, controls: Object.fromEntries(Object.entries(controls).map(([name, codes]) => [name, [codes].flat()])), named: Object.keys(game.controls ?? {}) };
 }

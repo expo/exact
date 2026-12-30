@@ -5,6 +5,11 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// Ask the enclosing host whether Tab visits buttons in this window.
+  @MainActor public protocol ExactButtonNavigation: AnyObject {
+    var visitsButtons: Bool { get }
+  }
+
   @MainActor public protocol ExactRouteHost: AnyObject {
     func mountRoute(_ path: String?, in container: NSView, for context: ExactModuleContext) throws
     func unmountRoutes(for context: ExactModuleContext)
@@ -26,7 +31,7 @@ import QuartzCore
     func markText(_ range: NSRange)
   }
 
-  /// Offer a context menu or selection popup to a loaded module in this window.
+  /// Offer a context menu, a page button's menu or a selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.
   @MainActor
@@ -41,6 +46,33 @@ import QuartzCore
   import UIKit
   public typealias ExactNativeView = UIView
 
+  /// Give a pushed route's Back button and leading edge to this widget while it has history.
+  /// Supply the same view for the lifetime of the mount. Leave its own edge gesture off.
+  @MainActor
+  public protocol ExactNavigationHistory: AnyObject {
+    var navigationBack: ExactNavigationBack { get }
+  }
+
+  /// Bind Back to a key-value observable flag that changes on the main thread.
+  @MainActor
+  public struct ExactNavigationBack {
+    public let view: UIView
+    public let canGoBack: () -> Bool
+    public let goBack: () -> Void
+    public let observe: (@escaping @MainActor () -> Void) -> NSKeyValueObservation
+
+    public init<View: UIView>(
+      _ view: View, canGoBack key: KeyPath<View, Bool>, goBack: @escaping (View) -> Void
+    ) {
+      self.view = view
+      self.canGoBack = { view[keyPath: key] }
+      self.goBack = { goBack(view) }
+      self.observe = { changed in
+        view.observe(key) { _, _ in MainActor.assumeIsolated { changed() } }
+      }
+    }
+  }
+
   /// Claim a touch at its start to keep ancestor layout pans out of recognition.
   /// UIKit keeps the decision when the contact crosses the view's edge.
   @MainActor
@@ -51,10 +83,15 @@ import QuartzCore
   /// Loaded modules can decorate any projected route in the session. A full projection,
   /// subtitle refresh or Dynamic Type refresh of a styled title can repeat the callback.
   /// Dismissing search can repeat the callback when it restores a styled page.
-  /// Changes to buttons or search text alone do not trigger it.
+  /// Changes to buttons or search text alone do not notify modules.
   /// Inactive tabs wait for projection. Observer order is unspecified.
-  /// An animated push can begin before the first callback. Earlier projections are not replayed
-  /// when a module loads, including through a deferred view mount.
+  /// UIKit calls loaded modules before an animated push with a visible bar. A module
+  /// loaded later does not receive earlier projections.
+  ///
+  /// A native instance can install a bar item before the push if its factory requests
+  /// `firstFrame` and its node is a new zero-size direct child of the route. Its view
+  /// is still detached. Hidden and covered nodes are skipped. Mounted instances
+  /// receive projections for their own page, including button list rewrites.
   /// Filter controllers and apply changes idempotently. Do not retain a controller or replace its actions.
   @MainActor
   public protocol ExactNavigationItemObserver: AnyObject {
@@ -103,6 +140,23 @@ public struct ExactFrameTick {
 @MainActor
 public final class ExactModuleContext {
   weak var services: AnyObject?
+
+  /// The preview's private folder or the directory chosen with `exact dev macos --data-dir`.
+  public var developmentDataDirectory: URL? {
+    #if EXACT_MAC_DEVELOPMENT
+      ProcessInfo.processInfo.environment["EXACT_MAC_DEVELOPMENT_DATA"].map {
+        URL(fileURLWithPath: $0, isDirectory: true)
+      }
+    #elseif EXACT_SIMULATOR_DEVELOPMENT
+      guard let index = CommandLine.arguments.firstIndex(of: "--preview-data"),
+        index + 1 < CommandLine.arguments.count
+      else { return nil }
+      return URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+    #else
+      nil
+    #endif
+  }
+
   #if os(macOS)
     public weak var displayView: NSView?
 
@@ -377,14 +431,29 @@ open class ExactNativeInstance {
     self.events = events
   }
 
-  open var view: ExactNativeView {
-    fatalError("ExactNativeInstance subclasses must override var view")
-  }
+  #if os(iOS)
+    open var view: ExactNativeView! { viewController?.view }
+
+    /// Supply one child controller per instance instead of overriding `view`.
+    /// Return a non-nil controller by the end of the first update and keep it
+    /// until the host removes the child before calling `destroy()`.
+    open var viewController: UIViewController? { nil }
+  #else
+    open var view: ExactNativeView {
+      fatalError("ExactNativeInstance subclasses must supply a view")
+    }
+  #endif
 
   #if os(macOS)
     /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.
     /// The host reads this again on traversal, so a module can replace its document in place.
     open var keyView: NSView? { nil }
+
+    /// Reply once with an image of the view's bounds for a page capture.
+    /// Reply with nil to use AppKit drawing. The host ignores late replies.
+    open func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      reply(nil)
+    }
   #else
     /// The scroll view that drives the navigation bar when this widget fills a page.
     /// Return the root or a descendant, such as a web view’s scroll view.

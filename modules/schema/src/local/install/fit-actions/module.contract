@@ -1,0 +1,12 @@
+type FitAction = {
+  id: string,
+  titles: string[],
+  disabled: boolean,
+  symbol: option<string>,
+}
+
+module:
+  view fit-actions:
+    prop items: FitAction[]
+    prop spacing: number = 8
+    event activated(id: string)

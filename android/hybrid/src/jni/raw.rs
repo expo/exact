@@ -125,7 +125,11 @@ pub(super) unsafe fn new_byte_array(env: JNIEnv, data: &[u8]) -> JByteArray {
 }
 
 /// A new `int[]` holding `data`, or null with an exception pending.
-#[cfg(any(not(exact_no_gestures), all(exact_native, exact_markdown_field)))]
+#[cfg(any(
+    exact_focus_groups,
+    not(exact_no_gestures),
+    all(exact_native, exact_markdown_field)
+))]
 pub(super) unsafe fn new_int_array(env: JNIEnv, data: &[JInt]) -> JIntArray {
     const FN_NEW_INT_ARRAY: usize = 179;
     const FN_SET_INT_ARRAY_REGION: usize = 211;

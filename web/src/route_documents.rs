@@ -7,6 +7,7 @@ use crate::control_emission::pick;
 use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// What every route of one publication reads.
 pub(crate) struct Shared<'a> {
@@ -237,7 +238,7 @@ pub(crate) fn project(
         without_drawing,
         readers,
     } = alone;
-    let mut development_scripts = BTreeMap::<String, Vec<&str>>::new();
+    let mut development_scripts = BTreeMap::<Arc<String>, Vec<&str>>::new();
     let mut tab_cache = BTreeMap::new();
     let mut list_hint_cache = list_hint::Cache::default();
     let can_share_url_reader =
@@ -258,7 +259,7 @@ pub(crate) fn project(
     let pages = (selected.iter())
         .flat_map(|selected| selected.pages(whole, shared, census))
         .collect::<Vec<_>>();
-    let mut last_reader: Option<(String, String)> = None;
+    let mut last_reader: Option<(Arc<String>, Arc<String>)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
     // A page with data of its own folds what only another page's data changes.
@@ -587,6 +588,7 @@ pub(crate) fn project(
                     .as_ref()
                     .unwrap_or_else(|| plan.viewport_reads()),
                 page.autofocus,
+                crate::mutation::large_view(plan),
             )
             .map_err(|why| diagnostic::unsupported(why, "Preserve the platform activation guard"))?
         } else {
@@ -610,7 +612,9 @@ pub(crate) fn project(
                     &page.request_head.html,
                     &page.ground.script,
                     &page.shape_data,
-                    page.edit_activation.as_deref().unwrap_or(&page.activation),
+                    page.edit_activation
+                        .as_deref()
+                        .unwrap_or(page.activation.as_str()),
                 ],
                 out.tabs_by_document.get(file).copied(),
             );
@@ -667,13 +671,11 @@ pub(crate) fn project(
             {
                 last_reader = output::session_asset(&page.activation).map(|(path, tag, script)| {
                     out.files.entry(path).or_insert_with(|| script.to_vec());
-                    (page.activation.clone(), tag)
+                    (Arc::clone(&page.activation), Arc::new(tag))
                 });
             }
             if let Some((_, tag)) = &last_reader {
-                page.html.truncate(page.html.len() - page.activation.len());
-                page.html.push_str(tag);
-                page.activation.clone_from(tag);
+                page.activation = Arc::clone(tag);
             }
         }
         page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
@@ -681,7 +683,9 @@ pub(crate) fn project(
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
         } else if let Some(root) = &options.fragment {
-            embed_build::fragment_document(root, scheme, &layout_css, &page.html)
+            let mut frag_html = std::mem::take(&mut page.html);
+            frag_html.push_str(&page.activation);
+            embed_build::fragment_document(root, scheme, &layout_css, &frag_html)
         } else {
             if page.boot.split.is_some() || page.boot.cold {
                 page.boot.cold &= viewport.is_empty();
@@ -744,7 +748,7 @@ pub(crate) fn project(
             out.activations
                 .insert(file.clone(), html.len() - page.activation.len()..html.len());
             if page.activation_module {
-                page.cold.deferred_media = page.cold.media && page.boot.startup.is_some();
+                page.cold.deferred = page.boot.startup.is_some();
                 out.colds.insert(file.clone(), page.cold);
             }
         }
@@ -978,7 +982,7 @@ pub(crate) fn threads(
         .publication_work
         .available_threads
         .unwrap_or(available);
-    available.min(8).min(shared.routes.len() / 4)
+    census.jobs.workers(available).min(shared.routes.len() / 4)
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`
@@ -1059,6 +1063,8 @@ pub(crate) fn project_parallel(
             .collect::<Vec<Result<_, Box<Diagnostic>>>>()
     });
     drop(worker_census);
+    #[cfg(feature = "worker-counts")]
+    census.jobs.record("project", results.len());
     for (index, result) in results.into_iter().enumerate() {
         let (part, delta) = result?;
         census.merge_worker(delta, index * chunk);

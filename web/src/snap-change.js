@@ -4,7 +4,7 @@
 // A fixed `id` in a loop has the element's site and row after it on the page, as `card@7:%5B...%5D`.
 function snapTarget(n){
   if(!n)return null;
-  const id=n.id.replace(/@\d+:%5B\S*%5D$/,'');
+  const id=/*marks{*/(n._card?n._card()?.id??'':n.id)/*}else{*/n.id/*}marks*//*embedded{*/.replace(__own,'')/*}else{*//*}embedded*/.replace(/@\d+:%5B\S*%5D$/,'');
   for(let e=n;e&&e!==r;e=e.parentElement){
     let path=(e._k??e.dataset?.k)?.match(/^n\d+(.+)$/)?.[1];
     if(path?.[0]==='[')path=JSON.parse(path).findLast(step=>typeof step[0]==='number')?.[1];
@@ -49,16 +49,26 @@ function snapTargets(n){
 }
 function attachSnap(n,run){
   // A frame later, as `scroll` and `scrollend` are, so that the three keep their order.
-  const send=nodes=>{
+  /*marks{*/
+  // The item is built by then. It and its mark are one target, with the key of its slot.
+  let last;
+  const item=nodes=>nodes.map(node=>node?._card?node._k:node?.parentElement?.dataset.k?.match(/^w:(.*)/s)?.[1]??node);
+  const send=nodes=>requestAnimationFrame(()=>{
+    const now=item(nodes);
+    if(now.every((target,i)=>target===last?.[i]))return;
+    last=now;
+    run({target:n,snapped:nodes.map(snapTarget),stopPropagation(){}});
+  });
+  /*}else{*/const send=nodes=>{
     const snapped=nodes.map(snapTarget);
     requestAnimationFrame(()=>run({target:n,snapped,stopPropagation(){}}));
-  };
+  };/*}marks*/
   let was;
   if('onscrollsnapchange' in n){
     // Chromium also sends the event for the first layout and for the first rows, which change nothing.
     let scrolled=false;
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      was=snapTargets(n);
+      was=snapTargets(n);/*marks{*/last=item(was);/*}else{*//*}marks*/
       n.addEventListener('scroll',()=>{scrolled=true},{passive:true,once:true});
     }));
     n.addEventListener('scrollsnapchange',e=>{
@@ -69,7 +79,7 @@ function attachSnap(n,run){
     });
     return;
   }
-  requestAnimationFrame(()=>{was??=snapTargets(n)});
+  requestAnimationFrame(()=>{was??=snapTargets(n)/*marks{*/;last??=item(was)/*}else{*//*}marks*/});
   // The capture phase comes before the listener of `scrollend`.
   n.addEventListener('scrollend',e=>{
     if(e.target!==n)return;

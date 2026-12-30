@@ -1418,8 +1418,12 @@ fn dialog_close_delivers_to_the_presented_generation() -> Result<()> {
     let schema: Value =
         serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
     let plan = contract::compile_path(&source).unwrap();
-    let images = exact_apple_tool::selection::native(&plan, "Image");
+    let images = build::images::uses_images(&plan);
     for table in schema["tables"].as_array().unwrap() {
+        // A product without these optional tables rejects even an empty array for them.
+        if table["sparse_extension"] == true {
+            continue;
+        }
         if table["feature"] == "native" || images && table["feature"] == "images" {
             let rows = table["rows"].as_str().unwrap();
             revision[rows] = json!([]);

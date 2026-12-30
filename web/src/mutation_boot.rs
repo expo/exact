@@ -109,7 +109,7 @@ pub(super) fn activate(
             restore_controls,
             page.cold.actions(),
             crate::control::large_presses::forget(page.cold),
-            data_module && page.cold.shared,
+            data_module,
             &opening,
             first,
             locals,

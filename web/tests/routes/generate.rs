@@ -418,6 +418,8 @@ pub(super) const fn operations_classified(mut source: &[u8]) -> bool {
                 b"root" | b"stack" | b"top" | b"depth" | b"params" | b"open" | b"push"
                 | b"replace" | b"replace_entity" | b"reset" | b"back" | b"dismiss"
                 | b"dismiss_group" | b"select" | b"go" | b"validate_restored" => true,
+                // A native stack can edit a covered visit without moving browser history.
+                b"replace_covered" => top_level,
                 // Constructors and table inspection methods add no top-level operations.
                 b"launch" | b"launch_rooted" | b"counts" | b"new" | b"observed" | b"matches"
                 | b"matches_canonical" | b"matches_pattern" => !top_level,

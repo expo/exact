@@ -1,0 +1,742 @@
+//! The page as the uniform renderer draws it, behind the window's own controls (LLP 1172.023.007 D18).
+use super::*;
+use exact_core_engine::{CoreEngine, ImageNodeRow};
+use exact_uniform_linux as uniform;
+use gtk4::{gdk::prelude::*, ScrolledWindow};
+use std::{sync::Arc, time::Duration};
+use uniform::{
+    hovered, Layer, LayerMemory, Lines, Look, Memory, Picture, Scheme, Shows, Size, State,
+};
+
+mod fonts;
+#[cfg(all(test, feature = "context-menus"))]
+mod tests;
+mod words;
+pub(super) use words::Words;
+
+/// How long nothing is drawn before the memory for the next scroll goes.
+const REST: Duration = Duration::from_secs(1);
+
+/// A picture's file. The renderer decodes it for each size that a box shows it in.
+pub(super) struct File(Arc<Vec<u8>>);
+
+impl uniform::Encoded for File {
+    fn decode(&self) -> Picture {
+        match api::own_still(&self.0, (u32::MAX, u32::MAX)) {
+            Ok(still) => Picture {
+                size: [still.raster.width, still.raster.height],
+                pixels: still.raster.rgba.into(),
+            },
+            Err(why) => {
+                eprintln!("Linux cannot show a picture: {why}");
+                Picture {
+                    size: [1; 2],
+                    pixels: vec![0; 4].into(),
+                }
+            }
+        }
+    }
+}
+
+/// The page, or a dialog or popover over it.
+pub(super) struct Sheet {
+    /// The box that this shows, or the whole page, with the colour behind that.
+    part: Result<u32, [u8; 3]>,
+    /// Where the box is in the page, in CSS pixels.
+    frame: (f32, f32, f32, f32),
+    sheet: uniform::Sheet<File>,
+}
+
+/// Makes the page of each scene, on the thread that has the engine.
+pub(super) struct Painter {
+    reader: uniform::Reader<File>,
+    /// The file that the reader has of each source.
+    files: HashMap<String, Arc<Vec<u8>>>,
+    scale: f32,
+}
+
+impl Painter {
+    pub fn new(drawings: &vector::Catalogue, scale: i32) -> Self {
+        let mut vectors = uniform::Vectors::default();
+        for (site, drawing) in drawings {
+            vectors.insert(*site, drawing.as_ref().clone());
+        }
+        Self {
+            reader: uniform::Reader::new(vectors, fonts::letter),
+            files: HashMap::new(),
+            scale: scale.max(1) as f32,
+        }
+    }
+
+    /// The page, and the `dialog` and the popovers that are open.
+    pub fn read(
+        &mut self,
+        (scene, companion): (
+            &exact_scene::Snapshot,
+            &exact_core_engine::TerminalCompanion,
+        ),
+        (controls, dialog): (&[Control], Option<u32>),
+        rows: &[ImageNodeRow],
+        cache: &raster::Cache,
+        palette: crate::paint::Palette,
+    ) -> Vec<Sheet> {
+        let reader = &mut self.reader;
+        let named = |source: &str| rows.iter().any(|row| row.source == source);
+        self.files.retain(|source, _| {
+            let named = named(source);
+            if !named {
+                reader.forget(source);
+            }
+            named
+        });
+        for row in rows.iter().filter(|row| row.kind != 2) {
+            let Some((file, (width, height))) = cache.file(&row.source) else {
+                continue;
+            };
+            let same = |known: &Arc<Vec<u8>>| Arc::ptr_eq(known, file);
+            if !self.files.get(&row.source).is_some_and(same) {
+                self.files.insert(row.source.clone(), file.clone());
+                reader.picture(&row.source, [width, height], File(file.clone()));
+            }
+        }
+        let scheme = match palette.dark {
+            true => Scheme::Dark,
+            false => Scheme::Light,
+        };
+        let layer = |meta: &exact_core_engine::TerminalNodeMeta| {
+            meta.popover.is_some() || meta.semantic_tag.as_deref() == Some("dialog")
+        };
+        let layers = companion.nodes.iter().filter(|(_, meta)| layer(meta));
+        let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
+        let links = controls.iter().filter(|c| !text::links(c).is_empty());
+        let links = links.map(|c| {
+            let bytes = text::links(c).iter().map(|(bytes, _)| bytes.clone());
+            (c.target.node, bytes.collect(), c.palette.dark)
+        });
+        let known = uniform::Known {
+            layers: &layers,
+            links: &links.collect::<Vec<_>>(),
+            faded: &[],
+            looks: &looks(scene, companion, palette),
+        };
+        let pops = |c: &&Control| {
+            let popover = c.meta.popover.as_ref();
+            popover.is_some_and(|popover| popover.target.is_none())
+        };
+        let popovers = controls.iter().filter(pops).map(|c| c.target.node);
+        let over = dialog.into_iter().chain(popovers);
+        let [red, green, blue, _] = palette.canvas().to_be_bytes();
+        let parts = std::iter::once(Err([red, green, blue])).chain(over.map(Ok));
+        let read = parts.filter_map(|part| {
+            Some(Sheet {
+                part,
+                frame: part.map_or(Some(Default::default()), |top| scene.window_frame(top))?,
+                sheet: reader.read(scene, part.ok(), &known, scheme, self.scale)?,
+            })
+        });
+        read.collect()
+    }
+}
+
+/// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
+fn looks(
+    scene: &exact_scene::Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+    palette: crate::paint::Palette,
+) -> Vec<Look> {
+    let held = companion.nodes.iter();
+    let held = held.filter_map(|(node, meta)| Some((*node, meta.held.as_deref()?)));
+    let held = held.flat_map(|(node, held)| {
+        [
+            (State::Keyed, node, held.focus),
+            (State::Held, node, held.press),
+        ]
+    });
+    let role = |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    };
+    let mut looks = hovered(scene, role);
+    looks.extend(held.flat_map(|(state, node, row)| Look::of(scene, state, node, &row, role)));
+    if palette.contrast().is_some() {
+        // The system's colours replace the app's in each state too.
+        looks.retain(|look| look.fades().is_some());
+    }
+    looks.sort_by_key(|look| look.node);
+    looks
+}
+
+#[cfg(not(exact_tier2_text))]
+compile_error!("the uniform renderer lays its own text out, which needs --cfg exact_tier2_text");
+
+/// The lines of a text as the scene has them.
+pub(super) fn lines(scene: &exact_scene::Snapshot, node: u32) -> String {
+    let lines = scene.row::<exact_scene::GlyphLines>(node);
+    lines.map_or_else(String::new, |(_, lines)| lines.clone())
+}
+
+/// Measures the page's text in the fonts that the renderer draws.
+pub(super) fn measure(engine: &mut CoreEngine) {
+    engine.set_tier2_layout_factory(
+        Box::new(|| {
+            exact_core_layout::driver_all_with_inline(Rc::new(RefCell::new(fonts::shaper())))
+        }),
+        Box::new(()),
+    );
+}
+
+/// The class of a widget that shows nothing but that it has the keyboard's focus.
+pub(super) const DRAWN: &str = "exact-drawn";
+const LOOKS: &str = ".exact-drawn { all: unset; } \
+     exact-words.exact-drawn { color: alpha(@theme_selected_bg_color, 0.35); } \
+     .exact-drawn:focus:focus-visible { outline: 2px solid @theme_selected_bg_color; outline-offset: 1px; }";
+
+/// Whether the renderer draws what this control shows, so that its widget only takes input and speaks.
+pub(super) fn draws(c: &Control) -> bool {
+    let kind = matches!(
+        c.kind,
+        Kind::Box | Kind::Text | Kind::Image | Kind::Svg | Kind::Pressable | Kind::Scroll
+    );
+    kind && c.symbol.is_none()
+}
+
+glib::wrapper! {
+    /// A widget that draws nothing.
+    pub(super) struct Quiet(ObjectSubclass<QuietData>)
+        @extends Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+#[derive(Default)]
+pub(super) struct QuietData;
+
+#[glib::object_subclass]
+impl ObjectSubclass for QuietData {
+    const NAME: &'static str = "ExactQuiet";
+    type Type = Quiet;
+    type ParentType = Widget;
+
+    fn class_init(class: &mut Self::Class) {
+        class.set_accessible_role(gtk4::AccessibleRole::Label);
+    }
+}
+impl ObjectImpl for QuietData {}
+impl WidgetImpl for QuietData {
+    fn snapshot(&self, _: &gtk4::Snapshot) {}
+}
+
+pub(super) fn quiet() -> Widget {
+    glib::Object::new::<Quiet>().upcast()
+}
+
+/// What the stages of a window share: one GPU queue, and what GTK has of the tiles.
+struct Shared {
+    view: uniform::View<File>,
+    /// By the numbers of the tiles' textures.
+    textures: HashMap<u32, gdk::Texture>,
+    /// The next moment to let go of memory at, if nothing is drawn until then.
+    rest: Option<glib::SourceId>,
+}
+
+impl Shared {
+    fn open(name: &str) -> Result<Self, String> {
+        let read = gdk::Display::default().map(|display| {
+            let formats = display.dmabuf_formats();
+            let formats = (0..formats.n_formats()).map(|at| formats.format(at));
+            let ours = formats.filter(|(code, _)| *code == LayerMemory::FOURCC);
+            ours.map(|(_, modifier)| modifier).collect()
+        });
+        let cache = glib::user_cache_dir().join(name);
+        std::fs::create_dir_all(&cache).map_err(|why| why.to_string())?;
+        let cache = cache.join("uniform.shaders");
+        Ok(Self {
+            view: uniform::View::open(cache, read.unwrap_or_default())?,
+            textures: HashMap::new(),
+            rest: None,
+        })
+    }
+
+    fn forget(&mut self) {
+        for gone in self.view.gone() {
+            self.textures.remove(&gone);
+        }
+    }
+
+    fn texture(&mut self, tile: uniform::Handle<uniform::TextureView>) -> Option<gdk::Texture> {
+        if let Some(texture) = self.textures.get(&tile.index) {
+            return Some(texture.clone());
+        }
+        let texture = texture(self.view.memory(tile)?)
+            .map_err(|why| eprintln!("GTK cannot show a tile: {why}"))
+            .ok()?;
+        self.textures.insert(tile.index, texture.clone());
+        Some(texture)
+    }
+
+    /// Lets go of memory a while after the last drawing.
+    fn rest_later(this: &Rc<RefCell<Result<Self, String>>>) {
+        let weak = Rc::downgrade(this);
+        let rest = glib::timeout_add_local_once(REST, move || {
+            let Some(shared) = weak.upgrade() else { return };
+            let mut shared = shared.borrow_mut();
+            let Ok(shared) = shared.as_mut() else { return };
+            shared.rest = None;
+            shared.view.rest();
+            shared.forget();
+        });
+        if let Ok(shared) = &mut *this.borrow_mut() {
+            shared.wake();
+            shared.rest = Some(rest);
+        }
+    }
+
+    fn wake(&mut self) {
+        if let Some(rest) = self.rest.take() {
+            rest.remove();
+        }
+    }
+}
+
+glib::wrapper! {
+    /// Shows the tiles of the page, or of a dialog or popover.
+    pub(super) struct Stage(ObjectSubclass<StageData>)
+        @extends Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
+}
+
+pub(super) struct StageData {
+    /// Why there is no renderer, if there is none.
+    shared: RefCell<Rc<RefCell<Result<Shared, String>>>>,
+    surface: Cell<u32>,
+    /// The colour behind the page. A dialog has its own.
+    ground: Cell<Option<[u8; 3]>>,
+    /// Whether there is something to show.
+    shows: Cell<bool>,
+    /// Where the page scrolls, if this shows all of it, and otherwise where in it the box is.
+    page: glib::WeakRef<ScrolledWindow>,
+    place: Cell<[f32; 2]>,
+    /// The scrollers in the page by their nodes.
+    scrollers: RefCell<HashMap<u32, glib::WeakRef<ScrolledWindow>>>,
+    /// The elements whose states change the page.
+    elements: RefCell<HashMap<u32, Element>>,
+    /// Whether one of them can have another state than the page was drawn for.
+    turned: Cell<bool>,
+}
+
+/// A widget that has an element's states, and what tells of them.
+struct Element {
+    widget: glib::WeakRef<Widget>,
+    told: [glib::SignalHandlerId; 2],
+}
+
+impl Element {
+    fn of(widget: &Widget, stage: &Stage) -> Self {
+        let turn = {
+            let stage = stage.downgrade();
+            move || {
+                if let Some(stage) = stage.upgrade() {
+                    stage.imp().turned.set(true);
+                    stage.queue_draw();
+                }
+            }
+        };
+        let too = turn.clone();
+        Self {
+            widget: widget.downgrade(),
+            told: [
+                widget.connect_state_flags_changed(move |_, _| turn()),
+                widget.connect_css_classes_notify(move |_| too()),
+            ],
+        }
+    }
+
+    fn states(&self) -> impl Iterator<Item = State> {
+        let widget = self.widget.upgrade();
+        let has = |flag| {
+            let widget = widget.as_ref();
+            widget.is_some_and(|widget| widget.state_flags().contains(flag))
+        };
+        let states = [
+            (State::Over, has(gtk4::StateFlags::PRELIGHT)),
+            (
+                State::Keyed,
+                widget.as_ref().is_some_and(native::hover::keyed),
+            ),
+            (State::Held, has(gtk4::StateFlags::ACTIVE)),
+        ];
+        states
+            .into_iter()
+            .filter_map(|(state, on)| on.then_some(state))
+    }
+
+    fn close(self) {
+        if let Some(widget) = self.widget.upgrade() {
+            self.told
+                .into_iter()
+                .for_each(|told| widget.disconnect(told));
+        }
+    }
+}
+
+#[glib::object_subclass]
+impl ObjectSubclass for StageData {
+    const NAME: &'static str = "ExactUniformStage";
+    type Type = Stage;
+    type ParentType = Widget;
+
+    fn new() -> Self {
+        Self {
+            shared: RefCell::new(Rc::new(RefCell::new(Err("it is not open yet".into())))),
+            surface: Cell::default(),
+            ground: Cell::default(),
+            shows: Cell::default(),
+            page: glib::WeakRef::new(),
+            place: Cell::default(),
+            scrollers: RefCell::default(),
+            elements: RefCell::default(),
+            turned: Cell::default(),
+        }
+    }
+}
+impl ObjectImpl for StageData {}
+impl WidgetImpl for StageData {
+    fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+        let shared = self.shared.borrow().clone();
+        let drawn = {
+            let mut shared = shared.borrow_mut();
+            match &mut *shared {
+                Ok(shared) if self.shows.get() => {
+                    shared.wake();
+                    self.draw(shared, snapshot)
+                }
+                // A dialog leaves it to the page.
+                Err(why) if self.page.upgrade().is_some() => return self.say(why, snapshot),
+                _ => return,
+            }
+        };
+        match drawn {
+            Ok(false) => Shared::rest_later(&shared),
+            Ok(true) => {
+                self.obj().add_tick_callback(|stage, _| {
+                    stage.queue_draw();
+                    glib::ControlFlow::Break
+                });
+            }
+            Err(why) => {
+                eprintln!("The uniform renderer stopped: {why}");
+                shared.replace(Err(why));
+                self.obj().queue_draw();
+            }
+        }
+    }
+}
+
+fn colour([red, green, blue]: [u8; 3]) -> gdk::RGBA {
+    let part = |channel: u8| f32::from(channel) / 255.;
+    gdk::RGBA::new(part(red), part(green), part(blue), 1.)
+}
+
+impl StageData {
+    /// Says in the window why it shows nothing.
+    fn say(&self, why: &str, snapshot: &gtk4::Snapshot) {
+        let stage = self.obj();
+        let text = format!("This app cannot draw on this computer: {why}");
+        let layout = stage.create_pango_layout(Some(&text));
+        layout.set_alignment(gtk4::pango::Alignment::Center);
+        layout.set_width(stage.width().max(1) * gtk4::pango::SCALE);
+        let down = (stage.height() - layout.pixel_size().1).max(0) / 2;
+        snapshot.translate(&graphene::Point::new(0., down as f32));
+        snapshot.append_layout(&layout, &stage.color());
+    }
+
+    /// Whether to draw again for the next refresh.
+    fn draw(&self, shared: &mut Shared, snapshot: &gtk4::Snapshot) -> Result<bool, String> {
+        let (stage, surface) = (self.obj(), self.surface.get());
+        let scale = stage.native().and_then(|n| n.surface());
+        let scale = scale.map_or(1., |surface| surface.scale());
+        let pixels = |side: i32| (f64::from(side) * scale).round() as u32;
+        let size = Size {
+            width: pixels(stage.width()),
+            height: pixels(stage.height()),
+        };
+        if size.width == 0 || size.height == 0 {
+            return Ok(false);
+        }
+        let at = |port: &ScrolledWindow| {
+            [port.hadjustment(), port.vadjustment()]
+                .map(|axis| (axis.value() * scale).round() as i32)
+        };
+        for (node, port) in &*self.scrollers.borrow() {
+            if let Some(port) = port.upgrade() {
+                shared.view.scroll(surface, *node, at(&port).map(|by| -by));
+            }
+        }
+        if self.turned.take() {
+            let elements = self.elements.borrow();
+            let states = elements
+                .iter()
+                .flat_map(|(node, element)| element.states().map(|state| (state, *node)));
+            shared.view.turn(surface, states.collect())?;
+        }
+        let place = self.place.get();
+        let place = place.map(|side| (f64::from(side) * scale).round() as i32);
+        let corner = self.page.upgrade().map_or(place, |page| at(&page));
+        let ground = self.ground.get();
+        let busy = shared.view.refresh(surface, size, corner, ground)?;
+        shared.forget();
+        let scale = scale as f32;
+        let rect = |[left, top, right, bottom]: [i32; 4]| {
+            let [x, y, to_x, to_y] = [left, top, right, bottom].map(|edge| edge as f32 / scale);
+            graphene::Rect::new(x, y, to_x - x, to_y - y)
+        };
+        if let Some(ground) = ground {
+            let whole = rect([0, 0, size.width as i32, size.height as i32]);
+            snapshot.append_color(&colour(ground), &whole);
+        }
+        snapshot.save();
+        let back = corner.map(|by| -by as f32 / scale);
+        snapshot.translate(&graphene::Point::new(back[0], back[1]));
+        for layer in shared.view.layers(surface).to_vec() {
+            show(snapshot, &layer, rect, scale, |tile| shared.texture(tile));
+        }
+        snapshot.restore();
+        Ok(busy)
+    }
+}
+
+fn show(
+    snapshot: &gtk4::Snapshot,
+    layer: &Layer,
+    rect: impl Fn([i32; 4]) -> graphene::Rect,
+    scale: f32,
+    mut texture: impl FnMut(uniform::Handle<uniform::TextureView>) -> Option<gdk::Texture>,
+) {
+    let clip = rect(layer.clip);
+    if let Some(shape) = &layer.round {
+        let [left, top, right, bottom] = shape.edges.map(|edge| edge / scale);
+        let bounds = graphene::Rect::new(left, top, right - left, bottom - top);
+        let corner = |at: usize| {
+            let radius = [shape.corners.x[at], shape.corners.y[at]].map(|side| side / scale);
+            graphene::Size::new(radius[0], radius[1])
+        };
+        let round = gsk::RoundedRect::new(bounds, corner(0), corner(1), corner(2), corner(3));
+        snapshot.push_rounded_clip(&round);
+    }
+    snapshot.push_clip(&clip);
+    for tile in &layer.tiles {
+        let [left, top] = layer.offset;
+        let [x, y, to_x, to_y] = tile.edges;
+        let bounds = rect([x + left, y + top, to_x + left, to_y + top]);
+        match tile.shows {
+            Shows::Colour(rgb) => snapshot.append_color(&colour(rgb), &bounds),
+            Shows::Drawn(view) => {
+                if let Some(texture) = texture(view) {
+                    snapshot.append_texture(&texture, &bounds);
+                }
+            }
+        }
+    }
+    snapshot.pop();
+    if layer.round.is_some() {
+        snapshot.pop();
+    }
+}
+
+fn texture(memory: &Memory) -> Result<gdk::Texture, String> {
+    let memory = match memory {
+        Memory::Shared(memory) => memory,
+        Memory::Copied([width, height], pixels) => {
+            let format = gdk::MemoryFormat::R8g8b8a8Premultiplied;
+            let row = *width as usize * 4;
+            let (width, height) = (*width as i32, *height as i32);
+            let pixels = glib::Bytes::from_owned(pixels.clone());
+            return Ok(gdk::MemoryTexture::new(width, height, format, &pixels, row).upcast());
+        }
+    };
+    let display = gdk::Display::default().ok_or("no display")?;
+    let [width, height] = memory.size();
+    let mut builder = gdk::DmabufTextureBuilder::new()
+        .set_display(&display)
+        .set_width(width)
+        .set_height(height)
+        .set_fourcc(LayerMemory::FOURCC)
+        .set_modifier(memory.modifier())
+        .set_premultiplied(true);
+    let planes: Vec<_> = memory.planes().collect();
+    builder = builder.set_n_planes(planes.len() as u32);
+    for (plane, (offset, stride)) in (0..).zip(planes) {
+        builder = builder.set_offset(plane, offset).set_stride(plane, stride);
+        // SAFETY: As below.
+        builder = unsafe { builder.set_fd(plane, std::os::fd::AsRawFd::as_raw_fd(&memory.fd())) };
+    }
+    let kept = memory.clone();
+    // SAFETY: The file is open until the texture is gone, as the closure owns the memory that has it.
+    let texture = unsafe { builder.build_with_release_func(move || drop(kept)) };
+    texture.map_err(|why| why.to_string())
+}
+
+impl Stage {
+    fn on(shared: Rc<RefCell<Result<Shared, String>>>) -> Self {
+        let stage: Self = glib::Object::new();
+        stage.set_can_target(false);
+        stage.set_accessible_role(gtk4::AccessibleRole::Presentation);
+        if let Ok(shared) = &mut *shared.borrow_mut() {
+            stage.imp().surface.set(shared.view.surface());
+        }
+        stage.imp().shared.replace(shared);
+        stage
+    }
+
+    /// The stage behind `page`, which scrolls the whole page of the app `name`.
+    pub fn new(name: &str, page: &ScrolledWindow) -> Self {
+        let shared = Shared::open(name);
+        if let Err(why) = &shared {
+            eprintln!("The uniform renderer cannot draw: {why}");
+        }
+        if let Some(display) = gdk::Display::default() {
+            let looks = gtk4::CssProvider::new();
+            looks.load_from_string(LOOKS);
+            let priority = gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION;
+            gtk4::style_context_add_provider_for_display(&display, &looks, priority);
+        }
+        let stage = Self::on(Rc::new(RefCell::new(shared)));
+        stage.imp().page.set(Some(page));
+        stage.follow(page);
+        stage
+    }
+
+    /// Draws again when a scroller moves.
+    fn follow(&self, port: &ScrolledWindow) {
+        for axis in [port.hadjustment(), port.vadjustment()] {
+            let stage = self.downgrade();
+            axis.connect_value_changed(move |_| {
+                stage.upgrade().iter().for_each(|stage| stage.queue_draw());
+            });
+        }
+    }
+
+    fn show(&self, sheet: Sheet) {
+        let stage = self.imp();
+        stage.ground.set(sheet.part.err());
+        let (x, y, width, height) = sheet.frame;
+        if sheet.part.is_ok() {
+            stage.place.set([x, y]);
+            self.set_size_request(width.ceil() as i32, height.ceil() as i32);
+        }
+        if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
+            match shared.view.show(stage.surface.get(), sheet.sheet) {
+                Ok(()) => stage.shows.set(true),
+                Err(why) => eprintln!("The uniform renderer cannot show the page: {why}"),
+            }
+        }
+        self.queue_draw();
+    }
+
+    /// Takes the scrollers that the page has now.
+    fn scrollers<'a>(&self, ports: impl Iterator<Item = (u32, &'a ScrolledWindow)>) {
+        let mut scrollers = self.imp().scrollers.borrow_mut();
+        let mut before = std::mem::take(&mut *scrollers);
+        for (node, port) in ports {
+            let same = |old: &glib::WeakRef<_>| old.upgrade().as_ref() == Some(port);
+            let same = before.remove(&node).filter(same).unwrap_or_else(|| {
+                self.follow(port);
+                port.downgrade()
+            });
+            scrollers.insert(node, same);
+        }
+    }
+
+    /// Takes the widgets of the elements whose states change the page.
+    fn elements(&self, sheet: &Sheet, widget: impl Fn(u32) -> Option<Widget>) {
+        let mut elements = self.imp().elements.borrow_mut();
+        let mut before = std::mem::take(&mut *elements);
+        for change in &sheet.sheet.page.changes {
+            if elements.contains_key(&change.element) {
+                continue;
+            }
+            let Some(widget) = widget(change.element) else {
+                continue;
+            };
+            let old = before.remove(&change.element);
+            let element = match old {
+                Some(old) if old.widget.upgrade().as_ref() == Some(&widget) => old,
+                old => {
+                    old.into_iter().for_each(Element::close);
+                    Element::of(&widget, self)
+                }
+            };
+            elements.insert(change.element, element);
+        }
+        before.into_values().for_each(Element::close);
+        self.imp().turned.set(!elements.is_empty());
+    }
+
+    fn close(&self) {
+        let stage = self.imp();
+        for (_, element) in stage.elements.borrow_mut().drain() {
+            element.close();
+        }
+        if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
+            shared.view.close(stage.surface.get());
+            shared.forget();
+        }
+        if let Some(around) = self.parent().and_downcast::<Fixed>() {
+            around.remove(self);
+        }
+    }
+}
+
+/// The stages of a window.
+pub(super) struct Stages {
+    pub page: Stage,
+    /// Those of the dialogs and popovers that are open, by their nodes.
+    over: RefCell<HashMap<u32, Stage>>,
+}
+
+impl Stages {
+    pub fn new(page: Stage) -> Self {
+        Self {
+            page,
+            over: Default::default(),
+        }
+    }
+
+    /// Shows each sheet, those over the page in the widgets that `around` gives for their boxes.
+    /// `widget` gives those of the elements.
+    pub fn present<'a>(
+        &self,
+        sheets: Vec<Sheet>,
+        widget: impl Fn(u32) -> Option<Widget>,
+        around: impl Fn(u32) -> Option<Fixed>,
+        ports: impl Iterator<Item = (u32, &'a ScrolledWindow)> + Clone,
+    ) {
+        let mut over = self.over.borrow_mut();
+        over.retain(|node, stage| {
+            let open = sheets.iter().any(|sheet| sheet.part == Ok(*node));
+            let open = open && stage.parent() == around(*node).map(|around| around.upcast());
+            if !open {
+                stage.close();
+            }
+            open
+        });
+        for sheet in sheets {
+            let stage = match sheet.part {
+                Err(_) => &self.page,
+                Ok(node) => {
+                    let Some(around) = around(node) else { continue };
+                    over.entry(node).or_insert_with(|| {
+                        let shared = self.page.imp().shared.borrow().clone();
+                        let stage = Stage::on(shared);
+                        around.put(&stage, 0., 0.);
+                        // Behind what takes the input.
+                        stage.insert_before(&around, around.first_child().as_ref());
+                        stage
+                    })
+                }
+            };
+            stage.scrollers(ports.clone());
+            stage.elements(&sheet, &widget);
+            stage.show(sheet);
+        }
+    }
+}

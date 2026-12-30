@@ -1,0 +1,26 @@
+# The Caltrain end-to-end test harness: `app.contract` plus compiled `app.rs`,
+# baked and run against `CoreEngine`.
+[package]
+name = "caltrain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Caltrain app: Contract source, compiled app.rs, and end-to-end tests"
+publish = false
+
+[lib]
+name = "caltrain"
+crate-type = ["rlib"]
+
+[dependencies]
+contract = { path = "../../../contract/cli", features = ["app-code-bake"] }
+exact-core-engine = { path = "../../../engine/core-engine" }
+exact-core-plan = { path = "../../../engine/core-plan" }
+exact-engine-api = { path = "../../../engine/api" }
+exact-library-build = { path = "../../../app-library/build" }
+exact-library-session = { path = "../../../app-library/session", features = ["host-load"] }
+exact-plan = { path = "../../../plan" }
+exact-scene = { path = "../../../scene" }
+
+[dev-dependencies]
+caltrain-schedule = { path = "../schedule" }

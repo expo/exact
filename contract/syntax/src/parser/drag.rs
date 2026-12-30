@@ -76,6 +76,7 @@ impl Parser<'_> {
             let dy = self.step_number("the drag's dy in points")?;
             (dx, dy, None)
         };
+        let mut release = None;
         let mut first = DragLeg::default();
         let mut path = Vec::new();
 
@@ -99,7 +100,7 @@ impl Parser<'_> {
                     "`during` ends a move, followed only by `then`",
                 );
             }
-            match word.as_str() {
+            match word.as_ref() {
                 "mouse" if initial && !mouse => mouse = true,
                 "into" if initial && into.is_none() => {
                     self.expect_word("keyboard")?;
@@ -110,6 +111,13 @@ impl Parser<'_> {
                         self.step_number("the start's x in the node's box")?,
                         self.step_number("the start's y in the node's box")?,
                     ));
+                }
+                "release" if initial && to.is_none() && !mouse && into.is_none() => {
+                    release = Some((
+                        self.step_number("the release x in the node's box")?,
+                        self.step_number("the release y in the node's box")?,
+                    ));
+                    break;
                 }
                 "press" if initial && press.is_none() => {
                     press = Some(self.step_number("milliseconds")?)
@@ -132,6 +140,7 @@ impl Parser<'_> {
             dy,
             to,
             from,
+            release,
             mouse,
             into,
             press,
@@ -165,7 +174,8 @@ impl Parser<'_> {
                 );
             }
             let input = op.trim();
-            let tokens = Lexer::tokenize(input, 1).map_err(|e| SyntaxError { span, ..e.into() })?;
+            let tokens =
+                Lexer::source_tokens(input, 1).map_err(|e| SyntaxError { span, ..e.into() })?;
             let mut nested = Parser::for_file(tokens, input);
             let mut step = nested.step().map_err(|e| SyntaxError { span, ..e })?;
             if !matches!(nested.peek_kind(), TokenKind::Eof)

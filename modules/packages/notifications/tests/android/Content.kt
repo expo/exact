@@ -1,8 +1,10 @@
 package android.content
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.net.Uri
+import java.util.concurrent.CountDownLatch
 
 class PackageManager
 
@@ -18,6 +20,14 @@ class Broadcasts {
 }
 
 abstract class BroadcastReceiver {
+    class PendingResult {
+        val done = CountDownLatch(1)
+        fun finish() = done.countDown()
+    }
+
+    /** Set once the receiver goes on after [onReceive]. */
+    var pending: PendingResult? = null
+    fun goAsync() = PendingResult().also { pending = it }
     abstract fun onReceive(context: Context, intent: Intent)
 }
 
@@ -70,10 +80,11 @@ open class Context {
     val applicationInfo = ApplicationInfo()
     val notifications = NotificationManager()
     val alarms = AlarmManager()
+    val keyguard = KeyguardManager()
     val resources = Resources()
     private val preferences = mutableMapOf<String, SharedPreferences>()
     fun getSharedPreferences(name: String, mode: Int) = preferences.getOrPut(name, ::SharedPreferences)
-    fun <T> getSystemService(type: Class<T>): T = listOf(notifications, alarms).firstNotNullOf { if (type.isInstance(it)) type.cast(it) else null }
+    fun <T> getSystemService(type: Class<T>): T = listOf(notifications, alarms, keyguard).firstNotNullOf { if (type.isInstance(it)) type.cast(it) else null }
 }
 
 class Intent(var action: String) {
@@ -84,6 +95,7 @@ class Intent(var action: String) {
         const val FLAG_ACTIVITY_NEW_TASK = 4
         const val FLAG_ACTIVITY_SINGLE_TOP = 1
         const val FLAG_ACTIVITY_CLEAR_TOP = 2
+        const val FLAG_RECEIVER_FOREGROUND = 8
     }
 
     constructor(context: Context, component: Class<*>) : this("") { this.component = component }
@@ -94,12 +106,13 @@ class Intent(var action: String) {
     var identifier: String? = null
     var activity: String? = null
     var target: String? = null
-    private val extras = mutableMapOf<String, Array<String>>()
+    private val extras = mutableMapOf<String, Array<out String?>>()
     fun addCategory(category: String) = apply { check(action == ACTION_MAIN && category == CATEGORY_LAUNCHER) }
     fun setClassName(context: Context, name: String) = apply { activity = name }
     fun setPackage(name: String) = apply { target = name }
-    fun putExtra(name: String, value: Array<String>) = apply { extras[name] = value }
-    fun getStringArrayExtra(name: String): Array<String>? = extras[name]
+    fun putExtra(name: String, value: Array<out String?>) = apply { extras[name] = value }
+    @Suppress("UNCHECKED_CAST")
+    fun getStringArrayExtra(name: String): Array<String>? = extras[name] as Array<String>?
     fun setAction(action: String) = apply { this.action = action }
     fun setData(data: Uri) = apply { this.data = data }
     fun addFlags(flags: Int) = apply { this.flags = this.flags or flags }

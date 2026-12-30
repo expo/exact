@@ -4,18 +4,37 @@ import Security
 
 struct ShareLogin {
   let token: String
-  /// Whether the app still has this login and its token has not expired.
+  let revision: UInt64
+  let turn: UInt64
+  let expires: Double
+  var expired: Bool { Date().timeIntervalSince1970 >= expires }
   let isCurrent: () -> Bool
 }
 
-/// The one request of a share. The build writes the origins and secrets that share.ts declares.
-extension Controller {
-  nonisolated static func send(_ reply: Data, _ deadline: ShareDeadline) async -> ShareAnswer? {
-    guard let budget = deadline.budget(), let request = request(reply) else { return nil }
+/// Sends one request that can carry a kept secret, for a share or an answered notification. The
+/// build writes the origins and secrets that the app declares.
+struct SealedRequest {
+  var origins: [String] = []
+  var secrets: [String] = []
+  /// The name of the login's token and the slot that holds it.
+  var session: [String]?
+  var service = ""
+
+  func send(_ reply: Data, milliseconds: UInt64, limit: Int) async -> (status: UInt16, body: Data)?
+  {
+    guard let request = request(reply) else { return nil }
+    return await Self.send(request, milliseconds: milliseconds, limit: limit)
+  }
+
+  static func send(_ request: URLRequest, milliseconds: UInt64, limit: Int) async -> (
+    status: UInt16, body: Data
+  )? {
+    guard !Task.isCancelled, milliseconds > 0 else { return nil }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpCookieStorage = nil
     configuration.urlCache = nil
-    configuration.timeoutIntervalForResource = Double(budget) / 1000
+    configuration.urlCredentialStorage = nil
+    configuration.timeoutIntervalForResource = Double(milliseconds) / 1000
     let session = URLSession(
       configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
@@ -24,7 +43,7 @@ extension Controller {
       guard let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
       var body = Data()
       for try await byte in bytes {
-        guard body.count < shareLimit else { return nil }
+        guard body.count < limit else { return nil }
         body.append(byte)
       }
       return (UInt16(status), body)
@@ -34,7 +53,12 @@ extension Controller {
   }
 
   /// Reads the URL and the header pairs, one per line, then an empty line and the body.
-  private nonisolated static func request(_ reply: Data) -> URLRequest? {
+  private func request(_ reply: Data) -> URLRequest? {
+    guard let (request, login) = prepare(reply), login?.expired != true else { return nil }
+    return request
+  }
+
+  func prepare(_ reply: Data) -> (URLRequest, ShareLogin?)? {
     guard let end = reply.range(of: Data("\n\n".utf8)) else { return nil }
     let lines = String(decoding: reply[..<end.lowerBound], as: UTF8.self).components(
       separatedBy: "\n")
@@ -45,7 +69,7 @@ extension Controller {
     request.setValue("text/plain;charset=UTF-8", forHTTPHeaderField: "content-type")
     var login: ShareLogin?
     let token = {
-      login = login ?? Self.login(url)
+      login = login ?? self.login(url)
       return login?.token
     }
     for at in stride(from: 1, to: lines.count, by: 2) {
@@ -54,17 +78,14 @@ extension Controller {
     }
     // The app can end, replace or refresh the login while this process reads its token.
     guard login?.isCurrent() != false else { return nil }
-    return request
+    return (request, login)
   }
 
-  private nonisolated static func admits(_ url: URL) -> Bool {
-    guard let origin = origin(url),
-      let origins = Bundle.main.object(forInfoDictionaryKey: "ExactShareOrigins") as? [String]
-    else { return false }
-    return origins.contains(origin)
+  private func admits(_ url: URL) -> Bool {
+    origin(url).map(origins.contains) ?? false
   }
 
-  private nonisolated static func origin(_ url: URL) -> String? {
+  private func origin(_ url: URL) -> String? {
     guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: true),
       parts.user == nil, parts.password == nil,
       let scheme = parts.scheme?.lowercased(), let host = parts.encodedHost?.lowercased()
@@ -73,7 +94,7 @@ extension Controller {
   }
 
   /// Puts a kept secret where a header names it. The handler never sees the value.
-  private nonisolated static func fill(_ value: String, _ token: () -> String?) -> String? {
+  private func fill(_ value: String, _ token: () -> String?) -> String? {
     var filled = ""
     var rest = value[...]
     while let open = rest.range(of: "{secret:") {
@@ -86,32 +107,23 @@ extension Controller {
     return filled + rest
   }
 
-  private nonisolated static func secret(_ name: String, _ token: () -> String?) -> String? {
-    guard
-      let names = Bundle.main.object(forInfoDictionaryKey: "ExactShareSecrets") as? [String],
-      let service = Bundle.main.object(forInfoDictionaryKey: "ExactShareSecretService") as? String,
-      names.contains(name)
-    else { return nil }
-    let session = Bundle.main.object(forInfoDictionaryKey: "ExactShareSession") as? [String]
-    guard let text = session?.first == name ? token() : kept(name, service), !text.isEmpty,
+  private func secret(_ name: String, _ token: () -> String?) -> String? {
+    guard secrets.contains(name),
+      let text = session?.first == name ? token() : kept(name, service), !text.isEmpty,
       !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
     else { return nil }
     return text
   }
 
   /// The login of the app's own sign-in, with its token for `url`. The login's record names the
-  /// slot that holds the token (auth/oauth/src/session.rs). Only the app refreshes a token, so an
-  /// expired one leaves the share to the app.
-  private nonisolated static func login(_ url: URL) -> ShareLogin? {
-    guard
-      let session = Bundle.main.object(forInfoDictionaryKey: "ExactShareSession") as? [String],
-      session.count == 2,
-      let app = Bundle.main.object(forInfoDictionaryKey: "ExactShareSecretService") as? String
-    else { return nil }
-    let service = app + "/credentials"
+  /// slot that holds the token (auth/oauth/src/session.rs).
+  private func login(_ url: URL) -> ShareLogin? {
+    guard let session, session.count == 2 else { return nil }
+    let service = self.service + "/credentials"
     guard let record = kept("auth.session", service),
       let login = try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any],
       login["v"] as? Int == 1, login["access_secret"] as? String == session[0],
+      let revision = login["rev"] as? UInt64, let turn = (login["turn"] ?? UInt64(0)) as? UInt64,
       let slot = login["slot"] as? Int, 0...1 ~= slot, let end = end(login["expires_at"]),
       // The first line ties the token to this record.
       let lines = kept("\(session[1])\(slot)", service)?.split(separator: "\n", maxSplits: 1),
@@ -130,13 +142,13 @@ extension Controller {
       else { return nil }
       token = tokens[at]
     }
-    return ShareLogin(token: String(token)) {
-      kept("auth.session", service) == record && Date().timeIntervalSince1970 < end
+    return ShareLogin(token: String(token), revision: revision, turn: turn, expires: end) {
+      kept("auth.session", service) == record
     }
   }
 
   /// Seconds since 1970, or nil for a time that this version cannot read.
-  private nonisolated static func end(_ value: Any?) -> Double? {
+  private func end(_ value: Any?) -> Double? {
     if value is NSNull { return .infinity }
     if let precise = value as? [String: Double], let seconds = precise["secs"] {
       return seconds + (precise["nanos"] ?? 0) / 1e9
@@ -144,7 +156,7 @@ extension Controller {
     return value as? Double
   }
 
-  private nonisolated static func kept(_ name: String, _ service: String) -> String? {
+  private func kept(_ name: String, _ service: String) -> String? {
     let query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: name,
       kSecUseDataProtectionKeychain: true, kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,

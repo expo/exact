@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.clip">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
+    <application>
+        <activity android:name=".Copy" android:exported="true"/>
+        <provider android:name=".Copy$Pictures" android:authorities="test.clip"
+            android:exported="false" android:grantUriPermissions="true"/>
+    </application>
+</manifest>

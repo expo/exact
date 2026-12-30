@@ -6,6 +6,9 @@
 mod android;
 #[path = "process/android_host_pack.rs"]
 mod android_host_pack;
+#[cfg(unix)]
+#[path = "process/android_press.rs"]
+mod android_press;
 #[path = "process/android_setup.rs"]
 mod android_setup;
 #[path = "process/android_updates.rs"]
@@ -560,19 +563,13 @@ fn offline_images_report_each_mounted_source_once() {
 
 #[test]
 #[cfg(unix)]
-fn hostless_tests_check_record_order_in_the_declared_rust_module() {
+fn hostless_tests_check_record_types_in_compiled_app_code() {
     use std::fs;
 
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let duo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/duo-lab");
-    fs::create_dir_all(app.join("rust/src")).unwrap();
-    for file in [
-        "app.json",
-        "rust/Cargo.toml",
-        "rust/src/lib.rs",
-        "rust/answers.json",
-    ] {
+    for file in ["app.json", "app.rs"] {
         fs::copy(duo.join(file), app.join(file)).unwrap();
     }
     let source = r#"type Item = { id: number, title: string, summary: string, body: string[] }
@@ -623,24 +620,20 @@ test "Fail one query":
     assert_eq!(report["exit_code"], 0, "{}", report["findings"]);
     assert_eq!(report["result"]["tests"][0]["carrier_asks"], 5);
     assert_eq!(report["result"]["tests"][1]["carrier_asks"], 4);
-    let refuse = |source, reason: &str| {
-        let report = run(source);
-        assert_eq!(report["exit_code"], 1);
-        assert!(
-            report["findings"][0]["message"]
-                .as_str()
-                .unwrap()
-                .contains(reason),
-            "{report}"
-        );
-    };
+    // Typed app.rs matches fields by name, so reordering Contract fields still succeeds cleanly.
     let swapped = source.replace(
         "title: string, summary: string",
         "summary: string, title: string",
     );
-    refuse(&swapped, "Rust inputs changed");
-    fs::write(app.join("rust/src/lib.rs"), "").unwrap();
-    refuse(source, "Rust inputs changed");
+    let report = run(&swapped);
+    assert_eq!(report["exit_code"], 0, "{}", report["findings"]);
+    // Changing a field's type or emptying app.rs is refused.
+    let wrong_type = source.replace("id: number, title: string", "id: string, title: string");
+    let bad = run(&wrong_type);
+    assert_eq!(bad["exit_code"], 1, "{bad}");
+    fs::write(app.join("app.rs"), "").unwrap();
+    let empty = run(source);
+    assert_eq!(empty["exit_code"], 1, "{empty}");
 }
 
 #[test]

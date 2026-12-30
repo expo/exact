@@ -88,7 +88,7 @@ fn everything_published_is_a_fresh_layout_for_the_sequences_of_the_day() {
         .collect();
     assert!(
         failed.is_empty(),
-        "day {day} on {}, {failed:?}; draw it again there with EXACT_FRESH_DAY={day} cargo test --release -p exact-core-layout --test fresh of_the_day -- --ignored --nocapture",
+        "day {day} on {}, {failed:?}; draw it again there with EXACT_FRESH_DAY={day} cargo test --release -p exact-core-layout --test all fresh::everything_published_is_a_fresh_layout_for_the_sequences_of_the_day -- --ignored --nocapture",
         std::env::consts::OS
     );
 }
@@ -662,6 +662,229 @@ fn a_fixed_box_in_an_absolute_one_is_placed_from_its_parent() {
         .unwrap();
     let tops = boxes.map(|slot| s.layout_output(slot).unwrap().rect.y);
     assert_eq!(tops, [192, 0, 0]);
+}
+
+/// The content of a right-to-left scroller is published moved right, as hosts scroll from the left.
+/// A fixed box in it stands still with the page, and moves only with a box in or around the
+/// scroller that contains it. A host adds up the offsets of the boxes that it is written in.
+#[test]
+fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
+    let holds = (P::FIXED_CONTAINER, V::Keyword(1));
+    let port = [
+        (P::DIRECTION, V::Direction(Direction::Rtl)),
+        (P::OVERFLOW_X, V::Keyword(3)),
+        (P::WIDTH, V::Length(50 * 64)),
+    ];
+    let wide = |width| {
+        generated::site(&[
+            (P::WIDTH, V::Length(width * 64)),
+            (P::HEIGHT, V::Length(64)),
+        ])
+    };
+    // `s` is a scroller, `b` a box, and a capital letter one that contains fixed boxes.
+    for chain in [
+        "s", "sb", "sbb", "ss", "bsbsb", "S", "Sb", "sB", "sBb", "Bs", "Bsb", "sSb", "Ssb",
+    ] {
+        let (mut session, _) = generated::session(Seed::None, 0);
+        let bounds = Constraints::new(200 * 64, 200 * 64);
+        let (boxes, contents) = session
+            .turn(|t| {
+                let mut node = |parent, kind, style| t.layout_node("", parent, kind, bounds, style);
+                let mut boxes = vec![node(None, Container, Default::default())?];
+                let mut contents = vec![];
+                for letter in chain.chars() {
+                    let scrolls = letter.eq_ignore_ascii_case(&'s');
+                    let mut style = if scrolls { port.to_vec() } else { vec![] };
+                    style.extend(letter.is_uppercase().then_some(holds));
+                    let kind = if scrolls { Scroll } else { Container };
+                    let next = node(boxes.last().copied(), kind, generated::site(&style))?;
+                    boxes.push(next);
+                    if scrolls {
+                        contents.push(node(Some(next), Container, wide(150))?);
+                    }
+                }
+                let fixed = [(P::POSITION, V::Keyword(4)), (P::LEFT, V::Length(640))];
+                boxes.push(node(
+                    boxes.last().copied(),
+                    Container,
+                    generated::site(&fixed),
+                )?);
+                Ok((boxes, contents))
+            })
+            .unwrap();
+        for width in [150, 250, 20] {
+            let edit = |t: &mut exact_core::Turn| {
+                contents
+                    .iter()
+                    .try_for_each(|&content| t.set_layout_style(content, wide(width)))
+            };
+            session.turn(edit).unwrap();
+            let left = |slot| session.layout_output(slot).unwrap().rect.x / 64;
+            let place = |boxes: &[_]| boxes.iter().map(|&slot| left(slot)).sum::<i32>();
+            let holder = chain.rfind(char::is_uppercase).map_or(0, |at| at + 1);
+            let scrolled = chain[..holder].ends_with('S');
+            let travel = if scrolled { (width - 50).max(0) } else { 0 };
+            let expected = place(&boxes[..=holder]) + travel + 10;
+            assert_eq!(place(&boxes), expected, "{chain}, {width}px of content");
+        }
+    }
+}
+
+/// A style can change what moves a box in a right-to-left scroller and leave the layout as it is.
+/// The boxes are then published again, where a fresh tree has them.
+#[test]
+fn a_style_that_moves_only_published_boxes_publishes_them() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
+    let position = |value| (P::POSITION, V::Keyword(value));
+    let rtl = |yes| {
+        (
+            P::DIRECTION,
+            V::Direction(if yes { Direction::Rtl } else { Direction::Ltr }),
+        )
+    };
+    let holds = (P::FIXED_CONTAINER, V::Keyword(1));
+    let overflow = |value| (P::OVERFLOW_X, V::Keyword(value));
+    let [width, left] = [P::WIDTH, P::LEFT].map(|side| move |px| (side, V::Length(px * 64)));
+    // A box without a height does not reach out of the scroller.
+    let high = (P::HEIGHT, V::Length(640));
+    let port = [width(50), overflow(3), rtl(true)];
+    let [fixed, absolute] = [4, 2].map(position);
+    let column = [
+        (P::DISPLAY, V::Display(exact_core::style_ir::Display::Flex)),
+        (
+            P::FLEX_DIRECTION,
+            V::FlexDirection(exact_core::style_ir::FlexDirection::Column),
+        ),
+        width(50),
+        overflow(3),
+    ];
+    let back = |wrap| [&column[..], &[(P::WRAP, V::Keyword(wrap))]].concat();
+    // A scroller, its content, a box beside the content, a box in that and one in the last. The
+    // scroller is the page itself or stands in it.
+    let page = [
+        port.to_vec(),
+        vec![width(150), high],
+        vec![],
+        vec![fixed],
+        vec![fixed],
+    ];
+    let with = |at: usize, style: Vec<_>| {
+        let mut page = page.clone();
+        page[at] = style;
+        page
+    };
+    // Two boxes reach out of the scroller as far to the left as to the right.
+    let held = vec![fixed, left(10)];
+    let away = |yes| {
+        let port = vec![width(50), overflow(3), rtl(yes), position(1)];
+        let [before, after] = [-100, 50].map(|x| vec![absolute, left(x), width(100), high]);
+        [port, before, after, held.clone(), held.clone()]
+    };
+    // The content reaches out of a box that can clip it.
+    let sticking = |clip| {
+        let around = vec![width(50), high, overflow(clip)];
+        [
+            port.to_vec(),
+            vec![],
+            around,
+            vec![width(150), high],
+            held.clone(),
+        ]
+    };
+    let inside = |style, last| {
+        [&with(3, style)[..4], &[vec![last]]]
+            .concat()
+            .try_into()
+            .unwrap()
+    };
+    let start = |page: &[Vec<(P, V)>; 5], inside: bool| {
+        let (mut session, _) = generated::session(Seed::None, 0);
+        let bounds = Constraints::new(200 * 64, 200 * 64);
+        let boxes = session
+            .turn(|t| {
+                let mut node = |parent, kind, style: &[_]| {
+                    t.layout_node("", parent, kind, bounds, generated::site(style))
+                };
+                let root = inside.then(|| node(None, Container, &[])).transpose()?;
+                let port = node(root, Scroll, &page[0])?;
+                let content = node(Some(port), Container, &page[1])?;
+                let beside = node(Some(port), Container, &page[2])?;
+                let inner = node(Some(beside), Container, &page[3])?;
+                Ok([
+                    port,
+                    content,
+                    beside,
+                    inner,
+                    node(Some(inner), Container, &page[4])?,
+                ])
+            })
+            .unwrap();
+        (session, boxes)
+    };
+    let changes = [
+        ("position", page.clone(), with(3, vec![absolute])),
+        (
+            "position beside",
+            with(2, vec![fixed]),
+            with(2, vec![absolute]),
+        ),
+        ("position inside", with(3, vec![]), inside(vec![], absolute)),
+        (
+            "direction",
+            page.clone(),
+            with(0, vec![width(50), overflow(3), rtl(false)]),
+        ),
+        (
+            "overflow",
+            page.clone(),
+            with(0, vec![width(50), overflow(1), rtl(true)]),
+        ),
+        ("transform", page.clone(), with(2, vec![holds])),
+        (
+            "transform inside",
+            with(3, vec![]),
+            inside(vec![holds], fixed),
+        ),
+        (
+            "transform around",
+            page.clone(),
+            with(0, [&port[..], &[holds]].concat()),
+        ),
+        ("wrap", with(0, back(1)), with(0, back(2))),
+        ("direction, no box moves", away(true), away(false)),
+        ("clip, no box moves", sticking(0), sticking(4)),
+    ];
+    let rects = |session: &exact_core::CoreSession, boxes: [exact_core::SlotId; 5]| {
+        boxes.map(|slot| session.layout_output(slot).unwrap().rect)
+    };
+    for (name, one, other) in &changes {
+        for (from, to, inside) in [
+            (one, other, false),
+            (other, one, false),
+            (one, other, true),
+            (other, one, true),
+        ] {
+            let (mut session, boxes) = start(from, inside);
+            let old = rects(&session, boxes);
+            session
+                .turn(|t| {
+                    let mut pairs = boxes.iter().zip(from.iter().zip(to));
+                    // Setting a style publishes some boxes again even where it is the same.
+                    pairs.try_for_each(|(&slot, (old, new))| match old == new {
+                        true => Ok(()),
+                        false => t.set_layout_style(slot, generated::site(new)),
+                    })
+                })
+                .unwrap();
+            let (fresh, same) = start(to, inside);
+            let new = rects(&fresh, same);
+            assert_ne!(old, new, "{name} moves a box, in a page: {inside}");
+            assert_eq!(rects(&session, boxes), new, "{name}, in a page: {inside}");
+        }
+    }
 }
 
 /// A changed box that is not laid out alone has the box that asked it laid out again. A turn

@@ -107,8 +107,9 @@ pub(super) fn export(
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     for (index, provider) in packages.providers.iter().enumerate() {
         if let Some(sources) = packages.editor_sources.get(&provider.module) {
-            let glue = out.join(format!("{}Bindings.swift", provider.module));
-            fs::write(&glue, &provider.bindings)
+            let name = format!("{}Bindings.swift", provider.module);
+            let glue = out.join(&name);
+            fs::copy(ctx.out.join(name), &glue)
                 .map_err(|e| format!("write {}: {e}", glue.display()))?;
             let mut arguments =
                 swift_link::module_command(&provider.module, "6", ctx.sdk, ctx.triple, []);

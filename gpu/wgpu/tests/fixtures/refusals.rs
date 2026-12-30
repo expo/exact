@@ -1,4 +1,4 @@
-//! Malformed uses of `SetBlendConstant` and `CopyTexture`, each a whole
+//! Malformed uses of `SetBlendConstant`, `WriteBuffer` and `CopyTexture`, each a whole
 //! frame that first writes a buffer, then makes what it needs and then
 //! misuses one command, with the refusal every reader must give it by name;
 //! and frames every reader must accept. The shared validator, the
@@ -246,6 +246,32 @@ pub fn cases() -> Vec<Case> {
             vec![],
         ),
     );
+    // Buffer writes, each after the frame's own write.
+    let bounds = "buffer usage or bounds";
+    let alignment = "buffer write alignment";
+    for (name, refusal, usage, offset, length) in [
+        ("past the end", bounds, BufferUsage::COPY_DST, 4, 4),
+        ("across the end", bounds, BufferUsage::COPY_DST, 0, 8),
+        ("without COPY_DST", bounds, BufferUsage::COPY_SRC, 0, 4),
+        ("at an odd offset", alignment, BufferUsage::COPY_DST, 2, 4),
+        ("of an odd length", alignment, BufferUsage::COPY_DST, 0, 3),
+    ] {
+        let mut commands = write();
+        commands.extend([
+            Command::CreateBuffer(h(1), BufferDesc { size: 4, usage }),
+            Command::WriteBuffer {
+                buffer: h(1),
+                offset,
+                bytes: ByteRange { offset: 0, length },
+            },
+        ]);
+        let bytes = vec![7; 8];
+        case(
+            format!("write {name}"),
+            Some(refusal),
+            Frame { commands, bytes },
+        );
+    }
     // Copies.
     use TextureUsage as U;
     let both = U::COPY_SRC | U::COPY_DST;

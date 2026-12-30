@@ -16,6 +16,8 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
+private const val REMINDER_CLICKS = false
+
 /** The channel of a post that names none. */
 internal const val CHANNEL = "default"
 
@@ -42,21 +44,25 @@ private fun ReminderChannel.build(context: Context) = NotificationChannel(id, na
 }
 
 /** A post that its tap removes. */
-internal fun note(context: Context, channel: String, tag: String, title: CharSequence, body: String?, path: String?) =
+internal fun note(context: Context, channel: String, tag: String, title: CharSequence, body: String?, path: String?, reminder: Reminder? = null) =
     Notification.Builder(context, channel)
         .setSmallIcon(icon(context))
         .setContentTitle(title)
         .setContentText(body)
         .setStyle(Notification.BigTextStyle().bigText(body))
-        .setContentIntent(tap(context, tag, path))
+        .setContentIntent(tap(context, tag, path, reminder))
         .setAutoCancel(true)
 
 /** A tap opens the running app or starts it. A path arrives as a link does. */
-private fun tap(context: Context, tag: String, path: String?): PendingIntent {
+internal fun tap(context: Context, tag: String, path: String?, reminder: Reminder? = null): PendingIntent {
     // The launcher entry can be an alias that a later choice of icon disables.
     val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     if (path != null) open.setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://localhost$path"))
+    if (REMINDER_CLICKS && path == null && reminder != null) {
+        open.setClassName(context, "exact.android.ReminderTap")
+            .putExtra("reminder", arrayOf(tag.removePrefix("exact.reminder."), reminder.title, reminder.body.orEmpty()))
+    }
     // Reach the open activity instead of starting a second one above it.
     open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     // Two posts with one path keep their own pending intents.
@@ -64,7 +70,8 @@ private fun tap(context: Context, tag: String, path: String?): PendingIntent {
     return PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 
-/** The declaration's `NotificationSettings`. */
+internal class NotificationStatus(val available: Boolean, val state: String)
+
 internal class NotificationSettings(val authorizationStatus: String, val alertSetting: String, val badgeSetting: String)
 
 /** What a reminder shows, and where. */
@@ -73,7 +80,7 @@ internal class Reminder(
     val channel: String, val group: String?, val summary: Boolean,
 ) {
     fun post(context: Context, id: Int = 0) {
-        val post = note(context, channel, tag, title, body, path)
+        val post = note(context, channel, tag, title, body, path, this)
             .setGroup(group)
             .setGroupSummary(summary)
             // An app posts the summary beside a new reminder. Only the reminder makes a sound.
@@ -153,7 +160,7 @@ internal class ReminderProvider(
                 return
             }
             clock?.drop(activity, tag)
-            if (tapUrl == null) undirected[tag] = group.takeIf { groupSummary == true } else undirected.remove(tag)
+            if (!REMINDER_CLICKS && tapUrl == null) undirected[tag] = group.takeIf { groupSummary == true } else undirected.remove(tag)
             reminder.post(activity)
         }
     }
@@ -181,6 +188,7 @@ internal class ReminderProvider(
             val answered = runCatching { context.requestPermission(POST_NOTIFICATIONS) }.isSuccess
             if (answered) asked(checkNotNull(context.androidContext)).edit().putString(ASKED, "yes").apply()
             release(answered)
+            if (!answered) throw ExactPermissionDenied("Request notification permission again from a foreground press")
         }
     }
 
@@ -197,6 +205,22 @@ internal class ReminderProvider(
             alertSetting = if (shows) "enabled" else "disabled",
             badgeSetting = "notSupported",
         )
+    }
+
+    suspend fun notificationStatus(context: ExactModuleContext): NotificationStatus {
+        val state = when (notificationSettings(context).authorizationStatus) {
+            "authorized" -> "granted"
+            "undetermined" -> "prompt"
+            else -> "denied"
+        }
+        return NotificationStatus(true, state)
+    }
+
+    suspend fun requestNotificationPermission(context: ExactModuleContext): NotificationStatus {
+        val before = notificationStatus(context)
+        if (before.state != "prompt") return before
+        permit(context, true)
+        return notificationStatus(context)
     }
 
     private fun asked(context: Context) = context.getSharedPreferences("exact.notifications", Context.MODE_PRIVATE)

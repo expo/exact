@@ -33,6 +33,7 @@ import {
 } from './data-split-acts.mjs';
 import {listedBesideGuardTests} from './listed-beside-guard.mjs';
 import {listedRouteTests} from './listed-route.mjs';
+import {foreignForms} from '../support/foreign-forms.mjs';
 import {refusesToListen, withPublicationHost} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
@@ -47,7 +48,7 @@ let work, publisher;
 // Publishes `app` into the work directory: split (`deferred` null) or whole (false).
 function publish(name, app, deferred = null) {
   const out = join(work, name);
-  const run = Bun.spawnSync([publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'], {
+  const run = Bun.spawnSync([publisher, 'cold_entries::route_loading_publication', '--ignored', '--exact', '--nocapture'], {
     cwd: root, env: {...process.env, EXACT_ROUTE_LOADING_ENVELOPE: '1',
       EXACT_ROUTE_LOADING_BUILD: JSON.stringify([join(root, app), out, false, deferred])},
   });
@@ -59,12 +60,12 @@ function publish(name, app, deferred = null) {
 }
 
 beforeAll(async () => {
-  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--no-run', '--message-format=json'], {
+  const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'all', '--no-run', '--message-format=json'], {
     cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
   });
   const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
   assert.equal(await build.exited, 0);
-  publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
+  publisher = messages.find(m => m.target?.name === 'all' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/data-split-')));
   for (const [name, app] of [['notes', 'apps/notes'], ['routes', 'apps/web-fixture/routes'],
     ['search', 'web/tests/route-loading/search'], ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes'],
@@ -322,6 +323,20 @@ test('a shared client shell must name every served route and its opening module'
   assert.deepEqual(press.result.reader_policies, press.result.regions.policies);
   await refuse(r => { r.policies['index.html'] = r.policies['index.html'].replace("script-src 'self'", ''); },
     /Live Markdown requires a standalone publication/, sites.press);
+});
+
+// The boot holds a press on a control with a key, and leaves any other control to the browser.
+test('every control in a split document has a key', () => {
+  const keyless = html => [...html.matchAll(/<(?:button|input|label)\b[^>]*>/g)].map(([tag]) => tag)
+    .filter(tag => !tag.includes(' data-k='));
+  assert.equal(keyless('<label data-k="n1"></label><button type="button"></button>').length, 1);
+  let documents = 0;
+  for (const {out, regions} of Object.values(sites)) if (regions?.data)
+    for (const file of new Bun.Glob('**/*.html').scanSync(out)) {
+      documents++;
+      assert.deepEqual(keyless(readFileSync(join(out, file), 'utf8').replace(/<script[^]*?<\/script>/g, '')), [], file);
+    }
+  assert.ok(documents > 6, `${documents} documents`);
 });
 
 for (const engine of Object.keys(engines)) {
@@ -770,18 +785,24 @@ for (const engine of Object.keys(engines)) {
     });
   }, 120000);
 
-  test(`${engine} a form posts while the modules load`, async () => {
+  test(`${engine} the browser sends a form of another script while the modules load`, async () => {
     const browser = await suiteBrowser(engine, engines[engine]);
+    const get = {press: 'Send', method: 'GET',
+      markup: '<form method="get"><button name="order" value="one">Send</button></form>'};
     await withPublicationHost(sites.icons.out, async origin => {
       const {page} = await openPage(browser);
       try {
         await page.route('**/regions/**', () => {});
-        await page.goto(origin, {waitUntil: 'domcontentloaded'});
-        await page.evaluate(() => document.body.insertAdjacentHTML('afterbegin',
-          '<form method="post"><button name="order" value="one">Send</button></form>'));
-        const posted = page.waitForRequest(request => request.method() === 'POST', {timeout: 4000});
-        await page.getByRole('button', {name: 'Send', exact: true}).click({noWaitAfter: true});
-        assert.equal((await posted).postData(), 'order=one');
+        for (const {press, markup, method = 'POST'} of [...foreignForms, get]) {
+          await page.goto(origin, {waitUntil: 'domcontentloaded'});
+          await page.evaluate(markup => document.body.insertAdjacentHTML('afterbegin', markup), markup);
+          const sent = page.waitForRequest(request => request.isNavigationRequest(), {timeout: 4000})
+            .catch(() => assert.fail(`not sent: ${markup}`));
+          await page.getByText(press, {exact: press === 'Send'}).click({position: {x: 2, y: 2}, noWaitAfter: true});
+          const request = await sent;
+          assert.equal(request.method(), method, markup);
+          assert.equal(request.postData() ?? new URL(request.url()).search.slice(1), 'order=one', markup);
+        }
       } finally {
         await page.close();
       }

@@ -7,6 +7,10 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let commands = [
         #[cfg(exact_motion_results)]
         HostCommand::AwaitMotion(17, 24),
+        HostCommand::SetWindowAlwaysOnTop(true),
+        HostCommand::SetWindowIgnoreMouseEvents(false),
+        HostCommand::SetWindowOpacity(x, 0),
+        HostCommand::SetWindowOpacity(y, x),
         HostCommand::Focus(9),
         HostCommand::ShowPicker {
             id: 23,
@@ -23,6 +27,8 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
             pictures: Vec::new(),
             html: "é".into(),
             preview: Some(6),
+            #[cfg(exact_share_files)]
+            paths: vec![(0, "海".into())],
         }))),
         HostCommand::RevealInsets(7, [1, 2, 3, 4]),
         HostCommand::FlashScrollIndicators(17),
@@ -44,6 +50,11 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (112, 17),
         #[cfg(exact_motion_results)]
         (113, 24),
+        (116, 1),
+        (117, 0),
+        (7, x),
+        (130, x),
+        (131, y),
         (2, 9),
         (107, 23),
         (108, 12),
@@ -54,6 +65,10 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),
+        #[cfg(exact_share_files)]
+        (132, 0),
+        #[cfg(exact_share_files)]
+        (133, '海' as u32),
         (105, 6),
         (15, 1),
         (48, 7),
@@ -297,5 +312,25 @@ fn selection_and_document_clear_leave_replacement_words_to_both_apple_hosts() {
         (72, 3),
         (73, 2),
         (66, 0),
+    ]));
+}
+
+#[test]
+fn restart_session_frames_a_local_route_in_scalars() {
+    let wire = host_command_wire(HostCommand::RestartSession("/é".into()));
+    assert!(wire.eq([(114, 2), (115, 47), (115, 233)]));
+}
+
+#[cfg(exact_show_file)]
+#[test]
+fn show_file_keeps_path_and_title_scalars_separate() {
+    let file = HostCommand::ShowFile(Box::new(("a/é".into(), "📄".into())));
+    assert!(host_command_wire(file).eq([
+        (118, 0),
+        (119, u32::from('a')),
+        (119, u32::from('/')),
+        (119, u32::from('é')),
+        (120, u32::from('📄')),
+        (121, 0),
     ]));
 }

@@ -5,7 +5,7 @@ private final class Wordmark: UIImageView, ProjectedTitle {
   var source = ""
 
   override var intrinsicContentSize: CGSize {
-    guard let size = image?.size, size.height > 0 else { return .zero }
+    guard let size = image?.size, size.height > 0 else { return CGSize(width: 24, height: 24) }
     return CGSize(width: 24 * size.width / size.height, height: 24)
   }
 

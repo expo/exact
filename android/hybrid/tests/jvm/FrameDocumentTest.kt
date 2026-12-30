@@ -10,10 +10,12 @@ internal object FrameDocumentTest {
         val host = ExactFrameHost(root, scene, canvas) { _, _, _, kind, value -> reports.add(kind to value) }
         fun taken() = reports.toList().also { reports.clear() }
         scene.videoTailHook = host
-        fun show(declared: String) {
+        fun show(declared: String, veto: Boolean = false) {
             val source = declared.toByteArray()
-            val frame = java.nio.ByteBuffer.allocate(13 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            frame.putInt(0x46575845).putInt(3).put(63).putInt(source.size).put(source).flip()
+            val frame = java.nio.ByteBuffer.allocate(22 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            frame.putInt(0x46575845).putInt(3).put(if (veto) 100 else 63).putInt(source.size).put(source)
+            if (veto) frame.putInt(0).putInt(0).put(2)
+            frame.flip()
             host(frame)
         }
         val declared = " https://example.com/"
@@ -155,6 +157,28 @@ internal object FrameDocumentTest {
         check(taken().single().second.contains("\ncrashed\nthe page's renderer ended\n"))
         command(1, url = next)
         check(inline.url == null && taken().isEmpty())
+        val message = "data:text/html,Message"
+        show(message, veto = true)
+        host.sync()
+        val reader = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+        val gate = reader.webViewClient
+        val address = reader.url!!
+        check(gate.shouldOverrideUrlLoading(reader, request(next)))
+        check(taken() == listOf(3 to "1\n0\nabout:blank\n$next\n\n\n\n$message"))
+        check(gate.shouldOverrideUrlLoading(reader, request(next, redirect = true)))
+        check(gate.shouldOverrideUrlLoading(reader, request(next, pressed = false)))
+        check(!gate.shouldOverrideUrlLoading(reader, request("$address#note")))
+        check(taken().isEmpty())
+        val response = gate.shouldInterceptRequest(reader, request(address))!!
+        check(response.responseHeaders["Content-Security-Policy"]!!.startsWith("sandbox allow-popups; form-action 'none'"))
+        command(1, url = next)
+        check(reader.url == address)
+        check(taken().single().second.split('\n')[5] == "NotSupportedError")
+        for (path in listOf("", "page", "foo", "?q")) {
+            check(gate.shouldOverrideUrlLoading(reader, request(address + path)))
+        }
+        check(taken().isEmpty())
+        check(!reader.settings.supportMultipleWindows())
         scene.nodes.remove(node.id)
         host.sync()
         check(canvas.previewConflictCheck()?.invoke(1) != true)

@@ -246,3 +246,271 @@ fn each_heading_level_has_its_emphasized_weight() {
         .collect();
     assert_eq!(written, [400.0; 6], "a written weight wins");
 }
+
+#[test]
+fn computed_heading_takes_and_releases_its_text_style() {
+    let source = r#"component App:
+  state active = true
+  action toggle:
+    active = !active
+  view:
+    column font-size=30 font-weight=300:
+      button "Toggle" press=toggle testId="toggle"
+      text "Title" role=(active ? "heading" : "none") testId="title"
+      text "Title" role=(active ? "heading" : "none") aria-level=3 font-size=20 testId="custom"
+      text "Body" role=(active ? "heading" : "none") font-size="-exact-body" testId="body"
+"#;
+    let mut r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.set_root_font_size(13.0).unwrap();
+    let toggle = r.kernel().find_by_test_id("toggle")[0];
+    for active in [true, false, true] {
+        assert_eq!(
+            number(&r, "title", StyleId::FontSize),
+            if active { 17. } else { 30. }
+        );
+        assert_eq!(
+            number(&r, "title", StyleId::FontWeight),
+            if active { 700. } else { 300. }
+        );
+        assert_eq!(number(&r, "custom", StyleId::FontSize), 20.);
+        assert_eq!(
+            number(&r, "custom", StyleId::FontWeight),
+            if active { 600. } else { 300. }
+        );
+        assert_eq!(
+            number(&r, "body", StyleId::FontWeight),
+            if active { 700. } else { 300. },
+            "a named size inherits weight again when the heading turns off"
+        );
+        r.dispatch(toggle, crate::exact_runner::Event::Press)
+            .unwrap();
+    }
+}
+
+const HEADER_ROW: &str = r#"component App:
+  state filter = "all"
+  action pick(value: string):
+    filter = value
+  action clear:
+    filter = "cleared"
+  view:
+    list listStyle="inset-grouped" width=390 height=600:
+      section:
+        header:
+          text "Books" testId="plain"
+        row:
+          text "One"
+      section:
+        header:
+          row align-items="baseline" gap=8:
+            text "Books" testId="title"
+            box flex=1
+            TRAILING
+        row:
+          text filter testId="result"
+"#;
+
+#[test]
+fn grouped_header_row_keeps_the_title_style_and_heading_role() {
+    use crate::exact_runner::Event;
+    use exact_kernel_style::PropId::{AccessibilityLabel, AccessibilityRole, Text};
+    let source = HEADER_ROW;
+    for (trailing, expected) in [
+        (r#"text "3 of 8" font-size=11 testId="end""#, None),
+        (
+            r#"select value=filter change=pick aria-label="Filter" testId="end":
+              option "All" value="all"
+              option "New" value="new""#,
+            Some("combobox"),
+        ),
+        (r#"button "Clear" press=clear testId="end""#, Some("button")),
+    ] {
+        let plan = contract::compile(&source.replace("TRAILING", trailing)).unwrap();
+        let mut r = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        for style in [StyleId::FontSize, StyleId::FontWeight] {
+            assert_eq!(number(&r, "title", style), number(&r, "plain", style));
+        }
+        let role = |id| {
+            r.kernel()
+                .node_by_key(r.kernel().find_by_test_id(id)[0])
+                .unwrap()
+                .props
+                .str(AccessibilityRole)
+        };
+        assert_eq!(role("title"), Some("heading"));
+        assert_eq!(role("end"), expected);
+        let end = r.kernel().find_by_test_id("end")[0];
+        let (event, result) = match expected {
+            Some("combobox") => {
+                assert_eq!(
+                    r.kernel()
+                        .node_by_key(end)
+                        .unwrap()
+                        .props
+                        .str(AccessibilityLabel),
+                    Some("Filter")
+                );
+                (Event::Change("new".into()), "new")
+            }
+            Some("button") => (Event::Press, "cleared"),
+            _ => continue,
+        };
+        r.dispatch(end, event).unwrap();
+        let row = r.kernel().find_by_test_id("result")[0];
+        assert_eq!(
+            r.kernel().node_by_key(row).unwrap().props.str(Text),
+            Some(result)
+        );
+    }
+    let count = source.replace("TRAILING", "text \"3 of 8\"");
+    for bad in [
+        count.replace("flex=1", "flex=2"),
+        count.replace("box flex=1", "box flex=1:\n              text \"Extra\""),
+        count.replace("text \"3 of 8\"", "image \"symbol:info\""),
+        count.replace("text \"3 of 8\"", "text \"3\"\n            text \"8\""),
+    ] {
+        let error = contract::compile(&bad).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list");
+        assert!(error.message.contains("box flex=1"));
+    }
+}
+
+#[test]
+fn grouped_header_respects_authored_roles_and_fonts() {
+    use exact_kernel_style::PropId::AccessibilityRole;
+    for (attrs, role, size, weight) in [
+        (r#"role="heading""#, "heading", None, None),
+        (
+            r#"role="heading" font-size=21 font-weight=800"#,
+            "heading",
+            Some(21.),
+            Some(800.),
+        ),
+        (r#"role="none""#, "none", None, None),
+        (
+            r#"role=(filter == "all" ? "none" : "heading")"#,
+            "none",
+            None,
+            None,
+        ),
+    ] {
+        let src = HEADER_ROW
+            .replace("TRAILING", "text \"Count\"")
+            .replace("testId=\"title\"", &format!("testId=\"title\" {attrs}"));
+        let r = Runner::boot(
+            contract::compile(&src).unwrap(),
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let title = r.kernel().find_by_test_id("title")[0];
+        let props = &r.kernel().node_by_key(title).unwrap().props;
+        assert_eq!(props.str(AccessibilityRole), Some(role));
+        for (style, expected) in [(StyleId::FontSize, size), (StyleId::FontWeight, weight)] {
+            assert_eq!(
+                number(&r, "title", style),
+                expected.unwrap_or_else(|| number(&r, "plain", style))
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_header_spacer() {
+    let src = HEADER_ROW
+        .replace("TRAILING", "text \"Count\"")
+        .replace("flex=1", r#"flex="1" aria-hidden=true testId="space""#);
+    contract::compile(&src).unwrap();
+}
+
+#[test]
+fn grouped_header_conditional() {
+    let source = |alternative| {
+        format!(
+            r#"component App:
+  state shown = true
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          if shown:
+            row:
+              text "Books" aria-level=3
+              box flex=1
+              text "3 of 8"{alternative}
+        row:
+          text "One"
+"#
+        )
+    };
+    let (result, warnings) = contract::compile_warned(&source(""));
+    result.unwrap();
+    assert!(!warnings
+        .iter()
+        .any(|w| w.id == "lower-level-without-heading"));
+    let alternative = r#"
+          else:
+            row:
+              text "Authors"
+              box flex=1
+              text "2 of 6""#;
+    let error = contract::compile(&source(alternative)).unwrap_err();
+    assert_eq!(error.id, "lower-grouped-list");
+    assert!(
+        error.message.contains("box flex=1") && error.message.contains("one condition"),
+        "{error}"
+    );
+}
+
+#[test]
+fn only_a_direct_header_button_discloses_the_section() {
+    use exact_core_plan::{presentation, AdmissionHost};
+    let nested = HEADER_ROW.replace(
+        "TRAILING",
+        r#"button "Filter" aria-expanded=(filter == "all") press=clear"#,
+    );
+    let direct = include_str!("../../../../apps/apple-list/disclosure.contract");
+    for (source, expected) in [(nested.as_str(), false), (direct, true)] {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(presentation::has_section_disclosures(&plan), expected);
+        for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+            let rows = presentation::resolve_for(&plan, None, host);
+            assert_eq!(
+                rows.iter()
+                    .any(|(_, row)| row.grouped_edges & presentation::SECTION_DISCLOSURE != 0),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_header_level_belongs_to_the_title_only() {
+    let source = HEADER_ROW
+        .replace("testId=\"title\"", "aria-level=3")
+        .replace("TRAILING", "text \"Count\" aria-level=3");
+    let (result, warnings) = contract::compile_warned(&source);
+    result.unwrap();
+    let lines: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "lower-level-without-heading")
+        .map(|w| w.span.line)
+        .collect();
+    assert_eq!(lines, [19]);
+}

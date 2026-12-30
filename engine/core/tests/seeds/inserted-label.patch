@@ -1,0 +1,13 @@
+# test: exact-core order_allocation a_position_label_reservation_can_refuse_after_an_insertion
+# expect: left: Ok(())
+--- a/engine/core/src/keyed.rs
++++ b/engine/core/src/keyed.rs
+@@ -629,7 +629,7 @@
+             return Err(CoreFault::TypeMismatch);
+         };
+         match self.binding.render_with_position {
+-            Some(render) => render(title, count, position).map(Cow::Owned),
++            Some(render) => Ok(Cow::Owned(render(title, count, position).unwrap_or_default())),
+             None => Ok(Cow::Borrowed(title)),
+         }
+     }

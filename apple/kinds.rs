@@ -31,6 +31,10 @@ pub fn native_kind(plan: &Plan, node: &NodesRow) -> Option<Kind> {
     )
 }
 
+#[path = "src/date_languages.rs"]
+mod dates;
+pub use dates::{control_limits, date_button, date_languages, single_date};
+
 pub fn scene_table() -> serde_json::Value {
     serde_json::from_str(include_str!("../scene/tables/scene.json")).expect("scene schema")
 }

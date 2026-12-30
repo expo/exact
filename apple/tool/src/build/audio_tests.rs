@@ -349,6 +349,7 @@ fn a_video_floats_with_the_audio_mode_and_only_then_links_its_window() {
     let id = serde_json::json!({"id":"org.exact.film","name":"Film"});
     let plain = serde_json::json!({ "app": id });
     let audio = serde_json::json!({"app":id,"host":{"ios":{"backgroundModes":["audio"]}}});
+    let home = "canStartPictureInPictureAutomaticallyFromInline";
     let check = |manifest: &serde_json::Value, command: &str, video: &str| {
         let plan = contract::compile(&format!("component App\n  state off = true\n  action go\n    {command}\n  action entered\n    off = true\n  view\n    column\n      {video}\n      button \"Go\" press=go\n")).unwrap();
         fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
@@ -370,14 +371,22 @@ fn a_video_floats_with_the_audio_mode_and_only_then_links_its_window() {
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         let engine = args.iter().any(|a| a.contains("exact_video_picture"));
         assert_eq!([linked, engine], [picture; 2]);
+        let automatic = sources
+            .iter()
+            .any(|s| s.ends_with("video/VideoAutomatic.swift"));
+        assert_eq!(automatic, video.contains(home) && picture);
         assert_eq!(!plist.background_modes.is_empty(), picture);
         Ok::<bool, String>(picture)
     };
     let video = r#"video "clip.mp4" id="clip""#;
     let request = r#"requestPictureInPicture("clip")"#;
     let entered = format!("{video} enterpictureinpicture=entered");
+    let never = format!("{video} {home}=false");
+    assert_eq!(check(&plain, "off = false", &never), Ok(false));
     for (command, leaf) in [
         (request, video),
+        ("off = false", &format!("{video} {home}=true")),
+        ("off = false", &format!("{video} {home}=off")),
         ("exitPictureInPicture()", video),
         ("off = false", &entered),
     ] {
@@ -483,6 +492,16 @@ fn only_audio_products_link_the_audio_row_and_player() {
         contract::compile("component App\n  view\n    audio \"assets/song.mp3\"\n").unwrap();
     let video =
         contract::compile("component App\n  view\n    video \"assets/demo.mp4\"\n").unwrap();
+    let best = contract::compile(
+        "component App\n  view\n    video \"https://example.com/master.m3u8\" -exact-video-start=\"best\"\n",
+    ).unwrap();
+    let poster = contract::compile(
+        r#"component App
+  view
+    video "assets/demo.mp4" poster="assets/cover.jpg"
+"#,
+    )
+    .unwrap();
     let heard = contract::compile("component App\n  state off = true\n  action halted\n    off = true\n  view\n    audio \"assets/song.mp3\" pause=halted\n").unwrap();
     let placed =
         contract::compile("component App\n  view\n    audio \"assets/song.mp3\" currentTime=75\n")
@@ -512,6 +531,8 @@ fn only_audio_products_link_the_audio_row_and_player() {
         (&timed_audio, true, false, true),
         (&measured, true, false, false),
         (&video, false, true, false),
+        (&best, false, true, false),
+        (&poster, false, true, false),
         (&sought, false, true, false),
         (&part, false, true, false),
         (&watched, false, true, false),
@@ -544,9 +565,16 @@ fn only_audio_products_link_the_audio_row_and_player() {
         let drives = playback.video_seek || playback.video_reports;
         let unlinked = core_archive_recipe("out", &archive, None).is_err();
         let cut = std::ptr::eq(plan, &part) || std::ptr::eq(plan, &mixed_part);
-        assert_eq!(unlinked, sound || drives || cut);
+        let covered = std::ptr::eq(plan, &poster);
+        let start = std::ptr::eq(plan, &best);
+        assert_eq!(unlinked, sound || drives || cut || covered || start);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_video_poster")),
+            covered
+        );
+        assert_eq!(args.iter().any(|a| a.contains("exact_video_start")), start);
         let sentence = std::ptr::eq(plan, &timed_audio);
         assert_eq!(
             args.iter().any(|a| a.contains("'exact_video_part'")),
@@ -567,8 +595,12 @@ fn only_audio_products_link_the_audio_row_and_player() {
             ("Audio", sound),
             ("AudioReports", events),
             ("AudioLevel", level),
+            ("VideoResolution", picture),
+            ("VideoStart", start),
             ("VideoSeek", playback.video_seek),
             ("VideoPart", cut),
+            ("VideoPoster", covered),
+            ("VideoPosterUIKit", covered),
             ("VideoReports", playback.video_reports),
             ("VideoReportsUIKit", playback.video_reports),
         ] {

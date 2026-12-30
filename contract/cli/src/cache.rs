@@ -30,6 +30,7 @@ pub(crate) struct LoweredKey {
     pub(crate) tier: contract_lower::ComponentTier,
     pub(crate) host: Option<String>,
     pub(crate) web_target: bool,
+    pub(crate) web_mounted_references: bool,
     pub(crate) declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 }
 
@@ -94,7 +95,7 @@ pub struct SessionCache {
     files: HashMap<FileKey, Entry<CachedFileUnit>>,
     designs: HashMap<[u8; 32], Entry<Arc<forma::Design>>>,
     data: HashMap<(PathBuf, [u8; 32]), Entry<Arc<str>>>,
-    pub(crate) lowered: Option<Box<Lowered>>,
+    pub(crate) lowered: Option<Arc<Lowered>>,
     stats: CacheStats,
 }
 
@@ -107,6 +108,20 @@ impl SessionCache {
     /// Reset hit/miss counters (useful between warm-edit benchmark turns).
     pub fn reset_stats(&mut self) {
         self.stats = CacheStats::default();
+    }
+
+    /// A cache that holds only this one's lowered plan, for a compile that can be dropped.
+    pub(crate) fn fork_lowered(&self) -> Self {
+        Self {
+            lowered: self.lowered.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Take the plan and the plan hits of a [`fork`](Self::fork_lowered) whose compile counts.
+    pub(crate) fn adopt_lowered(&mut self, fork: Self) {
+        self.lowered = fork.lowered;
+        self.stats.plan_hits += fork.stats.plan_hits;
     }
 
     /// Clear all cached entries.

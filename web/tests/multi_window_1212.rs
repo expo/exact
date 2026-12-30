@@ -254,6 +254,7 @@ fn an_adaptive_list_keeps_focus_when_a_detail_opens() {
         );
     let (_, site) = build_site("adaptive-list", &source);
     assert!(site.contains("[data-route-top=false]:not([data-route-list]) *"));
+    assert!(!site.contains(":has(~[data-route-split-empty])"));
     let release = "current=new Set(stack.map";
     assert!(
         !site.contains(release),
@@ -358,9 +359,10 @@ component NotFound
     assert!(html.contains("@container exact-split (min-width:600px)"));
     assert!(html.contains("data-route-list=\"260\" data-route-min=\"600\" data-route-col=\"0\""));
     assert!(html.contains("\"folders\":[260,600]"));
-    assert!(out.contains("container:exact-split/inline-size;min-inline-size:0"));
+    assert!(out.contains("container:exact-split exact-unfolded/inline-size;min-inline-size:0"));
     assert!(out.contains("@container exact-split (min-width:600px)"));
     assert!(out.contains("@container exact-split (min-width:960px)"));
+    assert!(!out.contains("@media not"));
     assert!(!out.contains("@media (min-width:600px)"));
     assert!(!out.contains("@media (min-width:960px)"));
     assert!(!out.contains("@media (width<"));
@@ -372,6 +374,9 @@ component NotFound
     assert!(out.contains("data-route-split-empty"));
     assert!(out.contains("data-route-list=\"260\" data-route-min=\"600\" data-route-col=\"0\""));
     assert!(out.contains("inset-inline-start:var(--exact-detail-offset,580px)!important"));
+    let detail = r#"[data-route-list="260"][data-route-min="600"][data-route-top=false]~"#;
+    let (css, _) = out.split_once("</style>").unwrap();
+    assert_eq!(css.matches(detail).count(), 1, "one rule for the detail");
     assert!(out.contains("ResizeObserver"));
     assert!(!out.contains("typeof innerWidth==='number'?innerWidth"));
     assert!(out.contains("routeSplits="));
@@ -392,7 +397,7 @@ component NotFound
     );
     let (_d_res, out_res) = build_site("resizable-split", &resizable_app);
     assert!(out_res.contains("routeSplitSyncRail"));
-    assert!(out_res.contains("routeSplitRestore(node);if(row.text"));
+    assert!(out_res.contains("routeSplitRestore(node,row.attrs.style);if(row.text"));
     assert!(out_res.contains("routeSplitKeyPrefix='exact:pane:"));
     assert!(out_res.contains("role','separator'"));
     assert!(out_res.contains("setPointerCapture"));
@@ -685,6 +690,7 @@ component NotFound
         !mem_js.contains("horizontal-viewport-segments"),
         "leaked foldable @media into --embed"
     );
+    assert!(!mem_js.contains("exact-unfolded"));
     assert!(
         !mem_js.contains("routeFoldMedia"),
         "leaked routeFoldMedia into --embed"
@@ -808,7 +814,7 @@ component NotFound
           disconnect() {{}}
         }};
         const makeEl = (tag) => {{
-          const props = new Map(), attrs = new Map(), listeners = new Map();
+          const props = new Map(), attrs = new Map(), events = new EventTarget();
           const el = {{
             tagName: tag.toUpperCase(),
             dataset: {{}},
@@ -826,18 +832,10 @@ component NotFound
             }},
             setAttribute(k, v) {{ attrs.set(k, String(v)); }},
             getAttribute(k) {{ return attrs.get(k) ?? null; }},
-            addEventListener(type, fn) {{
-              if (!listeners.has(type)) listeners.set(type, []);
-              listeners.get(type).push(fn);
-            }},
-            removeEventListener(type, fn) {{
-              const arr = listeners.get(type);
-              if (!arr) return;
-              const idx = arr.indexOf(fn);
-              if (idx >= 0) arr.splice(idx, 1);
-            }},
+            addEventListener: events.addEventListener.bind(events),
+            removeEventListener: events.removeEventListener.bind(events),
             dispatch(type, ev) {{
-              for (const fn of [...(listeners.get(type) || [])]) fn(ev);
+              events.dispatchEvent(Object.assign(new Event(type), ev));
             }},
             appendChild(child) {{
               child.remove();
@@ -902,7 +900,7 @@ component NotFound
         if (w0 < 200 || w1 < 200) throw Error(`minPane violated at 1000px: w0=${{w0}} w1=${{w1}}`);
         if (detailOffset !== w0 + w1) throw Error(`offset mismatch: ${{detailOffset}} vs ${{w0}}+${{w1}}`);
         if (1000 - detailOffset < 240) throw Error(`detail width starved at 1000px: detail=${{1000 - detailOffset}} (w0=${{w0}}, w1=${{w1}})`);
-        if (px(host, '--exact-detail-offset') !== detailOffset) throw Error('host detail offset mismatch');
+        if (host.style.getPropertyValue('--exact-detail-offset')) throw Error('the detail offset reaches unrelated siblings');
         const max0 = Number(sepFor('folders').getAttribute('aria-valuemax'));
         const max1 = Number(sepFor('notes').getAttribute('aria-valuemax'));
         // The second list gives way to the first, down to its minimum.
@@ -938,10 +936,15 @@ component NotFound
         const dragRight = (name, pointerId) => {{
           const sep = sepFor(name);
           sep.dispatch('pointerdown', {{ button: 0, pointerId, clientX: gripX(sep), preventDefault() {{}} }});
+          const before = gripX(sep);
+          sep.dispatch('pointermove', {{ pointerId: pointerId + 1, clientX: 1800, buttons: 1 }});
+          if (gripX(sep) !== before) throw Error('a second pointer moved the separator');
           sep.dispatch('pointermove', {{ pointerId, clientX: 2000, buttons: 1 }});
           checkDetail(`drag ${{name}}`);
         }};
+        const start = gripX(sepFor('notes'));
         dragRight('notes', 1);
+        if (gripX(sepFor('notes')) <= start) throw Error('the captured pointer did not move the separator');
         sepFor('notes').dispatch('pointerup', {{ pointerId: 1 }});
         dragRight('folders', 2);
 

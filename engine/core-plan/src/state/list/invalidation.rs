@@ -121,7 +121,7 @@ impl List {
                 self.measured_reads.forget(i);
                 let id = &old.row(i).identity;
                 self.invalidate_row(index, id)?;
-                self.sections.forget(|key| key == id);
+                self.sections.forget(|key| key == &**id);
             }
             Ok(())
         } else {
@@ -132,7 +132,7 @@ impl List {
     pub(super) fn invalidate_row(&self, index: &mut SizeIndex, id: &str) -> Result<(), IndexError> {
         if self.zeroes.borrow().contains(id) {
             self.zeroes.borrow_mut().remove(id);
-            index.restore_estimate(id)?;
+            index.restore_estimate(id, self.options.estimate)?;
         }
         index.invalidate_row(id).map(drop)
     }
@@ -148,7 +148,7 @@ impl List {
         }
         let keys = self.zeroes.borrow_mut().take();
         for key in &keys {
-            index.restore_estimate(key)?;
+            index.restore_estimate(key, self.options.estimate)?;
         }
         self.sections.forget(|_| true);
         index.invalidate_all()

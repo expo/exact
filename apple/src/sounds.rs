@@ -3,6 +3,19 @@ use crate::Session;
 use core::{ffi::c_void, ptr};
 pub use exact_core_engine::sounds::{Op, Voices};
 
+/// Read the bundle policy on the UIKit thread before posting visibility to a worker.
+pub fn stop_sequence(hidden: bool) -> bool {
+    #[cfg(all(target_os = "ios", exact_sounds, exact_page))]
+    unsafe {
+        extern "C" {
+            fn exact_sequence_background_audio() -> bool;
+        }
+        return hidden && !exact_sequence_background_audio();
+    }
+    #[cfg(not(all(target_os = "ios", exact_sounds, exact_page)))]
+    hidden
+}
+
 /// `at` is in milliseconds of device uptime. A change that leaves a value alone holds NaN.
 /// `text` is the file to play, or the reason a hit was dropped.
 #[repr(C)]
@@ -15,7 +28,8 @@ pub struct SoundRecord {
     pub ramp: f64,
     pub text: *const u8,
     pub text_len: usize,
-    /// 0 plays, 1 changes, 2 ends, 3 reports a dropped hit and 4 plays a loop.
+    /// 0 plays, 1 changes, 2 ends and 3 reports a dropped hit.
+    /// Play flags 4 and 8 select looping and ambient audio.
     pub kind: u32,
 }
 
@@ -46,8 +60,10 @@ impl SoundRecord {
                 rate,
                 pan,
                 looped,
+                ambient,
             } => {
-                (record.kind, record.id, text) = (if *looped { 4 } else { 0 }, *id, src);
+                (record.kind, record.id, text) =
+                    (4 * u32::from(*looped) + 8 * u32::from(*ambient), *id, src);
                 record.at += at;
                 (record.gain, record.rate, record.pan) = (*gain, *rate, *pan);
             }

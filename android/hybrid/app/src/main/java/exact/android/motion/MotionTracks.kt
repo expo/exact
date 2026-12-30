@@ -1,0 +1,26 @@
+package exact.android
+
+private object MotionResultsNative {
+    @JvmStatic external fun tracks(handle: Long, node: Long, now: Double, starting: String?): String
+}
+
+/** What the player of a canvas plays on a box. [starting] is the row of keyframes that the box has yet to start. */
+private fun playerTracks(handle: Long, key: Long, now: Double, starting: String?): List<String> =
+    MotionResultsNative.tracks(handle, key, now, starting).lines().filter { it.isNotEmpty() }
+
+/** The motions of a box that end by themselves or have ended, whether its own styles or a gesture's play them. */
+internal fun GestureController.motionTracks(id: Int): List<String> {
+    val h = handle
+    if (h == 0L) return emptyList()
+    val now = nowSeconds()
+    val slot = styles[id]
+    val starting = when {
+        slot?.pending != true -> null
+        // Without system animations they end as they start.
+        reducedMotion() -> ""
+        else -> slot.style.keyframes.orEmpty()
+    }
+    val own = if (slot == null) emptyList() else playerTracks(h, styleKey(id), now, starting)
+    val source = if (registrations[id]?.kind == 0) id else photos[id] ?: sheets[id] ?: return own
+    return own + playerTracks(h, source.toLong(), now, null).map { "gesture $it" }
+}

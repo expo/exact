@@ -1,8 +1,7 @@
 //! Extended grapheme cluster boundaries (UAX #29) over the generated properties.
 
 use crate::{
-    grapheme_break_class, indic_conjunct_break, is_extended_pictographic, GraphemeBreakClass as G,
-    IndicConjunctBreak as I,
+    cluster_classes, is_extended_pictographic, GraphemeBreakClass as G, IndicConjunctBreak as I,
 };
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -27,8 +26,7 @@ impl GraphemeState {
             self.previous = Some(Other);
             return split;
         }
-        let current = grapheme_break_class(ch);
-        let indic = indic_conjunct_break(ch);
+        let (current, indic) = cluster_classes(ch);
         let pict = is_extended_pictographic(ch);
         let split = match (self.previous, current) {
             (None, _) => true,

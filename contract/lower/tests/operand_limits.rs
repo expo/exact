@@ -53,7 +53,7 @@ fn line_of(source: &str, text: &str) -> u32 {
 }
 
 #[test]
-#[ignore = "full width: cargo test -p contract-lower --test operand_limits -- --ignored"]
+#[ignore = "full width: cargo test -p contract-lower --test all operand_limits:: -- --ignored"]
 fn a_collection_row_past_what_a_field_read_addresses_is_refused_at_its_declaration() {
     let last = ROW_FIELDS;
     let write = format!("action save(w: Wide)\n    write wides.set(w.id, f{last}=\"new\")");
@@ -77,7 +77,7 @@ fn a_collection_row_past_what_a_field_read_addresses_is_refused_at_its_declarati
 }
 
 #[test]
-#[ignore = "full width: cargo test -p contract-lower --test operand_limits -- --ignored"]
+#[ignore = "full width: cargo test -p contract-lower --test all operand_limits:: -- --ignored"]
 fn an_ordinary_shape_read_past_what_the_instruction_holds_is_refused_where_it_is_read() {
     let last = ROW_FIELDS;
     let rest = format!(
@@ -123,7 +123,7 @@ fn set_of_every_field(count: usize, lets: usize) -> String {
 }
 
 #[test]
-#[ignore = "full width: cargo test -p contract-lower --test operand_limits -- --ignored"]
+#[ignore = "full width: cargo test -p contract-lower --test all operand_limits:: -- --ignored"]
 fn a_set_that_holds_more_locals_than_an_instruction_addresses_is_refused_by_name() {
     // Each field ahead of the key is held in a local until the key is loaded:
     // a set of every field of the widest row with its key last holds 65,535,

@@ -1,7 +1,13 @@
 //! Glyphs of the platform's fonts, for what the bundled font does not have (LLP 1172.023.007 D4).
-use crate::{GlyphKey, Image, Item, Outline, Outlined, RasterKey, Shape, picture::Fit};
+use crate::{GlyphKey, Image, Outline, Outlined, RasterKey, Shape, picture::Fit};
 use exact_vector::record::Seg;
 use std::sync::Arc;
+
+/// What a platform font's glyph lowers to.
+pub(crate) enum Lowered {
+    Outlined(Outlined),
+    Image(Image),
+}
 
 /// A glyph of a platform's font, as a line of text names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,10 +37,10 @@ impl Letter {
         origin: [i32; 2],
         group: u32,
         colour: [u8; 4],
-    ) -> Option<Item> {
+    ) -> Option<Lowered> {
         match self {
             Self::Form(form) if form.is_empty() => None,
-            Self::Form(form) => Some(Item::Outlined(Outlined {
+            Self::Form(form) => Some(Lowered::Outlined(Outlined {
                 outline: Arc::new(Outline::letter(form.clone(), &key)),
                 origin,
                 group,
@@ -52,7 +58,12 @@ impl Letter {
                 };
                 (!shape.is_empty()).then(|| {
                     let key = RasterKey::new(*picture, [1, 1], Fit::Fill, &shape, scale);
-                    Item::Image(Image { key, shape, group })
+                    Lowered::Image(Image {
+                        key,
+                        enlarged: None,
+                        shape,
+                        group,
+                    })
                 })
             }
         }

@@ -250,6 +250,7 @@ fn cached_shortcuts_follow_relative_outputs() -> Result<()> {
         IntentTarget {
             out: &out,
             sdk: &sdk,
+            platform: "iOS",
             minimum_os: "18.0",
             triple: &triple,
             bundle: &out,

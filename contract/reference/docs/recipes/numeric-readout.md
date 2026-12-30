@@ -133,7 +133,7 @@ Size the number and unit separately so each follows its own text style.
 The Load button stands in for a reply. In an app, use the pending state
 of the request for `loading` and its result for `value`.
 
-**Targets** Web, iOS, Android, macOS
+**Targets** Web, iOS, Android, macOS, Linux
 
 ```contract
 component Distance:
@@ -159,5 +159,5 @@ component Distance:
 Only the two passive text leaves are hidden. Their columns paint the fills,
 and a screen reader can read “Distance” without reading the sample. Once
 loaded, the row exposes “42” and “km”. The real number takes its own width.
-Linux and Windows refuse `visibility`. Replace the two columns with
-`progress aria-label="Loading distance"` on those hosts.
+Windows refuses `visibility`. Replace the two columns with
+`progress aria-label="Loading distance"` there.

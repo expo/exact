@@ -141,3 +141,7 @@ final class SessionView: UIView {
   func splitColumnNav(_ outlet: UInt32, _ column: UInt32) -> UINavigationController? { nil }
   func teardownSplitColumns(_ outlet: UInt32) {}
 }
+
+extension SceneContent {
+  func followOrigin(_ host: SessionView) {}
+}

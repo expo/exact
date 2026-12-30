@@ -1,14 +1,15 @@
-check = "cargo test -p exact-apple-tool --lib --test plant_life_world --test product_paths -- --ignored --exact plant_life_builds_embedded_hud_with_metal_world_and_hello_links_zero_world notes_on_the_core_links_without_the_interim_engine build::origin_product_tests::origin_product_device_ledger_records_the_release_link --test-threads=1 --nocapture"
+check = "cargo test -p exact-apple-tool --no-fail-fast --lib --test plant_life_world --test product_paths -- --ignored --exact plant_life_builds_embedded_hud_with_metal_world_and_hello_links_zero_world notes_on_the_core_links_without_the_interim_engine build::origin_product_tests::origin_product_device_ledger_records_the_release_link build::origin_product_tests::only_a_declared_order_links_the_projected_fold build::origin_product_tests::origin_product_links_once_and_ordinary_products_keep_their_bytes selection::tests::suspension::suspension_receiver_follows_in_flight_work --test-threads=1 --nocapture"
 
 builds = "Link the simulator products, the two Notes device builds and the Notebook origin archive."
-exclusive = ["cache:apple-session", "target/skelios/simulator-hello-release", "target/skelios/device-notes-release"]
+simulator_slots = 1
+exclusive = ["simulator", "cache:apple-session", "target/skelios/simulator-hello-release", "target/skelios/device-notes-release"]
 prebuilt = ["cache:apple-simulator", "cache:apple-device"]
 
 gate = false
 daily = true
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple", "engine", "scene", "apps/plant-life", "apps/hello", "apps/notes", "game/fixtures/plant-life"]
-requires = ["xcrun --sdk iphoneos --show-sdk-path", "xcrun --sdk iphonesimulator --show-sdk-path"]
+paths = ["apple", "engine", "scene", "apps/plant-life", "apps/apple-list", "apps/hello", "apps/notes", "game/fixtures/plant-life"]
+requires = ["xcrun --find simctl", "xcrun --sdk iphoneos --show-sdk-path", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
-reason = "Compare the Metal symbols in Plant Life and Hello. Check the Notes device link map for dependencies on the interim engine and require the seeded build to retain them. Check the Notebook release against its selected collection links and byte ceilings."
+reason = "Compare the Metal symbols in Plant Life and Hello. Check the Notes device link map for dependencies on the interim engine and require the seeded build to retain them. Check that in-flight work selects the suspension receiver. Compare ordinary products before and after linking Notebook and launch the mismatched collection on a simulator. Check the Notebook release against its selected collection links and byte ceilings."

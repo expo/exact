@@ -113,6 +113,10 @@ pub enum Input {
         device: i32,
         at_ns: u64,
     },
+    /// The phone was shaken. It has no release.
+    Shake {
+        at_ns: u64,
+    },
     Cancel {
         at_ns: u64,
     },
@@ -583,6 +587,10 @@ impl Inputs {
             }
             Input::PadRemoved { device, at_ns } if self.pads.remove(device) => {
                 self.last_removal_ns = at_ns;
+                self.push(input);
+                Queued
+            }
+            Input::Shake { .. } if self.room(1) => {
                 self.push(input);
                 Queued
             }

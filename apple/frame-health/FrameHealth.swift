@@ -20,18 +20,11 @@ private final class FrameHealthTap: UITapGestureRecognizer, UIGestureRecognizerD
     delaysTouchesEnded = false
     delegate = self
     addTarget(self, action: #selector(showReport))
-    for phase in [
-      UIUpdateActionPhase.afterCATransactionCommit, .afterLowLatencyCATransactionCommit,
-    ] {
-      let lowLatency = phase == .afterLowLatencyCATransactionCommit
-      link.addAction(to: phase) { [weak self] _, info in
-        let finish = CACurrentMediaTime()
-        guard let self, !showingReport else { return }
-        counts.commit(at: finish, deadline: info.completionDeadlineTime, lowLatency: lowLatency)
-        counts.observerSeconds += CACurrentMediaTime() - finish
-      }
+    link.observeCommits { [weak self] finish, deadline, lowLatency in
+      guard let self, !showingReport else { return }
+      counts.commit(at: finish, deadline: deadline, lowLatency: lowLatency)
+      counts.observerSeconds += CACurrentMediaTime() - finish
     }
-    link.isEnabled = true
   }
 
   func gestureRecognizer(

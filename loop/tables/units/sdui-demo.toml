@@ -1,4 +1,4 @@
-check = "cargo test -p exact-sdui-server --test sdui_demo_e2e"
+check = "cargo test -p exact-sdui-server --test all sdui_demo_e2e::"
 measured_ms = 497
 budget_ms = 1000
 readings_ms = [495, 497, 488, 432, 376]
@@ -12,6 +12,7 @@ paths = [
     "layout/api/tests/support/allocations.rs",
     "sdui/server/src/demo.rs",
     "sdui/server/examples/sdui_demo_server.rs",
+    "sdui/server/tests/all.rs",
     "sdui/server/tests/sdui_demo_e2e.rs",
     "web/sdui",
     "web/src/sdui",

@@ -271,3 +271,50 @@ fn a_positioned_box_follows_its_longest_word_after_a_resize() {
         }
     }
 }
+
+/// 0 window > 1 badge, a text, or > 2 text. The least width of the badge is over its room, and the
+/// text fits it unwrapped, so its longest word was not asked for. Each change of that width comes
+/// alone and with one of the room.
+#[test]
+fn an_edit_after_another_least_width_of_a_fitted_box() {
+    let words = |n| text(style(Display::Block), n);
+    let window = |width, padding| BoxStyle {
+        position: Position::Relative,
+        padding: [px(0.), px(0.), px(0.), px(padding)],
+        ..sized(px(width), px(200.))
+    };
+    let leasts = [
+        px(100.),
+        px(50.),
+        LengthValue::Auto,
+        LengthValue::Percent(2.),
+        LengthValue::Percent(0.5),
+    ];
+    for inset in [1, 3] {
+        for direct in [true, false] {
+            let badge = |least| BoxStyle {
+                min_size: [least, LengthValue::Auto],
+                ..fitted(Display::Block, inset)
+            };
+            for first in [-1, -2, -3] {
+                let mut edits = vec![];
+                for least in leasts {
+                    for (width, padding) in [(60., 0.), (30., 0.), (30., 40.), (200., 0.)] {
+                        let at_least = |least| Edit::Style(1, badge(least));
+                        let room = Edit::Style(0, window(width, padding));
+                        edits.push(Edit::AtOnce(vec![at_least(least), room]));
+                        let at = if direct { 1 } else { 2 };
+                        edits.extend([-3, -1, -2].map(|n| Edit::Text(at, n)));
+                        edits.extend([at_least(px(100.)), at_least(least)]);
+                        edits.push(Edit::Text(at, first));
+                    }
+                }
+                let badge = match direct {
+                    true => text(badge(px(100.)), first),
+                    false => node(badge(px(100.)), vec![words(first)]),
+                };
+                assert_fresh(node(window(60., 0.), vec![badge]), &edits);
+            }
+        }
+    }
+}

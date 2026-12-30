@@ -152,13 +152,13 @@ enum ImagePriority: Int, Comparable {
 /// Drop cancelled entries and choose the newest of the highest priority in one pass.
 func nextImageFetch<Entry>(
   _ pending: inout [Entry], active: Int, limit: Int, lookahead: Int,
-  priority: (Entry) -> ImagePriority?
+  priority: (inout Entry) -> ImagePriority?
 ) -> Entry? {
   var write = 0
   var best = 0
   var highest = ImagePriority.prefetch
   for read in pending.indices {
-    guard let rank = priority(pending[read]) else { continue }
+    guard let rank = priority(&pending[read]) else { continue }
     if write != read { pending[write] = pending[read] }
     if rank >= highest {
       best = write
@@ -616,10 +616,10 @@ extension ImageLoader {
     return lookupDecoded(remoteCacheKey(url, pixels, fit, scale))
   }
 
-  func cachedAssetLoaded(named name: String, pixels: CGSize) -> LoadedImage? {
+  func cachedAssetLoaded(named name: String, pixels: CGSize, fit: UInt32 = 2) -> LoadedImage? {
     dispatchPrecondition(condition: .onQueue(.main))
     guard !pictures.expired(name) else { return nil }
-    return lookupAsset(assetKey(name, pixels).0)
+    return lookupAsset(AssetThumbnail(pixels: pixels, fit: fit).key(name))
   }
 
   func loadRemoteForRaster(

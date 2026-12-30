@@ -68,6 +68,10 @@ pub struct Shadows {
 impl Shadows {
     /// The text the plan carries, which the row's codec reads.
     pub fn css(&self) -> String {
+        self.css_with(Folded::css)
+    }
+
+    pub(crate) fn css_with(&self, color: impl Fn(&Folded) -> String) -> String {
         if self.list.is_empty() {
             return "none".into();
         }
@@ -81,7 +85,7 @@ impl Shadows {
                 out.push(' ');
             }
             match &s.color {
-                Some(c) => out.push_str(&c.css()),
+                Some(c) => out.push_str(&color(c)),
                 None => out.push_str("currentcolor"),
             }
             out

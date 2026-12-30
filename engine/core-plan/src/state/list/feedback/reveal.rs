@@ -3,15 +3,9 @@
 use super::*;
 use crate::native_tables::scroll_edges;
 
-/// The clip offset that shows a span of content, as the hosts align it: scroll padding keeps as
-/// much clearance as leaves the span visible.
-fn align(
-    block: &str,
-    from: f64,
-    port: f64,
-    [top, bottom]: [f64; 2],
-    [above, below]: [f64; 2],
-) -> f64 {
+/// The clip offsets that show a span of content at the start and at the end of a port, as the
+/// hosts align it: scroll padding keeps as much clearance as leaves the span visible.
+fn edges(port: f64, [top, bottom]: [f64; 2], [above, below]: [f64; 2]) -> [f64; 2] {
     // Negative margins can leave nothing of the target.
     let bottom = bottom.max(top);
     let spare = (port - (bottom - top)).max(0.);
@@ -20,7 +14,10 @@ fn align(
     } else {
         1.
     };
-    let (start, end) = (top - above * scale, bottom + below * scale - port);
+    [top - above * scale, bottom + below * scale - port]
+}
+
+fn align(block: &str, from: f64, [start, end]: [f64; 2]) -> f64 {
     match block {
         "center" => (start + end) / 2.,
         "end" => end,
@@ -56,23 +53,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         id: SlotId,
         block: &str,
         start: Option<f64>,
-        [top, bottom]: [f64; 2],
+        span: [f64; 2],
         margins: [f64; 2],
     ) -> Option<f64> {
         let list = self.list(id)?;
         let index = list.index.borrow();
-        let port = self.list_port(id)?;
         let from = match start {
             Some(at) => at + index.leading(),
             None if cfg!(exact_android_canvas) || self.hostless_lists() => list.observed_offset,
             None => list.offset + index.leading(),
         };
-        let height = f64::from(port.height);
+        self.reach(id, align(block, from, self.edges(id, span, margins)?))
+    }
+
+    /// The offsets at which a list shows a target with its margins at the start and at the end.
+    pub(super) fn edges(
+        &self,
+        id: SlotId,
+        [top, bottom]: [f64; 2],
+        margins: [f64; 2],
+    ) -> Option<[f64; 2]> {
+        let height = f64::from(self.list_port(id)?.height);
         // The host needs the target in the window that a longer margin would take it out of.
         let [above, below] = margins.map(|edge| edge.min(height).max(top - bottom));
         let span = [top - above, bottom + below];
-        let clear = self.clearance(id, false, list.options.across());
-        self.reach(id, align(block, from, height, span, clear))
+        let clear = self.clearance(id, false, self.list(id)?.options.across());
+        Some(edges(height, span, clear))
     }
 
     /// An offset within a list's range.
@@ -95,6 +101,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let above = tops.clone().take_while(|(_, from)| *from >= 0.).last();
         let (slot, from) = above.or_else(|| tops.clone().next())?;
         Some((slot, Some(from)))
+    }
+
+    /// The key of the row at an offset of the clip, mounted or not, and the offset from its top.
+    #[cfg(not(exact_core_no_std))]
+    pub fn reading_row(&self, id: SlotId, at: f64) -> Option<(Rc<str>, f64)> {
+        let index = self.list(id)?.index.borrow();
+        let at = at - index.leading();
+        let row = index.row_at(at.max(0.)).ok()??;
+        Some((index.held_key(row)?, at - index.prefix(row)?))
+    }
+
+    /// The offset of the clip at a place that [`Self::reading_row`] gave.
+    #[cfg(not(exact_core_no_std))]
+    pub fn reading_offset(&self, id: SlotId, (key, from): &(Rc<str>, f64)) -> Option<f64> {
+        let index = self.list(id)?.index.borrow();
+        let top = index.prefix(index.position(key)?)?;
+        Some(index.leading() + top + from)
     }
 
     /// Mount the rows that the windowed list around an element will show when a host reveals it.
@@ -153,6 +176,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .zip(self.list_port(id))
                 .is_none_or(|(at, port)| list.glides_to(start, at, port.height));
         if glides {
+            if list.placement.planner.pinned() {
+                self.note_end(id, |session| place(session, laid_out(session)?));
+            }
             return Ok(());
         }
         // The heights of the rows above can change while the window settles.
@@ -182,11 +208,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .is_none_or(|(first, row)| list.index.borrow().range_measured(first..row + 1));
         let stands = |at| settled && list.fills_port_at(&list.index.borrow(), at);
         if landing(self).is_none_or(stands) {
+            self.note_end(id, landing);
             return Ok(());
         }
         let (list, _) = self.window_mut(id).expect("mounted list");
         list.placement.reveal(block == "nearest");
-        self.settle_window(id, landing)
+        self.settle_window(id, landing)?;
+        self.note_end(id, landing);
+        Ok(())
+    }
+
+    /// Record whether the last reveal ends at the end of its list. AppKit reports that itself.
+    pub(super) fn note_end(&mut self, id: SlotId, target: impl Fn(&Self) -> Option<f64>) {
+        let end = self.window_position(id).zip(target(self));
+        let to_end = end.is_some_and(|((_, end), at)| at >= end - super::placement::PIXEL);
+        if let Some((list, _)) = self.window_mut(id) {
+            list.placement.to_end = to_end && !cfg!(exact_host_appkit);
+        }
+    }
+
+    pub fn hostless_lists(&self) -> bool {
+        #[cfg(exact_core_product)]
+        return false;
+        #[cfg(not(exact_core_product))]
+        self.state
+            .as_ref()
+            .and_then(|s| s.region.as_ref())
+            .is_some_and(|r| r.hostless_lists)
     }
 
     /// The scroller that contains a node, its child around the node, and the node's left and top

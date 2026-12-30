@@ -36,6 +36,7 @@ pub const FIELDS: &[&str] = &[
     "displayMode",
     "fullscreen",
     "arrangementAvailable",
+    "liquidGlassAvailable",
     "devicePosture",
     "horizontalViewportSegments",
     "verticalViewportSegments",
@@ -52,9 +53,10 @@ pub const FIELDS: &[&str] = &[
 ];
 
 /// The boolean fields that no browser reports. A document reads each as `false`.
-pub const NOT_IN_A_BROWSER: [&str; 4] = [
+pub const NOT_IN_A_BROWSER: [&str; 5] = [
     "accessibilityTextSize",
     "arrangementAvailable",
+    "liquidGlassAvailable",
     "differentiateWithoutColor",
     "showBorders",
 ];
@@ -531,7 +533,11 @@ impl Preferences {
 
     /// `"light"` or `"dark"`, CSS's words for the system's scheme.
     pub fn color_scheme(self) -> &'static str {
-        if self.dark { "dark" } else { "light" }
+        if self.dark {
+            "dark"
+        } else {
+            "light"
+        }
     }
 }
 
@@ -639,7 +645,7 @@ impl Viewport {
             "fullscreen" => Some(Value::Bool(
                 self.preferences.display_mode == DisplayMode::Fullscreen,
             )),
-            "arrangementAvailable" => Some(Value::Bool(false)),
+            "arrangementAvailable" | "liquidGlassAvailable" => Some(Value::Bool(false)),
             "devicePosture" => Some(Value::str(self.fold.posture.keyword())),
             "horizontalViewportSegments" => Some(Value::Number(f64::from(self.fold.cols))),
             "verticalViewportSegments" => Some(Value::Number(f64::from(self.fold.rows))),
@@ -660,7 +666,7 @@ impl Viewport {
 #[cfg(test)]
 mod tests {
     use super::{
-        Contrast, FIELDS, Fold, Pointer, Posture, Preferences, Value, Viewport, even_segments,
+        even_segments, Contrast, Fold, Pointer, Posture, Preferences, Value, Viewport, FIELDS,
     };
 
     #[test]
@@ -692,9 +698,6 @@ mod tests {
     fn fold_fields_fill_by_name_and_default_flat() {
         use exact_plan::Value;
 
-        /// Refusal returned when a viewport or fold fact is non-finite or out of range.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct InvalidViewport;
         let v = Viewport::default();
         assert_eq!(v.fold, Fold::FLAT);
         assert_eq!(v.field("devicePosture"), Some(Value::str("continuous")));
@@ -730,22 +733,18 @@ mod tests {
         assert_eq!(Posture::from_keyword("open"), None);
         assert_eq!(Posture::from_bits(0), Posture::Continuous);
         assert_eq!(Posture::from_bits(1).keyword(), "folded");
-        assert!(
-            Fold {
-                cols: 0,
-                ..Fold::FLAT
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(
-            Fold {
-                rows: 0,
-                ..Fold::FLAT
-            }
-            .validate()
-            .is_err()
-        );
+        assert!(Fold {
+            cols: 0,
+            ..Fold::FLAT
+        }
+        .validate()
+        .is_err());
+        assert!(Fold {
+            rows: 0,
+            ..Fold::FLAT
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]

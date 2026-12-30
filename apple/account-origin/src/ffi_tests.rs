@@ -102,7 +102,14 @@ fn an_answer_carries_its_headers_and_a_redirect_reaches_the_door() {
     let headers = encode_headers(&[("Location".into(), "https://elsewhere.example/".into())]);
     // SAFETY: `done` is boxed as `send` boxes it, and answered once.
     unsafe {
-        let done = Box::into_raw(Box::new(CarrierRequest(None, done))).cast();
+        let pending = Pending {
+            done,
+            #[cfg(feature = "account-actor")]
+            proxy: 1234,
+        };
+        let done = Box::into_raw(Box::new(CarrierRequest(None, pending))).cast();
+        #[cfg(feature = "account-actor")]
+        assert_eq!(exact_account_origin_proxy(done), 1234);
         exact_account_origin_answered(done, 307, headers.as_ptr(), headers.len(), b"x".as_ptr(), 1);
     }
     match heard.recv().unwrap() {
@@ -131,6 +138,93 @@ fn seeded_macos_account_lease_follows_the_rows_even_with_a_different_home() {
     let app = "com.exact.notes";
     let root = tempfile::tempdir().unwrap();
     let support = root.path().join(app);
-    let store = account_store(app, &support).unwrap();
+    let store = account_store(app, &support, None).unwrap();
     assert_eq!(store.lease_path().parent(), Some(support.as_path()));
+}
+
+#[path = "../tests/support/mod.rs"]
+mod support;
+
+#[test]
+fn a_share_joins_the_apps_turn_and_never_follows_a_new_login() {
+    use exact_auth_oauth::{AuthSessionController, LoopbackHttpTransport, Prepared};
+    use std::time::Duration;
+    let world = support::World::local();
+    let mut host = world.launch(crate::Startup::Active);
+    host.sign_in("acct-a");
+    let store = world.backend();
+    let mut app = AuthSessionController::new(world.auth(), &store, LoopbackHttpTransport).unwrap();
+    app.load_initial().unwrap();
+    let revision = app.committed();
+    let record = crate::write_record(&world.auth(), &[]);
+    let attempt = |turn, budget| {
+        share::refresh(
+            &world.backend(),
+            &record,
+            revision,
+            turn,
+            host.carrier.clone(),
+            Instant::now() + budget,
+            std::thread::sleep,
+        )
+    };
+    let Prepared::Send(held) = app.begin_refresh().unwrap() else {
+        panic!("expected an exclusive refresh")
+    };
+    // The app owns this turn until the provider's reply is committed.
+    assert!(attempt(0, Duration::from_millis(100)).is_none());
+    assert_eq!(world.provider().refreshes(), 0);
+    app.complete_refresh(held.send(&LoopbackHttpTransport))
+        .result()
+        .unwrap();
+    let budget = Duration::from_secs(10);
+    assert!(attempt(0, budget).is_some());
+    assert_eq!(world.provider().refreshes(), 1);
+    assert!(attempt(1, budget).is_some());
+    assert_eq!(world.provider().refreshes(), 2);
+    world.sign_out_elsewhere();
+    assert!(attempt(2, budget).is_none());
+    assert_eq!(world.provider().refreshes(), 2);
+}
+
+#[test]
+fn a_share_can_refresh_after_the_apps_request_fails() {
+    use exact_auth_test_idp::FaultConfig;
+    let world = support::World::new();
+    let mut host = world.launch(crate::Startup::Active);
+    host.carrier.hold.store(true, SeqCst);
+    host.sign_in("acct-a");
+    assert!(!host.origin.refreshing());
+    world.provider().expire_access();
+    host.carrier.release();
+    host.carrier.hold_tokens.store(true, SeqCst);
+    host.settle();
+    assert!(host.origin.refreshing());
+    assert_eq!(host.carrier.held_tokens().len(), 1);
+
+    let result = share::refresh(
+        &world.backend(),
+        &crate::write_record(&world.auth(), &[]),
+        host.origin.snapshot().unwrap().generation,
+        0,
+        host.carrier.clone(),
+        Instant::now() + std::time::Duration::from_secs(10),
+        |_| {
+            // Let the app's refresh fail only once the sheet has joined it.
+            assert!(
+                host.origin.refreshing(),
+                "the app already released its refresh"
+            );
+            world.provider().set_faults(FaultConfig {
+                http_500_token: true,
+                ..Default::default()
+            });
+            host.carrier.release();
+            host.settle();
+            world.provider().set_faults(Default::default());
+        },
+    );
+    assert!(!host.origin.refreshing());
+    assert!(result.is_some());
+    assert_eq!(world.provider().refreshes(), 2);
 }

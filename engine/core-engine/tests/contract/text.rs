@@ -107,7 +107,6 @@ fn passive_box_selection_exclusion_keeps_the_bare_scene() {
     assert_eq!(render(r#"user-select="none""#), render(""));
 }
 
-#[cfg(exact_typography)]
 #[test]
 fn shown_hyphens_match_the_paragraph_without_changing_source_offsets() {
     let plan = contract::compile(concat!(
@@ -661,6 +660,8 @@ fn assert_scroll_end(engine: &mut exact_core_engine::CoreEngine, node: u32, maxi
 fn a_controlled_editor_discards_a_refused_edit_and_measures_the_next_key() {
     use super::find;
     use exact_engine_api::Event;
+    // The refused size puts each character of the last text on its own line, past the range of the
+    // layout. Without its hyphen the text would be one word, which stays on one line.
     let plan = contract::compile(r#"component App:
   state keys = ["first"]
   state draft = "one\ntwo"
@@ -675,7 +676,7 @@ fn a_controlled_editor_discards_a_refused_edit_and_measures_the_next_key() {
       for k in keys key=k:
         textarea testId=k aria-label="Composer" width=80 font-size=16 field-sizing="content" value=(k == "first" ? draft : "A\nB\nC") input=edit
       text draft testId="accepted"
-      text "abcdefghijkl"
+      text "abcdef-ghijk"
       button "Replace" testId="replace" press=replace
 "#).unwrap();
     let mut inputs = host(sample(80.));

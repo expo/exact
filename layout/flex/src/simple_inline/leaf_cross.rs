@@ -11,6 +11,21 @@ fn baseline_holds(baseline: Option<U>, cap: OptU, req: Option<U>) -> bool {
     cap.is_some() && cap == req || baseline.is_none_or(holds)
 }
 
+/// The baseline of a leaf item of a column, which its host gave before the leaf had its height.
+#[inline(always)]
+pub(super) fn column_baseline(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    style: &BoxStyle,
+    baseline: Option<U>,
+) -> Option<U> {
+    // Only a leaf with a basis takes a share of a column that its content does not count in.
+    if !style.flex_basis.is_auto() && is_unread(tree, node, style) {
+        return Some(Baselines::UNREAD);
+    }
+    baseline
+}
+
 /// Measures a leaf at the content size `known`. Out of line: most leaves keep the measurement
 /// that gave them their base size, or only wrap.
 #[cold]
@@ -99,7 +114,10 @@ pub(super) fn measure_leaf_cross(
                 it.nat_w = max_w;
                 it.nat_h = nat_h;
                 it.nat_block_cap = OptU::some(h_content);
-                (it.nat_w, bl)
+                (
+                    it.nat_w,
+                    column_baseline(tree, it.node, tree.style(it.node), bl),
+                )
             };
             it.cross_used = it.clamp(0, w_c + it.edges[0]);
             // A maximum narrower than the text wraps it.
@@ -126,18 +144,44 @@ pub(super) fn measure_leaf_cross(
     Some(())
 }
 
-/// The baseline of a leaf whose border height `height` is too short for its content. `None`
-/// where its lines show below the box, which only the general solver reports.
+/// Reads the baseline of a leaf again that its column's line stretches. Its height was measured at
+/// a width at which it wraps. In a wider line other glyphs can be on its first line, and the height
+/// stays (CSS Flexbox 1 §9.4).
+#[cold]
+#[inline(never)]
+pub(super) fn unwrap_leaf(
+    it: &mut SimpleItem,
+    line_cross: U,
+    tree: &dyn LayoutTree,
+    env: EnvRevision,
+    leaf_memos: &mut Pages<LeafMemo>,
+) -> Option<()> {
+    let wraps = it.nat_w + it.edges[0] > it.cross_used;
+    let is_unread = it.baselines.first.is_none_or(Baselines::is_unread);
+    if !it.is_leaf() || !it.stretch() || !wraps || is_unread {
+        return Some(());
+    }
+    let cross = it.clamp(0, unit(i64::from(line_cross.raw()) - it.margin_sum(0)));
+    if cross == it.cross_used {
+        return Some(());
+    }
+    it.cross_known = OptU::some(cross);
+    it.set_measured_constrained(false);
+    measure_leaf_cross(1, false, it, tree, env, leaf_memos)
+}
+
+/// The baseline of a leaf whose border height `height` is too short for its content.
 #[cold]
 #[inline(never)]
 pub(super) fn cut_leaf_baseline(
     tree: &dyn LayoutTree,
     it: &SimpleItem,
     height: U,
-) -> Option<Option<U>> {
+    cold: &mut ColdContext<'_>,
+) -> Option<U> {
     let src = tree.leaf_source(it.node).flatten()?;
     if shows_overflow(src.as_ref(), tree, it.node) {
-        return None;
+        cold.note_reach(it.node);
     }
     let mut baseline = it.baselines.first;
     if src.baseline_stays_in_box() {
@@ -147,7 +191,7 @@ pub(super) fn cut_leaf_baseline(
     if tree.style(it.node).is_scroll_container() {
         baseline = baseline.min(Some(height));
     }
-    Some(baseline)
+    baseline
 }
 
 /// Finds the baseline that items of each line share, and widens the lines to what reaches

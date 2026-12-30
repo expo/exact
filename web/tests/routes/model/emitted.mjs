@@ -321,8 +321,10 @@ export function site(out, prepareScript, variant = '') {
       if (!scripts.has(row.document)) {
         const html = inlineDevelopment(out, readFileSync(join(out, row.document), 'utf8'));
         const blocks = [...html.matchAll(/<script(?: data-exact-(?:inspector|route-requests))?>([\s\S]*?)<\/script>/g)].map(match => match[1]);
-        const activation = blocks.pop();
+        let activation = blocks.pop();
         if (!activation) throw Error('no activation in ' + row.document);
+        // A page with a long script waits for its first event. The model drives the session at once.
+        if (activation.includes('function _boot(')) activation = once(activation, /if\(!aw&&\(location\.search.*?\)\)wake\(\);/, 'wake();');
         if (html.includes('<script type="importmap">')) {
           if (prepareScript) throw Error('Expected inline script for ' + variant);
           scripts.set(row.document, {split: splitScript(out, html, activation)});
@@ -544,7 +546,7 @@ function emitted(site, seed, mutate, walk = false, trip = false, authored = fals
     root = document.body = new Pane('body', document);
     document.currentScript = { parentNode: root, parentElement: root, replaceWith() {}, remove() {} };
     const context = vm.createContext({
-      document, location, history, navigation, console, crypto, URL, URLSearchParams, AbortController, DOMException, structuredClone, performance, setTimeout: f => timers.push(f), clearTimeout() {},
+      document, location, history, navigation, console, crypto, URL, URLSearchParams, AbortController, DOMException, structuredClone, performance, queueMicrotask, setTimeout: f => timers.push(f), clearTimeout() {},
       Element: RouteNode, CSS: routeCSS, matchMedia: routeMedia,
       requestAnimationFrame() {}, scrollTo() {}, getComputedStyle: () => ({ visibility: 'visible' }), scrollX: 0, scrollY: 0,
       MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },

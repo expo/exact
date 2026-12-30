@@ -208,10 +208,40 @@ impl ActivityFixture {
         }
     }
 
+    /// One of the shell's own sources.
+    fn java(&self, file: &str) -> PathBuf {
+        self.sources.join("../../java/dev/exact/shell").join(file)
+    }
+
+    /// The world's surface and its tests, over the classes `compile` made.
+    /// `WorldInputTest.java` also stands in for the world's glyphs.
+    fn compile_world(&self) {
+        let classes = &self.classes.0;
+        checked(
+            Command::new(self.home.join("bin/javac"))
+                .args(["--release", "17", "-sourcepath"])
+                .arg(&self.sources)
+                .arg("-cp")
+                .arg(classes)
+                .arg("-d")
+                .arg(classes)
+                .arg(self.java("ExactWorldSurface.java"))
+                .arg(self.sources.join("dev/exact/shell/WorldInputTest.java"))
+                .arg(self.sources.join("dev/exact/shell/ShakeTest.java")),
+        );
+    }
+
     fn compile(&self, activity: &str) {
+        let shake = fs::read_to_string(self.java("ExactShake.java")).unwrap();
+        self.compile_with(activity, &shake);
+    }
+
+    fn compile_with(&self, activity: &str, shake: &str) {
         let classes = &self.classes.0;
         let source = classes.join("ExactSurfaceActivity.java");
+        let shake_source = classes.join("ExactShake.java");
         fs::write(&source, activity).unwrap();
+        fs::write(&shake_source, shake).unwrap();
         checked(
             Command::new(self.home.join("bin/javac"))
                 .args(["--release", "17", "-sourcepath"])
@@ -221,6 +251,7 @@ impl ActivityFixture {
                 .arg("-h")
                 .arg(classes)
                 .arg(&source)
+                .arg(&shake_source)
                 .arg(self.sources.join("dev/exact/shell/ActivityStatusTest.java")),
         );
     }
@@ -263,20 +294,8 @@ impl ActivityFixture {
 fn world_forwards_removals_only_while_ready_and_unregisters_before_teardown() {
     let fixture = ActivityFixture::new("world-input");
     fixture.compile(JAVA);
+    fixture.compile_world();
     let classes = &fixture.classes.0;
-    checked(
-        Command::new(fixture.home.join("bin/javac"))
-            .args(["--release", "17", "-sourcepath"])
-            .arg(&fixture.sources)
-            .arg("-d")
-            .arg(classes)
-            .arg(
-                fixture
-                    .sources
-                    .join("../../java/dev/exact/shell/ExactWorldSurface.java"),
-            )
-            .arg(fixture.sources.join("dev/exact/shell/WorldInputTest.java")),
-    );
     fixture.link(BOUNDARY_FINGERPRINT);
     checked(
         Command::new(fixture.home.join("bin/java"))
@@ -285,6 +304,68 @@ fn world_forwards_removals_only_while_ready_and_unregisters_before_teardown() {
             .arg(classes)
             .arg("dev.exact.shell.WorldInputTest"),
     );
+}
+
+/// Every seed breaks one rule of when the sensor is read, or of what counts as a shake.
+#[test]
+fn a_shake_reaches_the_game_once_and_the_sensor_rests_otherwise() {
+    const SHAKE: &str = include_str!("../../java/dev/exact/shell/ExactShake.java");
+    let samples =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../game/web/tests/shake-samples.txt");
+    let run = |label: &str, shake: &str, case: &str| {
+        let fixture = ActivityFixture::new(&format!("shake-{label}"));
+        fixture.compile_with(JAVA, shake);
+        fixture.compile_world();
+        fixture.link(BOUNDARY_FINGERPRINT);
+        let classes = &fixture.classes.0;
+        Command::new(fixture.home.join("bin/java"))
+            .arg(format!("-Djava.library.path={}", classes.display()))
+            .arg("-cp")
+            .arg(classes)
+            .args(["dev.exact.shell.ShakeTest", case])
+            .arg(&samples)
+            .output()
+            .unwrap()
+    };
+    let passes = |case: &str| {
+        let output = run(case, SHAKE, case);
+        let failure = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{case}: {failure}");
+    };
+    let refuses = &|label: &str, rule: &str, seed: &str, reason: &str| {
+        assert_eq!(SHAKE.matches(rule).count(), 1, "{rule}");
+        let output = run(label, &SHAKE.replacen(rule, seed, 1), "activity");
+        let failure = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && failure.contains(reason),
+            "{rule}: {failure}"
+        );
+    };
+    std::thread::scope(|jvms| {
+        jvms.spawn(|| passes("activity"));
+        jvms.spawn(|| passes("world"));
+        for (label, rule, seed, reason) in [
+            ("wanted", "wanted && resumed", "resumed", "with no shake"),
+            ("focused", "resumed && focused", "resumed", "without focus"),
+            ("closed", "&& !closed", "", "leaked the listener"),
+            (
+                "late",
+                "if (reading == null) return;",
+                "if (reading == null) reading = new Recognizer();",
+                "a late sample reached native",
+            ),
+            ("weak", "SWING = 12", "SWING = 4", "held 1 shakes, not 0"),
+            ("peaks", "done = true;", "", "shake held"),
+            (
+                "finite",
+                "if (!Double.isFinite(x + y + z + now)) return false;",
+                "",
+                "with-no-number held 0 shakes, not 1",
+            ),
+        ] {
+            jvms.spawn(move || refuses(label, rule, seed, reason));
+        }
+    });
 }
 
 #[test]

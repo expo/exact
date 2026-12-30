@@ -473,10 +473,11 @@ pub(super) fn sibling_use_fix(
     let spec = format!("./{}", matches[0]);
     let parsed_self = contract_syntax::parse(text).ok();
     // A name in a `by platform` line must be in each platform's file, so the fix adds none there.
-    let use_line = match parsed_self
-        .as_ref()
-        .and_then(|f| f.uses.iter().find(|u| u.path == spec && !u.by_platform))
-    {
+    let use_line = match parsed_self.as_ref().and_then(|f| {
+        f.uses
+            .iter()
+            .find(|u| u.path == spec && !u.by_platform && u.namespace.is_none())
+    }) {
         Some(existing) => {
             let mut all: Vec<String> = existing
                 .names

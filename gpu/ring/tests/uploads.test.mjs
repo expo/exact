@@ -144,7 +144,7 @@ async function bounded(size, api) {
     s.submit(live(size, 1, 4n));
     await Promise.resolve(); await Promise.resolve();
     const replies = decodeReplies(s.device.poll());
-    assert(replies.some(r => r.body.name === 'Fault' && r.body.reason.includes('buffer range')), 'buffer overrun is refused');
+    assert(replies.some(r => r.body.name === 'Refused' && r.body.refusal.reason.startsWith('buffer usage or bounds')), 'buffer overrun is refused');
     assert.deepEqual(s.counts(), before, 'overrun has no upload effect');
   } finally { s.device.free(); }
 }
@@ -170,6 +170,6 @@ test('each independent pool limit and the range guard refuse their retained muta
   for (const [name, size, from, to, reason] of [
     ['destinations', 320000, 'this.#uploads.size>=4||', '', /at most twelve/],
     ['bytes', 7600000, '||this.#uploadBytes+size*3>33554432', '', /at most 32 MiB/],
-    ['range', 320000, 'if(offset%4||bytes.length%4||offset>target.size||bytes.length>target.size-offset)', 'if(false)', /buffer overrun is refused/],
+    ['range', 320000, 'offset+length>number(size)', 'false', /buffer overrun is refused/],
   ]) await assert.rejects(bounded(size, await mutant(name, from, to)), reason);
 }, 60000);

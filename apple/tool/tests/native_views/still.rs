@@ -16,7 +16,7 @@ fn still_camera_permission() -> Result<()> {
 #[ignore = "runs the viewfinder over substitute camera frames on an owned iOS simulator"]
 fn still_camera_frames() -> Result<()> {
     let media = repo_root().join("modules/packages/media");
-    let app = media.join("tests/still");
+    let app = media.with_file_name("vision").join("tests/camera");
     let built = contract::compile_path_for_build(
         &app.join("app.contract"),
         Default::default(),
@@ -63,6 +63,9 @@ fn still_camera_frames() -> Result<()> {
         out.to_str().unwrap(),
         "-L",
         out.to_str().unwrap(),
+        "-D",
+        "EXACT_CAMERA_SHOTS",
+        "-lExactVision",
         "-lExactAppModules",
         "-lExactModules",
         out.join("ExactMediaBindings.swift").to_str().unwrap(),

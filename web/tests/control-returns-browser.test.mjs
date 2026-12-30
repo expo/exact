@@ -561,7 +561,7 @@ ${rows}`;
     for (const [engine, br] of [['firefox', firefox], ...(webkit ? [['webkit', webkit]] : [])]) {
       await expectReject(() => drive(br, publish('commit-select',mode,fixture('controlled','select')),
         page => compositionOnce(page, engine, 'select'),
-        html => seed(html, 'n._ending=n.value;', 'n._ending=false;')),
+        html => seed(html, 'n._ending=n.value;', 'n._ending=null;')),
         'composition reader count');
     }
   });
