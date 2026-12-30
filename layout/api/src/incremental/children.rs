@@ -543,14 +543,14 @@ impl SavedChildren<'_> {
             if state.arena.with(placed.fragment, |f| f.node) != key {
                 return None;
             }
-            let current = state.patched_live.get(&key).map(|p| p.0).or_else(|| {
-                state
-                    .caches
-                    .observation(&key)
-                    .filter(|obs| obs.parent() == Some(self.node))
-                    .filter(|obs| obs.parent_run == self.mark.serial)
-                    .and_then(ObservedNode::accepted)
-            });
+            let recorded = (state.caches.observation(&key))
+                .filter(|obs| obs.parent() == Some(self.node))
+                .filter(|obs| obs.parent_run == self.mark.serial);
+            let current = match (state.patched_live.get(&key), recorded) {
+                (Some(live), _) => Some(live.0),
+                (None, Some(obs)) => Some(obs.layout_in(&state.arena, placed.fragment)?),
+                (None, None) => None,
+            };
             if let Some(fragment) = current {
                 let current = PlacedChild { fragment, ..placed };
                 saved.children.replace(&state.arena, i, current);
@@ -644,6 +644,12 @@ impl ObservedNode {
     #[inline]
     pub(crate) fn several_layouts(&self) -> bool {
         self.layouts().any(|id| Some(id) != self.accepted())
+    }
+    /// The layout it answered with in the space of `placed`. A run can ask it at other widths later.
+    fn layout_in(&self, arena: &FragmentArena, placed: FragmentId) -> Option<FragmentId> {
+        let same = |&id: &FragmentId| arena.with_pair(placed, id, |a, b| a.key.0 == b.key.0);
+        let asked = || self.layouts().filter(same).last();
+        self.accepted().filter(same).or_else(asked)
     }
 }
 impl LayoutJob {

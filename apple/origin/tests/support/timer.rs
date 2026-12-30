@@ -218,6 +218,55 @@ fn a_timer_origin_session_arms_its_deadline_and_fires_its_wake_on_the_host_clock
 
 const AFTER_250: &str = "  state fired = false\n  action tick\n    fired = true\n  action close\n    fired = false\n  task wait when !fired key=fired\n    after(250, tick)\n";
 
+#[test]
+fn a_reopened_collection_accepts_only_a_complete_window_record() {
+    let app = clock_fixture(
+        &CLOCK_FIXTURE
+            .replace("state sampled = 0", "state sampled = 0 restore")
+            .replace(
+                "sampled = performanceNow()",
+                "sampled = performanceNow() + 42",
+            ),
+    );
+    extern "C" fn now() -> f64 {
+        50_000.
+    }
+    let mount = || unsafe {
+        let (raw, directory) = mounted(&app);
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        (raw, directory)
+    };
+    unsafe {
+        let (raw, _first) = mount();
+        let frame = exact_origin_view_take(raw).cast::<Revision>();
+        assert!(!frame.is_null());
+        let frame = Box::from_raw(frame);
+        assert!(exact_origin_view_press(raw, &target(raw, &frame, "sample")));
+        assert!(exact_origin_view_run(raw));
+        let chosen = slot(raw, "sampled");
+        let mut len = 0;
+        let bytes = exact_origin_view_export_nav(raw, &mut len);
+        assert!(!bytes.is_null() && len > 1);
+        let record = slice::from_raw_parts(bytes, len).to_vec();
+        exact_origin_view_free(raw);
+
+        let (raw, _second) = mount();
+        let default = Some(Value::Number(0.));
+        assert_ne!(chosen, default);
+        assert_eq!(slot(raw, "sampled"), default);
+        assert!(!exact_origin_view_restore_nav(
+            raw,
+            record.as_ptr(),
+            len - 1
+        ));
+        assert_eq!(slot(raw, "sampled"), default);
+        assert!(exact_origin_view_restore_nav(raw, record.as_ptr(), len));
+        assert_eq!(slot(raw, "sampled"), chosen);
+        exact_origin_view_free(raw);
+    }
+}
+
 /// What a boot under the host clock reads: when its timer is due, the deadline the host is
 /// given, whether a wake before it fires, and the clock a press samples.
 type BootReading = (Option<f64>, Option<f64>, Option<Value>, Option<Value>);
