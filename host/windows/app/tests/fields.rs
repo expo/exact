@@ -339,6 +339,42 @@ fn seeded_an_action_can_leave_the_field() {
 }
 
 #[test]
+fn blur_cancels_a_pending_replacement_and_its_focus() {
+    let mut window = Window::open(
+        r#"component App:
+  state draft = "a"
+  action leave:
+    setRangeText("draft", "x")
+    blur()
+  action insert:
+    blur()
+    setRangeText("draft", "y")
+  view:
+    column:
+      input id="draft" bind=draft aria-label="Draft" width=200 height=40
+      button "Leave" press=leave testId="leave"
+      button "Insert" press=insert testId="insert"
+"#,
+    );
+    window.click("leave");
+    assert!(window.shown().active.is_none());
+    assert_eq!(window.display.field_commands(), []);
+    for focused in [false, true] {
+        if focused {
+            window.display.host.press(window.node("insert")).unwrap();
+            window.send(Input::Expose);
+        } else {
+            window.click("insert");
+        }
+        assert_eq!(window.active().face.field.node, window.node("draft"));
+        assert!(matches!(
+            window.display.field_commands().as_slice(),
+            [EditorCommand::Replace(edit)] if edit.text == "y"
+        ));
+    }
+}
+
+#[test]
 fn seeded_an_action_can_leave_a_button() {
     let mut window = Window::open(
         r##"component App:

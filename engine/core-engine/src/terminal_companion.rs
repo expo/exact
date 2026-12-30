@@ -25,6 +25,11 @@ pub use video::VideoFacts;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Whether one native editor serves all fields in this window.
+    pub fn windows_forms(&self) -> bool {
+        self.admitted.links().windows_forms()
+    }
+
     pub fn bubbles_presses(&self) -> bool {
         self.admitted.links().windows_events()
     }

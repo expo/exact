@@ -3,11 +3,12 @@
 //! exact2's keyboard does (`host/painted/src/presenter/shortcuts.rs` and
 //! `keyboard_tests.rs`), which is what the web does.
 
-use super::{field_value, After, Calls, Editing, Editor, Host, Http};
+use super::{field_value, After, Calls, Editing, Editor, Host, Http, TerminalNodeMeta};
 use crate::answer::Typed;
 use crate::font;
 use crate::keymap;
 use crate::keys::{Held, Keys};
+use exact_engine_api::{Engine, Event};
 use exact_scene::Kind;
 
 /// What the system's keyboard was asked for, until its text is typed or dropped.
@@ -28,6 +29,43 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
+    /// after it has applied `maxlength`, so that Undo can restore a longer text.
+    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
+        self.type_text(node, text);
+        self.settle()
+    }
+
+    fn type_text(&mut self, field: u32, text: String) {
+        if self.record_text(field, &text) {
+            self.posted = true;
+            self.engine.post(Event::Text { node: field, text });
+        }
+    }
+
+    pub(super) fn accepts_text(&self, field: u32) -> bool {
+        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
+        self.enabled(field)
+            && !self.inert(field)
+            && !self.companion.node(field).is_some_and(read_only)
+    }
+
+    pub(super) fn record_text(&mut self, field: u32, text: &str) -> bool {
+        if !self.accepts_text(field) {
+            return false;
+        }
+        if let Some(e) = self
+            .editor
+            .as_mut()
+            .filter(|e| e.field.node == field && e.initial.is_some())
+        {
+            e.changed = Some(text.to_owned());
+        }
+        self.typed.insert(field, text.to_owned());
+        self.stale = true;
+        true
+    }
+
     /// Ok on the field `field`: put the system's keyboard up for it, titled with the
     /// field's name. The keys are the keyboard's until it gives its text.
     pub(super) fn ask_keyboard(&mut self, field: u32) {
@@ -323,7 +361,7 @@ impl<
         mut next: impl FnMut() -> Option<&'a str>,
         accepts: impl Fn(&Self, &str) -> bool,
     ) -> Result<Option<(After, bool)>, String> {
-        use exact_engine_api::{Engine, Verdict};
+        use exact_engine_api::Verdict;
         let mut key = name;
         let mut remaining = 4;
         let (after, consumed) = loop {

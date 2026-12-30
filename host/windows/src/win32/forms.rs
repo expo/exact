@@ -5,7 +5,7 @@
 use super::{entry::INSTALL, keys, modifiers, Display, Message, Port};
 use crate::{
     field::{Control, Face, FieldHost},
-    forms::{append, forget_places, Active, Shown, MOST},
+    forms::{append, Active, Commands, Shown, MOST},
     labels, Fonts,
 };
 use display::{EditorCommand, Rect};
@@ -95,10 +95,8 @@ enum Saved {
 struct Open {
     control: Control,
     active: RefCell<Active>,
-    /// The engine's newest answer, until no text service is writing.
-    held: Cell<bool>,
     /// What the app asked of the field, until the editor can do it.
-    commands: RefCell<Vec<EditorCommand>>,
+    commands: Commands,
     /// The scroll position that the painter was last given.
     top: Cell<Option<Top>>,
     /// Whether the next report brings the caret into view on the page.
@@ -388,9 +386,15 @@ impl Editor {
         let mut renewed = false;
         if !same {
             if let Some(open) = current.take() {
-                renewed = active
-                    .as_ref()
-                    .is_some_and(|a| a.face.field == open.control.id);
+                if let Some(next) = active.as_ref() {
+                    let old = open.active.borrow();
+                    renewed = next.face.field == open.control.id;
+                    if alike(&old.face, &next.face) {
+                        commands = open
+                            .commands
+                            .renew(commands, old.published == next.published);
+                    }
+                }
                 self.close(port, &open)?;
             }
         }
@@ -416,9 +420,9 @@ impl Editor {
             .store()
             .set_writing_suggestions(active.writing_suggestions)?;
         if open.active.borrow().published != active.published {
-            forget_places(&mut open.commands.borrow_mut());
+            open.commands.forget_places();
         }
-        open.held.set(true);
+        open.commands.held.set(true);
         open.active.replace(active);
         if !self.busy.get() {
             self.settle(port, &open)?;
@@ -444,10 +448,8 @@ impl Editor {
             self.click.take();
             open.press(at);
         }
-        if open.control.store().is_composing() {
-            forget_places(&mut commands);
-        }
-        append(&mut open.commands.borrow_mut(), commands, true);
+        open.commands
+            .install(commands, open.control.store().is_composing());
         // An app write is painted by now, and no message to the editor has to follow.
         if !self.busy.get() {
             self.report(port, &open)?;
@@ -470,8 +472,7 @@ impl Editor {
         let open = Rc::new(Open {
             control,
             active: RefCell::new(active),
-            held: Cell::default(),
-            commands: RefCell::default(),
+            commands: Commands::default(),
             top: Cell::default(),
             follow: Cell::default(),
         });
@@ -539,11 +540,11 @@ impl Editor {
     unsafe fn settle(&self, port: &Port, open: &Open) -> Result<()> {
         // The field can have lost its editor while a menu was open over it.
         let live = self.current().is_some_and(|now| std::ptr::eq(&*now, open));
-        if !live || open.control.store().is_composing() {
-            forget_places(&mut open.commands.borrow_mut());
+        if !live {
             return Ok(());
         }
-        if !open.held.get() {
+        let composing = open.control.store().is_composing();
+        if !open.commands.can_settle(composing) {
             return Ok(());
         }
         let window = Window { port, editor: self };
@@ -551,7 +552,7 @@ impl Editor {
         if !open.control.writable() {
             return Ok(());
         }
-        if !open.held.take() {
+        if !open.commands.held.take() {
             return Ok(());
         }
         let limit = open.active.borrow().face.max_length;
@@ -595,7 +596,7 @@ impl Editor {
     unsafe fn obey(&self, port: &Port, open: &Open) -> Result<()> {
         // A menu can pump INSTALL while the editor is busy. Wait for
         // its draft to settle before consuming the matching commands.
-        if open.held.get() || open.commands.borrow().is_empty() {
+        if !open.commands.ready() {
             return Ok(());
         }
         let current = self
@@ -606,32 +607,24 @@ impl Editor {
                 !kept.draft.waits() && kept.draft.serial() == open.active.borrow().published.serial
             });
         if !current {
-            forget_places(&mut open.commands.borrow_mut());
+            open.commands.forget_places();
         }
         let control = &open.control;
         if GetFocus() != control.hwnd || !control.writable() {
             return Ok(());
         }
-        for command in open.commands.take() {
-            match command {
-                EditorCommand::Range {
-                    offsets, backward, ..
-                } => control.select_range(offsets, backward)?,
-                EditorCommand::Replace(edit) => {
-                    // `maxlength` limits the person, not the app.
-                    control.set_limit(Some(MOST as u32));
-                    let window = Window { port, editor: self };
-                    let replaced = control.replace_range(&window, None, &edit);
-                    control.set_limit(open.active.borrow().face.max_length);
-                    if !replaced? {
-                        continue;
-                    }
-                }
-                _ => continue,
-            }
-            open.follow.set(true);
-        }
-        Ok(())
+        open.commands.obey(
+            &open.follow,
+            |offsets, backward| control.select_range(offsets, backward),
+            |edit| {
+                // `maxlength` limits the person, not the app.
+                control.set_limit(Some(MOST as u32));
+                let window = Window { port, editor: self };
+                let replaced = control.replace_range(&window, None, edit);
+                control.set_limit(open.active.borrow().face.max_length);
+                replaced
+            },
+        )
     }
 
     /// Tell the painter where a field of several lines is scrolled to.

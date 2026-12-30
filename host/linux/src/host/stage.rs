@@ -295,7 +295,10 @@ impl<
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
         #[cfg(feature = "native-fields")]
-        if self.native_aim.is_none() && matches!(name, "setSelectionRange" | "setRangeText") {
+        if self.native_aim.is_none()
+            && matches!(name, "setSelectionRange" | "setRangeText")
+            && self.engine.windows_forms()
+        {
             if let Some((id, command)) = EditorCommand::read(name, arguments) {
                 self.aimed.push(Aim::Field(id, command));
             }
@@ -429,8 +432,13 @@ impl<
                 self.stale |= self.blur.is_some();
                 #[cfg(feature = "native-fields")]
                 {
-                    let focus = |aim: &Aim| matches!(aim, Aim::Element(Aimed::Focus, _));
-                    self.aimed.retain(|aim| !focus(aim));
+                    // A pending replacement would bring the focus back to the field.
+                    self.aimed.retain(|aim| {
+                        !matches!(
+                            aim,
+                            Aim::Element(Aimed::Focus, _) | Aim::Field(..) | Aim::Focused(..)
+                        )
+                    });
                     // Without an open editor the focus is on something that the page draws.
                     if self.blur.is_none() {
                         self.set_focus(None);
@@ -527,6 +535,9 @@ impl<
                         }
                         if self.focus != Some(node) {
                             self.focus_on(node);
+                        }
+                        if self.focus == Some(node) {
+                            self.blur = None;
                         }
                     }
                     if self.focused_field() == Some(node) {

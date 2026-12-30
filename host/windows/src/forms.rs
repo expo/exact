@@ -384,8 +384,73 @@ pub(crate) fn append(kept: &mut Vec<EditorCommand>, mut next: Vec<EditorCommand>
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn forget_places(commands: &mut Vec<EditorCommand>) {
+fn forget_places(commands: &mut Vec<EditorCommand>) {
     commands.retain(|c| matches!(c, EditorCommand::Replace(edit) if edit.range.is_none()));
+}
+
+/// Commands wait for the field's draft and its keyboard focus. Take the queue
+/// before calling the control, which can receive another frame while it edits.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(crate) struct Commands {
+    /// The latest app write still has to reach the editor.
+    pub held: std::cell::Cell<bool>,
+    pending: std::cell::RefCell<Vec<EditorCommand>>,
+}
+
+#[cfg(any(windows, test))]
+impl Commands {
+    pub fn renew(&self, next: Vec<EditorCommand>, same_text: bool) -> Vec<EditorCommand> {
+        let mut kept = self.pending.take();
+        append(&mut kept, next, same_text);
+        kept
+    }
+
+    pub fn install(&self, mut next: Vec<EditorCommand>, composing: bool) {
+        if composing {
+            forget_places(&mut next);
+        }
+        append(&mut self.pending.borrow_mut(), next, true);
+    }
+
+    pub fn forget_places(&self) {
+        forget_places(&mut self.pending.borrow_mut());
+    }
+
+    pub fn can_settle(&self, composing: bool) -> bool {
+        if composing {
+            self.forget_places();
+            return false;
+        }
+        self.held.get()
+    }
+
+    pub fn ready(&self) -> bool {
+        !self.held.get() && !self.pending.borrow().is_empty()
+    }
+
+    pub fn obey<E>(
+        &self,
+        follow: &std::cell::Cell<bool>,
+        mut select: impl FnMut([u32; 2], bool) -> Result<(), E>,
+        mut replace: impl FnMut(&display::TextReplacement) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        for command in self.pending.take() {
+            match command {
+                EditorCommand::Range {
+                    offsets, backward, ..
+                } => select(offsets, backward)?,
+                EditorCommand::Replace(edit) => {
+                    if !replace(&edit)? {
+                        continue;
+                    }
+                }
+                _ => continue,
+            }
+            follow.set(true);
+        }
+        Ok(())
+    }
 }
 
 fn multiline<C: Sources>(host: &Host<C>, node: u32) -> bool {
@@ -490,15 +555,64 @@ mod tests {
     }
 
     #[test]
-    fn a_new_edit_or_composition_only_expires_offsets() {
-        let mut kept = Vec::new();
-        append(
-            &mut kept,
-            vec![replace("X", None), EditorCommand::NO_RANGE],
-            true,
+    fn only_replacements_without_offsets_survive_composition() {
+        for already_composing in [false, true] {
+            let commands = Commands::default();
+            commands.held.set(true);
+            commands.install(
+                vec![replace("old", Some([0, 1])), replace("live", None)],
+                already_composing,
+            );
+            if !already_composing {
+                assert!(!commands.can_settle(true));
+            }
+            assert!(!commands.ready());
+            assert!(commands.can_settle(false));
+            commands.held.take();
+            assert!(commands.ready());
+            assert_eq!(commands.pending.take(), [replace("live", None)]);
+        }
+    }
+
+    #[test]
+    fn only_an_accepted_replacement_follows_the_caret() {
+        use exact_windows_editor::{AfterReplacement, Document};
+        let field = Field {
+            session: 1,
+            generation: 1,
+            node: 1,
+        };
+        let doc = Document::new(field, 1, "a🦊b").unwrap();
+        let commands = Commands::default();
+        let follow = std::cell::Cell::new(false);
+        for (start, accepted) in [(2, false), (1, true)] {
+            commands.install(vec![replace("x", Some([start, 3]))], false);
+            commands
+                .obey(
+                    &follow,
+                    |_, _| panic!(),
+                    |edit| {
+                        let result =
+                            doc.replacement(edit.range, &edit.text, AfterReplacement::Preserve);
+                        Ok::<_, ()>(result.is_ok())
+                    },
+                )
+                .unwrap();
+            assert_eq!(follow.get(), accepted);
+        }
+    }
+
+    #[test]
+    fn a_renewed_control_takes_pending_edits_before_the_new_frame() {
+        let old = Commands::default();
+        old.install(vec![replace("X", None)], false);
+        let next = vec![replace("Y", Some([0, 1])), replace("Z", None)];
+        let renewed = Commands::default();
+        renewed.install(old.renew(next, true), false);
+        assert!(!old.ready());
+        assert_eq!(
+            renewed.pending.take(),
+            [replace("X", None), replace("Z", None)]
         );
-        assert_eq!(kept.len(), 2);
-        forget_places(&mut kept);
-        assert_eq!(kept, [replace("X", None)]);
     }
 }

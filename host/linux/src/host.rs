@@ -1314,43 +1314,6 @@ impl<
         }
     }
 
-    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
-    /// after it has applied `maxlength`, so that Undo can restore a longer text.
-    pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
-        self.type_text(node, text);
-        self.settle()
-    }
-
-    fn type_text(&mut self, field: u32, text: String) {
-        if self.record_text(field, &text) {
-            self.posted = true;
-            self.engine.post(Event::Text { node: field, text });
-        }
-    }
-
-    fn accepts_text(&self, field: u32) -> bool {
-        let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
-        self.enabled(field)
-            && !self.inert(field)
-            && !self.companion.node(field).is_some_and(read_only)
-    }
-
-    fn record_text(&mut self, field: u32, text: &str) -> bool {
-        if !self.accepts_text(field) {
-            return false;
-        }
-        if let Some(e) = self
-            .editor
-            .as_mut()
-            .filter(|e| e.field.node == field && e.initial.is_some())
-        {
-            e.changed = Some(text.to_owned());
-        }
-        self.typed.insert(field, text.to_owned());
-        self.stale = true;
-        true
-    }
-
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) fn size_images(
         &mut self,

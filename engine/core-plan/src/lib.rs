@@ -733,7 +733,7 @@ impl Links {
             .is_some_and(|tables| tables.windows_display.is_some())
     }
 
-    fn windows_forms(self) -> bool {
+    pub fn windows_forms(self) -> bool {
         self.native
             .is_some_and(|tables| tables.windows_display == Some(true))
     }

@@ -2698,11 +2698,11 @@ component App:
       button "Hide the selected words" press=hide
 ```
 
-Without offsets it replaces the selection. The new text is then selected, and if nothing was selected the caret stays in front of it. With offsets, `"end"` puts the caret after the new text, `"start"` puts it in front, `"select"` selects the text and `"preserve"` leaves the selection on the words it was on. The offsets count UTF-16 units, and one past the text means its end.
+Without offsets it replaces the selection. The new text is then selected, and if nothing was selected the caret stays in front of it. With offsets, `"end"` puts the caret after the new text, `"start"` puts it in front, `"select"` selects the text and `"preserve"` leaves the selection on the words it was on. Offsets count UTF-16 units. An offset at or beyond the length of the text means its end.
 
 On Windows, a change to a plain input or textarea is one step of Undo. Undo restores the selection too. A password field keeps its selection when a button takes focus, but has no undo history. A read-only or disabled field ignores the command and keeps focus where it was.
 
-Windows skips a call with offsets when an earlier edit has yet to reach the app or an input method is composing. A call without offsets waits for composition to end and uses the live selection. Replacing text with itself can move the selection without sending `input`. The command can insert text past `maxlength`.
+On Windows, calling `blur()` later in the same action cancels the pending edit. Windows skips a call with offsets when an earlier edit has yet to reach the app or an input method is composing. A call without offsets waits for composition to end and uses the live selection. Replacing text with itself can move the selection without sending `input`. The command can insert text past `maxlength`.
 
 #### Merge another person's edit
 

@@ -577,6 +577,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if exact_core_plan::frame_command(name, n) => true,
             #[cfg(all(exact_native, exact_document_commands))]
             name if exact_core_plan::document_command(name, n) => !authored,
+            // The Windows form reads these in order with its field edits from the session.
+            #[cfg(any(windows, not(exact_core_product)))]
+            "focus" | "blur" if self.admitted.links().windows_forms() => false,
             "setScheme" | "blur" => true,
             // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
