@@ -421,6 +421,20 @@ For each reachable node, check every possible explicit role against the AppKit s
 
 ### D3. Performance-First AppKit Architecture & AppKit-Correct Mechanics
 
+**Window restoration (LLP 1212.000 D4).** A standalone Core plan with
+`restore` state selects AppKit restoration for the primary window and
+every unnamed secondary window. AppKit decides which windows return. Each coder
+holds its window's engine record, so neither a page name nor the order of
+callbacks identifies a session. Return each window during restoration and
+mount its session after launch URLs arrive. When no saved window can reopen,
+launch normally. Reserve session 1 for the primary even if it arrives last.
+Open each returning session at the app’s start URL before applying its record.
+After quit review approves, the worker takes the record in
+input order before the delegate replies. A cancelled quit or the next edit
+invalidates that copy.
+`mail::restore_windows` opens two unnamed windows, then reads their archives
+in reverse order in a second process on both engine paths.
+
 AppKit hides a view for `display: none`, zero scale, an inactive route or a closed dialog before attaching outer shadows. A hidden view has no outer shadow carriers. These siblings could draw independently and trigger a needless ordering pass on first mount. A layout-only box with children gets a view while hidden so its mounted descendants stay inside it.
 
 An entry change reconfigures each root whose visibility changed even if its node stayed the same. The session restores only views it hid, once all three display, scale and route conditions allow it. Retirement drops that record before reuse. The dialog host controls when a closed dialog opens.

@@ -144,6 +144,50 @@ fn list_navigation_on_main() {
 }
 
 #[test]
+#[ignore = "reopens unnamed AppKit windows in a second process"]
+fn restore_windows() {
+    let mut failures = Vec::new();
+    for worker in [true, false] {
+        let contract = include_str!("restore.contract").replace("oversized", &"x".repeat(16385));
+        let home = exercise_list_fixture(
+            worker,
+            "Restore",
+            &contract,
+            include_str!("RestoreWindow.swift"),
+        );
+        for (option, expected) in [
+            ("--missing", ""),
+            ("--secondaries", ""),
+            ("--late", ""),
+            ("--finder", ""),
+            ("--early-link", ""),
+            ("--null", ""),
+            ("--empty", ""),
+            ("--cancel", ""),
+            ("--bad", "missing window record boundary"),
+            ("--refused", "invalid window state or stale schema"),
+            ("--full", "worker queue is full"),
+            ("--large", "exceeds 16 KiB"),
+            ("--link", ""),
+            ("", ""),
+        ] {
+            if matches!(option, "--full" | "--empty" | "--null" | "--cancel") && !worker {
+                continue;
+            }
+            let run = launch_window(home.path(), "ListRestore", ["--decode", option]);
+            let log = String::from_utf8_lossy(&run.stderr);
+            if !run.status.success()
+                || !log.contains(expected)
+                || (option == "--empty" && log.contains("could not save"))
+            {
+                failures.push(format!("worker={worker} {option} {} {log}", run.status));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 #[ignore = "exercises AppKit list windows and sibling wakeups on the worker"]
 fn list_windows_on_appkit() {
     exercise_windows(true);
@@ -612,6 +656,19 @@ fn a_focused_list_answers_the_delete_command() {
             "Delete",
             include_str!("list-delete.contract"),
             include_str!("ListDeleteWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "runs VoiceOver actions and answers native alerts in an AppKit window"]
+fn list_actions_return_to_the_surviving_row() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ListActions",
+            include_str!("../../../../apple/tool/tests/gestures/list-menu/app.contract"),
+            include_str!("ListActionsWindow.swift"),
         );
     }
 }

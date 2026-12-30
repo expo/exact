@@ -974,9 +974,9 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     rows.into_iter().collect()
 }
 
-// The list presenter carries the pivot even when the resting list is identity.
-// Every choice must select it, or the scale correction could replace a translation.
-fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
+/// The list presenter carries the pivot even when the resting list is identity.
+/// Every choice must select it, or the scale correction could replace a translation.
+pub fn list_pivot(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| {
         b.is_style(StyleId::Transform)
             || (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))

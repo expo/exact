@@ -2,10 +2,10 @@
 //! name in its URL, by the addresses behind that name and by the redirects that it meets.
 use exact_grants::policy::AppGrantPolicy;
 use exact_grants::GrantSet;
-use exact_js_ibex::capsec_carriers::{
+use exact_service_authority::CapSecSession;
+use exact_service_http::{
     CarrierError, ExactHttpCarrier, HttpRequest, HttpResponse, HttpTransport,
 };
-use exact_js_ibex::CapSecSession;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 

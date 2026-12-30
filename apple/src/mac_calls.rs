@@ -32,7 +32,7 @@ mod app_store {
 
 type Ticket = <Interim as Engine>::Capability;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-type Calls = exact_js_ibex::capsec_carriers::HttpCalls<Ticket>;
+type Calls = exact_service_http::HttpCalls<Ticket>;
 type Batch = Vec<Call<Ticket>>;
 type Answers = Vec<(Ticket, Reply)>;
 type Callback = unsafe extern "C" fn(*mut c_void);
