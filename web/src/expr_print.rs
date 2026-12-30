@@ -554,7 +554,7 @@ pub(super) fn inline_derive(
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
     }
-    *traps |= finite_writes::finish_derive(plan, id, &mut value.js, false);
+    *traps |= finite_writes::finish_derive(plan, id, &mut value.js);
     value.option = option;
     // A settled derive is an evaluation of its own.
     if Helper::ListSteps.needed(plan) && !d.unsettled {

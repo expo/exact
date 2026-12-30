@@ -550,7 +550,6 @@ impl<E: Executor, G: Game<Args: Send>> App<E, G> {
         let (command, _) = sized(&window, &self.command, &options)?;
         let ((events, rx), surfaces) = (mpsc::channel(), shared());
         let events = Arc::new(events);
-        #[cfg(windows)]
         if !command.held && command.input.is_none() && !window.has_focus() {
             // A window opened in the background may receive no initial focus loss.
             events

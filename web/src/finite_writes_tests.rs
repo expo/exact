@@ -148,9 +148,10 @@ component Press
 }
 
 #[test]
-fn a_cached_text_or_condition_has_no_number_check() {
+fn cached_derives_check_only_possible_numbers() {
     let (_dir, mut request) = crate::regressions_tests::fixture(
-        r#"routes nav:
+        r#"type Label = { title: string, count: number }
+routes nav:
   home "/" render=build
   notfound render=build
 component App:
@@ -168,16 +169,26 @@ component App:
 component Entry(position: number, chosen: bool, prefix: string):
   derive title = `Item ${position} ${prefix}`
   derive ready = chosen && prefix != ""
+  derive info = Label(title=title, count=position)
+  derive labels = [info.title]
+  derive maybe = chosen ? some(position / prefix.length) : none
   derive share = position / prefix.length
   view:
-    text `${title} ${title} ${ready} ${ready} ${share} ${share}`
+    text `${title} ${title} ${ready} ${ready} ${share} ${share} ${info.count} ${labels.length} ${maybe ?? 0}`
 "#,
     );
     request.development = false;
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert!(html.contains("derived("));
-    for (name, checked) in [("title", false), ("ready", false), ("share", true)] {
+    for (name, checked) in [
+        ("title", false),
+        ("ready", false),
+        ("info", false),
+        ("labels", false),
+        ("maybe", true),
+        ("share", true),
+    ] {
         // The published name of a component's derive ends in `#` and a number.
         assert_eq!(html.contains(&format!(",\"{name}#")), checked, "{name}");
     }
