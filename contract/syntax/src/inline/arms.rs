@@ -149,28 +149,22 @@ pub(super) fn inline_when(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let provides = ctx.provides.len();
-    let opened = match open_when(cond, then, otherwise, subst, ctx) {
+    let mut opened = match open_when(cond, then, otherwise, subst, ctx) {
         Ok(opened) => opened,
         Err(arm) => {
-            out.extend(inline_nodes(arm, subst, ctx)?);
-            return Ok(());
+            out.append(&mut inline_nodes(arm, subst, ctx));
+            return;
         }
     };
-    let tag = opened.tag;
-    let gate = shown(&opened.cond, None);
-    let then = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(opened.then, subst, ctx));
-    if let Some(prev) = opened.prev_route {
-        ctx.route_entry = prev;
-        ctx.provides.truncate(provides);
-    }
-    let gate = shown(&opened.cond, Some(span));
-    let otherwise = ctx.in_arm(tag, 1, gate, |ctx| {
-        inline_nodes(opened.otherwise, subst, ctx)
-    });
-    push_when(tag, opened.cond, then?, otherwise?, span, out);
-    Ok(())
+    let in_element = enter_shown(&opened, ctx);
+    let then = inline_nodes(opened.then, subst, ctx);
+    ctx.leave_arm(in_element);
+    let in_element = enter_hidden(&mut opened, provides, span, ctx);
+    let otherwise = inline_nodes(opened.otherwise, subst, ctx);
+    ctx.leave_arm(in_element);
+    push_when(opened, then, otherwise, span, out);
 }
 
 /// Decides what an `if` expands to: both arms, or one arm (`Err`) in its place.
@@ -181,7 +175,7 @@ fn open_when<'a>(
     otherwise: &'a [Node],
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
-) -> Result<Opened<'a>, &'a [Node]> {
+) -> Result<Box<Opened<'a>>, &'a [Node]> {
     let cond = subst_expr(written, subst);
     // Later tags stay those of the full expansion, which names their call sites.
     let tag = ctx.tag();
@@ -223,34 +217,47 @@ fn open_when<'a>(
         Some(false) => (&[], otherwise),
         None => (then, otherwise),
     };
-    Ok(Opened {
+    Ok(Box::new(Opened {
         tag,
         cond,
         then,
         otherwise,
         prev_route,
-    })
+    }))
 }
 
-/// The gate of the arm that `cond` shows, or with a span, of the arm that it hides.
+/// Enter the arm that the condition shows.
 #[inline(never)]
-fn shown(cond: &Expr, hidden: Option<crate::Span>) -> Gate {
-    let cond = cond.clone();
-    Gate::Shown(match hidden {
-        Some(span) => Expr::Unary(crate::ast::UnOp::Not, Box::new(cond), span),
-        None => cond,
-    })
+fn enter_shown(opened: &Opened<'_>, ctx: &mut Ctx<'_>) -> bool {
+    ctx.enter_arm(opened.tag, 0, Gate::Shown(opened.cond.clone()))
+}
+
+/// Enter the arm that the condition hides, outside the route visit of the shown one.
+#[inline(never)]
+fn enter_hidden(
+    opened: &mut Opened<'_>,
+    provides: usize,
+    span: crate::Span,
+    ctx: &mut Ctx<'_>,
+) -> bool {
+    if let Some(prev) = opened.prev_route.take() {
+        ctx.route_entry = prev;
+        ctx.provides.truncate(provides);
+    }
+    let cond = Box::new(opened.cond.clone());
+    let hidden = Expr::Unary(crate::ast::UnOp::Not, cond, span);
+    ctx.enter_arm(opened.tag, 1, Gate::Shown(hidden))
 }
 
 #[inline(never)]
 fn push_when(
-    tag: u32,
-    cond: Expr,
+    opened: Box<Opened<'_>>,
     then: Vec<Node>,
     otherwise: Vec<Node>,
     span: crate::Span,
     out: &mut Vec<Node>,
 ) {
+    let Opened { tag, cond, .. } = *opened;
     out.push(Node::When {
         tag,
         cond,

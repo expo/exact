@@ -91,10 +91,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         ),
         (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.root_settings, "exact_root_settings"),
-        (
-            plan.piece == "origin" && plan.restoration_state,
-            "exact_restoration_state",
-        ),
+        (plan.restoration_state, "exact_restoration_state"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
     ]));
@@ -262,6 +259,7 @@ pub(super) fn account_archive<'a>(
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
         app_socket: hooks.app_socket,
+        restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
         origin,

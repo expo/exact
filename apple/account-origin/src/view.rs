@@ -33,8 +33,10 @@ pub(crate) trait Shown {
         stop: std::rc::Weak<dyn Fn()>,
         open: &mut dyn FnMut(Vec<(String, String)>),
     ) -> Result<(), exact_auth_door::Unopened>;
-    #[cfg(feature = "account-streams")]
+    #[cfg(any(test, exact_restoration_state, feature = "account-streams"))]
     fn inside(&self) -> bool;
+    #[cfg(any(test, exact_restoration_state))]
+    fn waiting_for_login(&self) -> bool;
     fn engine_for(&mut self, mount: u64) -> Result<&mut ViewEngine, String>;
     /// Ask the host to pump.
     fn woke(&self);
@@ -47,9 +49,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
         AccountOrigin::engine_for(self, mount)
     }
 
-    #[cfg(feature = "account-streams")]
+    #[cfg(any(test, exact_restoration_state, feature = "account-streams"))]
     fn inside(&self) -> bool {
         AccountOrigin::inside(self)
+    }
+
+    #[cfg(any(test, exact_restoration_state))]
+    fn waiting_for_login(&self) -> bool {
+        AccountOrigin::waiting_for_login(self)
     }
 
     #[cfg(feature = "account-streams")]
@@ -75,7 +82,7 @@ pub(crate) struct View {
     origin: NonNull<dyn Shown>,
     mount: u64,
     error: String,
-    output: String,
+    output: Vec<u8>,
     #[cfg(feature = "windows")]
     window: exact_apple_session::window::WindowIo,
     /// The host's clock reading where the engine's session clock reads zero.
@@ -111,7 +118,7 @@ impl View {
             origin,
             mount,
             error: String::new(),
-            output: String::new(),
+            output: Vec::new(),
             #[cfg(feature = "windows")]
             window: Default::default(),
             base: 0.,
@@ -125,6 +132,11 @@ impl View {
         // SAFETY: the host frees every view before its origin, and calls each entry on the
         // pumping thread, so no other borrow of the origin is live during one.
         unsafe { self.origin.as_mut() }
+    }
+
+    #[cfg(any(test, exact_restoration_state))]
+    fn can_save_window(&mut self) -> bool {
+        self.origin().inside()
     }
 
     fn shown(&mut self) -> Result<&mut ViewEngine, String> {
@@ -208,6 +220,11 @@ pub(crate) mod streams;
 pub use streams::*;
 
 include!("../../src/origin_view.rs");
+
+#[cfg(any(test, exact_restoration_state))]
+entry!(exact_account_view_waiting_for_login(v) -> bool {
+    v.origin().waiting_for_login()
+});
 
 measured_entries!("exact_account_view_");
 
@@ -374,7 +391,7 @@ entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_ap
 });
 
 entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {
-    v.output = v.call(|engine| Ok(engine.url())).unwrap_or_default();
+    v.output = v.call(|engine| Ok(engine.url().into_bytes())).unwrap_or_default();
     *len = v.output.len();
     v.output.as_ptr()
 });

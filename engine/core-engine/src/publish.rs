@@ -798,7 +798,6 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
         removed: Option<&[SlotId]>,
         discard: bool,
     ) -> Result<(), String> {
-        let reader = core.reader();
         let mut order =
             stacking::Stacking::with_capacity(if discard { 0 } else { next.tables.items.len() });
         let mut fresh = Vec::new();
@@ -815,16 +814,18 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
                 }
                 continue;
             }
-            let row = reader.get(id).ok_or("missing stacking row")?;
-            let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
-            if discard {
-                continue;
-            }
-            let inputs = self.stacking_inputs(core, &row, kind, site);
-            if stacking::can_change(&self.plan, site) {
-                fresh.push((id, inputs));
-            }
-            order.visit(inputs);
+            core.with_row(id, |row| {
+                let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
+                if !discard {
+                    let inputs = self.stacking_inputs(core, row, kind, site);
+                    if stacking::can_change(&self.plan, site) {
+                        fresh.push((id, inputs));
+                    }
+                    order.visit(inputs);
+                }
+                Ok(())
+            })
+            .unwrap_or(Err("missing stacking row"))?;
         }
         if discard {
             return Ok(());

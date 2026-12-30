@@ -206,9 +206,9 @@ impl<'a> NodeContext<'a> {
         node: exact_plan::NodesRow,
         part: grouped::Part,
     ) -> Checked<(
-        Option<Scope>,
+        Option<Box<Scope>>,
         Option<String>,
-        impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a,
+        Box<impl FnOnce(&mut Census, &Scope, Content) -> Checked<Option<String>> + 'a>,
     )> {
         let Self {
             view,
@@ -426,6 +426,9 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if plan.marked_scroller(node_site) {
+            attrs.push("'data-exact-scroll':''".into());
+        }
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }
@@ -1236,7 +1239,7 @@ impl<'a> NodeContext<'a> {
                 None => row,
             }))
         };
-        Ok((node_scope, content, finish))
+        Ok((node_scope.map(Box::new), content, Box::new(finish)))
     }
 }
 

@@ -51,6 +51,8 @@ pub(crate) struct Worlds {
     /// The declarations of the colours that a canvas passes its surface, by its node, and what the
     /// colours say about the scheme of a page that has the canvas.
     colours: BTreeMap<usize, (String, Sides)>,
+    /// The nodes whose surface hears the drafts of an input method.
+    typed: BTreeSet<usize>,
     /// Whether a canvas is drawn from a worker of the page's origin.
     workers: bool,
     /// Whether a game compiles its sound mixer on the page.
@@ -60,6 +62,10 @@ pub(crate) struct Worlds {
 }
 
 impl Worlds {
+    pub(crate) fn types(&self, site: usize) -> bool {
+        self.typed.contains(&site)
+    }
+
     pub(crate) fn read(manifest: Option<&Value>, plan: &exact_plan::Plan) -> Result<Self, String> {
         let Some(manifest) = manifest else {
             return Ok(Self::default());
