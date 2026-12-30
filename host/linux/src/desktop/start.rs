@@ -236,12 +236,19 @@ pub(super) fn connect(
     if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(plan) {
         return Err("Linux clipboard writer and application disagree".into());
     }
-    #[cfg_attr(not(feature = "clipboard-image"), allow(unused_mut))]
+    #[cfg_attr(
+        not(any(feature = "clipboard-image", feature = "clipboard-paste")),
+        allow(unused_mut)
+    )]
     let mut editors = editor::Inbox::connect(&mut calls, factories, &views)?;
     #[cfg(feature = "clipboard-image")]
     if let Some(reads) = editors.as_mut().and_then(|inbox| inbox.reads.as_mut()) {
         let photos = app.images.photos.clone();
         reads.pictures = clipboard_read::image::Pictures::new(photos, data_dir(app).ok());
+    }
+    #[cfg(feature = "clipboard-paste")]
+    if let (Some(inbox), Some(pasted)) = (editors.as_mut(), &app.images.pasted) {
+        inbox.reads.as_mut().unwrap().pasted = pasted.clone();
     }
     Ok(Connected {
         calls,

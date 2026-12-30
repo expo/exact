@@ -28,7 +28,8 @@ a host that cannot link these providers.
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage`. Android can also mark a copy
+  apps, can copy a picture with `writeImage`. The same iOS, macOS and Linux
+  apps can [paste one](#paste-a-picture) with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
@@ -114,7 +115,7 @@ Check each package's entry for browser requirements.
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
-| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
+| [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `readImage`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
@@ -831,7 +832,8 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`. iOS and macOS also support `readImage`.
+All six hosts support `writeImage`. iOS, macOS, Linux and the web support
+[`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. For other restrictions, see
@@ -848,14 +850,6 @@ be present and it has no effect. For other restrictions, see
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writeImage` | `source: string` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
-
-On iOS and macOS, import `readImage` and `ClipboardImage` and declare
-`mutation pasted as shape ClipboardImage`. In a Paste button action, use
-`send pasted = readImage()`. The first picture becomes a temporary PNG
-under `app:/tmp/picked/`. Its `path` lasts until the session closes.
-The result gives its `type` (`image/png`), `width` and `height` in pixels
-after rotation. All four fields are absent when there is no picture.
-The same limits as for `writeImage` apply.
 
 On iOS and macOS, import `writeItems` and `ClipboardItem` from
 `"@exact/clipboard"` and declare `mutation copied as shape bool`. In a
@@ -952,6 +946,57 @@ your app's cache, which stays until the next picture. It can read that file
 only after a person pastes, and cannot change it. Invalid PNG data fails with
 `INVALID_PNG`, and more than 64 MiB with `PAYLOAD_TOO_LARGE`. The clipboard
 then keeps what it had.
+
+#### Paste a picture
+
+On iOS, macOS, Linux and the web, `readImage` reads a copied picture in a
+button press. It needs the `clipboard.read` grant.
+
+```contract
+use readImage, ClipboardImage from "@exact/clipboard"
+
+component App:
+  mutation pasted as shape ClipboardImage
+  derive path = match pasted { case some(picture) => picture.path ?? "", case none => "" }
+  derive empty = match pasted { case some(picture) => picture.path == none, case none => false }
+  action paste:
+    send pasted = readImage()
+  view:
+    column gap=12:
+      button "Paste a picture" press=paste
+      if failed(pasted):
+        text "Could not read the picture"
+      elif path != "":
+        image path alt="Pasted picture" width=240 height=160 object-fit="contain"
+      elif empty:
+        text "There is no picture to paste"
+```
+
+The first picture on the clipboard becomes a PNG without the place, dates and
+other data of the file. `ClipboardImage` gives its `path`, its `type`
+(`image/png`), and its `width` and `height` in pixels after rotation. All four
+fields are absent when there is no picture. On Linux and the web, a copied file
+is not a picture unless the app that copied it also offers its pixels.
+
+Give `path` to `image`. It lasts until the window or page closes, so do not
+save it. On the web it is a `blob:` address, and on the other hosts it is below
+`app:/tmp/picked/`.
+
+A picture can have at most 64 MiB and 64 million pixels. On Linux, `image`
+[shows smaller pictures](../docs/site/pages/platforms/linux.md#show-a-picture-that-a-module-saved), and a window keeps at most 512 MiB of
+pasted pictures. A refused paste reports one of these values in the failure's
+`code`.
+
+| Code | Reason |
+|---|---|
+| `PermissionDenied` | The person or the browser refused the read. Linux does not ask |
+| `UNAVAILABLE` | On the web, the page has no clipboard to read, as without HTTPS |
+| `INVALID_IMAGE` | The host cannot decode the picture |
+| `PAYLOAD_TOO_LARGE` | The picture is over a limit |
+| `SAVE_FAILED` | The app cannot store the picture |
+
+In a test, answer it with
+`answer call "readImage" with {"path":"assets/map.jpg","type":"image/png","width":240,"height":160}`.
 
 #### Copy a picture by its address
 

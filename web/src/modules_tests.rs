@@ -97,8 +97,30 @@ component App
         "writeImage",
         "createImageBitmap",
         "MAX_PIXELS",
+        "readImage",
+        "ObjectURL",
     ] {
         assert!(!clipboard.contains(unused), "{unused}: {clipboard}");
+    }
+    assert!(!html.contains("blob:"), "{html}");
+}
+
+#[test]
+fn only_a_page_that_pastes_pictures_links_their_reader() {
+    let temp = tempfile::tempdir().unwrap();
+    let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../modules/packages/clipboard/tests");
+    for (sample, pastes) in [("paste-picture", true), ("paste", false)] {
+        let out = temp.path().join(sample);
+        crate::tests::publish(&samples.join(sample), &out);
+        let module = addressed(&out, "exact-pkg/clipboard/*/clipboard.mjs").unwrap();
+        let module = std::fs::read_to_string(module).unwrap();
+        for part in ["readImage", "createImageBitmap", "ObjectURL"] {
+            assert_eq!(module.contains(part), pastes, "{sample}: {part}");
+        }
+        for part in ["writeImage", "writeHtml"] {
+            assert!(!module.contains(part), "{sample}: {part}");
+        }
     }
 }
 

@@ -230,6 +230,8 @@ clipboard-read = ["providers", "exact-core-engine/clipboard-order", "exact-engin
 clipboard-rich = ["clipboard-read", "dep:exact-pkg-clipboard"]
 # `writeImage`, with the pictures below `assets/`.
 clipboard-image = ["clipboard-rich", "exact-linux-api/photos"]
+# `readImage`, whose pictures the window shows.
+clipboard-paste = ["clipboard-read", "dep:exact-pkg-clipboard", "exact-linux-api/pasted", "exact-linux-api/photos"]
 notifications = ["providers"]
 nearby = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]

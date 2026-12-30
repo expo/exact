@@ -294,7 +294,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     });
     /*reads{*/
     // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
-    if (extension === "clipboard" && op === "readText") return run;
+    if (extension === "clipboard" && op.startsWith("read")) return run;
     /*}else{*//*}reads*/callQueue = turn.then(() => signal ? signal.aborted || Promise.race([run, new Promise(done => signal.addEventListener("abort", done, {once: true}))]) : run).catch(() => {});
     return run;
   };

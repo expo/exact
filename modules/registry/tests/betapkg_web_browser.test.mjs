@@ -330,6 +330,60 @@ component App:
   }
 }, 30000);
 
+test("a press in a published app shows the picture that was copied", async () => {
+  const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
+  const app = resolve(ROOT, "modules/packages/clipboard/tests/paste-picture");
+  const out = mkdtempSync(join(tmpdir(), "exact-paste-picture-"));
+  const browser = await suiteBrowser();
+  try {
+    const site = join(out, "site");
+    const built = Bun.spawnSync([exact, "--static-web", "build", app, "--out", site, "--json"], {cwd: ROOT});
+    expect(built.exitCode, built.stdout.toString()).toBe(0);
+    writeFileSync(site + ".json", built.stdout);
+    const photo = readFileSync(resolve(ROOT, "modules/packages/clipboard/tests/image/assets/photo.jpg")).toString("base64");
+    await withStaticHandler(site, async origin => {
+      const context = await browser.newContext({permissions: ["clipboard-read", "clipboard-write"]});
+      try {
+        const page = await context.newPage();
+        const refused = [];
+        page.on("console", message => { if (message.type() === "error") refused.push(message.text()); });
+        await page.goto(origin);
+        const copy = async (kind, content) => page.evaluate(async ([kind, content]) => {
+          let blob = new Blob([content], {type: kind});
+          if (kind === "image/png") {
+            const bytes = Uint8Array.from(atob(content), c => c.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], {type: "image/jpeg"}));
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            canvas.getContext("2d").drawImage(bitmap, 0, 0);
+            blob = await canvas.convertToBlob();
+          }
+          await navigator.clipboard.write([new ClipboardItem({[kind]: blob})]);
+        }, [kind, content]);
+        const paste = async (status, code) => {
+          await page.getByTestId("paste").click();
+          await page.getByTestId("status").filter({hasText: status}).waitFor({timeout: 5000});
+          expect(await page.getByTestId("code").textContent()).toBe(code);
+        };
+        await copy("text/plain", "npm run build");
+        await paste("0 by 0", "");
+        expect(await page.locator("img").count()).toBe(0);
+        await copy("image/png", photo);
+        await paste("16 by 32", "");
+        await page.waitForFunction(() => document.querySelector("img")?.naturalHeight === 32, null, {timeout: 5000});
+        expect(await page.locator("img").getAttribute("src")).toStartWith("blob:");
+        await context.clearPermissions();
+        await paste("Refused", "PermissionDenied");
+        expect(refused).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
+  } finally {
+    await browser.close();
+    rmSync(out, {recursive: true, force: true});
+  }
+}, 60000);
+
 test("a visible page hears that its reminder appeared, and a hidden one does not", async () => {
   const exact = tool(ROOT, "exact", ["-p", "exact-cli", "--bin", "exact"]);
   const app = mkdtempSync(join(tmpdir(), "exact-reminder-show-"));

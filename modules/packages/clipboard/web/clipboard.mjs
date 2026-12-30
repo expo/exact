@@ -341,8 +341,8 @@ export function sanitizePng(rawBytes, maxBytes = MAX_CLIPBOARD_BYTES) {
     : makeError("MISSING_IEND", "PNG stream missing IEND");
 }
 
-/*image{*/
-/** The most pixels that `writeImage` copies. */
+/*picture{*/
+/** The most pixels of a picture that the app copies or pastes. */
 const MAX_PIXELS = 64_000_000;
 
 function checkPixels(width, height) {
@@ -399,6 +399,16 @@ async function pngOf(blob, env) {
   }
 }
 
+/** The sanitized PNG of a picture. */
+async function cleanPng(blob, env, maxBytes) {
+  const png = await pngOf(blob, env);
+  try {
+    return sanitizePng(png, maxBytes);
+  } catch (err) {
+    throw err.code === "PAYLOAD_TOO_LARGE" ? err : makeError("INVALID_IMAGE", err.code);
+  }
+}
+/*}else{*//*}picture*//*image{*/
 /** The file at `address`. The read stops at the limit, so a larger file does not fill the memory. */
 async function load(address, env, maxBytes, BlobCtor) {
   const parts = [];
@@ -428,14 +438,30 @@ async function pictureAt(source, env, maxBytes, BlobCtor) {
   // A published picture has another address. `image src` takes the same spellings.
   const [, name, rest] = /^\/?(?:\.\/)*([^?#]*)(.*)$/s.exec(source);
   const address = Object.hasOwn(env.images ?? {}, name) ? env.images[name] + rest : source;
-  const png = await pngOf(await load(address, env, maxBytes, BlobCtor), env);
-  try {
-    return sanitizePng(png, maxBytes);
-  } catch (err) {
-    throw err.code === "PAYLOAD_TOO_LARGE" ? err : makeError("INVALID_IMAGE", err.code);
-  }
+  return cleanPng(await load(address, env, maxBytes, BlobCtor), env, maxBytes);
 }
-/*}else{*//*}image*//** Grant names from grant lines (the first word of each) or from an iterable of names. */
+/*}else{*//*}image*//*paste{*/
+/** The sanitized PNG of the first picture in `items`, or null without one (`swift/ReadImage.swift` states the rule). */
+async function firstPicture(items, env, maxBytes) {
+  let failure = null;
+  for (const item of items) {
+    const types = item.types.filter((type) => type.startsWith("image/") && type !== "image/svg+xml");
+    types.sort((a, b) => (b === "image/png") - (a === "image/png"));
+    for (const type of types) {
+      const blob = await item.getType(type);
+      if (blob.size > maxBytes) throw makeError("PAYLOAD_TOO_LARGE", `the picture exceeds ${maxBytes} byte cap`);
+      try {
+        return await cleanPng(blob, env, maxBytes);
+      } catch (err) {
+        if (err.code !== "INVALID_IMAGE") throw err;
+        failure ??= err;
+      }
+    }
+  }
+  if (failure) throw failure;
+  return null;
+}
+/*}else{*//*}paste*//** Grant names from grant lines (the first word of each) or from an iterable of names. */
 function grantNames(grants) {
   if (typeof grants === "string") {
     return new Set(grants.split("\n").map((line) => line.trim().split(/\s+/)[0]).filter(Boolean));
@@ -456,7 +482,8 @@ export function createClipboardSession(env = globalThis) {
   const maxBytes = typeof env?.maxBytes === "number" ? env.maxBytes : MAX_CLIPBOARD_BYTES;
   let destroyed = false;
   let pending;
-
+  /*paste{*/const pasted = new Set();
+  /*}else{*//*}paste*/
   // Start an idle write inside the press. Later writes wait to prepare their
   // data until the browser has accepted or refused the previous item.
   function ordered(write) {
@@ -516,7 +543,24 @@ export function createClipboardSession(env = globalThis) {
       return { text: value };
     },
 
-    writeText: ordered(async (text, context) => {
+/*paste{*/    async readImage(context, signal) {
+      const clipboard = admit("readImage", context, "clipboard.read", true);
+      if (typeof clipboard?.read !== "function") {
+        throw makeError("UNAVAILABLE", "navigator.clipboard.read is unavailable");
+      }
+      // Safari allows a read only inside the press, so nothing waits before it.
+      const png = await firstPicture(await clipboard.read(), env, maxBytes);
+      if (!png) return { path: null, type: null, width: null, height: null };
+      signal?.throwIfAborted();
+      if (destroyed) throw makeError("SESSION_DESTROYED", `${PACKAGE_ID} session is destroyed`);
+      const type = "image/png";
+      const path = env.createObjectURL(new BlobCtor([png], { type }));
+      pasted.add(path);
+      const header = new DataView(png.buffer);
+      return { path, type, width: header.getUint32(16), height: header.getUint32(20) };
+    },
+
+/*}else{*//*}paste*/    writeText: ordered(async (text, context) => {
       const clipboard = admit("writeText", context, "clipboard.write", false);
       const value = String(text);
       checkText(value, maxBytes);
@@ -577,7 +621,9 @@ export function createClipboardSession(env = globalThis) {
     }),
 
 /*}else{*//*}image*/    destroy() {
-      destroyed = true;
+      destroyed = true;/*paste{*/
+      for (const path of pasted) env.revokeObjectURL(path);
+      pasted.clear();/*}else{*//*}paste*/
     },
 
     isDestroyed() {
@@ -609,9 +655,11 @@ export function implementation(context, host = globalThis) {
     ClipboardItem: host.ClipboardItem ?? null,
     Blob: host.Blob ?? globalThis.Blob,/*image{*/
     images: context?.config?.images,
+    fetch: (address) => host.fetch(address),/*}else{*//*}image*//*picture{*/
     document: host.document,
-    fetch: (address) => host.fetch(address),
-    createImageBitmap: (blob) => host.createImageBitmap(blob),/*}else{*//*}image*/
+    createImageBitmap: (blob) => host.createImageBitmap(blob),/*}else{*//*}picture*//*paste{*/
+    createObjectURL: (blob) => host.URL.createObjectURL(blob),
+    revokeObjectURL: (path) => host.URL.revokeObjectURL(path),/*}else{*//*}paste*/
   });
   const callContext = () => ({
     grants: context?.grants ?? "",
@@ -624,7 +672,8 @@ export function implementation(context, host = globalThis) {
   );
   return {
     readText: () => answer(() => session.readText(callContext()), "PermissionDenied"),
-    writeText: (args) => answer(() => session.writeText(args?.text, callContext())),
+/*paste{*/    readImage: (_, signal) => answer(() => session.readImage(callContext(), signal), "PermissionDenied"),
+/*}else{*//*}paste*/    writeText: (args) => answer(() => session.writeText(args?.text, callContext())),
     /*html{*/writeHtml: (args) => answer(() => session.writeHtml(args?.html, callContext(), args?.text)),
     /*}else{*//*}html*//*link{*/writeUrl: (args) => answer(() => session.writeUrl(args?.url, args?.title, callContext())),
     /*}else{*//*}link*//*image{*/    writeImage: (args) => answer(() => session.writeImage(args?.source, callContext())),
