@@ -1422,3 +1422,30 @@ fn seeded_the_debian_package_has_the_rust_providers() {
     let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
     assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
 }
+
+#[test]
+fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
+    let made = tempfile::tempdir().unwrap();
+    let root = made.path();
+    let manifest = r#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    for (action, wanted) in [
+        ("openURL(\"https://help.example/\")", true),
+        ("asked = true", false),
+    ] {
+        let source = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    button \"Help\" press=help aria-keyshortcuts=\"Control+H\"\n");
+        std::fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(root, false, None).unwrap();
+        assert_eq!(
+            app.provider(&plan),
+            exact_linux_api::Provider::Commands,
+            "{action}"
+        );
+        let mut parts = super::parts(&app, &plan).into_iter();
+        assert_eq!(
+            parts.any(|(part, _)| part == exact_linux_api::LINKS),
+            wanted,
+            "{action}"
+        );
+    }
+}

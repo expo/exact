@@ -322,11 +322,9 @@ component App:
     assert_eq!(seen.take(), Some(((700, 420), true, copied)));
 }
 
-/// The application in `root`, whose words a worker beside it answers. The worker is a script
-/// that gives every call the same text.
+/// The application in `root`, whose words a worker beside it answers.
 #[cfg(feature = "queries")]
 fn pack_live(root: &Path) -> (Vec<u8>, Vec<u8>) {
-    use std::os::unix::fs::PermissionsExt;
     let source = NOTE
         .replace(
             "derive words = \"Two teas\"",
@@ -338,26 +336,8 @@ fn pack_live(root: &Path) -> (Vec<u8>, Vec<u8>) {
         );
     write(root, &source);
     let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let mut words = exact_plan::bytes::Writer::default();
-    exact_plan::Value::from("Two teas").encode(&mut words);
-    let reply = exact_engine_carrier::Answered {
-        key: 77,
-        reply: exact_engine_api::Reply::Called(Ok(words.into_vec())),
-    };
-    let reply = serde_json::to_string(&reply).unwrap();
-    let reply = reply.replace("77", "'\"$key\"'");
-    let script = format!(
-        r#"#!/bin/sh
-while read -r call; do
-    key=${{call#*'"key":'}}
-    key=${{key%%,*}}
-    echo 'exact-carrier {reply}'
-done
-"#
-    );
     let worker = root.join(api::live::FILE);
-    std::fs::write(&worker, script).unwrap();
-    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    crate::providers::tests::query_worker(&worker, "Two teas");
     let linked = api::providers::Linked {
         queries: Some(api::live::Receipt::new("note-logic", None)),
         ..Default::default()
@@ -386,7 +366,7 @@ fn an_app_beside_the_clipboard_refuses_the_query_worker_of_another_build() {
     );
 }
 
-#[cfg(all(feature = "queries", feature = "commands"))]
+#[cfg(all(feature = "queries", feature = "web-links", feature = "commands"))]
 #[test]
 #[ignore = "requires a GTK display with xdotool"]
 fn seeded_a_press_copies_the_answer_of_a_live_query_and_opens_the_browser() {

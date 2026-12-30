@@ -23,9 +23,10 @@ pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
 }
 
 /// Whether an action opens a web address in an app without an `iframe`. The presenter with the
-/// window's commands runs it. A build without them refuses `openURL` by its links alone.
+/// window's commands and `web-links` runs it. A build without that feature refuses `openURL` by its
+/// links alone.
 pub fn opens_browser(plan: &Plan) -> bool {
-    cfg!(feature = "commands")
+    cfg!(feature = "web-links")
         && !iframe(plan)
         && exact_core_plan::any_command(plan, |name, _| name == "openURL")
 }
@@ -54,8 +55,7 @@ pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     let mut collection_commands = commands.editor
         || presenter::shows_picker(plan)
         || presenter::takes_pointers(plan)
-        || presenter::text_selection(plan)
-        || opens_browser(plan);
+        || presenter::text_selection(plan);
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
@@ -130,13 +130,13 @@ fn native(plan: &Plan, opens: bool) -> &'static NativeTables {
     #[cfg(feature = "tray")]
     if status_item(plan) {
         const KEPT: &NativeTables = &WINDOW.with_kept_window();
-        #[cfg(any(feature = "commands", feature = "reader"))]
+        #[cfg(feature = "web-links")]
         if opens {
             return const { &KEPT.with_web_links() };
         }
         return KEPT;
     }
-    #[cfg(any(feature = "commands", feature = "reader"))]
+    #[cfg(feature = "web-links")]
     if opens {
         return const { &WINDOW.with_web_links() };
     }
@@ -148,7 +148,7 @@ fn native(plan: &Plan, opens: bool) -> &'static NativeTables {
 /// The presenter of an `iframe` and the one with the window's commands run `openURL`.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = exact_core_plan::Links {
-        native: Some(native(plan, cfg!(feature = "commands") || iframe(plan))),
+        native: Some(native(plan, true)),
         ..desktop_links()
     };
     #[cfg(feature = "tray")]

@@ -505,6 +505,12 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
             for button in ["pointerdown=go", "press=go aria-keyshortcuts=\"Control+G\""] {
                 assert_eq!(build(&head, &state, button).unwrap(), commands, "{button}");
             }
+            let opens = format!("{state}    openURL(\"https://help.example/\")\n");
+            let links = (
+                format!(r#"{transport}", "commands", "web-links"#),
+                format!("commands-{lock}"),
+            );
+            assert_eq!(build(&head, &opens, "press=go").unwrap(), links);
             for fact in ["exactPage", "exactViewport"] {
                 let state = format!("  resource page = {fact}() as shape Page\n{state}");
                 let page = page.replace(
@@ -835,11 +841,17 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     if script {
         // app.ts takes no HTTP source beside a package, so its lockfile needs no transport.
         features.push_str(r#"", "script"#);
+        if api::opens_browser(plan) {
+            features.push_str(r#"", "web-links"#);
+        }
         return (features, "script-Provider.lock".into());
     }
     if api::module_commands(app, plan) {
         features.push_str(r#"", "commands"#);
         lock = format!("commands-{lock}");
+        if api::opens_browser(plan) {
+            features.push_str(r#"", "web-links"#);
+        }
     }
     if api::live::receipt(app).is_some() {
         features.push_str(r#"", "queries"#);

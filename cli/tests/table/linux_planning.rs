@@ -711,9 +711,8 @@ component Notes:
 }
 
 #[test]
-fn linux_opens_an_address_except_in_an_app_with_a_collection() {
-    let source = r#"type Note = { id: string, title: string }
-COLLECTION
+fn linux_opens_an_address_except_in_an_app_with_a_collection_or_reminders() {
+    let source = r#"COLLECTION
 component App:
   action help:
     openURL("https://help.example/")
@@ -722,33 +721,39 @@ component App:
       button "Help" press=help
       LIST
 "#;
-    let check = |collection: &str, list: &str| {
-        let source = source
-            .replace("COLLECTION", collection)
-            .replace("LIST", list);
-        let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    let check = |head: &str, last: &str| {
+        let mut source = source.replace("COLLECTION", head).replace("LIST", last);
+        let mut app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#.as_slice();
+        if last.contains("press=clear") {
+            let clear = "  action clear:\n    cancelLocal(id=\"one\")\n  view:";
+            source = source.replace("  view:", clear);
+            app = br#"{"app":{"id":"org.example.help","name":"Help"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+        }
         let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
         let (out, _) = run("exact check linux", files);
         (source, out)
     };
     let (_, plain) = check("", r#"text "Ask""#);
     assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
-    let (source, out) = check(
-        "collection notes: Note key id origin",
-        r#"list virtualized=true height=96 estimated-item-height=48:
+    let notes = "type Note = { id: string, title: string }\ncollection notes: Note key id origin";
+    let list = r#"list virtualized=true height=96 estimated-item-height=48:
         for n in notes:
-          text n.title"#,
-    );
-    let [found] = &out.findings[..] else {
-        panic!("{:?}", out.findings)
-    };
-    let range = found.range.as_ref().expect("a place in the source");
-    assert!(
-        source[range.start..range.end].contains("openURL"),
-        "{range:?}"
-    );
-    let repair = found.expected.as_deref().unwrap_or_default();
-    assert!(repair.contains("in `href`"), "{repair}");
+          text n.title"#;
+    let reminder = "use cancelLocal from \"@exact/notifications\"";
+    let cancel = "button \"Clear\" press=clear";
+    for (head, last) in [(notes, list), (reminder, cancel)] {
+        let (source, out) = check(head, last);
+        let [found] = &out.findings[..] else {
+            panic!("{:?}", out.findings)
+        };
+        let range = found.range.as_ref().expect("a place in the source");
+        assert!(
+            source[range.start..range.end].contains("openURL"),
+            "{range:?}"
+        );
+        let repair = found.expected.as_deref().unwrap_or_default();
+        assert!(repair.contains("in `href`"), "{repair}");
+    }
 }
 
 #[test]

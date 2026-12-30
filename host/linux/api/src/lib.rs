@@ -203,7 +203,8 @@ use window::{command_control, interactions, Interactions};
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY,
+    TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -469,7 +470,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if presenter::text_selection(p) && !sends {
         return Err(presenter::SELECTION_REFUSAL.into());
     }
-    let opens = cfg!(not(feature = "commands")) || presenter.sends_pointers() || module_commands;
+    let opens = cfg!(not(feature = "web-links")) || presenter.sends_pointers() || module_commands;
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
@@ -480,9 +481,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             _ if presenter == Provider::TimedCommands => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
-            // The links below name `openURL` and its place. Beside `openWindow` or `exactPage()`,
-            // the app may be able to keep it.
-            _ if !other_commands && app.workspace.is_none() && window::opens_browser(p) => {}
             _ => return Err("Linux commands require a command or TypeScript presenter".into()),
         }
         if let Some(workspace) = &app.workspace {
