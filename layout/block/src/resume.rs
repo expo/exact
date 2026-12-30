@@ -506,6 +506,9 @@ impl Resuming for Resume {
             }
         }
 
+        if super::button_fits(cs) {
+            return ResumeStep::Abort;
+        }
         let avail_w = (inner_w - m.left - m.right).max(Z);
         let child_space = ConstraintSpace {
             available: [Available::Definite(avail_w), Available::MaxContent],

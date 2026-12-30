@@ -92,8 +92,9 @@ text.trim() -> string
 utcOffsetAt(ms, timeZone) -> number?
 pending(subject)  current(resourceOrCollection)  failed(subject)  failure(subject)  path("route", args…)  localId("field")  empty(field=value, …)  some(expr)  DeclaredShape(field=value, …)  pendingMore(feed)  failedMore(feed)  failureMore(feed)  hasMore(feed)  capped(feed)
 
-tags: attributes; on events. Every tag also takes CSS styles and colour roles (`vocab <style>`)
+tags: attributes; on events. CSS and colours in `vocab <style>`
 view box row column main nav article aside section header footer hr table caption thead tbody tfoot tr th td dl dt dd: id testId role title tabindex; on press hover keydown keyup focus blur contextmenu dblclick
+template: id width scale
 text "…": markup; on selectionchange
 image "…": alt; on load
 button: disabled buttonStyle destructive; on press

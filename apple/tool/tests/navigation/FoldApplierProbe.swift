@@ -417,9 +417,6 @@ final class SessionView: UIView {
     label.text = snapshot?.text(id)
   }
   func viewShapeFlags() -> UInt32 { 0 }
-  func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
-    if layer.superlayer !== parent { parent.insertSublayer(layer, below: upper) }
-  }
   func controlFace(_ id: UInt32) {}
   func vectorFace(_ id: UInt32) {}
   func hrefFace(_ id: UInt32) {}
@@ -464,6 +461,34 @@ struct FoldApplierProbeMain {
     }
     func check(_ ok: Bool, _ msg: String) { if !ok { fail(msg) } }
 
+    do {
+      let host = SessionView()
+      let scene = Snapshot()
+      host.snapshot = scene
+      scene.nodes[4] = ExactSceneNode(node: 4, width: 80, height: 40)
+      scene.parents[4] = 3
+      let box = UIView()
+      let kept = UIView()
+      host.views = [3: kept, 4: box]
+      host.addSubview(box)
+      box.addSubview(kept)
+      host.mount(4)
+      check(box.superview === host && box.frame == .zero, "a cyclic mount moved the box")
+      host.addSubview(kept)
+      host.mount(4)
+      check(box.superview === kept && box.frame.width == 80, "a valid remount failed")
+
+      let paint = CALayer()
+      let parent = CALayer()
+      let upper = CALayer()
+      paint.addSublayer(parent)
+      parent.addSublayer(upper)
+      host.placeLayer(paint, below: upper, in: parent)
+      check(paint.superlayer == nil, "a cyclic paint mount moved the layer")
+      parent.removeFromSuperlayer()
+      host.placeLayer(paint, below: upper, in: parent)
+      check(parent.sublayers?.first === paint, "a valid paint mount failed")
+    }
     checkReadingPosition(check)
     checkHiddenScroll(check)
     checkWidthChanges(check)

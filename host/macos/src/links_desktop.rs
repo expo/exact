@@ -645,7 +645,7 @@ struct MacShare {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
-    swift_sources!(swift; selected.fades || selected.press_look => [if selected.archive_plan.box_transforms { exact_scene::LIST_MOTION_SWIFT } else { exact_scene::MOTION_SWIFT }]);
+    swift_sources!(swift; selected.fades || selected.press_look => [exact_apple_tool::build::motion_wire(selected.archive_plan.box_transforms, selected.view_timelines)]);
     swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
@@ -659,11 +659,31 @@ struct MacPress {
             "control.enclosingSessionView()?.press.forget(control)";
     }
     if selected.fades {
-        swift_sources!(swift; selected.drag_timelines => [
+        swift_sources!(swift; selected.timelines => [
             include_str!("../../../apple/motion/TimelineNames.swift"),
-            include_str!("../swift/DragTimelines.swift")
+            if selected.view_timelines {
+                include_str!("../../../apple/motion/ViewTimeline.swift")
+            } else {
+                exact_apple_tool::build::NO_VIEW_TIMELINE
+            },
+            include_str!("../swift/Timelines.swift"),
+            if selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
+struct MacDragTargets {
+  func reset() {}
+  func remove(_: UInt32) {}
+  func bind(_: UInt32, _: UInt32) -> Bool { false }
+}
+"# },
+            if selected.scroll_timelines { include_str!("../swift/ScrollTimelines.swift") } else { r#"
+struct MacScrollTargets {
+  func reset() {}
+  func remove(_: UInt32) {}
+  func bind(_: UInt32, _: UInt32, _: ViewTimeline?, _: SessionView) -> Bool { false }
+  func sample(_: SessionView) {}
+}
+"# }
         ] else r#"
-struct MacDragTimelines {
+struct MacTimelines {
   func remove(_: UInt32) {}
   func update(_: UInt32, _: MotionTimeline?, _: [MotionAnimSpec]) -> Bool { false }
   func drives(_: UInt32) -> Bool { false }
@@ -671,6 +691,11 @@ struct MacDragTimelines {
 }
 "#);
     }
+    swift_sources!(swift; !selected.scroll_timelines => [
+        "@inline(__always) func closeMacScrollTimelines(_: SessionView) {}\n",
+        "@inline(__always) func sampleMacScrollTimeline(_: NSView?) {}\n",
+        "@inline(__always) func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }\n"
+    ]);
     swift_sources!(swift; selected.swipes && !selected.drag_timelines => [
         "@inline(__always) func refreshMacSwipes(_: SessionView) {}\n",
         "@inline(__always) func followMacSwipe(_: SessionView, _: UInt32, _: CGFloat) {}\n"
@@ -1302,19 +1327,63 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }
 "#;
     }
-    if selected.collects_menu_rows() && selected.archive_plan.images && selected.menu_palettes {
+    let palettes = rows && images && selected.menu_palettes;
+    let menu_groups = rows && selected.menu_groups;
+    let toolbar_groups = selected.archive_plan.bar_groups && selected.nav_chrome;
+    hooks! { swift, toolbar_groups;
+        "macToolbarAnchor(_ toolbar: NSToolbar?, _ id: UInt32?, requireEnabled: Bool) -> NSToolbarItem?" => [r#"{
+  guard let id, id != 0 else { return nil }
+  return toolbar?.items.first { item in
+    if item.tag == Int(id) { return true }
+    guard let group = item as? NSToolbarItemGroup else { return false }
+    return group.subitems.contains { $0.tag == Int(id) && (!requireEnabled || $0.isEnabled) }
+  }
+}"#], "toolbar?.items.first { $0.tag != 0 && $0.tag == id.map(Int.init) }";
+    }
+    if toolbar_groups || menu_groups || palettes {
         writeln!(
             swift,
             "let macHorizontalGroup: UInt32 = {}",
             exact_scene::state::HORIZONTALGROUP
         )
         .unwrap();
+    }
+    swift_sources!(swift; toolbar_groups || menu_groups => [include_str!("../swift/ButtonGroups.swift")]);
+    if toolbar_groups {
+        writeln!(
+            swift,
+            "let macCompactGroup: UInt32 = {}",
+            exact_scene::state::COMPACTGROUP
+        )
+        .unwrap();
+        swift.push_str(include_str!("../swift/ToolbarGroups.swift"));
+    } else if selected.has_window_registry() {
+        swift.push_str("struct MacToolbarGroup: Equatable {\n  @inline(__always) func item(_: MacToolbarHost, _: MacToolbarHost.ItemSpec) -> NSToolbarItem? { nil }\n}\n");
+    }
+    if palettes {
         swift.push_str(include_str!("../swift/MenuPalettes.swift"));
     } else if selected.has_menu_host() {
         swift.push_str("@inline(__always) func macMenuPalettes(_ scene: Snapshot, _ owner: UInt32, _ menu: NSMenu) {}\n");
     }
-    hooks! { swift, selected.collects_menu_rows();
+    hooks! { swift, menu_groups;
+        "macGroupEnabled(_ scene: Snapshot, _ id: UInt32) -> Bool" => [r#"{
+  guard let node = scene.node(id), node.width > 0 || node.height > 0 else { return false }
+  return node.flags & SceneFlag.disabled == 0 && !scene.inert(id)
+    && snapshotEffectRow(scene, id)?.interactive != 0
+}"#], "false";
+        "macGroupRow(_ scene: Snapshot, _ id: UInt32) -> MacMenuRow?" => [r#"{
+  guard scene.role(id) == .group, let group = macButtonGroup(scene, id) else { return nil }
+  let enabled = macGroupEnabled(scene, id) && scene.children(id).contains {
+    !scene.displayNone($0) && macGroupEnabled(scene, $0)
+  }
+  return MacMenuRow(title: group.title, nodeId: id, enabled: enabled, destructive: false, checked: false)
+}"#], "nil";
+    }
+    hooks! { swift, rows;
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
+  macInvokedMenu(snapshot, id) ?? macGroupRow(snapshot, id)?.nodeId
+}"#], "nil";
+        "macInvokedMenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
     inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
   else { return nil }
@@ -1324,9 +1393,11 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false, nodes: [UInt32]? = nil
 ) -> [MacMenuRow]"# => [r#"{
   var items: [MacMenuRow] = []
+  let grouped = macMenuGroups && snapshot.role(menuId) == .group
+  let active = !grouped || macGroupEnabled(snapshot, menuId)
   let nodes = nodes ?? snapshot.subtree([menuId])
   // A submenu can be authored inside the menu that opens it.
-  var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
+  var nested = submenus ? Set(nodes.compactMap { macInvokedMenu(snapshot, $0) }) : []
   for sub in nodes where sub != menuId {
     let parent = UInt32(exactly: snapshot.parent(sub))
     if snapshot.displayNone(sub) || nested.contains(sub) || parent.map({ $0 != menuId && nested.contains($0) }) == true {
@@ -1338,6 +1409,11 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
     if role == .separator {
       items.append(MacMenuRow(title: "-", nodeId: 0, enabled: false, destructive: false, checked: false))
+      continue
+    }
+    if role == .group, let group = macGroupRow(snapshot, sub) {
+      items.append(group)
+      nested.insert(sub)
       continue
     }
     guard part?.part == 4 || role == .menuitem || role == .menuitemcheckbox || role == .menuitemradio else { continue }
@@ -1352,7 +1428,8 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
       title: title.isEmpty ? "Action" : title, subtitle: subtitle,
       label: label.isEmpty ? nil : label,
       image: image, informative: !alt.isEmpty, nodeId: sub,
-      enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
+      enabled: grouped ? active && macGroupEnabled(snapshot, sub)
+        : (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
       destructive: (part?.style ?? 0) == 2,
       checked: ((authored?.state ?? 0) & macChoiceMask) != 0))
   }

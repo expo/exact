@@ -89,7 +89,7 @@ pub(in super::super) fn exercise_list_fixture(
     if case == "Share" {
         manifest["grants"] = serde_json::json!(["fs.read app:/data"]);
     }
-    if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
+    if matches!(case, "Tab" | "PressLook" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
     if case == "Region" {
