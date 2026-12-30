@@ -309,10 +309,10 @@ fn parse_preview_options<T>(
                 )),
             },
             "now" => match &attr.value {
-                Expr::Number(n, _) if n.is_finite() => opts.now = *n,
+                Expr::Number(n, _) if exact_core_plan::live_time::instant(*n) => opts.now = *n,
                 _ => diags.push(diagnostic(
                     "preview-invalid-option",
-                    "preview option `now` must be a finite epoch millisecond number",
+                    "preview option `now` must be Unix milliseconds in years 1 through 9999",
                     attr.span,
                 )),
             },

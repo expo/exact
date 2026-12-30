@@ -392,6 +392,13 @@ fn dev_preview_reports_the_declaration() {
             4,
             15,
         ),
+        (
+            "preview \"Row\"(now=253402300800000):\n  Row()\n",
+            "preview-invalid-option",
+            "rows.contract",
+            4,
+            15,
+        ),
         ("", "preview-name", "app.contract", 2, 1),
     ] {
         fs::write(

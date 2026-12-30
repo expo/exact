@@ -79,6 +79,8 @@ preview "Due"(now=1800000000000):
 
 The first preview stays on “Later” and the second stays on “Due” across layout edits. `now` fixes the date in Unix milliseconds. Timers, animations and `performanceNow()` keep running. Changing `now` reopens the sample. Omit it to use the live clock.
 
+Read `clock.epochAtZero + performanceNow()` together for the date. In a fixed preview, `epochAtZero` moves backward as elapsed time increases. Using it alone near midnight can show the previous day.
+
 By default the development copy shares `$HOME/Library/Application Support/<app.id>` with the built app.
 
 To try a migration, put a copy of the database in a separate folder. From the app directory, run `exact dev macos --data-dir "data copy"`. Before opening the database, have the Swift provider choose its folder in `init(context:)`.

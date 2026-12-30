@@ -32,7 +32,7 @@ struct TimeRequest<'a> {
 }
 
 /// Contract dates have Gregorian years 1 through 9999.
-pub(crate) fn instant(n: f64) -> bool {
+pub fn instant(n: f64) -> bool {
     n.is_finite() && (-62_135_596_800_000.0..=253_402_300_799_999.0).contains(&n)
 }
 

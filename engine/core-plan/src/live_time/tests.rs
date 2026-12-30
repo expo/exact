@@ -197,3 +197,35 @@ fn fixed_reader_guards() {
     ));
     assert!(crate::presentation::transitions("opacity 200ms linear").is_none());
 }
+
+#[cfg(exact_preview_clock)]
+#[test]
+fn preview_countdown_holds_across_turns_without_scheduling_a_wake() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    time datetime=5000 format="countdown" testId="remaining"
+"#,
+    )
+    .unwrap();
+    let admitted =
+        crate::Admitted::<true, { u32::MAX }>::new(&plan, crate::tests::DYNAMIC).unwrap();
+    let mut facts = exact_core_data::host_facts::HostFacts::default();
+    facts.epoch_at_zero = 2000.;
+    facts.preview_now = Some(2000.);
+    let mut session = admitted
+        .boot_with_facts(1, Default::default(), "/", 0., Some(facts))
+        .unwrap();
+    let clock = session.target("remaining").unwrap();
+    assert_eq!(session.reader().get(clock).unwrap().text, "00:03");
+    assert!(session.due().is_none());
+    session.advance(6000.).unwrap();
+    session
+        .set_time_context(TimeContext {
+            epoch_at_zero: 1000.,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(session.reader().get(clock).unwrap().text, "00:03");
+    assert!(session.due().is_none());
+}
