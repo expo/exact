@@ -731,6 +731,8 @@ component Far:
 ${more}`;
   const byUrl = 'main navigationKey=top(nav).url';
   const look = `['home', 'far'].map(id => get(id) && [getComputedStyle(get(id)).visibility, !!get(id).closest('[inert]')].join())`;
+  const answers = html => once(html, '<head>',
+    "<head><script>globalThis.fetch=async()=>Response.json(['a','b'])</script>");
   const topShows = ['hidden,true', 'visible,false'];
 
   test('a page covers the one below it in an app that moves only by links', async () => {
@@ -778,22 +780,32 @@ ${more}`;
     const tabs = source => source.replace(/  home (.*):\n    far /, '  tab home $1\n  tab far ');
     const list = 'resource rows = items() as shape string[] else empty()';
     const rows = '      for row in rows key=row:\n        text row testId="row"\n';
-    const answers = html => once(html, '<head>',
-      "<head><script>globalThis.fetch=async()=>Response.json(['a','b'])</script>");
     const documents = {
       'no script': [links({render: 'build'})],
       'a URL key': [links({root: byUrl, render: 'build'})],
       tabs: [tabs(links({render: 'build'}))],
+      'linked tabs': [tabs(links({render: 'build', root: 'main navigationKey=key', declares: '  derive key = top(nav).url\n',
+        reads: `      row role="tablist":
+        link "Home" href=path("home") role="tab" aria-controls="panel-home"
+        link "Far" href=path("far") role="tab" aria-controls="panel-far"
+`})), 0, true],
+      'a page in a tab': [links({render: 'build', more: 'component Other:\n  view:\n    text "Other"\n'})
+        .replace('  home "/"', '  tab other "/other" Other render=build\n  tab home "/"')],
       'a list': [links({render: 'build', declares: `  ${list}\n`, reads: rows}), 2],
+      'a list in one tab': [links({render: 'build', declares: `  ${list}\n`, reads: rows}).replace('  home ', '  tab home '), 2],
+      'a list and literal keys': [links({render: 'build', declares: `  ${list}\n`, reads: rows,
+        home: ' navigationKey="/"', far: ' navigationKey="/far"'}), 2],
       'a kept list': [links({render: 'build', declares: `  ${list} keep\n`, reads: rows}), 2],
     };
-    await Promise.all(Object.entries(documents).map(async ([name, [source, count = 0]]) => {
+    await Promise.all(Object.entries(documents).map(async ([name, [source, count = 0, script = count > 0]]) => {
       const product = await publish('links', 'release', source);
       const far = {...product, html: readFileSync(join(product.out, 'far/index.html'), 'utf8')};
       for (const [page, start, expected] of [
         [product, '/', ['visible,false', null]], [far, '/far', [null, 'visible,false']],
       ]) {
-        expect(page.html.includes('<script'), name).toBe(count > 0);
+        expect(page.html.includes('<script'), name).toBe(script);
+        // No code of such a page reads the flag.
+        expect(page.html.includes('inert:false'), name).toBe(false);
         await withPage(page, async ({evaluate}) => {
           expect(await evaluate(look), `${name} ${start}`).toEqual(expected);
           // An empty panel of another tab must not take the press.
@@ -804,6 +816,47 @@ ${more}`;
           readySignal: `document.querySelectorAll('[data-testid=row]').length === ${count}`});
       }
     }));
+  }, 60000);
+
+  // `Form` draws the visit above it in a loop of its own.
+  test('a document without a session leaves out a covered page that reads the draft of its parent', async () => {
+    const product = await publish('draft', 'release', `source items() -> string[]:
+  url "https://items.example/list"
+routes nav:
+  form "/" Form render=build:
+    home "/home" Home render=build:
+      far "/home/far" Far render=build
+component App:
+  resource rows = items() as shape string[] else empty()
+  view:
+    main:
+      for row in rows key=row:
+        text row testId="row"
+      outlet
+component Form:
+  state draft = "Draft"
+  provide:
+    draft
+  view:
+    text "Form" testId="form"
+component Home:
+  inject:
+    draft: string
+  view:
+    column testId="home":
+      text draft
+component Far:
+  view:
+    column testId="far":
+      text "Far"
+`);
+    for (const [start, expected] of [['/home', ['visible,false', null]], ['/home/far', [null, 'visible,false']]]) {
+      const page = {...product, html: readFileSync(join(product.out, start, 'index.html'), 'utf8')};
+      await withPage(page, async ({evaluate}) => {
+        expect(await evaluate("get('form')"), start).toBe(null);
+        expect(await evaluate(look), start).toEqual(expected);
+      }, {...frame, start, mutate: answers, readySignal: "document.querySelectorAll('[data-testid=row]').length === 2"});
+    }
   }, 60000);
 
   test('a page stays in place under a modal and is covered in its latest size', async () => {

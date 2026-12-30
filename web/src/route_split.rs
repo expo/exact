@@ -23,19 +23,10 @@ pub(crate) fn visit_depth(plan: &Plan, site: &exact_plan::ComponentUsesRow) -> O
 }
 
 fn stack_depth(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> Option<u64> {
-    let (depth, id) = direct_loop(plan, arm)?;
-    crate::route_scroll::entries(plan, id, false).map(|_| depth)
-}
-
-/// The loop whose rows hold `arm` with no element between, and its depth.
-fn direct_loop(
-    plan: &Plan,
-    arm: Option<exact_plan::ArmsId>,
-) -> Option<(u64, exact_plan::RegionsId)> {
     for (depth, (_, id)) in plan.arm_path(arm).enumerate() {
         let region = plan.region(id);
         if region.kind == exact_plan::RegionKind::Each {
-            return Some((depth as u64, id));
+            return crate::route_scroll::entries(plan, id, false).map(|_| depth as u64);
         }
         if region.parent.is_some() {
             break;
@@ -44,13 +35,23 @@ fn direct_loop(
     None
 }
 
-/// Whether `node` is a page of a stack: it has a key and stands directly in a loop over visits. The
-/// key can be the author's, which need not read the visit.
+/// Whether `node` is a page of a stack: it has a key and stands in a loop over visits, with no
+/// element between. The key can be the author's, which need not read the visit. A page that
+/// provides values draws the next visit in a loop of its own inside that one.
 pub(crate) fn visit_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    node.parent.is_none()
-        && crate::plan::first_prop(plan, node, PropId::NavigationKey).is_some()
-        && direct_loop(plan, node.arm)
-            .is_some_and(|(_, id)| crate::route_scroll::visits(plan, id).is_some())
+    if node.parent.is_some() || crate::plan::first_prop(plan, node, PropId::NavigationKey).is_none()
+    {
+        return false;
+    }
+    for (_, id) in plan.arm_path(node.arm) {
+        if crate::route_scroll::visits(plan, id).is_some() {
+            return true;
+        }
+        if plan.region(id).parent.is_some() {
+            break;
+        }
+    }
+    false
 }
 
 // Two entries can have the same URL. The stack row identifies the visit.

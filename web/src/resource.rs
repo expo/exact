@@ -651,8 +651,12 @@ impl<'a> NodeContext<'a> {
                             && split::visit_page(plan, &node))
                         .then(|| format!("{key}==={top}"));
                         inert = match shown {
-                            // Only the tab panel around the page reads this.
-                            Some(_) => pick(active::reached(plan).tabs, ",inert:false").into(),
+                            // Only the tab panel around the page reads this, for a joined stack.
+                            Some(_) => pick(
+                                active::reached(plan).tabs && crate::routes::joined(plan),
+                                ",inert:false",
+                            )
+                            .into(),
                             None => format!(",inert:{covered}"),
                         };
                         always_shown = outlet_literal
