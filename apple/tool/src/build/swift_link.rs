@@ -164,7 +164,8 @@ impl swift_hooks::SwiftHooks {
             || self.transform
             || self.gestures
             || exact_core_plan::shared_elements(plan)
-            || selection::appearance(plan);
+            || selection::appearance(plan)
+            || selection::focus_look(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
         enabled
@@ -333,7 +334,7 @@ pub(super) fn link_label_layout(sources: &mut Vec<PathBuf>) {
     }
 }
 
-/// Links the sender of `contextmenu`, with a text layout only for an app that reads the character.
+/// A menu or hover over text needs layout only if the app reads the character.
 pub(super) fn context_sources(
     sources: &mut Vec<PathBuf>,
     hooks: &swift_hooks::SwiftHooks,
@@ -347,7 +348,7 @@ pub(super) fn context_sources(
     );
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
-    if hooks.context_events && character {
+    if (hooks.context_events || hooks.hover_pointer) && character {
         sources.swift(true, "selection/CharacterRange");
         sources.swift(tier2, "selection/GlyphCharacter");
         link_label_layout(sources);
@@ -438,6 +439,8 @@ impl swift_hooks::SwiftHooks {
             || self.native_views
             || self.material
             || self.transform
+            // Keyboard and pointer paint both read the resting transform.
+            || selection::focus_look(plan)
             || exact_core_link::plan_uses_button_face(plan)
     }
 }
@@ -1270,7 +1273,7 @@ pub(super) fn compile_and_link(
         }
         args.extend(["-I".into(), ctx.out.display().to_string()]);
     }
-    if ctx.own.config.uikit.update_refusals && ctx.delivery_json.is_some() {
+    if ctx.own.config.update_refusals && ctx.delivery_json.is_some() {
         args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
     }
     if ctx.flags.field_change && per_app {

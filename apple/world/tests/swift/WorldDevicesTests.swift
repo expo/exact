@@ -51,6 +51,7 @@ final class Pad {
 
 @MainActor
 final class WorldView: UIView {
+  let isShader = false
   var handle: WorldView? { self }
   var sensors: [CMMotionManager] = []
   var binding: UInt32 = 0

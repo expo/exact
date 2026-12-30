@@ -303,6 +303,10 @@ impl<T: Layer> Layer for Morphed<T> {
         storage[at + 4..at + 4 + words.len()].copy_from_slice(&words);
         self.models[model] = targets;
     }
+    fn replace(&mut self, model: usize, counts: [u32; 2]) {
+        self.models[model] = Targets::default();
+        self.places[model][1..].copy_from_slice(&counts);
+    }
     fn weigh(
         &self,
         key: At<'_>,

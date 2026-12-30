@@ -165,7 +165,10 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
                     push_target(&mut out, FetchTarget::Scheme(scheme.clone()), None)?
                 }
                 Grant::FetchLocalNetwork { .. } => {
-                    return Err("A web page cannot tell which hosts are on the local network; replace `net.fetch local-network` in app.json with the origin of each server.".into());
+                    return Err(exact_library_build::capabilities::host_refusal(
+                        "web_local_network",
+                    )
+                    .into());
                 }
                 Grant::FetchMethods { target, methods } => {
                     let list = methods.iter().map(|m| m.as_str().to_owned()).collect();
@@ -222,7 +225,9 @@ fn push_target(
             RuleTarget::Scheme(formatted)
         }
         FetchTarget::LocalNetwork { .. } => {
-            return Err("A web page cannot tell which hosts are on the local network; replace `net.fetch local-network` in app.json with the origin of each server.".into());
+            return Err(
+                exact_library_build::capabilities::host_refusal("web_local_network").into(),
+            );
         }
     };
     out.rules.push(FetchRule {
@@ -903,13 +908,15 @@ pub(crate) fn combine_modules(
             quote(&format!("./{ts_rel}"))
         )
         .unwrap();
-        let mut names = Vec::with_capacity(rust_sources.len());
-        let mut bindings = Vec::with_capacity(rust_sources.len());
+        let mut names = Vec::with_capacity(rust_sources.len() + 1);
+        let mut bindings = Vec::with_capacity(rust_sources.len() + 1);
         for (i, name) in rust_sources.iter().enumerate() {
             let local = format!("$r{i}");
             names.push(format!("{} as {local}", quote(name)));
             bindings.push(format!("[{}]:{local}", quote(name)));
         }
+        names.push(format!("{} as $rw", quote(WITH)));
+        bindings.push(format!("[{}]:$rw", quote(WITH)));
         writeln!(
             js,
             "import {{{}}} from {};",
@@ -952,14 +959,13 @@ pub(crate) fn combine_modules(
             )
             .unwrap();
         }
-        let list = rust_sources
-            .iter()
-            .map(|s| quote(s))
-            .collect::<Vec<_>>()
-            .join(",");
+        let mut list: Vec<String> = rust_sources.iter().map(|s| quote(s)).collect();
+        list.push(quote(CLOSE));
+        list.push(quote(WITH));
         writeln!(
             js,
-            "export {{{list}}} from {};",
+            "export {{{}}} from {};",
+            list.join(","),
             quote(&format!("./{rs_rel}"))
         )
         .unwrap();
@@ -1152,13 +1158,14 @@ fn generate_esm(
     js.push_str(LIBRARY_JS);
     js.push_str(&body);
     let close = quote(CLOSE);
+    let with = quote(WITH);
     if account {
         let sources = rows.iter().enumerate();
         let sources = sources.map(|(i, (name, _))| format!("[{}]:of($f{i})", quote(name)));
         let sources: Vec<String> = sources.collect();
         writeln!(
             js,
-            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close}};}}",
+            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close,{with}:$with}};}}",
             sources.join(",")
         )
         .unwrap();
@@ -1166,7 +1173,12 @@ fn generate_esm(
         let sources = rows.iter().enumerate();
         let sources = sources.map(|(i, (name, _))| format!("$f{i} as {}", quote(name)));
         let sources: Vec<String> = sources.collect();
-        writeln!(js, "export {{{},$close as {close}}};", sources.join(",")).unwrap();
+        writeln!(
+            js,
+            "export {{{},$close as {close},$with as {with}}};",
+            sources.join(",")
+        )
+        .unwrap();
     }
     Ok((js, needs_ibsl))
 }
@@ -1335,21 +1347,26 @@ fn verify_esm(js: &str) -> Result<(), String> {
 
 /// What the page calls as a login ends. No source can have this name.
 const CLOSE: &str = "exact:close";
+/// Scopes an `AbortSignal` to one compiled call so dropping a resource or mutation cancels it.
+const WITH: &str = "exact:with";
 
 /// One library for the page. Closing ends its calls and requests, also those that still wait for
 /// the file, and the next call opens a new one. A page that the browser keeps for Back keeps its library.
 const LIBRARY_JS: &str = "\
-let $car=null,$g=0;\n\
-const $gone=()=>Error('the session closed');\n\
+let $car=null,$g=0,$s=null;\n\
+const $gone=()=>Error('the session closed'),$drop=()=>Error('the call was dropped');\n\
 function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
+function $with(s,f){const p=$s;$s=s;try{return f();}finally{$s=p;}}\n\
 function $check(c){\
 const o=new Set(c.exports.filter(e=>!e.function).map(e=>e.name));\
 for(const n of $T)if(!o.has(n)){c.close();throw Error('the compiled library does not export expected source `'+n+'`');}\
 for(const n of o)if(!$T.includes(n)){c.close();throw Error('the compiled library exports unexpected source `'+n+'`');}\
 return c;}\n\
 globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
-async function $ask(s,a,t){const g=$g,m=await $load();if(g!==$g)throw $gone();\
-try{return await ($car??=$check($open(m))).ask(s,a,t);}catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
+async function $ask(s,a,t){const g=$g,sig=$s;if(sig?.aborted)throw $drop();const m=await $load();if(g!==$g)throw $gone();if(sig?.aborted)throw $drop();\
+const car=($car??=$check($open(m))),p=car.ask(s,a,t);\
+try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
+catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 
 const WRITER_JS: &str = "\
 class $Wr{\n\
@@ -1420,16 +1437,20 @@ try{if(/[\\0-\\x08\\n-\\x1f\\x7f]/.test(value))throw 0;headers.append(name,value
 }\n\
 }\n\
 const key=token.opening+':'+token.request,ac=new AbortController();\n\
-active.set(key,ac);\n\
+let timedOut=false,timer=null;\n\
+if(typeof req.timeout==='number'&&req.timeout>0){timer=setTimeout(()=>{timedOut=true;ac.abort();},req.timeout);}\n\
+active.set(key,{ac,timer});\n\
 const body=req.body&&req.body.byteLength?req.body:undefined;\n\
 fetch(target,{method,headers,body,credentials:'omit',redirect:'error',signal:ac.signal}).then(async(res)=>{\n\
 const bytes=await $read(res);\n\
+if(timer!==null)clearTimeout(timer);\n\
 if(active.delete(key))replies.give(token,{ok:true,status:res.status,headers:[...res.headers],body:bytes});\n\
 }).catch((err)=>{\n\
-if(active.delete(key))replies.give(token,{ok:false,reason:String(err?.message??err)});\n\
+if(timer!==null)clearTimeout(timer);\n\
+if(active.delete(key))replies.give(token,{ok:false,reason:timedOut?'The request timed out.':String(err?.message??err)});\n\
 });\n\
 },\n\
-stop(token){const key=token.opening+':'+token.request,ac=active.get(key);if(ac){active.delete(key);ac.abort();}},\n\
+stop(token){const key=token.opening+':'+token.request,entry=active.get(key);if(entry){active.delete(key);if(entry.timer!==null)clearTimeout(entry.timer);entry.ac.abort();}},\n\
 }));\n\
 }\n";
 

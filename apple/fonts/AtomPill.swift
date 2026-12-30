@@ -16,6 +16,10 @@ import CoreText
   typealias AtomView = NSView
 #endif
 
+@inline(__always) private func readerPill<T>(_ bounds: T, _: [NSAttributedString.Key: Any]) -> T {
+  bounds
+}
+
 /// The room beside a pill's label, in points. An icon of -1 is as tall as the capitals.
 struct AtomRoom: Hashable {
   private(set) var inset, icon, gap: CGFloat
@@ -187,9 +191,9 @@ final class AtomPill: NSTextAttachment {
   ) -> CGRect { place(line.width) }
 
   override func attachmentBounds(
-    for _: [NSAttributedString.Key: Any], location _: any NSTextLocation,
+    for attributes: [NSAttributedString.Key: Any], location _: any NSTextLocation,
     textContainer _: NSTextContainer?, proposedLineFragment line: CGRect, position _: CGPoint
-  ) -> CGRect { place(line.width) }
+  ) -> CGRect { readerPill(place(line.width), attributes) }
 
   override func image(
     forBounds bounds: CGRect, textContainer: NSTextContainer?, characterIndex at: Int
@@ -235,7 +239,8 @@ final class AtomPill: NSTextAttachment {
       context.strokePath()
     }
     var line = box.insetBy(dx: room.inset, dy: 0)
-    line.origin.y = box.maxY - (font.ascender - font.descender)
+    // The pill starts one point below the font top. AppKit rounds its edges independently.
+    line.origin.y = box.minY - 1
     line.size.height = font.ascender - font.descender
     if side > 0 {
       // An icon as tall as the capitals stands on the baseline. None is taller than its line.
@@ -358,6 +363,11 @@ extension NSMutableAttributedString {
       return pill
     }
   }
+}
+
+/// Without the pill's advance Core Text can substitute a font for the attachment character.
+func lineAdvances(_ text: NSAttributedString, within width: CGFloat) -> NSAttributedString {
+  text.containsAttachments(in: NSRange(0..<text.length)) ? atomAdvances(text, within: width) : text
 }
 
 /// The paragraph as Core Text measures it, which reads no attachment's width.

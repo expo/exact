@@ -660,7 +660,7 @@ test "A late read keeps the saved title":
 - `release fetch` needs the same prefix and method as its `defer fetch`. It delivers the replies in the order they became ready. Add `times 1` to deliver only the oldest and keep holding the rest.
 - A held reply is the one its request matched when it was made. A later `answer fetch` changes only later requests. `expect fetch` counts a held request.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies.
-- `defer fetch` also holds the reply to [a request from `app.ts`](#answer-a-request-from-typescript).
+- `defer fetch` also holds the reply to [a request from `app.ts`](#answer-a-request-from-typescript) or [compiled app code](#answer-a-request-from-compiled-app-code).
 - These steps run in `exact test`, `exact verify` and `exact test web`.
 
 ### Answer a request from TypeScript
@@ -732,6 +732,16 @@ test "Save finishes when the reply arrives":
 - To hold the function's result instead of its request, use [`defer send`](#press-save-while-a-send-is-pending) or [`defer call`](#check-the-screen-while-a-read-is-pending).
 
 `exact verify` withholds these replies as it does for a Contract source. The mutation stays pending, and the walk also checks what the app shows when the send fails.
+
+### Answer a request from compiled app code
+
+`exact test` also runs compiled app code beside `app.contract` — `app.rs`, `app.c`, and on macOS `app.swift` — alone or alongside `app.ts` (including `exact:app` direct functions and `exact:table` views). It builds the library for the current machine in the shared `exact check` build folder, so a second run without an edit skips compilation.
+
+- HTTP requests sent by compiled code under `net.fetch` grants use the same `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`, `release fetch`, `expect request`, `expect no requests`, and `expect fetch` steps as `app.ts`.
+- An unanswered request fails the test and names its method and URL. A request outside `app.json`’s `grants` is refused before leaving the app.
+- Unlike ordinary `app.ts`, a compiled call waiting on a held fetch does not block other calls of the same app, and both resources and actions can send HTTP.
+- Dropping a call cancels its in-flight request. A `reload`, a sign-in or sign-out, and the end of a test close the library so the next call opens fresh state.
+- `exact test web` runs the WebAssembly build of `app.rs`, `app.c`, and `app.kt` in Chrome with the same request fixtures, call cancellation, and account closing.
 
 In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls one fails with the import to use instead. A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) can call the browser’s `fetch`. To answer its requests, [run the test in a browser](#run-a-file-in-a-browser).
 
@@ -1029,7 +1039,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` or `restore` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a `restore` state or one in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
-| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` makes itself](#answer-the-requests-of-appts-in-a-browser). |
+| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` or compiled app code makes](#answer-the-requests-of-appts-in-a-browser). |
 | `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. `as error "busy"` gives a module call the code `busy`. Without a code it has `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
@@ -1097,7 +1107,7 @@ After the file runs, Exact closes the browser and server and removes the private
 
 #### Answer the requests of `app.ts` in a browser
 
-A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) can call `fetch`, `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
+A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) or compiled app code (`app.rs`, `app.c`, `app.kt`) can send `fetch` requests, and a trusted browser source can also call `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch`, `pass fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
 
 ```contract-test
 test "Save a note and log the visit" on web:

@@ -541,6 +541,10 @@ fn authored_native_hints(plan: &Plan) -> bool {
     }) || native_style_group(plan, "fields")
 }
 
+pub(crate) fn focus_look(plan: &Plan) -> bool {
+    exact_core_plan::uikit_focus_looks(plan) && keyboard_controls(plan, false)
+}
+
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &Plan) -> bool {
     view_region_styles(plan)
@@ -1417,7 +1421,7 @@ mod viewport;
 pub use viewport::glass_availability;
 pub use viewport::{
     appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
-    keyboard_geometry, show_borders, viewport, viewport_preferences,
+    keyboard_geometry, show_borders, viewport, viewport_preferences, window_corners,
 };
 pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage, screen_turn};
 

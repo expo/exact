@@ -33,6 +33,20 @@ fn remedy(record: &str, field: &str) -> &'static str {
     }
 }
 
+/// A reader shared with a touch or a menu must work for both events.
+fn hover_only(plan: &Plan, readers: &BTreeSet<ActionsId>) -> bool {
+    use EventKind::{Contextmenu, Pointercancel, Pointerdown, Pointermove, Pointerup};
+    let reads = |id| readers.contains(&id);
+    let over = plan.handlers.iter().filter(|h| plan.hover_pointer(h));
+    let other = plan.handlers.iter().filter(|h| {
+        matches!(
+            h.event,
+            Contextmenu | Pointerdown | Pointermove | Pointerup | Pointercancel
+        )
+    });
+    plan.takes_record(over, 1, reads) && !plan.takes_record(other, 0, reads)
+}
+
 /// Whether one of these actions takes the record of a `contextmenu`.
 fn opens_menu(plan: &Plan, readers: &BTreeSet<ActionsId>) -> bool {
     let menus = plan.handlers.iter();
@@ -55,6 +69,9 @@ pub(super) fn refusals(
         if matches!(field, "isPrimary" | "characterRange") {
             continue;
         }
+        if target == "ios" && record == "PointerEvent" && hover_only(plan, &read.actions) {
+            continue;
+        }
         if !sends(target, record, field) {
             let hosts = match record {
                 "ClipboardEvent" => "macOS or iOS",
@@ -63,9 +80,14 @@ pub(super) fn refusals(
                 _ => "web, macOS, iOS, Android or Linux",
             };
             let remedy = remedy(record, field);
+            let message = if target == "ios" && record == "PointerEvent" {
+                format!("On `ios` only `hover` sends `{name}`. {remedy} Or target {hosts}.")
+            } else {
+                format!("`{target}` does not send `{name}`. {remedy} Or target {hosts}.")
+            };
             errors.push(LowerError {
                 id: "event-field-target",
-                message: format!("`{target}` does not send `{name}`. {remedy} Or target {hosts}."),
+                message,
                 span: read.first,
             });
         } else if target == "linux" && record == "PointerEvent" && opens_menu(plan, &read.actions) {

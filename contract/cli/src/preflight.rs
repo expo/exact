@@ -926,7 +926,7 @@ impl ModuleRequirements {
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
                                     crate::module_targets::browser_refusal(target) + &kept
-                                } else if matches!((name, slice_name), (local::NOTIFICATIONS, "badge" | "push" | "show") | ("local/documents", "android")) {
+                                } else if matches!((name, slice_name), (local::NOTIFICATIONS, "badge" | "push" | "show" | "status" | "permission") | ("local/documents", "android")) {
                                     format!("Remove `{op}` from `{name}` on `{target}`. {reason}{kept}")
                                 } else {
                                     format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")
@@ -1156,6 +1156,9 @@ fn check_grant(
                     local::PROCESS_RUN => format!(
                         "Add `{name}` and the programs that the app runs to grants in app.json, as in `{name} git node`."
                     ),
+                    "fs.read" | "fs.write" => {
+                        format!("Add `{name} app:/tmp` to grants in app.json.")
+                    }
                     _ => format!("Add `{name}` to grants in app.json."),
                 };
                 issues.grant("manifest-grant-missing", call, name, remedy);

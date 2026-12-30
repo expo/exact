@@ -451,6 +451,45 @@ pub fn app_source_names(plan: &Plan) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The mutation and app source that a workspace Save press can request (LLP 1115.002).
+/// Staged plans must still bind the same two literal IDs to a single observable write.
+pub fn workspace_save<'a>(plan: &'a Plan, button: &str, indicator: &str) -> Option<[&'a str; 2]> {
+    let unique = |id: &str| {
+        let mut nodes = plan.nodes.iter().filter(|node| {
+            crate::node_bindings(plan, node)
+                .find(|b| b.is_prop(PropId::TestId))
+                .and_then(|b| b.direct_text(plan))
+                == Some(id)
+        });
+        let node = nodes.next()?;
+        nodes.next().is_none().then_some(node)
+    };
+    if button == indicator {
+        return None;
+    }
+    unique(indicator)?;
+    let node = unique(button)?;
+    if !crate::sites::button(plan, &node)
+        && (node.node_type != NodeType::Pressable as u8
+            || crate::node_bindings(plan, &node).any(|b| b.is_prop(PropId::Href)))
+    {
+        return None;
+    }
+    let press = node
+        .handlers
+        .iter()
+        .map(|id| plan.handler(id))
+        .find(|h| h.event == EventKind::Press)?;
+    let code = plan.read_code_at(plan.action(press.action).body);
+    let mut writes = Scan::instructions(&code.0)
+        .filter(|i| matches!(i.op, Opcode::Send | Opcode::CallActionProp));
+    let send = writes.next().filter(|i| i.op == Opcode::Send)?;
+    let mutation = plan.mutations.get(send.args[0] as usize)?;
+    let source = plan.str(StrId(send.args[1] as u32));
+    (writes.next().is_none() && app_source_names(plan).any(|name| name == source))
+        .then(|| [plan.str(mutation.name), source])
+}
+
 /// Owned list of [`app_source_names`].
 pub fn app_sources(plan: &Plan) -> Vec<String> {
     app_source_names(plan).map(String::from).collect()

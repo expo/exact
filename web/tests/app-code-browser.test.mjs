@@ -706,9 +706,9 @@ static void send_post(app_t *app, double call, const char *url, const uint8_t *b
   w->call = call; w->request = ++app->requests; w->is_greeting = is_greeting;
   w->next = app->waiting; app->waiting = w;
   size_t idx = push_body(app, body, len);
-  out_t *out = work_rec(app, EXACT_SEND, 6);
+  out_t *out = work_rec(app, EXACT_SEND, 7);
   put_num(out, call); put_num(out, w->request); put_str(out, "POST"); put_str(out, url);
-  put_count(out, EXACT_LIST, 0); put_tag(out, EXACT_SOME); put_num(out, (double)idx);
+  put_count(out, EXACT_LIST, 0); put_tag(out, EXACT_SOME); put_num(out, (double)idx); put_tag(out, EXACT_NONE);
 }
 static void forget(app_t *app, waiting_t *w) {
   waiting_t **at = &app->waiting;
@@ -982,6 +982,154 @@ test('app.c works on the web in dev, release, coexistence with app.ts, and live 
     'compile app.c',
     false,
   );
+}, 120000);
+
+test('dropped calls cancel in-flight requests and several calls wait without blocking each other in Chrome', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'exact-app-code-web-conc-'));
+  const app = join(work, 'app');
+  mkdirSync(app, { recursive: true });
+  let slowAborted = false;
+  let releaseSlow = null;
+  let slowRequests = 0;
+  let slowArrived = null;
+  const api = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const cors = {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': '*',
+      };
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      const pathname = new URL(request.url).pathname;
+      if (pathname === '/slow') {
+        slowRequests++;
+        const notify = slowArrived;
+        slowArrived = null;
+        notify?.();
+        await new Promise((resolve) => {
+          request.signal.addEventListener('abort', () => {
+            slowAborted = true;
+            resolve();
+          }, { once: true });
+          releaseSlow = resolve;
+        });
+        if (request.signal.aborted) return new Response('aborted', { status: 499, headers: cors });
+        return new Response('slow-ok', { status: 200, headers: cors });
+      }
+      return new Response('fast-ok', { status: 200, headers: cors });
+    },
+  });
+  const origin = `http://127.0.0.1:${api.port}`;
+  writeFileSync(
+    join(app, 'app.json'),
+    JSON.stringify({
+      app: { id: 'dev.exact.appcode.webconc', name: 'AppCodeWebConc' },
+      grants: [`net.fetch ${origin}`],
+    }),
+  );
+  writeFileSync(
+    join(app, 'app.contract'),
+    `component App:
+  state open = false
+  state n = 0
+  resource slow = slow() when open as shape string else empty()
+  resource fast = fast(n) as shape string else empty()
+  action toggle:
+    open = !open
+  action bump:
+    n = n + 1
+  view:
+    column:
+      text slow testId="slow"
+      text fast testId="fast"
+      button "Toggle" press=toggle testId="toggle"
+      button "Bump" press=bump testId="bump"
+`,
+  );
+  writeFileSync(
+    join(app, 'app.rs'),
+    `use exact_app::{http, Error, State};
+
+#[derive(Default)]
+struct Probe {
+    dropped: State<u32>,
+}
+
+struct OnDrop<'a>(&'a State<u32>, bool);
+impl Drop for OnDrop<'_> {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+}
+
+exact_app::export!(Probe: slow, fast);
+
+impl Probe {
+    async fn slow(&self) -> Result<String, Error> {
+        let mut guard = OnDrop(&self.dropped, false);
+        let reply = http::get("${origin}/slow").send().await?;
+        guard.1 = true;
+        Ok(String::from_utf8_lossy(&reply.body).into_owned())
+    }
+
+    async fn fast(&self, n: f64) -> Result<String, Error> {
+        let reply = http::get("${origin}/fast").send().await?;
+        let body = String::from_utf8_lossy(&reply.body);
+        Ok(format!("{n}:{body}:dropped={}", self.dropped.get()))
+    }
+}
+`,
+  );
+  const siteDir = join(work, 'site');
+  let browser;
+  try {
+    buildWeb(app, siteDir, true);
+    const site = serveSite(siteDir);
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    try {
+      await page.goto(site.url.href);
+      await page.waitForFunction(() => document.querySelector('[data-testid="fast"]')?.textContent === '0:fast-ok:dropped=0');
+
+      // 1. Slow server holds one call while another source answers immediately.
+      const firstSlow = new Promise((r) => { slowArrived = r; });
+      await page.getByTestId('toggle').click();
+      await firstSlow;
+      await page.getByTestId('bump').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="fast"]')?.textContent === '1:fast-ok:dropped=0');
+      expect(await page.getByTestId('slow').textContent()).toBe('');
+
+      // 2. Dropping the waiting call cancels its in-flight HTTP request and runs Drop inside app.rs.
+      await page.getByTestId('toggle').click();
+      await page.waitForFunction(() => true);
+      await page.getByTestId('bump').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="fast"]')?.textContent === '2:fast-ok:dropped=1');
+      expect(slowAborted).toBe(true);
+      expect(slowRequests).toBe(1);
+
+      // 3. Reopening completes cleanly once the slow server replies.
+      slowAborted = false;
+      const secondSlow = new Promise((r) => { slowArrived = r; });
+      await page.getByTestId('toggle').click();
+      await secondSlow;
+      releaseSlow?.();
+      await page.waitForFunction(() => document.querySelector('[data-testid="slow"]')?.textContent === 'slow-ok');
+      expect(errors).toEqual([]);
+    } finally {
+      await page.context().close();
+      site.stop(true);
+    }
+  } finally {
+    await browser?.close();
+    api.stop(true);
+    rmSync(work, { recursive: true, force: true });
+  }
 }, 120000);
 
 test.if(HAS_KOTLIN)('app.kt works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {

@@ -392,11 +392,16 @@ pub(crate) fn build_package() -> Result<String> {
     normalize_package(&raw)
 }
 
-pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
-    include_str!("../../hybrid/app/src/main/AndroidManifest.xml").replace(
-        r#"android:minSdkVersion="29""#,
-        &format!(r#"android:minSdkVersion="{min_sdk}""#),
-    )
+pub(crate) fn hybrid_manifest(min_sdk: u32, target: u32) -> String {
+    include_str!("../../hybrid/app/src/main/AndroidManifest.xml")
+        .replace(
+            r#"android:minSdkVersion="29""#,
+            &format!(r#"android:minSdkVersion="{min_sdk}""#),
+        )
+        .replace(
+            r#"android:targetSdkVersion="36""#,
+            &format!(r#"android:targetSdkVersion="{target}""#),
+        )
 }
 
 pub(crate) fn with_rtl(manifest: &str) -> String {
@@ -1275,7 +1280,9 @@ fn verify_folder(
         &badge,
         &expected.package,
         expected.min_sdk,
-        TARGET_SDK,
+        expected.manifest.as_ref().map_or(Ok(TARGET_SDK), |m| {
+            contract::Manifest::android_target(&m.json)
+        })?,
         activity,
     )?;
     verify::debuggable(&badge, options.expect_app_code_dev)?;
@@ -1294,6 +1301,7 @@ fn verify_folder(
         entries.contains_key(crate::activity::LOCALES),
         tools,
     )?;
+    native_views::wear::verify(&tree, expected.manifest.as_ref())?;
     native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
@@ -1307,13 +1315,16 @@ fn verify_folder(
     )?;
     let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
-        _ => false,
+        _ => exact_grants::PlainHttp::NONE,
     };
     native_views::network::verify_with_app_code(
         &tree,
         &entries,
         ibc_bytes,
-        app_code_plain_http,
+        &native_views::network::with_video(
+            app_code_plain_http,
+            exact_core_plan::native_tables::video_start(&decoded_plan),
+        ),
         expected.allow_cleartext,
         |file| tools.compiled_xml(file),
     )?;

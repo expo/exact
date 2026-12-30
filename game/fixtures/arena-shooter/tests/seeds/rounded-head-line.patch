@@ -1,4 +1,4 @@
-# test: --test hitscan standing_head_line_rounds_down_to_a_body_hit
+# test: --test all hitscan::standing_head_line_rounds_down_to_a_body_hit
 --- a/game/fixtures/arena-shooter/src/weapons.rs
 +++ b/game/fixtures/arena-shooter/src/weapons.rs
 @@ -94,3 +94,3 @@
