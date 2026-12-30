@@ -256,11 +256,8 @@ pub(super) fn record_flex_child_obs(
             let least = outer(tried.min(it.target));
             // Its size or maximum can hold the minimum there, whatever the content is.
             let held_below = it.minimum_within(0, |most| most <= least);
-            // The box answers with a width of its own, which a limit for its content does not allow.
-            let own_answers = |own| by_content || own > least;
-            let own_answers = it.size[0].get().is_some_and(own_answers);
             let least = if held_below { U::MAX } else { least };
-            if (alone || !by_content) && !own_answers {
+            if alone || !by_content {
                 allows = true;
                 let most = if by_content { outer(it.target) } else { U::MIN };
                 intrinsic_sizes = Some(sizes(least, most));
