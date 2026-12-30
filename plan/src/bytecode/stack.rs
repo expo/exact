@@ -250,8 +250,8 @@ enum Prefix {
     Direction,
 }
 
-// A guard binds only Booleans, above the arguments of a function. Saving their depth avoids
-// copying every argument of an inlined helper at each short-circuit jump.
+// A guard binds only Booleans. Saving their depth avoids copying every
+// argument of an inlined helper at each short-circuit jump.
 #[derive(Clone, Default, PartialEq)]
 struct Locals {
     booleans: u64,
@@ -481,9 +481,14 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
         let mut locals = Locals::default();
         #[cfg(exact_functions)]
         {
-            locals.typed = core::mem::take(&mut self.arguments);
+            let arguments = core::mem::take(&mut self.arguments);
+            if producer {
+                locals.typed = arguments;
+            } else {
+                locals.booleans = arguments.len() as u64;
+            }
         }
-        let parameters = locals.typed.len();
+        let parameters = (locals.booleans, locals.typed.len());
         let mut falls_through = true;
         let mut prefix = None;
         let mut pc = 0;
@@ -618,10 +623,7 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     }
                     continue;
                 }
-                Op::LoadLocal if !producer && arg >= locals.typed.len() as u64 => {
-                    (arg - (locals.typed.len() as u64) < locals.booleans)
-                        .then_some((Bool, Plain))?
-                }
+                Op::LoadLocal if !producer => (arg < locals.booleans).then_some((Bool, Plain))?,
                 Op::LoadLocal => *locals.typed.get(arg as usize)?,
                 Op::DropLocal if !producer => {
                     locals.booleans = locals.booleans.checked_sub(1)?;
@@ -699,7 +701,9 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     } else if TRACE {
                         (result, Plain)
                     } else {
-                        // The body answers to the rules of the expression that calls it.
+                        // The body answers to the rules of the expression that calls it. A
+                        // guard keeps no other argument than a Boolean, in an expansion too.
+                        (producer || arguments.iter().all(|&a| fits_kind(a, Bool))).then_some(())?;
                         let body = plan.code_at(row.body);
                         self.called += body.len();
                         (self.called <= MAX_CALLED).then_some(())?;
@@ -790,8 +794,7 @@ impl<const GUARD_DEPTH: usize> StackTypes<GUARD_DEPTH> {
                     if let (true, Some(ty), (List, Empty)) = (producer, expected, value) {
                         value = self.limit(plan, declared(plan, ty), Some(0))?;
                     }
-                    return (locals.booleans == 0
-                        && locals.typed.len() == parameters
+                    return ((locals.booleans, locals.typed.len()) == parameters
                         && level == 0
                         && joins.is_empty()
                         && ops.next().is_none())

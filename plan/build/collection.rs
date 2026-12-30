@@ -321,6 +321,7 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
     for (name, kind, constant) in [
         ("virtualized", "bool", "VIRTUALIZED_PROP"),
         ("estimatedItemHeight", "float", "ESTIMATED_ITEM_HEIGHT_PROP"),
+        ("text", "str", "TEXT_PROP"),
     ] {
         let prop = kernel["props"]
             .as_array()
@@ -330,6 +331,6 @@ fn write_body_layout(out: &mut String, schema: &Schema) {
             .unwrap_or_else(|| panic!("missing kernel property {name}"));
         assert_eq!(prop["kind"], kind);
         let prop = u16::try_from(prop["id"].as_u64().unwrap()).expect("kernel property ordinal");
-        writeln!(out, "const {constant}: u16 = {prop};").unwrap();
+        writeln!(out, "pub(crate) const {constant}: u16 = {prop};").unwrap();
     }
 }

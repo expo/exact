@@ -2,8 +2,9 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use exact_core_plan::BindingKey;
 use exact_kernel_style::PropValue;
-use exact_plan::Value;
+use exact_plan::{Opcode, Value};
 use std::path::Path;
 
 #[derive(Default)]
@@ -257,7 +258,7 @@ component App:
 }
 
 fn run_forwarded(source: &str, bindings: usize) -> Runner<NoData> {
-    use exact_plan::Opcode;
+    use Opcode;
     let plan = contract::compile(source).unwrap();
     let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
     let ops: Vec<_> = crate::exact_runner::vm::instructions(plan.code(plan.actions[0].body))
@@ -513,16 +514,56 @@ fn calls_of_shared_bodies_keep_the_limits_of_their_expansion() {
     }
 }
 
-/// Style bindings draw the same from one body as from its expansions.
+/// Admission reads the instructions of a style and of an attribute, so a call there is written
+/// out. The other places call the one body, and the scenes agree.
 #[test]
-fn a_style_binding_draws_from_a_shared_fn() {
-    let arms: Vec<_> = (0..60).map(|i| format!("kind == \"k{i}\"")).collect();
+fn a_style_keeps_the_call_that_other_places_share() {
+    let arms: Vec<_> = (0..80).map(|i| format!("kind == \"k{i}\"")).collect();
+    let arms: Vec<_> = (arms
+        .chunks(20)
+        .map(|arms| format!("({})", arms.join(" || "))))
+    .collect();
     let arms = arms.join(" || ");
     let source = format!(
-        "fn hot(kind: string, on: bool) -> bool = on && ({arms} || kind == \"k\")\nfn wide(kind: string, on: bool) -> number = hot(kind, on) && ({arms}) ? 40 : 20\ncomponent App:\n  state kind = \"k1\"\n  state on = true\n  derive open = hot(kind, on)\n  action flip:\n    on = !on\n  action next:\n    kind = kind == \"k1\" ? \"k\" : \"z\"\n  view:\n    column width=wide(kind, on) border-width=(hot(kind, on) ? 2 : 1):\n      column display=(open ? \"flex\" : \"none\") height=wide(kind, on)\n      text \"b\" aria-hidden=hot(kind, on)\n      text \"c\" opacity=(hot(kind, on) ? 1 : 0.5)\n      text \"a\" filter=(hot(kind, on) ? \"blur(2px)\" : \"none\") opacity=(wide(kind, on) / 40)\n"
+        r#"fn hot(kind: string, on: bool) -> bool = on && ({arms} || kind == "k")
+fn wide(kind: string, on: bool) -> number = hot(kind, on) && ({arms}) ? 40 : 20
+component App:
+  state kind = "k1"
+  state on = true
+  derive open = hot(kind, on)
+  action flip:
+    on = !on
+  action next:
+    kind = hot(kind, true) && kind == "k1" ? "k" : "z"
+  view:
+    column width=wide(kind, on) border-width=(hot(kind, on) ? 2 : 1):
+      column display=(open ? "flex" : "none") height=wide(kind, on)
+      text "b" aria-hidden=hot(kind, on)
+      text "a" filter=(hot(kind, on) ? "blur(2px)" : "none") opacity=(wide(kind, on) / 40)
+      text `${{wide(kind, on)}}`
+      text `${{wide(kind, on) + 1}}`
+      if hot(kind, on):
+        text "shown"
+      Card(open=hot(kind, on), size=wide(kind, on))
+      Card(open=hot(kind, !on), size=wide(kind, !on))
+component Card(open: bool, size: number):
+  view:
+    column width=size opacity=(open ? 1 : 0.5)
+"#
     );
     let shared = for_target("ios", &source);
     assert_eq!(shared.functions.len(), 2);
+    let calls = |code| {
+        exact_plan::bytecode::instructions(&shared.code_at(code))
+            .any(|op| op.unwrap().op == Opcode::CallFn)
+    };
+    let (text, other): (Vec<_>, Vec<_>) =
+        (shared.bindings.iter()).partition(|b| b.is_prop(exact_kernel_style::PropId::Text));
+    assert!(other.iter().all(|b| !calls(b.expr)));
+    assert_eq!(text.iter().filter(|b| calls(b.expr)).count(), 2);
+    assert!(calls(shared.derives[0].body));
+    assert!(shared.regions.iter().any(|r| calls(r.subject)));
+    assert!(shared.args.iter().filter(|a| calls(a.expr)).count() >= 4);
     let (mut inline, mut shared) = (boot(for_target("web", &source)), boot(shared));
     let mut drawn = std::collections::BTreeSet::new();
     for action in ["flip", "flip", "next", "next"] {
@@ -533,7 +574,61 @@ fn a_style_binding_draws_from_a_shared_fn() {
         assert_eq!(a, b, "{action}");
         drawn.insert(a);
     }
-    assert_eq!(drawn.len(), 3);
+    assert_eq!(drawn.len(), 4);
+}
+
+/// Some controls send less of an event than a button does. A target refuses the action of such
+/// a control, also when an earlier action called the same `fn` with the whole event.
+#[test]
+fn each_action_that_reads_an_event_through_a_fn_is_checked() {
+    for (target, event, field, value, control, says) in [
+        (
+            "ios",
+            "MouseEvent",
+            "detail",
+            "2",
+            "input type=\"checkbox\" switch bind=set press=b aria-label=\"S\"",
+            "native switch",
+        ),
+        (
+            "ios",
+            "MouseEvent",
+            "pointerType",
+            "\"pen\"",
+            "input type=\"checkbox\" switch bind=set press=b aria-label=\"S\"",
+            "native switch",
+        ),
+        (
+            "linux",
+            "PointerEvent",
+            "movementX",
+            "2",
+            "column contextmenu=b:\n        text \"b\"",
+            "`contextmenu` action",
+        ),
+    ] {
+        let arms: Vec<_> = (0..80)
+            .map(|i| format!("e.{field} == {value} && kind != \"k{i}\""))
+            .collect();
+        let first = if event == "MouseEvent" {
+            "press"
+        } else {
+            "pointerdown"
+        };
+        let app = |second: &str| {
+            format!(
+                "fn hit(e: {event}, kind: string) -> bool = {}\nfn held(e: {event}, kind: string) -> bool = !hit(e, kind)\ncomponent App:\n  state on = true\n  state set = true\n  state kind = \"a\"\n  action a(e: {event}):\n    on = held(e, kind)\n  action b(e: {event}):\n    on = held(e, kind)\n  action c(e: {event}):\n    on = hit(e, kind)\n  view:\n    column:\n      button \"A\" {first}=a\n      button \"C\" {first}=c\n      {second}\n",
+                arms.join(" || ")
+            )
+        };
+        let whole = for_target(target, &app(&format!("button \"B\" {first}=b")));
+        assert!(whole.functions.is_empty(), "{target} {field}");
+        let path = super::control_roles::app("", "", &app(control));
+        let mut session = contract::CompileSession::new();
+        let checked = session.check_target(&path, Some(target), &mut Default::default());
+        let error = format!("{:?}", checked.err().expect(field));
+        assert!(error.contains(says), "{target} {field}: {error}");
+    }
 }
 
 /// The value of file `data` is in a derive, which a shared body cannot read.

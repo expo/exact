@@ -874,7 +874,7 @@ fn lower_body<'a>(
         }
     }
     for (i, d) in root.derives.iter().enumerate() {
-        let code = l.expr_code(&d.expr, &scope, 0)?;
+        let code = l.sharing_general(|l| l.expr_code(&d.expr, &scope, 0))?;
         l.b.set_derive_body(l.derives[i], code);
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());

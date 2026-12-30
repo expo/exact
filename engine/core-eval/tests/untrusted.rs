@@ -860,6 +860,50 @@ fn a_general_function_reads_its_parameters_and_the_rows_before_it() {
     }
 }
 
+/// Admission reads the instructions of a style, an attribute and a start value, and sees none
+/// of what a call of a general body runs.
+#[test]
+fn a_general_function_is_called_only_where_no_admission_reads_the_instructions() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, FunctionsId, PlanError};
+    let source = "component App:\n  state n = 1\n  derive d = n + 1\n  action go:\n    n = n + 2\n  view:\n    column width=n filter=(n > 2 ? \"blur(2px)\" : \"none\") rotate=(n > 1 ? \"15deg\" : \"none\") aria-hidden=(n > 3):\n      text `${d}`\n";
+    let plan = contract::compile(source).unwrap();
+    let mut places = [0; 3];
+    for form in [FunctionForm::Arithmetic, FunctionForm::Number] {
+        let mut b = PlanBuilder::from_plan(plan.clone());
+        let mut body = Asm::new();
+        body.load_local(0);
+        let body = b.code(body);
+        b.function(form, 1, body);
+        let mut call = Asm::new();
+        call.number(1.).call_fn(FunctionsId(0));
+        let call = b.code(call);
+        let p = b.finish().unwrap();
+        let check = |change: &dyn Fn(&mut Plan), table, row, field, taken: bool| {
+            let mut p = p.clone();
+            change(&mut p);
+            let refused = PlanError::BadReference { table, row, field };
+            let taken = taken || form == FunctionForm::Arithmetic;
+            let answer = if taken { Ok(()) } else { Err(refused) };
+            assert_eq!(p.validate_semantics(), answer, "{form:?} {table} {row}");
+        };
+        for row in 0..plan.bindings.len() {
+            let binding = plan.bindings.get(row).unwrap();
+            let text = binding.kind == BindingKind::Prop && binding.id == 0;
+            places[usize::from(binding.kind == BindingKind::Prop) + usize::from(text)] += 1;
+            check(
+                &|p| p.bindings.to_mut()[row].expr = call,
+                "bindings",
+                row as u32,
+                "expr",
+                text,
+            );
+        }
+        check(&|p| p.slots[0].init = call, "slots", 0, "init", false);
+        check(&|p| p.derives[0].body = call, "derives", 0, "body", true);
+    }
+    assert!(places.iter().all(|n| *n > 0), "{places:?}");
+}
+
 /// Rows of one number, each calling the one before it `calls` times and adding the results.
 fn chain(rows: u32, calls: usize) -> Result<Plan, exact_plan::PlanError> {
     use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionsId};

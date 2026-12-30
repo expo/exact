@@ -245,6 +245,9 @@ pub(crate) struct FnBudget {
     /// What each `fn` expanded for that call: its own steps, and its calls.
     spent: std::collections::BTreeMap<String, (u32, u32)>,
     shared: std::collections::HashMap<String, functions::Shared>,
+    /// Whether the body being compiled can call a body on evaluator steps
+    /// ([`Lowerer::sharing_general`]).
+    general: bool,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
@@ -870,7 +873,7 @@ fn compile_call(
                 return compile_value(l, asm, &value, scope, locals, motion);
             }
         }
-        let share = !motion && l.fn_budget.shared.contains_key(name);
+        let share = !motion && l.fn_budget.shares(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
         let mut params = Vec::new();

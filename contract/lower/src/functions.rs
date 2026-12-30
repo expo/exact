@@ -3,7 +3,8 @@ use super::{
     compile_value, err, Asm, BinOp, Expr, FnBudget, LowerError, Lowerer, Ref, Scope, Span, Ty,
     UnOp, MAX_FN_DEPTH, MAX_FN_EXPANSIONS, MAX_FN_STEPS,
 };
-use contract_syntax::{Component, File, FnDecl};
+use crate::sites::carries;
+use contract_syntax::{Component, File, FnDecl, Node};
 use contract_types::Shapes;
 use exact_plan::{reads_only_arguments, FunctionForm, FunctionsId};
 use std::collections::HashMap;
@@ -80,6 +81,12 @@ impl<'a> General<'a> {
     }
 
     fn inline(&mut self, f: &'a FnDecl) -> Option<Inline<'a>> {
+        // A target can refuse a field of an event in one action and take it in another, so each
+        // action that reads one has to be seen.
+        let (params, _) = &self.shapes.fns[&f.name];
+        if (params.iter()).any(|ty| EVENTS.iter().any(|e| carries(e, ty, self.shapes))) {
+            return None;
+        }
         let mut inline = Inline::default();
         for expr in f.body.walk() {
             let bytes = match expr {
@@ -153,6 +160,14 @@ impl<'a> General<'a> {
     }
 }
 
+const EVENTS: [&str; 5] = [
+    "ClipboardEvent",
+    "FocusEvent",
+    "KeyboardEvent",
+    "MouseEvent",
+    "PointerEvent",
+];
+
 /// The bytes that a body on evaluator steps has to save. Its call is slower than the code it
 /// replaces, and a host that lacks the table has to be built again.
 const LEAST_SAVING: usize = 4096;
@@ -177,7 +192,7 @@ impl FnBudget {
         }
         let fns: HashMap<_, _> = file.fns.iter().map(|f| (f.name.as_str(), f)).collect();
         let mut calls = HashMap::new();
-        for e in contract_types::routes::component_expressions(bodies.into_iter()) {
+        for e in contract_types::routes::component_expressions(bodies.iter().copied()) {
             if let Expr::Call(name, _, _) = e {
                 if let Some((&name, _)) = fns.get_key_value(name.as_str()) {
                     *calls.entry(name).or_insert(0usize) += 1;
@@ -205,6 +220,23 @@ impl FnBudget {
         }
         // A page prints each repeated `fn` as one function already.
         if native {
+            // A call in a style, an attribute or a start value stays written out.
+            let nodes = bodies.iter().flat_map(|c| Node::walk(&c.view));
+            let attrs = nodes.flat_map(|node| match node {
+                Node::Element { attrs, .. }
+                | Node::WithStyle { attrs, .. }
+                | Node::Section { attrs, .. } => attrs.as_slice(),
+                _ => &[],
+            });
+            let states = bodies.iter().flat_map(|c| &c.states);
+            let fixed = attrs.map(|a| &a.value).chain(states.map(|s| &s.expr));
+            for e in fixed.flat_map(Expr::walk) {
+                if let Expr::Call(name, ..) = e {
+                    if let Some(count) = calls.get_mut(name.as_str()) {
+                        *count -= 1;
+                    }
+                }
+            }
             let mut general = General {
                 fns,
                 shapes,
@@ -216,6 +248,11 @@ impl FnBudget {
             }
         }
         budget
+    }
+
+    /// Whether a call of `name` here runs one body.
+    pub(super) fn shares(&self, name: &str) -> bool {
+        (self.shared.get(name)).is_some_and(|f| f.form == FunctionForm::Arithmetic || self.general)
     }
 
     /// Count one more call of `name`, inside the `fn`s that are being expanded.
@@ -288,6 +325,19 @@ impl FnBudget {
             format!("`{}`", self.chain.join("` → `")),
             largest.join(", "),
         )
+    }
+}
+
+impl Lowerer<'_> {
+    /// Compile a body that can call a general `fn` compiled once: an action, a derive, a
+    /// component's argument, the subject of a region or text. Admission reads the instructions
+    /// of a style or an attribute, so a call there stays written out. A plan with the call in
+    /// such a place is refused (`Plan::validate_functions_in`).
+    pub(crate) fn sharing_general<T>(&mut self, compile: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.fn_budget.general, true);
+        let made = compile(self);
+        self.fn_budget.general = outer;
+        made
     }
 }
 
@@ -367,5 +417,5 @@ pub(crate) fn reads_paste_html(file: &File, types: &contract_types::Types) -> bo
         .any(|e| matches!(e, Expr::Member(_, field, _) if field == "html"))
         || (types.components.iter().flat_map(|c| c.sources.values()))
             .flat_map(|(params, _)| params)
-            .any(|ty| crate::sites::carries("ClipboardEvent", ty, &types.shapes))
+            .any(|ty| carries("ClipboardEvent", ty, &types.shapes))
 }

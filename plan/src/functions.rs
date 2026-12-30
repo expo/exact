@@ -1,6 +1,6 @@
 //! Compiled-once Contract `fn` bodies: what a `CallFn` may run.
 #[cfg(exact_functions)]
-use crate::{bytecode, code_pool, FunctionsRow, Opcode, PlanError, Stdlib, TypeKind};
+use crate::{bytecode, code_pool, BindingKind, FunctionsRow, Opcode, PlanError, Stdlib, TypeKind};
 use crate::{Code, Plan};
 
 /// How a call runs a function's body, and what it leaves.
@@ -88,6 +88,32 @@ impl Plan {
                 closed(&nested, &bytes)
             };
             nested.push(made.ok_or(bad("body"))?);
+        }
+        if (self.functions.iter()).all(|row| row.form() == FunctionForm::Arithmetic) {
+            return Ok(());
+        }
+        // Admission reads the instructions of a style, of an attribute and of the start value of
+        // a state that one reads, so a call there has to be written out.
+        let mut written_out = |table, row, field, body| {
+            let bytes = code.get(body);
+            let general = |op: bytecode::Instruction| {
+                op.op == Opcode::CallFn
+                    && (self.functions.get(op.args[0] as usize))
+                        .is_none_or(|f| f.form() != FunctionForm::Arithmetic)
+            };
+            let valid = bytes.is_some_and(|bytes| {
+                bytecode::instructions(&bytes).all(|op| op.is_ok_and(|op| !general(op)))
+            });
+            let bad = PlanError::BadReference { table, row, field };
+            valid.then_some(()).ok_or(bad)
+        };
+        for (row, b) in self.bindings.iter().enumerate() {
+            if b.kind != BindingKind::Prop || b.id != crate::collection::TEXT_PROP {
+                written_out("bindings", row as u32, "expr", b.expr)?;
+            }
+        }
+        for (row, slot) in self.slots.iter().enumerate() {
+            written_out("slots", row as u32, "init", slot.init)?;
         }
         Ok(())
     }

@@ -155,8 +155,12 @@ impl Trap {
             Self::ValueTooLarge { .. } => ": past the 16,777,216 nodes or 64 MiB a value may hold",
             Self::ValueTooDeep { .. } => ": past 64 levels",
             Self::IterationLimit { .. } => ": past the 65,536 list steps one evaluation may take",
-            Self::CallLimit { .. } => ": past the 65,536 derive calls one evaluation may take",
-            Self::CallDepth { .. } => ": past 64 derive call levels",
+            Self::CallLimit { .. } => {
+                ": past the 65,536 calls of derives and functions one evaluation may take"
+            }
+            Self::CallDepth { .. } => {
+                ": past 64 levels of derive calls, or 97 levels of derive and function calls"
+            }
             _ => "",
         }
     }

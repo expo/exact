@@ -118,128 +118,116 @@ fn compile_for(name: &str, target: &str, source: &str) -> exact_plan::Plan {
     }
 }
 
-/// A `fn` over text, long enough that three calls are worth one body.
-fn weight() -> String {
-    let arms: Vec<_> = (0..60)
-        .map(|i| format!("(kind.toLowerCase() == \"k{i}\" && tier != \"t{i}\" ? amount * {i} : 1)"))
-        .collect();
-    format!(
-        "fn weight(kind: string, tier: string, amount: number) -> number = {}\nfn heavy(kind: string, tier: string, amount: number) -> bool = {} > 70\n",
-        arms.join(" + "),
-        arms.join(" + ")
-    )
-}
-
-/// Every place that takes a computed number or boolean takes a shared `fn` where it takes
-/// the same `fn` written out.
+/// Admission says the same about a plan that shares a `fn` as about one that writes it out,
+/// for each place that can hold the call and each path from there to the property.
 #[test]
-fn a_shared_general_fn_links_wherever_its_expansion_does() {
+fn a_shared_general_fn_links_exactly_where_its_expansion_does() {
+    use exact_core_link::{emit_android, emit_appkit, emit_uikit, DYNAMIC};
+    let links = |p: &exact_plan::Plan| {
+        [
+            emit_appkit(p, false, false, true, true).err(),
+            emit_uikit(p, false, false, true, true).err(),
+            emit_android(p).err(),
+            DYNAMIC.admit(p).err(),
+        ]
+    };
     let views = [
-        "column width=N height=N",
-        "column opacity=(N / 70)",
-        "column z-index=N flex-grow=N",
-        "column rotate=N scale=(N / 70)",
-        "column min-width=N max-height=N top=N aspect-ratio=N",
-        "text \"a\" font-size=N line-height=N letter-spacing=N",
-        "text \"a\" font-weight=N line-clamp=N",
-        "column background-color=(B ? \"red\" : \"blue\")",
-        "column display=(B ? \"flex\" : \"none\")",
-        "column border-style=\"solid\" border-width=(B ? 2 : 1)",
-        "text \"a\" font-weight=(B ? 700 : 400)",
-        "column flex-direction=(B ? \"row\" : \"column\")",
-        "column filter=(B ? \"blur(2px)\" : \"none\")",
+        "text \"a\" filter=(B ? \"blur(2px)\" : \"none\")",
         "column rotate=(B ? \"15deg\" : \"none\")",
-        "column visibility=(B ? \"hidden\" : \"visible\")",
+        "column rotate=N",
+        "column display=(B ? \"flex\" : \"none\") translate=(B ? \"4px 0px\" : \"0px 0px\")",
+        "column width=N opacity=N z-index=N aspect-ratio=N",
+        "column border-style=\"solid\" border-width=(B ? 2 : 1) background-color=(B ? \"red\" : \"blue\")",
+        "column position=(B ? \"absolute\" : \"relative\") visibility=(B ? \"hidden\" : \"visible\")",
         "column pointer-events=(B ? \"none\" : \"auto\") aria-hidden=B",
+        "text \"a\" line-height=(B ? 20 : 24) font-weight=(B ? 700 : 400)",
         "button \"Go\" disabled=B aria-pressed=B press=go",
-        "progress value=N max=100 aria-label=\"p\"",
+        "text `${N}`",
         "if B:\n        text \"shown\"",
-        "for i in range(N) key=i:\n        text `${i}`",
+        "for i in range(N) key=i:\n        text `${i}` filter=(i > 1 ? \"blur(2px)\" : \"none\")",
     ];
-    let mut linked = 0;
-    for (i, view) in views.iter().enumerate() {
-        let form = if view.contains('B') {
-            "heavy"
-        } else {
-            "weight"
+    // A guard takes `trim` and refuses `toLowerCase`, and keeps no argument but a boolean.
+    let bodies = [
+        ("on", "bool", "on && \"x{i}\".trim() == \"x\""),
+        ("on", "bool", "on && \"X{i}\".toLowerCase() == \"x\""),
+        ("kind", "string", "kind.trim() == \"k{i}\""),
+    ];
+    let mut answers = std::collections::BTreeSet::new();
+    for (b, (arg, ty, test)) in bodies.into_iter().enumerate() {
+        let sums = |arm: &str, op: &str| {
+            let arm = |i: usize| format!("({})", arm.replace("{i}", &i.to_string()));
+            let rows = (0..12).map(|row| (0..8).map(|i| arm(row * 8 + i)).collect::<Vec<_>>());
+            let rows: Vec<_> = rows.map(|arms| format!("({})", arms.join(op))).collect();
+            rows.join(op)
         };
-        let call = |kind: &str| format!("{form}(\"{kind}\", tier, amount)");
-        let fill = |kind: &str| view.replace(['N', 'B'], &call(kind));
-        let source = format!(
-            "{}component App:\n  state tier = \"t1\"\n  state amount = 3\n  state last = \"\"\n  action go:\n    last = `${{{}}}`\n    amount = amount + 1\n  view:\n    column:\n      {}\n      {}\n      text last\n",
-            weight(), call("k3"), fill("k1"), fill("k2")
+        let (hot, sum) = (
+            sums(test, " || "),
+            sums(&format!("({test}) ? 2 : 1"), " + "),
         );
-        let inline = contract::compile(&source).unwrap();
-        assert!(inline.functions.is_empty());
-        let shared = compile_for(&i.to_string(), "ios", &source);
-        assert_eq!(shared.functions.len(), 1, "{view}");
-        assert!(shared.encode().len() * 2 < inline.encode().len(), "{view}");
-        use exact_core_link::{emit_android, emit_appkit, emit_uikit, DYNAMIC};
-        let links = |p| {
-            [
-                emit_appkit(p, false, false, true, true).err(),
-                emit_uikit(p, false, false, true, true).err(),
-                emit_android(p).err(),
-                DYNAMIC.admit(p).err().map(|e| format!("{e:?}")),
-            ]
-        };
-        for (before, after) in links(&inline).into_iter().zip(links(&shared)) {
-            linked += usize::from(before.is_none());
-            assert!(before.is_some() || after.is_none(), "{view}: {after:?}");
+        for view in views {
+            let (form, result) = match view.contains('B') {
+                true => ("hot", "bool"),
+                false => ("sum", "number"),
+            };
+            let call = format!("{form}({arg})");
+            for place in ["direct", "derive", "argument", "start"] {
+                let shown = view.replace(['N', 'B'], if place == "direct" { &call } else { "d" });
+                let local = "  state done = false\n  action go:\n    done = true\n";
+                let (derive, card, root) = match place {
+                    "direct" => (String::new(), String::new(), shown),
+                    "derive" => (format!("  derive d = {call}\n"), String::new(), shown),
+                    "argument" => (String::new(), format!("component Card(d: {result}):\n{local}  view:\n    column:\n      {shown}\n"), format!("Card(d={call})")),
+                    _ => (String::new(), format!("component Card({arg}: {ty}):\n  state d = {call}\n{local}  view:\n    column:\n      {shown}\n"), format!("Card({arg}={arg})")),
+                };
+                let value = match form {
+                    "hot" => format!("({call} ? 1 : 2)"),
+                    _ => call.clone(),
+                };
+                let uses: String = (0..4)
+                    .map(|a| format!("  action a{a}:\n    n = {value} + {a}\n"))
+                    .collect();
+                let source = format!("fn hot({arg}: {ty}) -> bool = {hot}\nfn sum({arg}: {ty}) -> number = {sum}\ncomponent App:\n  state on = true\n  state kind = \"a\"\n  state n = 1\n{derive}{uses}  action go:\n    on = !on\n    kind = \"b\"\n  view:\n    column:\n      {root}\n      {root}\n      text `${{n}}`\n{card}");
+                let inline = contract::compile(&source).unwrap();
+                assert!(inline.functions.is_empty());
+                let shared = compile_for("links", "ios", &source);
+                assert_eq!(shared.functions.len(), 1, "{view} {place}");
+                let inline = links(&inline);
+                assert_eq!(links(&shared), inline, "{view} {place} {test}");
+                if place == "direct" && view.contains("rotate=(") || view.contains("a\" filter") {
+                    answers.insert((b, view, inline[1].is_none()));
+                }
+            }
         }
     }
-    assert!(linked > 3 * views.len(), "{linked} links");
+    for (view, b, taken) in [(0, 0, true), (0, 1, false), (1, 0, true), (1, 1, false)] {
+        assert!(
+            answers.contains(&(b, views[view], taken)),
+            "{}",
+            views[view]
+        );
+    }
 }
 
-/// `filter` and `rotate` are admitted by a check of their condition. It reads a shared body
-/// with the kinds of the call's arguments.
+/// An input of `filter` or `rotate` can call a shared body, whose instructions then answer to
+/// the check of the input.
 #[test]
-fn a_guarded_style_checks_the_body_of_a_shared_fn() {
+fn an_input_of_a_guarded_style_checks_the_body_of_a_shared_fn() {
     use exact_core_link::emit_uikit;
     use exact_plan::{Code, Opcode};
-    let any = |arm: &dyn Fn(usize) -> String| {
-        let rows = (0..15).map(|row| {
-            let arms: Vec<_> = (0..20).map(|i| arm(row * 20 + i)).collect();
-            format!("({})", arms.join(" || "))
-        });
-        rows.collect::<Vec<_>>().join(" || ")
-    };
-    let app = |param: &str, arg: &str, body: &str, derive: &str, view: &str| {
-        format!(
-            "fn hot({param}) -> bool = {body}\ncomponent App:\n  state kind = \"a\"\n  state on = true\n{derive}  action a:\n    on = hot({arg})\n  action b:\n    on = !hot({arg})\n  action c:\n    kind = hot({arg}) ? \"b\" : \"c\"\n  view:\n    column:\n      {view}\n"
-        )
-    };
-    let compares = any(&|i| format!("kind == \"k{i}\""));
-    let flags = any(&|_| "on && !on".into());
-    let lowers = any(&|i| format!("kind.toLowerCase() == \"k{i}\""));
-    let direct = r#"text "a" filter=(hot(kind) ? "blur(2px)" : "none")"#;
-    let read = r#"text "a" filter=(d ? "blur(2px)" : "none")"#;
-    let derive = "  derive d = hot(kind)\n";
-    let rotate = r#"column rotate=(hot(on) ? "15deg" : "none")"#;
-    let emit = |p: &exact_plan::Plan| emit_uikit(p, false, false, true, true);
-    let text = "kind: string";
-    for (i, (source, links)) in [
-        (app(text, "kind", &compares, "", direct), true),
-        (app(text, "kind", &compares, derive, read), true),
-        (app("on: bool", "on", &flags, "", rotate), true),
-        // A guard takes this call from no expression. An input of a guard can make it.
-        (app(text, "kind", &lowers, "", direct), false),
-        (app(text, "kind", &lowers, derive, read), true),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let mut plan = compile_for(&format!("guard{i}"), "ios", source);
-        assert_eq!(plan.functions.len(), 1, "{i}");
-        assert_eq!(emit(&plan).is_ok(), *links, "{i}");
-        let inline = contract::compile(source).unwrap();
-        assert!(emit(&inline).is_err() || *links, "{i}");
+    let arms = vec!["on && !on"; 20].join(" || ");
+    let body = vec![format!("({arms})"); 20].join(" || ");
+    for view in [
+        "text \"a\" filter=(d ? \"blur(2px)\" : \"none\")",
+        "column rotate=(d ? \"15deg\" : \"none\")",
+    ] {
+        let source = format!("fn hot(on: bool) -> bool = {body}\ncomponent App:\n  state on = true\n  derive d = hot(on)\n  action a:\n    on = hot(on)\n  action b:\n    on = !hot(on)\n  view:\n    column:\n      {view}\n");
+        let mut plan = compile_for("input", "ios", &source);
+        assert_eq!(plan.functions.len(), 1);
+        emit_uikit(&plan, false, false, true, true).unwrap();
         // The same call of a body that negates its argument.
         let mut body = exact_plan::asm::Asm::new();
-        body.load_local(0)
-            .simple(Opcode::Neg)
-            .number(0.)
-            .simple(Opcode::Gt);
+        body.load_local(0).simple(Opcode::Neg).number(0.);
+        body.simple(Opcode::Gt);
         let body = body.finish();
         plan.functions[0].body = Code {
             offset: plan.code_len() as u32,
@@ -247,6 +235,9 @@ fn a_guarded_style_checks_the_body_of_a_shared_fn() {
         };
         plan.code_mut().extend(body);
         plan.validate_semantics().unwrap();
-        assert!(emit(&plan).is_err(), "{i}");
+        assert!(
+            emit_uikit(&plan, false, false, true, true).is_err(),
+            "{view}"
+        );
     }
 }
