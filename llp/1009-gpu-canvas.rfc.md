@@ -124,12 +124,14 @@ keeps the scrollback. Contract passes settings in and hears events.
   `color-scheme` and `setScheme` count, and a changed result is a changed argument. On iOS and macOS the
   surface view supplies its appearance and system colours when the session reads the arguments.
   The host compares the resolved bytes before waking the drawer. On Android the
-  engine's scene gives the scheme and the palette gives the roles. On the web each colour is a
+  engine's scene gives the scheme and the palette gives the roles. On Linux both come from the
+  palette that paints a box in the canvas's place. On the web each colour is a
   registered custom property in the style of the canvas. The browser resolves it, and its transition
   tells the page of a new value. `AccentColor` is the nearest `accent-color`, else the design's colour
-  for it, else the system's. An Android box whose design sets `AccentColor` does not follow the nearest
-  `accent-color` yet, so there the canvas can differ from it. A colour is no value of Contract, so it cannot travel through state as
-  text. A token that follows a mode or a dial is refused, as is every colour on Linux and Windows.
+  for it, else the system's. On Linux a surface and a box take the
+  desktop's accent only inside `accent-color: auto`, and elsewhere show the fallback blue. An Android or Linux box whose design sets `AccentColor` does not follow the
+  nearest `accent-color` yet, so there the canvas can differ from it. A colour is no value of Contract, so it cannot travel through state as
+  text. A token that follows a mode or a dial is refused, as is every colour on Windows.
 - **Out:** `cx.send(text)` runs the action of `message=` for each text, in order. The queue holds 64
   messages and 64 KiB; a full one answers `Err(Full)`, since a frame thread that waited for the app
   would hold up its own drawing. `cx.publish(json)` keeps only the newest object, which
