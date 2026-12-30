@@ -1,4 +1,4 @@
-mod models;
+use crate::models;
 
 use exact_game_asset::model::ModelRecord;
 #[cfg(debug_assertions)]

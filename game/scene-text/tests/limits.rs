@@ -4,7 +4,7 @@
 //! from its includes' counts and refused past its ceiling before it is expanded.
 //! Each ceiling is generated at, one past and far past it, on a 256 KiB stack.
 
-mod common;
+use crate::common;
 
 use common::*;
 use exact_game_core::authoring::describe;
