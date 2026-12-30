@@ -61,6 +61,15 @@ extension ExactMacAppDelegate {
     let page = live.map(\.itemIdentifier.rawValue)
     precondition(page.first == "exact.nav.back" && Array(page[1...2]) == root && page.count == 6)
     customize(page) { bar, defaults in
+      let owner = bar.delegate as! MacToolbarHost
+      guard let tabs = live[3].view as? NSSegmentedControl,
+        let preview = owner.toolbar(
+          bar, itemForItemIdentifier: live[3].itemIdentifier, willBeInsertedIntoToolbar: false),
+        let copy = preview.view as? NSSegmentedControl, copy !== tabs, copy.segmentCount == 2,
+        copy.label(forSegment: 0) == "Text", copy.isEnabled(forSegment: 0),
+        copy.image(forSegment: 1) != nil, !tabs.isEnabled(forSegment: 1),
+        !copy.isEnabled(forSegment: 1)
+      else { fatalError("the default set lost the disabled tab or its symbol") }
       bar.removeItem(at: 1)
       bar.removeItem(at: 1)
       until("hidden commands") { !items().contains(share.rawValue) }

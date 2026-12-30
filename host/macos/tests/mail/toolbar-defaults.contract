@@ -29,7 +29,8 @@ component App:
               h2 "Message"
               row role="tablist":
                 button "Text" role="tab" aria-selected=(tab == "text") press=pick("text")
-                button "Source" role="tab" aria-selected=(tab == "source") press=pick("source")
+                button role="tab" aria-label="Source" aria-selected=(tab == "source") press=pick("source") disabled=true:
+                  image "symbol:sf/list.bullet"
               button "Reply" press=act("reply")
               input type="search" bind=query aria-label="Find in message"
             text query testId="query"

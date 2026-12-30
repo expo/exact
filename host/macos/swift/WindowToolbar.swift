@@ -33,10 +33,14 @@ func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar, restoring: Bo
     for index in 0..<tabs.segmentCount {
       copy.setLabel(tabs.label(forSegment: index) ?? "", forSegment: index)
       copy.setImage(tabs.image(forSegment: index), forSegment: index)
+      copy.setEnabled(tabs.isEnabled(forSegment: index), forSegment: index)
     }
     preview.view = copy
-  } else if let image = (item.view as? NSImageView)?.image {
-    preview.view = NSImageView(image: image)
+  } else if let mark = item.view as? NSImageView, let image = mark.image {
+    let copy = NSImageView(image: image)
+    copy.contentTintColor = mark.contentTintColor
+    copy.setAccessibilityElement(mark.isAccessibilityElement())
+    preview.view = copy
   }
   preview.label = item.label
   preview.paletteLabel = item.label
