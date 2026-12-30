@@ -1196,6 +1196,9 @@ impl Loader<'_, '_> {
                                     .flat_map(|u| u.file.collections())
                                     .all(|c| c.partition.is_none()))
                     || crate::module_targets::call_refusal(reader.name, name, host).is_some()
+                    // The other hosts hear a click only in an app without a collection.
+                    || (host, reader.name, name)
+                        == ("linux", local::NOTIFICATIONS, local::NOTIFICATION_CLICK)
                 {
                     continue;
                 }
