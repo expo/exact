@@ -4,6 +4,7 @@
 //! The seed is the collection entry as it stood before both shared one path: types,
 //! analysis and the port's lowering alone, which admits each defect.
 
+use crate::folder::Folder;
 use std::path::{Path, PathBuf};
 
 const NOTES: &str = r#"type Note = {
@@ -59,14 +60,11 @@ fn plain(source: &str) -> String {
 }
 
 /// An app directory holding `source` and `files`, removed when dropped.
-struct App(PathBuf);
+struct App(Folder);
 
 impl App {
-    fn new(name: &str, source: &str, files: &[(&str, &str)]) -> Self {
-        let id = std::process::id();
-        let dir = std::env::temp_dir().join(format!("contract-collection-checks-{name}-{id}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn new(source: &str, files: &[(&str, &str)]) -> Self {
+        let dir = Folder::new();
         std::fs::write(dir.join("app.contract"), source).unwrap();
         for (file, text) in files {
             let path = dir.join(file);
@@ -78,12 +76,6 @@ impl App {
 
     fn path(&self) -> PathBuf {
         self.0.join("app.contract")
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -144,12 +136,12 @@ type Collection = fn(&Path) -> Result<(), String>;
 type Refusal = (&'static str, Result<(), String>, Result<(), String>);
 
 /// Each case's ids: the ordinary entry's on the plain app and `collection`'s on Notes.
-fn refusals(tag: &str, collection: Collection) -> Vec<Refusal> {
+fn refusals(collection: Collection) -> Vec<Refusal> {
     (CASES.iter())
         .map(|&(name, edits, files, _)| {
             let source = replaced(NOTES, edits);
-            let notes = App::new(&format!("{tag}-{name}-notes"), &source, files);
-            let ordinary = App::new(&format!("{tag}-{name}-plain"), &plain(&source), files);
+            let notes = App::new(&source, files);
+            let ordinary = App::new(&plain(&source), files);
             let refused =
                 contract::compile_path_mapped_with_omissions(&ordinary.path(), true).map(drop);
             (
@@ -182,7 +174,7 @@ fn alone(path: &Path) -> Result<(), String> {
 
 #[test]
 fn every_check_of_the_ordinary_compile_refuses_on_the_collection_entry() {
-    let found = refusals("shared", shared);
+    let found = refusals(shared);
     for ((name, ordinary, collection), (_, _, _, id)) in found.iter().zip(CASES) {
         assert_eq!(ordinary, &Err(id.to_owned()), "{name}: the ordinary entry");
         assert_eq!(
@@ -195,7 +187,7 @@ fn every_check_of_the_ordinary_compile_refuses_on_the_collection_entry() {
 
 #[test]
 fn the_collection_entry_alone_admits_each_defect() {
-    for (name, _, collection) in refusals("alone", alone) {
+    for (name, _, collection) in refusals(alone) {
         assert_eq!(collection, Ok(()), "{name}: the seed admits it");
     }
 }
@@ -214,8 +206,8 @@ fn an_omitted_style_row_is_in_both_maps() {
     )];
     let source = replaced(NOTES, &edits);
     let files = [("app.json", MANIFEST), ("app.forma", DESIGN)];
-    let notes = App::new("omitted-notes", &source, &files);
-    let ordinary = App::new("omitted-plain", &plain(&source), &files);
+    let notes = App::new(&source, &files);
+    let ordinary = App::new(&plain(&source), &files);
     let (_, map) = contract::compile_path_mapped(&ordinary.path()).unwrap();
     let compiled = contract::compile_path_collection_mapped(&notes.path()).unwrap();
     let counts = (
@@ -232,10 +224,10 @@ fn an_omitted_style_row_is_in_both_maps() {
 #[test]
 fn field_defaults_leave_the_add_key_to_the_collection() {
     let source = NOTES.replace("id: string,", "id: string = \"fallback\",");
-    let app = App::new("default-key", &source, &[("app.json", MANIFEST)]);
+    let app = App::new(&source, &[("app.json", MANIFEST)]);
     contract::compile_path_collection_mapped(&app.path()).unwrap();
     let explicit = source.replace("Note(title=", "Note(id=\"manual\", title=");
-    let app = App::new("supplied-key", &explicit, &[("app.json", MANIFEST)]);
+    let app = App::new(&explicit, &[("app.json", MANIFEST)]);
     let error = contract::compile_path_collection_mapped(&app.path())
         .err()
         .unwrap();
@@ -255,11 +247,7 @@ fn a_constant_condition_owns_its_childs_state() {
             "            text n.title\ncomponent Mark:\n  state ink = \"red\"\n  view:\n    text \"Mark\" color=ink\n",
         ),
     ];
-    let app = App::new(
-        "condition",
-        &replaced(NOTES, &edits),
-        &[("app.json", MANIFEST)],
-    );
+    let app = App::new(&replaced(NOTES, &edits), &[("app.json", MANIFEST)]);
     let compiled = contract::compile_path_collection_mapped(&app.path()).unwrap();
     let slots = &compiled.plan.plan().slots;
     assert_eq!(slots.iter().filter(|slot| slot.owner.is_some()).count(), 1);

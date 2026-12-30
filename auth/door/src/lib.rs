@@ -35,4 +35,6 @@ pub use shared::{Committed, SharedStore, Unheld};
 pub use sign_in::{Exchanged, Proof, SignInStep, SignInTicket, SignInWork};
 pub use streams::Unopened;
 pub use windows::{Account, Asked, Engines, Many, One, Select, WindowOpener, Windows};
+#[cfg(feature = "account-actor")]
+pub use work::ActorFetch;
 pub use work::{DoorWork, Outgoing};
