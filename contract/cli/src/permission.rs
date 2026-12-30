@@ -6,7 +6,8 @@ use exact_plan::{ActionsId, Opcode, Plan, StrId, PERMISSION_SEND};
 use exact_plan_analysis::page::skips_command;
 
 /// Tell the built-in `send answer = requestPermission("accelerometer", "world")` from an app's own
-/// `requestPermission`, which is declared or asks for something else.
+/// `requestPermission`, which is declared or asks for something else. A function that only app.ts
+/// exports is not known here, so it cannot take `"accelerometer"` first.
 pub(crate) fn name_sends(file: &mut File) {
     const NAME: &str = "requestPermission";
     if file.modules.iter().any(|m| m.name == NAME) || file.sources.iter().any(|s| s.name == NAME) {

@@ -246,7 +246,9 @@ component App:
 
 `answer` takes one of the words in the table above. The mutation fails if the
 game is not ready, and if its canvas leaves the page before the player answers.
-A canvas that leaves also stops the sensor.
+A canvas that leaves also stops the sensor. If `app.ts` exports a function
+named `requestPermission`, rename it: a `send` whose first argument is
+`"accelerometer"` is always this question.
 
 Grant the sensor in `app.json`, and say in `strings/en.json` why the app reads
 it (`{"purpose.motion": "Shake the phone to roll the dice."}`):

@@ -83,3 +83,38 @@ fn a_host_that_does_not_ask_refuses_the_send_where_it_can_run() {
         assert!(refused(&guarded, host).is_empty(), "{host}");
     }
 }
+
+/// A native product links nothing that answers the send, so its plan must not hold one.
+#[test]
+fn a_build_for_another_host_leaves_out_a_guarded_send() {
+    let ask = format!("send answer = {ASK}");
+    let press = r#"button "Shake" press=ask"#;
+    let action = APP.replace(&ask, &format!("if page.platform == \"web\":\n      {ask}"));
+    let view = APP.replace(
+        press,
+        &format!("if page.platform == \"web\":\n        {press}"),
+    );
+    let dir = std::env::temp_dir().join(format!("contract-permission-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    for source in [action, view] {
+        std::fs::write(&path, source).unwrap();
+        for (host, held) in [
+            ("web", true),
+            ("ios", false),
+            ("macos", false),
+            ("android", false),
+            ("linux", false),
+            ("windows", false),
+        ] {
+            let compiled = contract::compile_path_ported_for_target(&path, host).unwrap();
+            let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+                panic!("the app has no collection");
+            };
+            contract::check_plan_target(&plan, host, Some(&map), &path).unwrap();
+            let holds = sources(&plan).contains(&exact_plan::PERMISSION_SEND);
+            assert_eq!(holds, held, "{host}");
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -138,7 +138,7 @@ export async function serveStatic(dist, req, res, _listener = null, compression 
   }
   const type = webContentType(found.route);
   const made = answers && status === 200 && type === 'text/html' ? await answers(req, found).catch(() => null) : null;
-  if (made) found = { route: found.route, ...made };
+  if (made) found = { route: found.route, permissions: found.permissions, ...made };
   const body = Buffer.isBuffer(found.body) ? found.body : Buffer.from(found.body);
   const digest = found.hash?.toString('base64url', 0, 24) ?? bodyDigest(body);
   const compressed = compression && COMPRESSIBLE.has(type);
