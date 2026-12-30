@@ -174,6 +174,9 @@ impl $($generic)* Producer for Solids<$mode> {
         }
         if let Some((mut models, hooks)) = self.models.take() {
             r.shader_part(2, &[]);
+            if models.large() {
+                r.shader_part(25, &[1]);
+            }
             if self.mip_grad_scale != 1.0 {
                 r.shader_part(14, &[1]);
             }

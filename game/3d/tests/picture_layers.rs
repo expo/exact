@@ -99,8 +99,9 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
     let pictures: Vec<_> = [1, 0]
         .into_iter()
         .flat_map(|border| {
-            exact_game_asset::model_picture::CLASSES
-                .into_iter()
+            exact_game_asset::model_picture::CLASSES[..3]
+                .iter()
+                .copied()
                 .map(move |side| (border, side))
         })
         .enumerate()
@@ -113,12 +114,16 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
         })
         .collect();
 
-    let register = |entries: &[Entry]| {
+    let register_within = |entries: &[Entry], pictures: &[Entry], limit: u64| {
         let catalogue = exact_game_asset::catalogue::write(256, [0; 2], entries, &[]);
+        let assets =
+            ModelAssets::with_limit(Shelf::default(), &catalogue, Default::default(), limit);
+        let assets = assets.unwrap();
+        let shrunk = assets.shrunk_pictures();
         let mut r = Renderer::new(Default::default(), 1, 1);
         r.record_selections().unwrap();
         let mut solids = Solids::new();
-        solids.models(ModelAssets::new(Shelf::default(), &catalogue).unwrap());
+        solids.models(assets);
         solids.shadows(Shadows::new().cascades(3).size(16));
         solids.lamps();
         r.add(solids);
@@ -136,9 +141,12 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
             })
             .collect();
         assert_eq!(arrays.len(), pictures.len());
-        for ((desc, levels), pool) in arrays.into_iter().zip(&pictures) {
+        for ((desc, levels), pool) in arrays.into_iter().zip(pictures) {
             let side = if entries.contains(pool) {
-                pool.size[0]
+                match pool.size[0] {
+                    2048 if shrunk > 0 => 1024,
+                    side => side,
+                }
             } else {
                 1
             };
@@ -184,6 +192,7 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
         let layouts: Vec<_> = groups.into_iter().map(|(_, entries)| entries).collect();
         (text, selection, layouts, widest)
     };
+    let register = |entries: &[Entry]| register_within(entries, &pictures, u64::MAX);
     let (base, all) = (register(&pictures[..1]), register(&pictures));
     assert_eq!(
         text_key(&base.0),
@@ -195,4 +204,54 @@ fn different_picture_pools_register_one_model_shader_and_layout() {
     assert_eq!(base.2, all.2);
     assert_eq!(base.3, 9);
     assert_eq!(base, register(&[]));
+
+    // A 2,048 px picture adds its two arrays, whatever side a device gives them.
+    let large = [1, 0].map(|border| Entry {
+        border,
+        size: [2048; 2],
+        cells: Cells::Grid([12, 1]),
+        bytes: 16 + (2048 * 2048 * 4 - 1) / 3 * 4,
+        ..picture(8 - u64::from(border), 8 - u64::from(border), 0)
+    });
+    let every: Vec<_> = pictures.iter().chain(&large).cloned().collect();
+    let kept = register_within(&every[..7], &every, u64::MAX);
+    assert_ne!(kept.0, base.0);
+    assert_ne!(kept.1, base.1);
+    assert_eq!(kept.3, base.3 + 2);
+    assert_eq!(kept, register_within(&every, &every, u64::MAX));
+    assert_eq!(kept, register_within(&every, &every, 40 << 20));
+}
+
+/// Pictures of 2,048 px and the most they may take: how many are drawn at 1,024 px.
+fn shrunk(count: u32, limit: Option<u64>) -> Result<u32, Refused> {
+    let rows: Vec<_> = (0..count)
+        .map(|i| Entry {
+            size: [2048; 2],
+            cells: Cells::Grid([12, 1]),
+            bytes: 16 + 22_369_620,
+            ..picture(u64::from(i) + 1, i.into(), i)
+        })
+        .collect();
+    let catalogue = exact_game_asset::catalogue::write(256, [0; 2], &rows, &[]);
+    let assets = match limit {
+        None => ModelAssets::new(Shelf::default(), &catalogue),
+        Some(n) => ModelAssets::with_limit(Shelf::default(), &catalogue, Default::default(), n),
+    };
+    assets.map(|a| a.shrunk_pictures())
+}
+
+#[test]
+fn large_pictures_past_the_limit_are_drawn_at_half_their_side() {
+    // The seven other arrays hold a texel each.
+    let whole = 22_369_620 + 7 * 4;
+    assert_eq!(shrunk(1, Some(whole)), Ok(0));
+    assert_eq!(shrunk(1, Some(whole - 1)), Ok(1));
+    let half = 5_592_404 + 7 * 4;
+    assert_eq!(shrunk(1, Some(half)), Ok(1));
+    assert_eq!(shrunk(1, Some(half - 1)), Err(Refused::Bound));
+    // 512 MiB is the most on any device.
+    assert_eq!(shrunk(24, None), Ok(0));
+    assert_eq!(shrunk(25, None), Ok(25));
+    assert_eq!(shrunk(25, Some(u64::MAX)), Ok(25));
+    assert_eq!(shrunk(97, None), Err(Refused::Bound));
 }

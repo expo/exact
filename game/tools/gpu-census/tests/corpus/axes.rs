@@ -163,6 +163,8 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
         &[
             ("new", "probed"),
             ("with_capabilities", "data"),
+            ("with_limit", "data"),
+            ("shrunk_pictures", "query"),
             ("work", "query"),
             ("ready", "query"),
             ("group", "query"),
