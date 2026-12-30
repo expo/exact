@@ -73,6 +73,7 @@ pub(super) fn read() -> OperationDecl {
         },
         errors: vec![
             "PermissionDenied".into(),
+            "UNAVAILABLE".into(),
             "INVALID_IMAGE".into(),
             "PAYLOAD_TOO_LARGE".into(),
             "SAVE_FAILED".into(),

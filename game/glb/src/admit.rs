@@ -9,7 +9,7 @@ use crate::gltf::{self, model_fault, EmbeddedImage, PictureSource};
 use crate::gltf_json::{Json, Within};
 use crate::{picture, Budget, Fault, LargePictures, Seeds};
 use exact_game_asset::model::{MATERIAL, NODE, PART, VERTEX};
-use exact_game_asset::model_picture::{Encoding, CLASSES};
+use exact_game_asset::model_picture::{Encoding, CLASSES, LARGE};
 
 /// Record bytes: a triangle's indices; a skinned vertex's weights; an animated
 /// model's binding for each part, node, joint, track of a node, clip and key;
@@ -310,12 +310,12 @@ pub(crate) fn pictures(
         let image = source.embedded.expect("an image without a URI is embedded");
         let place = format!("images[{}]", image.index);
         let bytes = &bin[image.offset..image.offset + image.length];
-        let header = picture::header(bytes, u32::MAX, Seeds::default()).map_err(|mut fault| {
+        let header = picture::header(bytes, Seeds::default()).map_err(|mut fault| {
             fault.message = format!("{place}: {}", fault.message);
             fault
         })?;
         let longest = header.size[0].max(header.size[1]);
-        let allowed = budget.picture_side.min(picture::LARGEST);
+        let allowed = budget.picture_side.min(LARGE);
         let side = match (picture::class(header.size), most) {
             (Some(side), _) if longest <= allowed => side,
             (_, Some(most)) if shrink => most,
@@ -328,6 +328,9 @@ pub(crate) fn pictures(
                 fault.fix = format!(
                     "export a picture of at most {allowed} pixels a side, or set `large_pictures` to `Shrink`"
                 );
+                if allowed < LARGE {
+                    fault.fix += ", or raise `picture_side`, to 2048 at most";
+                }
                 return Err(fault);
             }
         };
