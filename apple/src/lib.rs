@@ -1036,6 +1036,7 @@ input_constructors!(exact_session_create, false);
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
 #[path = "../inset_readers.rs"]
 pub mod inset_readers;
+mod list_entries;
 #[cfg(all(
     any(exact_host_appkit, target_os = "ios", test),
     not(exact_core_no_std)
@@ -1045,7 +1046,6 @@ mod mac_markdown;
 mod native;
 #[cfg(any(exact_range_frames, not(exact_core_product)))]
 mod ranges;
-mod list_entries;
 mod viewport;
 pub use exact_engine_api::{
     ContentOwnerId, ControllerMargins, LayoutRegions, NavigationClearance, OwnerSample,
