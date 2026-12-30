@@ -1096,45 +1096,6 @@ final class SessionView: SessionViewBase {
     (NSApp.keyWindow ?? NSApp.mainWindow ?? window) as? ExactWindow
   }
 
-  /// The mounted element with this testId. The page of another tab and the page under the top one
-  /// stay mounted, so the element that is easiest to reach comes first.
-  func nodeByTestId(_ tid: String) -> UInt32? {
-    guard macosHasTestIdentifiers, let snapshot else { return nil }
-    // A box that only lays out has no view. It gives way to a control with the same testId.
-    let ranks = testIds.filter { $0.value == tid }.keys.map {
-      ($0, (reach($0), views[$0] == nil ? 1 : 0, snapshot.place($0) ?? .max))
-    }
-    return ranks.min { $0.1 < $1.1 }?.0
-  }
-
-  /// 0 for an element in the open, 1 behind an open dialog or in a closed one, and 2 in another
-  /// tab, under another page or not displayed.
-  func reach(_ id: UInt32) -> Int {
-    guard let snapshot, let node = snapshot.node(id) else { return 2 }
-    var reach = snapshot.inert(id) ? 1 : 0
-    var at = Int64(id)
-    while let key = UInt32(exactly: at) {
-      if routeRoots.hides(key) { return 2 }
-      // A native bar or menu can show a command that the page does not.
-      if snapshot.displayNone(key), !hasCommandLayout(node, in: snapshot) { return 2 }
-      if macosHasDialogs, isClosedAppDialog(self, key, snapshot) { reach = 1 }
-      at = snapshot.parent(key)
-    }
-    return reach
-  }
-
-  /// The element that a step of a script takes, or why there is none.
-  func stepTarget(_ tid: String) -> (id: UInt32?, refusal: String) {
-    guard let id = nodeByTestId(tid) else {
-      return (nil, "No element with this testId is mounted.")
-    }
-    guard reach(id) < 2 else {
-      let places = "in another tab, under another page or not displayed"
-      return (nil, "The element with this testId is out of sight: \(places).")
-    }
-    return (id, "")
-  }
-
   // A worker can accept a post and later drop the edit. Check the displayed target first.
   func postScriptText(_ nodeId: UInt32, _ value: String) -> Bool {
     guard let snapshot, let node = snapshot.node(nodeId),

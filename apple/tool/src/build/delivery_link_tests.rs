@@ -106,15 +106,23 @@ fn an_ios_update_needs_the_screen_orientation_reader() {
     let kind = screen("orientationType", "string");
     let angle = screen("orientationAngle", "number");
     let installed = ios_needs(&width);
+    let check = |next: &exact_plan::Plan, fields: &[&str]| {
+        let mut update = signed::Fixture::new().manifest(&[]);
+        let error = check_ios_update(Some(&width), next, &update).unwrap_err();
+        assert!(fields.iter().all(|field| error.contains(field)), "{error}");
+        update.linked_capabilities = ios_needs(next);
+        check_ios_update(Some(&width), next, &update).unwrap();
+    };
+    let glass = screen("liquidGlassAvailable", "bool");
+    let needs = ios_needs(&glass);
+    assert!(stage(&installed, &glass, needs.clone()).contains("glass_availability"));
+    assert_eq!(stage(&needs, &glass, needs.clone()), "staged");
+    check(&glass, &["liquidGlassAvailable"]);
     for next in [&angle, &kind] {
         let needs = ios_needs(next);
         let refusal = stage(&installed, next, needs.clone());
         assert!(refusal.contains("screen_turn"), "{refusal}");
         assert_eq!(stage(&ios_needs(&angle), next, needs.clone()), "staged");
-        let mut update = signed::Fixture::new().manifest(&[]);
-        let error = check_ios_update(Some(&width), next, &update).unwrap_err();
-        assert!(error.contains("orientationType") && error.contains("orientationAngle"));
-        update.linked_capabilities = needs;
-        check_ios_update(Some(&width), next, &update).unwrap();
+        check(next, &["orientationType", "orientationAngle"]);
     }
 }

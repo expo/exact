@@ -1,10 +1,10 @@
 # test: exact-core shipped_ir custom_property_chains_match_a_plain_cascade_on_drawn_declarations
 # expect: , token
---- a/engine/core/src/style_ir.rs
-+++ b/engine/core/src/style_ir.rs
-@@ -612,7 +612,7 @@
+--- a/engine/core/src/style_ir/tokens.rs
++++ b/engine/core/src/style_ir/tokens.rs
+@@ -38,7 +38,7 @@
      // Within a token the last matching declaration wins the cascade.
-     local.sort_unstable_by(|a, b| {
+     local.small_sort_by(|a, b| {
          work.visit();
 -        a.token.cmp(&b.token).then_with(|| b.order.cmp(&a.order))
 +        a.token.cmp(&b.token).then_with(|| a.order.cmp(&b.order))

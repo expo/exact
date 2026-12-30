@@ -760,6 +760,7 @@ impl CoreLayoutDriver {
                 first.area.place(first.columns, &mut anon_style);
             } else {
                 set_table_tracks(grid.columns, spacing, &mut anon_style);
+                anon_style.part = formed.nested.then_some(BoxPart::NestedTable);
             }
             let node = if let Some(&existing) = prior_anon.get(i) {
                 self.job.txn_set_shared_style(existing, Rc::new(anon_style));

@@ -269,6 +269,8 @@ pub(crate) struct TxnState {
     /// With `true` its height follows the box below, which changed its own: it is not laid
     /// out alone, and the box above it is next.
     walked: Option<(NodeKey, bool)>,
+    /// The box that an edit reached from a child marked `Missed::Unmatched`.
+    pub(crate) over_gap: Option<NodeKey>,
     as_wide: AsWide,
     /// The charges of the widths asked for `as_wide`.
     pub(crate) spent_alone: u32,

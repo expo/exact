@@ -25,6 +25,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         grid: false,
         own_grid: false,
         own_groups: false,
+        group_keys: false,
     };
     crate::tab_keys::emit(&mut html, None, script, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());

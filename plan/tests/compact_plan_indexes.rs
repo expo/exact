@@ -416,6 +416,21 @@ fn auditing_more_translations_reuses_the_placeholder_buffer() {
 }
 
 #[test]
+fn adding_distinct_bodies_keeps_no_allocation_per_body() {
+    let mut builder = PlanBuilder::new(0, 0);
+    let (_, stats) = measure(|| {
+        for i in 0..1024 {
+            let mut body = Asm::new();
+            body.number(f64::from(i));
+            let code = builder.code(body);
+            assert_eq!(code.offset, i * code.len);
+        }
+    });
+    assert!(stats.retained_allocs <= 2, "{stats:?}");
+    assert_eq!(builder.constant(&Value::Number(0.0)).offset, 0);
+}
+
+#[test]
 fn forward_jumps_patch_inline_and_spilled_labels_in_order() {
     use exact_plan::asm::Arg;
     fn check<const N: usize>() {

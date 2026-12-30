@@ -192,12 +192,14 @@ pub(crate) fn ranges(plan: &Plan) -> bool {
 }
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    ranges(plan)
-        && plan
-            .regions
-            .iter()
-            .enumerate()
-            .any(|(id, _)| retained_region(plan, id))
+    // A single list can switch to a text range when the view becomes flat.
+    if plan.regions.len() == 1 {
+        return retained(plan, 0);
+    }
+    *plan
+        .facts
+        .viewport_lists
+        .get_or_init(|| ranges(plan) && (0..plan.regions.len()).any(|id| retained_region(plan, id)))
 }
 fn retained_region(plan: &Plan, id: usize) -> bool {
     plan.regions[id].kind == RegionKind::Each
@@ -247,6 +249,7 @@ pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Rc
     let mut deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
     if navigation {
         deps.extend(crate::bindings::split_revision(plan));
+        deps.extend(crate::bindings::presented(plan));
     }
     Ok(Some(crate::shapes::inputs(plan, scope, deps).into()))
 }
@@ -285,15 +288,16 @@ pub(crate) fn region(
     };
     let compute = format!("const {children};return {{group:true,key:'viewport-list:{id}'+k,inert:children.every(row=>{inert}){top}{metadata},children}};");
     if scope.flat {
-        let name = census
-            .view_functions
-            .compute(plan, scope, &census.css_sheet, &compute);
+        let name = census.view_functions.compute(plan, scope, &compute);
         // The inner frame contains the outer items. If the same version
         // guards both lists, a miss outside is already a miss inside.
         if plan.regions[id].parent.is_none()
             && scope.enclosing_list.as_ref() == Some(&inputs)
             && metadata.is_empty()
         {
+            if scope.uses_route_frames(plan) && !scope.root_text {
+                return Ok(format!("{name}(items,k)"));
+            }
             let frame = crate::shapes::inputs(plan, scope, Vec::new());
             return Ok(format!("{name}(0,k,{frame})"));
         }

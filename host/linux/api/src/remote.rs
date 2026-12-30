@@ -148,6 +148,19 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
             return Err("each Linux module operation needs its own source".into());
         }
     }
+    #[cfg(all(feature = "providers", feature = "queries"))]
+    if matches!(&app.payload, Some(super::Payload::Providers(data)) if data.has_queries()) {
+        for name in exact_core_plan::app_source_names(plan) {
+            if !plan
+                .resources
+                .iter()
+                .any(|row| plan.str(row.source) == name)
+            {
+                return Err("Linux live Rust expects declared resource queries".into());
+            }
+            sources.extend(plan.sources.iter().position(|s| plan.str(s.name) == name));
+        }
+    }
     for read in plan.fetches.iter() {
         let method = plan.str(read.method);
         let body = plan.str(read.body);

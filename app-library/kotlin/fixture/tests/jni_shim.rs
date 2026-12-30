@@ -9,10 +9,11 @@ use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit
 use exact_library_abi as abi;
 use exact_library_carrier::{Carrier, Failure, Library, Request, Services, Table, Token};
 use exact_library_kotlin_fixture::{
-    ensure_jvm, exact_library_notes_kotlin, kotlin_best_direct, kotlin_best_primitive,
-    kotlin_best_reused, kotlin_shim_open_global_refs, kotlin_test_check_jni_bridge_private,
-    kotlin_test_counting_loader_hits, kotlin_test_get_java_vm, kotlin_test_make_counting_loader,
-    Best,
+    ensure_jvm, exact_library_careless_kotlin, exact_library_notes_kotlin, kotlin_best_direct,
+    kotlin_best_primitive, kotlin_best_reused, kotlin_shim_open_global_refs,
+    kotlin_test_check_jni_bridge_private, kotlin_test_counting_loader_hits,
+    kotlin_test_get_java_vm, kotlin_test_make_counting_loader, kotlin_test_open_mid_failure_closes,
+    kotlin_test_second_loader_registers_natives, Best, SDK_JAR,
 };
 use exact_plan::Value;
 use std::{
@@ -269,24 +270,38 @@ fn jni_shim_lifecycle_visibility_concurrency_and_platform() {
         ));
     }
 
-    // 5. Finding 2.8: `take_platform` must accept `{ NULL, loader }` and never overwrite
-    //    `g_class_loader` with `NULL` on a later `{ vm, NULL }` call.
+    // 5. `take_platform` takes the first loader, accepts the same loader and `{ vm, NULL }`, and
+    //    refuses any different class loader by returning NULL.
     let loader = unsafe { kotlin_test_make_counting_loader() };
-    assert!(!loader.is_null());
+    let loader2 = unsafe { kotlin_test_make_counting_loader() };
+    assert!(!loader.is_null() && !loader2.is_null());
     let vm = unsafe { kotlin_test_get_java_vm() };
     assert!(!vm.is_null());
     let p_loader_only = abi::Platform {
         java_vm: std::ptr::null_mut(),
         class_loader: loader,
     };
+    let p_other_loader = abi::Platform {
+        java_vm: vm,
+        class_loader: loader2,
+    };
     let p_vm_only = abi::Platform {
         java_vm: vm,
         class_loader: std::ptr::null_mut(),
     };
-    let lib_after = unsafe {
+    let (lib_after, lib_same, lib_diff) = unsafe {
         let _ = exact_library_notes_kotlin(&p_loader_only);
-        exact_library_notes_kotlin(&p_vm_only)
+        (
+            exact_library_notes_kotlin(&p_vm_only),
+            exact_library_notes_kotlin(&p_loader_only),
+            exact_library_notes_kotlin(&p_other_loader),
+        )
     };
+    if lib_after.is_null() || lib_same != lib_after || !lib_diff.is_null() {
+        failures.push(format!(
+            "2.8 take_platform loader binding mismatch: after={lib_after:p} same={lib_same:p} diff={lib_diff:p}"
+        ));
+    }
     let c = Carrier::start(unsafe { Library::new(lib_after) }.unwrap(), |_| Offline);
     assert_eq!(
         ask_sync(&c, "count", vec![], vec![]),
@@ -299,6 +314,117 @@ fn jni_shim_lifecycle_visibility_concurrency_and_platform() {
             "2.8 take_platform failed to keep counting class loader (hits={hits})"
         ));
     }
+
+    // 6. Two openings on the same native thread: closing the first must never detach the thread
+    //    while the second is still live; thread exit detaches via TLS destructor.
+    let two_openings_rc = std::thread::spawn(move || {
+        let h1 = abi::Host {
+            opening: 10,
+            context: std::ptr::null_mut(),
+            wake: noop_wake,
+        };
+        let h2 = abi::Host {
+            opening: 11,
+            context: std::ptr::null_mut(),
+            wake: noop_wake,
+        };
+        let a1 = unsafe { (lib.open)(&h1) };
+        let a2 = unsafe { (lib.open)(&h2) };
+        assert!(!a1.is_null() && !a2.is_null());
+        unsafe { (lib.close)(a1) };
+
+        let opened_event = Value::list(vec![Value::list(vec![
+            Value::Number(f64::from(abi::event::OPENED)),
+            Value::Bool(false),
+        ])])
+        .to_bytes();
+        let events = abi::Batch {
+            records: abi::Bytes {
+                data: opened_event.as_ptr(),
+                length: opened_event.len(),
+            },
+            views: std::ptr::null(),
+            view_count: 0,
+        };
+        let mut work = abi::Batch {
+            records: abi::Bytes {
+                data: std::ptr::null(),
+                length: 0,
+            },
+            views: std::ptr::null(),
+            view_count: 0,
+        };
+        let turn_rc = unsafe { (lib.turn)(a2, &events, &mut work) };
+        unsafe { (lib.release)(a2) };
+
+        // 7. Bounded view_count (> EXACT_RECORDS) is rejected without dereferencing `views`.
+        let huge = abi::Batch {
+            records: abi::Bytes {
+                data: std::ptr::null(),
+                length: 0,
+            },
+            views: std::ptr::null(),
+            view_count: abi::limit::RECORDS + 1,
+        };
+        let huge_rc = unsafe { (lib.turn)(a2, &huge, &mut work) };
+        unsafe { (lib.close)(a2) };
+        (turn_rc, huge_rc)
+    })
+    .join()
+    .unwrap();
+    if two_openings_rc != (0, 2) {
+        failures.push(format!(
+            "two-openings / bounded view_count returned {two_openings_rc:?}, expected (0, 2)"
+        ));
+    }
+
+    // 8. RegisterNatives runs per JniBridge class (a second isolated ClassLoader wakes cleanly).
+    static SECOND_WAKE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    unsafe extern "C" fn record_wake(_: *mut c_void, opening: u64) {
+        SECOND_WAKE.store(opening, std::sync::atomic::Ordering::SeqCst);
+    }
+    let sdk_jar = std::ffi::CString::new(SDK_JAR).unwrap();
+    let wake_host = abi::Host {
+        opening: 77,
+        context: std::ptr::null_mut(),
+        wake: record_wake,
+    };
+    let second_rc =
+        unsafe { kotlin_test_second_loader_registers_natives(sdk_jar.as_ptr(), &wake_host) };
+    if second_rc != 0 || SECOND_WAKE.load(std::sync::atomic::Ordering::SeqCst) != 77 {
+        failures.push(format!(
+            "second ClassLoader RegisterNatives failed: rc={second_rc}, wake={}",
+            SECOND_WAKE.load(std::sync::atomic::Ordering::SeqCst)
+        ));
+    }
+
+    // 9. Per-library class loader isolation: setting a loader on `notes` does not affect `careless`.
+    let hits_before_careless = unsafe { kotlin_test_counting_loader_hits() };
+    let careless_lib = unsafe { &*exact_library_careless_kotlin(&abi::Platform::NONE) };
+    let careless_host = abi::Host {
+        opening: 78,
+        context: std::ptr::null_mut(),
+        wake: noop_wake,
+    };
+    let careless_app = unsafe { (careless_lib.open)(&careless_host) };
+    assert!(!careless_app.is_null());
+    unsafe { (careless_lib.close)(careless_app) };
+    let hits_after_careless = unsafe { kotlin_test_counting_loader_hits() };
+    if hits_after_careless != hits_before_careless {
+        failures.push(format!(
+            "notes class loader leaked into careless library ({hits_before_careless} -> {hits_after_careless})"
+        ));
+    }
+
+    // 10. Mid-open failure closes the Java session and leaks zero global refs.
+    let mid_rc = unsafe { kotlin_test_open_mid_failure_closes(&careless_host) };
+    let refs_after_mid = unsafe { kotlin_shim_open_global_refs() };
+    if mid_rc != 0 || refs_after_mid != 0 {
+        failures.push(format!(
+            "mid-open failure cleanup: rc={mid_rc}, refs={refs_after_mid}"
+        ));
+    }
+
     assert!(
         failures.is_empty(),
         "JNI shim failures:\n{}",

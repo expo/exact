@@ -28,6 +28,8 @@ mod engine;
 #[cfg(feature = "global-shortcuts")]
 mod hotkey;
 mod keys;
+#[cfg(feature = "authored-tests")]
+mod observations;
 #[cfg(feature = "full-screen")]
 mod screen;
 #[cfg(feature = "text-drag")]
