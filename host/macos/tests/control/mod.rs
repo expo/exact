@@ -73,16 +73,38 @@ fn window_snapshot_includes_toolbar_search_and_first_row() {
     let layout = window.send(r#"{"op":"layout"}"#);
     let field = node(&layout, "find");
     let echo = node(&layout, "echo");
-    let png = app.path().join("picture.png");
-    let capture = |scope| {
-        let request = json!({"op":"snapshot", "scope":scope, "path":png});
-        let reply = window.send(&request.to_string());
-        assert_eq!(reply["ok"], true, "{reply}");
-        Picture::read(&png)
+    let capture = |scope: &str| {
+        let path = app.path().join(format!("{scope}.png"));
+        let request = json!({"op":"snapshot", "scope":scope, "path":path});
+        (window.send(&request.to_string()), path)
     };
-    let page = capture("page");
-    let picture = capture("window");
+    let (reply, page) = capture("page");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let (reply, picture) = capture("window");
     window.close();
+    if reply["ok"] == false {
+        // A locked console can still lay out the toolbar while refusing capture.
+        let console = std::process::Command::new("/usr/sbin/ioreg")
+            .args(["-n", "Root", "-d1"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&console.stdout).contains(r#"CGSSessionScreenIsLocked"=Yes"#),
+            "{reply}"
+        );
+        assert!(
+            reply["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("cannot capture the window"),
+            "{reply}"
+        );
+        assert!(!picture.exists());
+        eprintln!("Locked display refused capture. Run unlocked to check the toolbar pixels.");
+        return;
+    }
+    let page = Picture::read(&page);
+    let picture = Picture::read(&picture);
     assert_eq!(page.width, picture.width);
     assert!(picture.height > page.height);
     let scale = page.width as f64 / layout["width"].as_f64().unwrap();
@@ -113,7 +135,15 @@ fn a_control_socket_captures_and_measures_a_hidden_window() {
     let host = exact_macos::build::build_or_stamp_dev_host(&app, &cache).unwrap();
     let out = tempfile::tempdir().unwrap();
     for (scheme, paper) in [("light", 255), ("dark", 0)] {
-        let window = Control::start(&host.executable, &["--exact-appearance", scheme]);
+        let window = Control::start(
+            &host.executable,
+            &[
+                "--exact-appearance",
+                scheme,
+                "--exact-scroller-style",
+                "overlay",
+            ],
+        );
         assert_eq!(
             window.send(r#"{"op":"resize","width":640,"height":440}"#),
             json!({"ok": true, "width": 640, "height": 440})
