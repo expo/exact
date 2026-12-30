@@ -242,6 +242,9 @@ private final class RecordingPage: UIViewController {
 }
 
 final class BarNavigation: UINavigationController {
+  var sheet: UISheetPresentationController?
+  override var presentingViewController: UIViewController? { sheet?.presentingViewController }
+  override var sheetPresentationController: UISheetPresentationController? { sheet }
   var swipe: BackTransition?
   override var transitionCoordinator: UIViewControllerTransitionCoordinator? { swipe }
 }

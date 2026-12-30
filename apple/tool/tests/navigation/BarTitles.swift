@@ -1,5 +1,10 @@
 import UIKit
 
+private final class BarSheet: UISheetPresentationController {
+  let material = UIWindow(frame: .zero)
+  override var presentedView: UIView? { material }
+}
+
 @MainActor var shownInSheet = true
 @MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
   ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0, modal_group: shownInSheet ? 1 : 0)
@@ -328,6 +333,25 @@ extension ChromeBarItemsMain {
       "Back must show the scheme of the page below")
 
     let stack = nav as! BarNavigation
+    if #available(iOS 26, *) {
+      let presenter = UIViewController()
+      _ = style([20: .dark])
+      let sheet = BarSheet(presentedViewController: nav, presenting: presenter)
+      stack.sheet = sheet
+      check(refreshBarScheme(session, entries[1]), "a late sheet missed its repaint")
+      check(
+        sheet.material.overrideUserInterfaceStyle == .dark
+          && sheet.material.traitCollection.userInterfaceStyle == .dark,
+        "a sheet missed the page scheme")
+      check(!refreshBarScheme(session, entries[1]), "an unchanged sheet requested a repaint")
+      _ = style([:])
+      check(
+        sheet.material.overrideUserInterfaceStyle == .unspecified,
+        "a plain page kept the sheet scheme")
+    }
+
+    let parent = stack.view.superview
+    stack.sheet?.presentedView?.addSubview(stack.view)
     let swipe = BackTransition(from: page, to: below, interactive: true)
     stack.swipe = swipe
     let outer = (stack.view.superview ?? session).traitCollection.userInterfaceStyle
@@ -341,6 +365,14 @@ extension ChromeBarItemsMain {
     check(
       nav.view.overrideUserInterfaceStyle == .unspecified, "a cancelled swipe kept the next scheme")
     stack.swipe = nil
+    if let sheet = stack.sheet {
+      check(
+        sheet.presentedView?.overrideUserInterfaceStyle == .unspecified,
+        "a cancelled swipe kept the next sheet scheme")
+      stack.sheet = nil
+      stack.view.removeFromSuperview()
+      parent?.addSubview(stack.view)
+    }
     snap.schemes = [10: .light, 20: .dark]
     followShownPage(session, nav, below)
 

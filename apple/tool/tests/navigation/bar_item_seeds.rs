@@ -71,7 +71,7 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a page below the top changed the bar",
         ),
         (
-            "if held { old.overrideUserInterfaceStyle = outerStyle(nav.view, host) }",
+            "if held { old.overrideUserInterfaceStyle = outer }",
             "",
             "the departing page changed colours",
         ),

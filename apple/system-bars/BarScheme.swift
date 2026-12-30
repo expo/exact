@@ -49,13 +49,18 @@ import UIKit
   let node = UInt32(truncatingIfNeeded: content.tag)
   let style = routeStyle(host, node)
   // UIKit can install the sheet material after the stack has taken the page's scheme.
-  if #available(iOS 26, *), let entry = host.entryByNode[node], entry.modal_group != 0,
+  var sheetChanged = false
+  if #available(iOS 26, *), nav.presentingViewController != nil,
     let sheet = nav.sheetPresentationController?.presentedView,
-    sheet.overrideUserInterfaceStyle != style
+    sheet !== stack, sheet.overrideUserInterfaceStyle != style
   {
     sheet.overrideUserInterfaceStyle = style
+    sheet.updateTraitsIfNeeded()
+    sheetChanged = true
   }
-  guard stack.overrideUserInterfaceStyle != style || content.overrideUserInterfaceStyle != style
+  guard
+    sheetChanged || stack.overrideUserInterfaceStyle != style
+      || content.overrideUserInterfaceStyle != style
   else { return false }
   for view in [stack, content] {
     view.overrideUserInterfaceStyle = style
@@ -71,7 +76,7 @@ import UIKit
   host.window?.rootViewController?.setNeedsStatusBarAppearanceUpdate()
 }
 
-/// True when the top page or its stack changed scheme.
+/// True when the top page, its stack or its sheet changed scheme.
 @MainActor @discardableResult func refreshBarScheme(_ host: SessionView, _ entry: ExactSceneEntry)
   -> Bool
 {
@@ -115,6 +120,7 @@ import UIKit
 @MainActor func followShownPage(
   _ host: SessionView, _ nav: UINavigationController, _ page: UIViewController
 ) {
+  let outer = outerStyle(nav.viewIfLoaded, host)
   showRouteStyle(host, nav, page)
   guard let change = nav.transitionCoordinator, let from = change.viewController(forKey: .from),
     from !== page, let old = from.viewIfLoaded
@@ -123,7 +129,7 @@ import UIKit
   let held =
     old.overrideUserInterfaceStyle == .unspecified
     && nav.view.overrideUserInterfaceStyle != .unspecified
-  if held { old.overrideUserInterfaceStyle = outerStyle(nav.view, host) }
+  if held { old.overrideUserInterfaceStyle = outer }
   change.animate(alongsideTransition: nil) { [weak host, weak nav, weak from, weak old] change in
     if held { old?.overrideUserInterfaceStyle = .unspecified }
     if change.isCancelled, let host, let nav, let from { showRouteStyle(host, nav, from) }
