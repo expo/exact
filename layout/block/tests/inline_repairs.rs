@@ -1,9 +1,7 @@
 #![forbid(unsafe_code)]
 //! Inline layout repairs, each reproduced here before it was made.
-mod common;
-#[path = "common/policies.rs"]
-mod policies;
-use common::*;
+use crate::common::*;
+use crate::policies;
 use exact_layout::*;
 
 fn all_solvers() -> SolverRegistry {

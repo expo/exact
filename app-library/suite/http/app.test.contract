@@ -1,0 +1,38 @@
+test "sends HTTP from a resource and an action under net.fetch grants":
+  answer fetch "https://api.example.test/profile" with 200 "ada"
+  answer fetch "https://api.example.test/items" method POST with 201 header "X-Tag" "v1" "stored"
+  tap "toggle"
+  expect request GET "https://api.example.test/profile"
+  expect text "profile" == "ada"
+  tap "save-ok"
+  expect request POST "https://api.example.test/items" "tea"
+  expect fetch "https://api.example.test/items" method POST has header "x-client"
+  expect fetch "https://api.example.test/items" method POST times == 1
+  expect text "saved" == "201:v1:stored"
+  expect no failures
+
+test "refuses a request outside net.fetch grants":
+  tap "save-denied"
+  expect no requests
+  expect tree has "save-failed"
+
+test "cancels an in-flight HTTP request when its resource closes":
+  answer fetch "https://api.example.test/profile" with 200 "late"
+  defer fetch "https://api.example.test/profile"
+  tap "toggle"
+  expect request GET "https://api.example.test/profile"
+  tap "toggle"
+  expect text "profile" == ""
+
+test "closes an in-flight HTTP request when the account changes":
+  answer call "exactSignIn" with { "ok": true }
+  answer fetch "https://api.example.test/profile" with 200 "late"
+  answer fetch "https://api.example.test/items" method POST with 201 "fresh"
+  defer fetch "https://api.example.test/profile"
+  tap "sign-in"
+  expect text "acct" == "signed-in"
+  tap "toggle"
+  tap "sign-out"
+  expect text "acct" == "signed-out"
+  tap "save-ok"
+  expect text "saved" == "201::fresh"

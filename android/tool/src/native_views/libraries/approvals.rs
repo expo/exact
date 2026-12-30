@@ -1,5 +1,5 @@
 use super::{Requests, ANDROID};
-use crate::native_views::car;
+use crate::native_views::{car, wear};
 use exact_module_schema::android::{Component, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidBluetoothScanNeverForLocation, AndroidComponent,
@@ -62,8 +62,16 @@ fn location_service(c: &Component) -> bool {
 /// The type of a component whose class is in the Kotlin of a local module or a standard
 /// package. Only a standard package can have a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
-    if car::is_service(c) {
-        return Some(car::BASE);
+    // Only the two services generated from app.json can lack a permission.
+    if c.element == "service"
+        && c.attributes.get("exported").is_some_and(|v| v == "true")
+        && !c.attributes.contains_key("permission")
+    {
+        return Some(if wear::is_listener(c) {
+            wear::BASE
+        } else {
+            car::BASE
+        });
     }
     let standard = c.name.starts_with("exact.modules.");
     let module = standard || c.name.starts_with("exact.local.");

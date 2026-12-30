@@ -4,11 +4,11 @@ use crate::{
     letters::{Drawn, Font},
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Look, Surface},
+    surface::{Gpu, Look, Surface, hurry},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part};
+use exact_painted::{APART, Part, Read};
 use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
@@ -112,8 +112,27 @@ pub struct Moved {
     pub fill: u32,
 }
 
+/// A whole scene and what the page shows of it, which a thread reads while the host takes the scene.
+pub struct First {
+    scene: Snapshot,
+    texts: Texts,
+    page: Read,
+}
+
+impl First {
+    pub fn read(revision: &Revision) -> Option<Self> {
+        hurry();
+        let (mut scene, mut texts) = (Snapshot::default(), Texts::default());
+        scene.apply(revision).ok()?;
+        let page = texts.read(&scene, Part::default()).ok()?;
+        Some(Self { scene, texts, page })
+    }
+}
+
 pub struct View {
     scene: Snapshot,
+    /// What a thread has read of this scene for the page, if no box in it moves.
+    first: Option<Read>,
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
@@ -166,6 +185,7 @@ impl View {
     pub fn open(cache: PathBuf) -> Result<Self, String> {
         Ok(Self {
             scene: Snapshot::default(),
+            first: None,
             vectors: Vectors::default(),
             pictures: Pictures::default(),
             texts: Texts::default(),
@@ -301,9 +321,12 @@ impl View {
         self.again();
     }
 
-    pub fn apply(&mut self, revision: &Revision) {
+    pub fn apply(&mut self, revision: &Revision, first: Option<First>) {
         self.letters(revision);
-        if let Err(why) = self.scene.apply(revision) {
+        self.first = None;
+        if let Some(First { scene, texts, page }) = first {
+            (self.scene, self.texts, self.first) = (scene, texts, Some(page));
+        } else if let Err(why) = self.scene.apply(revision) {
             self.scene = Snapshot::default();
             self.faded.clear();
             log(&format!(
@@ -324,6 +347,7 @@ impl View {
             moved |= self.scene.place(placed);
         }
         if moved {
+            self.first = None;
             self.changed();
         }
     }
@@ -862,12 +886,15 @@ impl View {
     fn update(&mut self, node: u32, surface: &mut Surface, look: Look, size: Size, at: [i32; 2]) {
         if surface.changed {
             let others = self.surfaces.keys().copied().filter(|&other| other != PAGE);
+            let others: Vec<_> = others.collect();
             let part = Part {
                 top: (node != PAGE).then_some(node),
-                apart: &others.collect::<Vec<_>>(),
+                apart: &others,
                 ..Part::default()
             };
-            match self.texts.read(&self.scene, part) {
+            let first = self.first.take();
+            let first = first.filter(|_| node == PAGE && others.is_empty());
+            match first.map_or_else(|| self.texts.read(&self.scene, part), Ok) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }

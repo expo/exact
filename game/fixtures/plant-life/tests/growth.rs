@@ -5,7 +5,7 @@
 //! first stage in its height and its reach both. The soil mound under it is
 //! its own size throughout.
 
-mod support;
+use crate::support;
 
 use exact_game_asset::model::ModelRecord;
 use exact_game_asset::Catalogue;

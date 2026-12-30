@@ -606,6 +606,7 @@ pub(super) struct SwiftHooks {
     pub accent_follows_dial: bool,
     pub window_tint: bool,
     pub hover: bool,
+    pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
     pub context_events: bool,

@@ -790,8 +790,8 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
 
 const movedHeadings = new Map<string, [string, AnchorTarget][]>();
 for (const doc of latestBuilt.docs) {
-  const { path, source, split, movedSectionsFrom: from } = doc.nav;
-  if (split && mainPath(source)) {
+  const { path, split, movedSectionsFrom: from } = doc.nav;
+  if (split) {
     const sectionPaths = new Set(doc.sections.map(({ anchor }) => `${path}/${anchor}`));
     movedHeadings.set(path, [...doc.anchors].filter(([, target]) => sectionPaths.has(target.path)));
   }
