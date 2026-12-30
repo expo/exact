@@ -928,29 +928,53 @@ fn disc(n: u16, [x, y]: [f32; 2], radius: f32) -> MeshPart {
     MeshPart::new(WHITE, points, uvs, indices)
 }
 
-/// The edge of a mask is the edge that the rasterizer gives the mask's own triangles.
+/// The edge of a mask is the edge that the rasterizer gives the mask's own triangles. A
+/// driver moves each point to a grid of at least 16 steps a pixel (Vulkan's least
+/// `subPixelPrecisionBits` is 4), so a pixel whose centre is that near the outline may differ.
 #[test]
 fn a_part_clipped_by_a_shape_is_the_shape() {
+    let place = [0.13, -0.21];
     let draw = |parts: Vec<MeshPart>| {
-        let turned = Look::Mesh(Mesh2d::new(parts));
-        let mut bench = Bench::new(
-            Sprites::without_atlas().mesh_masks(),
-            vec![([0.13, -0.21], turned)],
-        );
+        let shown = Look::Mesh(Mesh2d::new(parts));
+        let mut bench = Bench::new(Sprites::without_atlas().mesh_masks(), vec![(place, shown)]);
         bench.draw("mask edges", unseeded)
     };
     let colour = [240, 180, 20, 255];
     for n in [3, 7, 64, 900] {
         let shape = disc(n, [0.2, 0.1], 2.9);
+        let rim: Vec<_> = shape.points[1..]
+            .iter()
+            .map(|p| {
+                let middle = SIDE as f32 / 2.0;
+                let [x, y] = [p.x + place[0], p.y + place[1]].map(|at| at * UNIT);
+                Vec2::new(middle + x, middle - y)
+            })
+            .collect();
+        // How far a pixel's centre is from the outline, in pixels.
+        let from_rim = |at: usize| {
+            let at = Vec2::new((at as u32 % SIDE) as f32, (at as u32 / SIDE) as f32);
+            let at = at + Vec2::splat(0.5);
+            let next = rim.iter().cycle().skip(1);
+            let sides = rim.iter().zip(next).map(|(&a, &b)| {
+                let along = ((at - a).dot(b - a) / (b - a).dot(b - a)).clamp(0.0, 1.0);
+                (at - a - (b - a) * along).length()
+            });
+            sides.fold(f32::MAX, f32::min)
+        };
         let Some(drawn) = draw(vec![shape.clone().tint(colour)]) else {
             return;
         };
         let sheet = quad(WHITE, [-3.9, -3.9, 3.9, 3.9]).tint(colour);
         let clipped = draw(vec![shape.tint([0; 4]), sheet.masks([0])]).unwrap();
         let area = drawn.iter().filter(|p| p[0] > 0).count();
-        let differ = drawn.iter().zip(&clipped).filter(|(a, b)| a != b).count();
         assert!(area > 500, "{area} pixels of a shape of {n} triangles");
-        assert_eq!(differ, 0, "pixels of {area}, by a mask of {n} triangles");
+        for at in (0..drawn.len()).filter(|&at| drawn[at] != clipped[at]) {
+            let far = from_rim(at);
+            assert!(
+                far <= 1.0 / 16.0,
+                "pixel {at}, {far} from the edge, by a mask of {n} triangles"
+            );
+        }
     }
 }
 

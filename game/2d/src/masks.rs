@@ -9,7 +9,7 @@
 //! A mask's run ends in a grid over its points: the triangles that meet each cell. A
 //! fragment tests those of one cell, however many triangles the mask has.
 
-use super::meshes::{units, write, MeshBlend, MeshPart};
+use super::meshes::{same, units, word_of, write, MeshBlend, MeshPart, Part, PART, PICTURE, UNIT};
 use super::*;
 #[cfg(not(exact_baked_shaders))]
 use exact_game_core::data::{text, Replaced};
@@ -29,12 +29,20 @@ pub(super) trait Masks {
     #[cfg(not(exact_baked_shaders))]
     fn shader(&self, vertex: &str) -> String;
     fn check(&self, look: &Mesh2d, part: usize);
-    /// Which parts are masks, by index.
-    fn used(&self, look: &Mesh2d) -> Vec<bool>;
-    fn grid_units(&self, part: &MeshPart) -> u32;
-    fn write_grid(&self, out: &mut Records<'_>, run: PayloadId, at: u32, part: &MeshPart);
-    /// The words of a clipped part that name its masks' runs.
-    fn link(&self, part: &MeshPart, run: &dyn Fn(usize) -> u32, words: &mut [u32]);
+    /// The units of each part's grid: none for a part that is not a mask.
+    fn grids(&self, look: &Mesh2d) -> Vec<u32>;
+    /// Writes the grid of a part whose run has room for one, if it is another than that
+    /// of `was`, whose arrays the run holds.
+    fn write_grid(
+        &self,
+        out: &mut Records<'_>,
+        run: PayloadId,
+        was: Option<&MeshPart>,
+        part: &MeshPart,
+    );
+    /// Tells each mask's run where its grid and its picture are, and each clipped part's
+    /// run the runs of its masks. Every part has its run and its record by now.
+    fn link(&self, out: &mut Records<'_>, owner: &Owner, look: &Mesh2d, parts: &mut [Part]);
 }
 
 #[derive(Default)]
@@ -43,6 +51,12 @@ pub(super) struct Clipping(Option<[PipelineId; 3]>);
 /// The columns and the rows of the finest grid a mask may have.
 fn cells(triangles: usize) -> usize {
     triangles.isqrt().clamp(1, MOST_CELLS)
+}
+
+/// The units of a mask's grid at its largest.
+fn grid_units(part: &MeshPart) -> u32 {
+    let triangles = part.indices.len() / 3;
+    units(3 + cells(triangles).pow(2) + ENTRIES * triangles)
 }
 
 /// A grid's words: its columns and rows, where each cell's triangles start and where
@@ -141,27 +155,52 @@ impl Masks for Clipping {
             }
         }
     }
-    fn used(&self, look: &Mesh2d) -> Vec<bool> {
-        let mut used = vec![false; look.parts.len()];
-        for part in look.parts.iter() {
-            for &mask in &part.masks {
-                used[usize::from(mask)] = true;
-            }
+    fn grids(&self, look: &Mesh2d) -> Vec<u32> {
+        let mut grids = vec![0; look.parts.len()];
+        for &mask in look.parts.iter().flat_map(|part| &part.masks) {
+            let mask = usize::from(mask);
+            grids[mask] = grid_units(&look.parts[mask]);
         }
-        used
+        grids
     }
-    fn grid_units(&self, part: &MeshPart) -> u32 {
-        let triangles = part.indices.len() / 3;
-        units(3 + cells(triangles).pow(2) + ENTRIES * triangles)
+    fn write_grid(
+        &self,
+        out: &mut Records<'_>,
+        run: PayloadId,
+        was: Option<&MeshPart>,
+        part: &MeshPart,
+    ) {
+        let kept = was.is_some_and(|was| {
+            same(&was.points, &part.points) && same(&was.indices, &part.indices)
+        });
+        let at = part.units();
+        if run.len() > at && !kept {
+            let words = grid(part, word_of(at) as usize);
+            write(out, run, at, words.into_iter());
+        }
     }
-    fn write_grid(&self, out: &mut Records<'_>, run: PayloadId, at: u32, part: &MeshPart) {
-        let words = grid(part, at as usize * meshes::UNIT);
-        write(out, run, at, words.into_iter());
-    }
-    fn link(&self, part: &MeshPart, run: &dyn Fn(usize) -> u32, words: &mut [u32]) {
-        words[0] = part.masks.len() as u32 | u32::from(part.inverted) << 31;
-        for (word, &mask) in words[1..].iter_mut().zip(&part.masks) {
-            *word = run(usize::from(mask));
+    fn link(&self, out: &mut Records<'_>, owner: &Owner, look: &Mesh2d, parts: &mut [Part]) {
+        for (at, part) in look.parts.iter().enumerate() {
+            let mut words = [0; UNIT];
+            let (arrays, rest) = words.split_at_mut(2);
+            let run = parts[at].run;
+            let mask = run.len() > part.units();
+            if mask {
+                let record = out.record(owner, PART + at as u32);
+                rest[0] = word_of(part.units());
+                rest[1] = record.expect("a part's record").words[1] & PICTURE;
+            } else if !part.masks.is_empty() {
+                rest[0] = part.masks.len() as u32 | u32::from(part.inverted) << 31;
+                for (word, &mask) in rest[1..].iter_mut().zip(&part.masks) {
+                    *word = parts[usize::from(mask)].run.index();
+                }
+            }
+            arrays.copy_from_slice(&part.arrays_at().map(word_of));
+            let links = (mask || !part.masks.is_empty()).then(|| Box::new(words));
+            if parts[at].links != links {
+                write(out, run, 1, words.into_iter());
+                parts[at].links = links;
+            }
         }
     }
 }

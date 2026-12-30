@@ -413,7 +413,14 @@ impl Sprites {
                 .integer_scale([0, 0, 0, 255])
                 .snapping(),
         );
-        #[cfg(not(any(exact_2d_seed_shape, exact_2d_seed_text, exact_2d_seed_pixel)))]
+        #[cfg(exact_2d_seed_mesh)]
+        return producer.meshes();
+        #[cfg(not(any(
+            exact_2d_seed_shape,
+            exact_2d_seed_text,
+            exact_2d_seed_pixel,
+            exact_2d_seed_mesh
+        )))]
         producer
     }
 

@@ -30,7 +30,7 @@ fn a_cell_lists_every_triangle_over_it_within_the_units_kept() {
     for part in [strip(1), strip(3_000), sheet(24), fan(500), flat, none] {
         let at = 24;
         let words = grid(&part, at);
-        let room = Clipping::default().grid_units(&part) as usize * meshes::UNIT;
+        let room = grid_units(&part) as usize * UNIT;
         assert!(words.len() <= room, "{} words of {room}", words.len());
         let [columns, rows] = [words[0], words[1]].map(|n| n as usize);
         let [low, high] = part.bounds();

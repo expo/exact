@@ -25,7 +25,7 @@ pub use listed::list;
 /// The most parts of one mesh.
 const MOST_PARTS: u32 = 1_024;
 /// The record part of a mesh's first part, past those of the other 2D looks.
-const PART: u32 = 32_768;
+pub(super) const PART: u32 = 32_768;
 /// The words and the bytes of a payload unit.
 pub(super) const UNIT: usize = PAYLOAD / 4;
 /// The units before a part's points.
@@ -33,7 +33,7 @@ const HEAD: u32 = 2;
 /// Set in the second word of a clipped part's record, where a shape has its rim.
 const CLIPPED: u32 = FLAG_RIM;
 /// The kind and the layer byte of a part's record, which name its picture.
-const PICTURE: u32 = 0xFF0F;
+pub(super) const PICTURE: u32 = 0xFF0F;
 
 /// How a [`MeshPart`] joins what the target holds. Each takes straight-alpha colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,11 +110,13 @@ impl MeshPart {
         })
     }
 
-    fn units(&self) -> u32 {
-        self.uvs_at() + units(self.uvs.len() * 2) + units(self.indices.len().div_ceil(2))
+    pub(super) fn units(&self) -> u32 {
+        self.arrays_at()[1] + units(self.indices.len().div_ceil(2))
     }
-    fn uvs_at(&self) -> u32 {
-        HEAD + units(self.points.len() * 2)
+    /// The units where its texture coordinates and its indices start.
+    pub(super) fn arrays_at(&self) -> [u32; 2] {
+        let uvs = HEAD + units(self.points.len() * 2);
+        [uvs, uvs + units(self.uvs.len() * 2)]
     }
 
     /// The sprite's payload that places its picture, the kind and layer bits of its
@@ -166,11 +168,16 @@ impl MeshPart {
     }
 }
 
+/// The word of a run where its unit `at` starts.
+pub(super) fn word_of(at: u32) -> u32 {
+    at * UNIT as u32
+}
+
 pub(super) fn units(words: usize) -> u32 {
     words.div_ceil(UNIT) as u32
 }
 
-fn same<T: PartialEq>(a: &Rc<[T]>, b: &Rc<[T]>) -> bool {
+pub(super) fn same<T: PartialEq>(a: &Rc<[T]>, b: &Rc<[T]>) -> bool {
     Rc::ptr_eq(a, b) || a == b
 }
 
@@ -314,24 +321,25 @@ impl Sprites {
 }
 
 fn plain(extras: &mut Option<Box<dyn Extras>>, options: MeshOptions) {
-    install(extras, options, None);
+    *extras = Some(Box::new(unmasked(extras, options)));
 }
 fn masked(extras: &mut Option<Box<dyn Extras>>, options: MeshOptions) {
-    install(extras, options, Some(Box::new(Clipping::default())));
-}
-fn install(
-    extras: &mut Option<Box<dyn Extras>>,
-    options: MeshOptions,
-    masks: Option<Box<dyn Masks>>,
-) {
-    let other = extras.take();
     *extras = Some(Box::new(Meshes {
+        masks: Some(Box::new(Clipping::default())),
+        ..unmasked(extras, options)
+    }));
+}
+/// Takes no masks as an argument: the compiler would give a `None` the vtable of the
+/// one `Some`, and a page without masks would link them.
+fn unmasked(extras: &mut Option<Box<dyn Extras>>, options: MeshOptions) -> Meshes {
+    let other = extras.take();
+    Meshes {
         other: other.unwrap_or_else(|| Box::new(KindList::default())),
         options,
         pipelines: None,
-        masks,
+        masks: None,
         scopes: Vec::new(),
-    }));
+    }
 }
 
 pub(crate) type Wrap = fn(&mut Option<Box<dyn Extras>>, MeshOptions);
@@ -374,12 +382,11 @@ struct Row {
     drawn: Option<Vec<Part>>,
 }
 
-struct Part {
-    run: PayloadId,
+pub(super) struct Part {
+    pub(super) run: PayloadId,
     head: [u8; PAYLOAD],
-    /// Its run's second unit: where its arrays start, then its grid as a mask, or its
-    /// masks.
-    links: [u32; UNIT],
+    /// Its run's second unit, once it is a mask or has masks (`Masks::link`).
+    pub(super) links: Option<Box<[u32; UNIT]>>,
     /// Its picture has not arrived.
     pending: bool,
 }
@@ -446,11 +453,9 @@ impl Row {
         let parts = self.drawn.get_or_insert_default();
         let by_pose = matches!(look.order, Order::Y);
         let sort = sprites.sort_key(Blend::Alpha, look.layer, look.order, y);
-        let used = masks.map_or(Vec::new(), |masks| masks.used(look));
+        let grids = masks.map_or(Vec::new(), |masks| masks.grids(look));
         for (at, part) in look.parts.iter().enumerate() {
-            let mask = masks.filter(|_| used[at]);
-            let grid = part.units();
-            let length = grid + mask.map_or(0, |masks| masks.grid_units(part));
+            let length = part.units() + grids.get(at).map_or(0, |units| *units);
             // The arrays its run holds, where the run is kept.
             let was = held
                 .parts
@@ -459,8 +464,10 @@ impl Row {
                 .filter(|was| was.points.len() == part.points.len());
             let kept = parts.get(at).filter(|_| was.is_some());
             let run = kept.map_or_else(|| out.payloads(length), |kept| kept.run);
-            let uvs = part.uvs_at();
-            let indices = uvs + units(part.uvs.len() * 2);
+            let [uvs, indices] = part.arrays_at();
+            if was.is_none() {
+                write(out, run, 1, [uvs, indices].map(word_of).into_iter());
+            }
             if was.is_none_or(|was| !same(&was.points, &part.points)) {
                 write(out, run, HEAD, pairs(&part.points));
             }
@@ -472,13 +479,8 @@ impl Row {
                 let word = |of: &[u16]| of.iter().rev().fold(0, |w, &i| w << 16 | u32::from(i));
                 write(out, run, indices, of.map(word));
             }
-            if let Some(masks) = mask {
-                let kept = |was: &MeshPart| {
-                    same(&was.points, &part.points) && same(&was.indices, &part.indices)
-                };
-                if !was.is_some_and(kept) {
-                    masks.write_grid(out, run, grid, part);
-                }
+            if let Some(masks) = masks {
+                masks.write_grid(out, run, was, part);
             }
 
             let (head, picture, pending) = part.head(sprites, parallax);
@@ -511,44 +513,26 @@ impl Row {
                 let draw = Draw::new(sort).payload(run).words(words).count(triangles);
                 out.set(owner, id, draw.ordered_by_pose(by_pose));
             }
-            let links = kept.map_or([0; UNIT], |kept| kept.links);
             let part = Part {
                 run,
                 head,
-                links,
+                links: None,
                 pending,
             };
             match parts.get_mut(at) {
                 Some(held) => {
-                    let old = std::mem::replace(held, part).run;
-                    if old != run {
-                        out.free_payload(old);
+                    let old = std::mem::replace(held, part);
+                    if old.run != run {
+                        out.free_payload(old.run);
+                    } else {
+                        held.links = old.links;
                     }
                 }
                 None => parts.push(part),
             }
         }
-        // A clipped part names its masks' runs, which every part has by now.
-        for (at, part) in look.parts.iter().enumerate() {
-            let uvs = part.uvs_at();
-            let mut links = [0; UNIT];
-            links[0] = uvs * UNIT as u32;
-            links[1] = (uvs + units(part.uvs.len() * 2)) * UNIT as u32;
-            if let Some(masks) = masks {
-                if used[at] {
-                    let record = out
-                        .record(owner, PART + at as u32)
-                        .expect("a part's record");
-                    links[2] = part.units() * UNIT as u32;
-                    links[3] = record.words[1] & PICTURE;
-                } else if !part.masks.is_empty() {
-                    masks.link(part, &|mask| parts[mask].run.index(), &mut links[2..]);
-                }
-            }
-            if parts[at].links != links {
-                write(out, parts[at].run, 1, links.into_iter());
-                parts[at].links = links;
-            }
+        if let Some(masks) = masks {
+            masks.link(out, owner, look, parts);
         }
     }
 }
@@ -602,16 +586,17 @@ impl Extras for Meshes {
         } else {
             "exact_clip(exact_world(pose, vec3f(local, 0.0)))"
         };
-        let masks = self.masks.as_ref().map(|masks| masks.shader(VERTEX));
+        let vertex = VERTEX.replaced("MESH_CLIP", clip);
+        let masks = self.masks.as_ref().map(|masks| masks.shader(&vertex));
         text(&[
             &source.replaced(
                 "@fragment\nfn sprite_fragment(in: VertexOut) -> @location(0) vec4f {",
                 "fn sprite_colour(in: VertexOut) -> vec4f {",
             ),
             READS,
-            &VERTEX.replaced("MESH_CLIP", clip),
+            &vertex,
             FRAGMENTS,
-            &masks.unwrap_or_default().replaced("MESH_CLIP", clip),
+            &masks.unwrap_or_default(),
         ])
     }
 
