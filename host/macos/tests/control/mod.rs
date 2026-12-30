@@ -58,6 +58,35 @@ fn node(reply: &Value, name: &str) -> Value {
 }
 
 #[test]
+fn window_snapshot_uses_filter_pixels_and_refuses_changed_windows() {
+    let server = include_str!("../../swift/ControlServer.swift");
+    let start = server
+        .find("  @MainActor\n  private func windowSnapshot")
+        .unwrap();
+    let end = server
+        .find("  @MainActor\n  private func handleRequest")
+        .unwrap();
+    let source = include_str!("WindowSnapshot.swift").replace("// CAPTURE", &server[start..end]);
+    let dir = tempfile::tempdir().unwrap();
+    let probe = dir.path().join("WindowSnapshot.swift");
+    let bin = dir.path().join("probe");
+    std::fs::write(&probe, source).unwrap();
+    let compiled = std::process::Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library"])
+        .arg(probe)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    let run = std::process::Command::new(bin)
+        .arg(dir.path().join("picture.png"))
+        .status()
+        .unwrap();
+    assert!(run.success());
+}
+
+#[test]
 #[ignore = "captures an AppKit toolbar on an unlocked display"]
 fn window_snapshot_includes_toolbar_search_and_first_row() {
     let app = tempfile::tempdir().unwrap();
@@ -100,8 +129,7 @@ fn window_snapshot_includes_toolbar_search_and_first_row() {
             "{reply}"
         );
         assert!(!picture.exists());
-        eprintln!("Locked display refused capture. Run unlocked to check the toolbar pixels.");
-        return;
+        panic!("The lock screen refused capture. Unlock this Mac to check toolbar pixels. {reply}");
     }
     let page = Picture::read(&page);
     let picture = Picture::read(&picture);
@@ -112,18 +140,28 @@ fn window_snapshot_includes_toolbar_search_and_first_row() {
     // A blank strip above the page has the right size but none of the controls.
     let has_ink = |x: f64, y: f64, w: f64, h: f64| {
         let px = |v: f64| (v * scale) as usize;
-        (px(y)..px(y + h).min(picture.height)).any(|j| {
-            (px(x)..px(x + w).min(picture.width))
-                .any(|i| picture.pixel(i, j).iter().any(|c| *c < 180))
-        })
+        let mut light = 0;
+        let mut dark = u8::MAX;
+        for j in px(y)..px(y + h).min(picture.height) {
+            for i in px(x)..px(x + w).min(picture.width) {
+                let [b, g, r] = picture.pixel(i, j);
+                let value = ((u16::from(b) + u16::from(g) + u16::from(r)) / 3) as u8;
+                light = light.max(value);
+                dark = dark.min(value);
+            }
+        }
+        light.saturating_sub(dark) > 32
     };
+    assert!(top > 10.0);
     assert!(has_ink(10.0, 5.0, 65.0, top - 10.0), "window buttons");
     for item in [field, echo] {
         let n = |key: &str| item[key].as_f64().unwrap();
+        let y = top + n("y");
         assert!(
-            has_ink(n("x"), top + n("y"), n("width"), n("height")),
+            y >= 0.0 && y + n("height") <= picture.height as f64 / scale,
             "{item}"
         );
+        assert!(has_ink(n("x"), y, n("width"), n("height")), "{item}");
     }
 }
 

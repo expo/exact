@@ -167,10 +167,13 @@ The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer dir
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
 The development socket draws the page by default so tests can run offscreen.
-For `snapshot` with `scope` set to `window`, ScreenCaptureKit isolates the session
-window by its window number. A page cannot show the native toolbar, so a failed
-window capture returns an error. The window test checks the buttons, search
-field and first row in one PNG.
+For `snapshot` with `scope` set to `window`, the host flushes pending layout and
+asks ScreenCaptureKit for the session window by number. The filter supplies
+the bounds and pixel scale. Round each dimension to the nearest pixel, with
+a minimum of one. Capture is asynchronous, so clients that need ordered
+commands wait for the reply. Refuse a changed window frame or a failed
+capture and leave the file alone. On an unlocked Mac, check the buttons,
+toolbar search field and first row in one PNG.
 
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out

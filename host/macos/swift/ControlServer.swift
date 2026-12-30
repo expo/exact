@@ -224,6 +224,10 @@ final class MacControlServer {
       let id = CGWindowID(exactly: window.windowNumber), id != 0
     else { return Self.failure("show the window before taking a window snapshot") }
 
+    window.layoutIfNeeded()
+    window.displayIfNeeded()
+    CATransaction.flush()
+    let frame = window.frame
     let image: CGImage
     do {
       let content: SCShareableContent
@@ -238,8 +242,9 @@ final class MacControlServer {
       }
       let filter = SCContentFilter(desktopIndependentWindow: target)
       let config = SCStreamConfiguration()
-      config.width = Int(window.frame.width * window.backingScaleFactor)
-      config.height = Int(window.frame.height * window.backingScaleFactor)
+      let scale = CGFloat(filter.pointPixelScale)
+      config.width = max(1, Int((filter.contentRect.width * scale).rounded()))
+      config.height = max(1, Int((filter.contentRect.height * scale).rounded()))
       config.showsCursor = false
       config.ignoreShadowsSingleWindow = true
       if #available(macOS 14.2, *) { config.includeChildWindows = false }
@@ -250,7 +255,9 @@ final class MacControlServer {
         "cannot capture the window: \(error.localizedDescription). Show the window on an unlocked display and retry."
       )
     }
-    guard host.window === window, window.windowNumber == id, window.isVisible else {
+    guard host.window === window, window.windowNumber == id, window.isVisible,
+      !window.isMiniaturized, window.frame == frame
+    else {
       return Self.failure("the window changed during capture, retry the window snapshot")
     }
     do {
