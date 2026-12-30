@@ -141,8 +141,8 @@ structure Env where
   routes : Route.Table := []
   /-- The strings tables `t` reads (the plan's `locales`). -/
   strings : Format.Tables := []
-  /-- The plan's functions, (arity, body), by index. -/
-  functions : List (Nat × List Instr) := []
+  /-- The plan's functions, (arithmetic, arity, body), by index. -/
+  functions : List (Bool × Nat × List Instr) := []
   deriving Inhabited
 
 /-- What a body asks for, in execution order. -/

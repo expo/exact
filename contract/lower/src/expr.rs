@@ -242,7 +242,7 @@ pub(crate) struct FnBudget {
     steps: u32,
     /// What each `fn` expanded for that call: its own steps, and its calls.
     spent: std::collections::BTreeMap<String, (u32, u32)>,
-    shared: std::collections::HashMap<String, Option<(exact_plan::FunctionsId, u32)>>,
+    shared: std::collections::HashMap<String, functions::Shared>,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
@@ -882,7 +882,7 @@ fn compile_call(
         }
         l.fn_budget.enter(name, span)?;
         let body = if share {
-            functions::call(l, asm, f, span)
+            functions::call(l, asm, (f, shared), span)
         } else {
             // Inline bodies see only their own parameters (LLP 1017 P5).
             let note = exact_plan::asm::Expansion {

@@ -14,14 +14,42 @@ fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
         return false;
     };
     let code = plan.code_at(row.body);
-    if !instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter | Record))) {
+    let works = |s: exact_plan::bytecode::Instruction| match s.op {
+        #[cfg(exact_functions)]
+        CallFn => general(plan, s.args[0]).is_some(),
+        op => matches!(op, Call | Map | Filter | Record),
+    };
+    if !instructions(&code).any(|s| s.is_ok_and(works)) {
         return false;
     }
     checked.check(plan, &code, |step| match step.op {
         Call => Stdlib::from_wire(step.args[0] as u8).is_some_and(repeatable),
+        #[cfg(exact_functions)]
+        CallFn => general(plan, step.args[0]).is_none_or(|row| function_repeats(plan, row)),
         LoadParam | StoreSlot | Command | Send | Refresh | MoreResource | RetryResource
         | CallActionProp => false,
         _ => true,
+    })
+}
+
+/// The function at `index` when its body runs on evaluator steps.
+#[cfg(exact_functions)]
+fn general(plan: &Plan, index: u64) -> Option<&exact_plan::FunctionsRow> {
+    let row = plan.functions.get(index as usize)?;
+    (row.form() != exact_plan::FunctionForm::Arithmetic).then_some(row)
+}
+
+/// Whether every call in the function repeats. It calls only the rows before it.
+#[cfg(exact_functions)]
+fn function_repeats(plan: &Plan, row: &exact_plan::FunctionsRow) -> bool {
+    exact_plan::bytecode::instructions(&plan.code_at(row.body)).all(|s| {
+        s.is_ok_and(|s| match s.op {
+            Opcode::Call => Stdlib::from_wire(s.args[0] as u8).is_some_and(repeatable),
+            Opcode::CallFn => {
+                general(plan, s.args[0]).is_none_or(|row| function_repeats(plan, row))
+            }
+            _ => true,
+        })
     })
 }
 

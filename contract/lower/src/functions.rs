@@ -3,8 +3,19 @@ use super::{
     compile_value, err, Asm, BinOp, Expr, FnBudget, LowerError, Lowerer, Ref, Scope, Span, Ty,
     UnOp, MAX_FN_DEPTH, MAX_FN_EXPANSIONS, MAX_FN_STEPS,
 };
+use crate::termination::origin;
 use contract_syntax::{Component, File, FnDecl};
 use contract_types::Shapes;
+use exact_plan::{FunctionForm, FunctionsId, Stdlib};
+use std::collections::HashMap;
+
+/// A `fn` with one body in the plan.
+#[derive(Clone, Copy)]
+pub(crate) struct Shared {
+    form: FunctionForm,
+    /// The row and the steps that its body charges, once a call has compiled it.
+    row: Option<(FunctionsId, u32)>,
+}
 
 // Size of the inline arithmetic, excluding arguments and their bindings.
 fn arithmetic_bytes(f: &FnDecl, shapes: &Shapes) -> Option<usize> {
@@ -28,50 +39,188 @@ fn arithmetic_bytes(f: &FnDecl, shapes: &Shapes) -> Option<usize> {
     Some(bytes)
 }
 
+/// Whether a standard function reads nothing beside its arguments and needs no row that the
+/// compiler adds for its call.
+fn closed(f: Stdlib) -> bool {
+    use Stdlib::*;
+    origin::repeats(f)
+        || matches!(
+            f,
+            ToString
+                | ToFixed
+                | ToLowerCase
+                | ToUpperCase
+                | Trim
+                | StartsWith
+                | EndsWith
+                | ReplaceAll
+                | Split
+                | Join
+        )
+}
+
+/// What a call of a `fn` adds to a body where it is written out.
+#[derive(Default)]
+struct Inline<'a> {
+    /// The bytes of its own instructions and of every `fn` it calls.
+    bytes: usize,
+    calls: Vec<&'a str>,
+}
+
+/// The `fn`s that leave a number or a boolean and read nothing beside their parameters, each
+/// after the ones it calls. A host can look for the text that an expression can leave, so a
+/// `fn` of text stays where it is called.
+struct General<'a> {
+    fns: HashMap<&'a str, &'a FnDecl>,
+    shapes: &'a Shapes,
+    /// The size of each `fn` seen, or none if a part of it has to stay in the caller's body.
+    seen: HashMap<&'a str, Option<Inline<'a>>>,
+    order: Vec<&'a str>,
+}
+
+impl<'a> General<'a> {
+    fn visit(&mut self, name: &'a str) -> Option<usize> {
+        if !self.seen.contains_key(name) {
+            // A `fn` inside its own body finds no size here.
+            self.seen.insert(name, None);
+            let inline = self.inline(self.fns[name]);
+            self.seen.insert(name, inline);
+            self.order.push(name);
+        }
+        Some(self.seen[name].as_ref()?.bytes)
+    }
+
+    fn inline(&mut self, f: &'a FnDecl) -> Option<Inline<'a>> {
+        let mut inline = Inline::default();
+        for expr in f.body.walk() {
+            let bytes = match expr {
+                Expr::Number(..) => 9,
+                Expr::Str(..) => 5,
+                Expr::Bool(..) => 2,
+                Expr::None(..) | Expr::Some(..) | Expr::Unary(..) => 1,
+                Expr::Ident(..) | Expr::Member(..) => 3,
+                Expr::Binary(BinOp::And | BinOp::Or, ..) => 12,
+                Expr::Binary(..) => 1,
+                Expr::Ternary(..) => 10,
+                Expr::Match { .. } => 14,
+                Expr::Template(parts, _) => parts.len() * 6,
+                Expr::Call(name, args, _) => match self.fns.get_key_value(name.as_str()) {
+                    Some((&name, _)) => {
+                        let bytes = self.visit(name)?;
+                        inline.calls.push(name);
+                        bytes.saturating_add(args.len() * 2)
+                    }
+                    None => {
+                        contract_types::resolve_stdlib(name).filter(|&f| closed(f))?;
+                        2
+                    }
+                },
+                _ => return None,
+            };
+            inline.bytes = inline.bytes.saturating_add(bytes);
+        }
+        Some(inline)
+    }
+
+    /// The `fn`s to compile once, by how often the program calls each. Take a caller before
+    /// the `fn`s it calls: a shared caller holds their calls once.
+    fn shared(
+        &mut self,
+        mut calls: HashMap<&'a str, usize>,
+    ) -> impl Iterator<Item = (String, FunctionForm)> + '_ {
+        let names: Vec<_> = self.fns.keys().copied().collect();
+        for name in names {
+            self.visit(name);
+        }
+        let mut chosen = Vec::new();
+        for name in self.order.iter().rev() {
+            let Some(inline) = &self.seen[name] else {
+                continue;
+            };
+            let mut uses = calls.get(name).copied().unwrap_or(0);
+            let (params, ret) = &self.shapes.fns[*name];
+            let form = match ret {
+                Ty::Number => Some(FunctionForm::Number),
+                Ty::Bool => Some(FunctionForm::Bool),
+                _ => None,
+            };
+            let form = form.filter(|_| (1..=usize::from(u16::MAX)).contains(&params.len()));
+            let saving = inline.bytes.saturating_sub(5 + 3 * params.len());
+            if let Some(form) = form {
+                if uses.saturating_sub(1).saturating_mul(saving) >= LEAST_SAVING {
+                    chosen.push((name.to_string(), form));
+                    uses = 1;
+                }
+            }
+            for callee in &inline.calls {
+                let count = calls.entry(callee).or_default();
+                *count = count.saturating_add(uses);
+            }
+        }
+        chosen.into_iter()
+    }
+}
+
+/// The bytes that a body on evaluator steps has to save. Its call is slower than the code it
+/// replaces, and a host that lacks the table has to be built again.
+const LEAST_SAVING: usize = 4096;
+
 impl FnBudget {
     pub(crate) fn new(
         file: &File,
         root: &Component,
         compiled: Option<&crate::components::Prepared>,
         shapes: &Shapes,
+        native: bool,
     ) -> Self {
         // EXCL readers admit only the collection body tables.
-        if !file.collections().is_empty() {
+        if !file.collections().is_empty() || file.fns.is_empty() {
             return Self::default();
         }
-        let mut candidates: std::collections::HashMap<_, _> = file
-            .fns
-            .iter()
-            .filter_map(|f| {
-                let bytes = arithmetic_bytes(f, shapes)?;
-                // A forwarded argument can cost a LoadLocal where inlining reused the local.
-                let saving = bytes.checked_sub(5 + 3 * f.params.len())?;
-                Some((f.name.as_str(), (bytes, saving, 0usize)))
-            })
-            .collect();
-        let mut budget = Self::default();
-        if !candidates.is_empty() {
-            // Count a retained component once per emitted body, regardless of its use count.
-            let mut bodies = vec![root];
-            if let Some(prep) = compiled {
-                let called: std::collections::HashMap<_, _> =
-                    prep.called.iter().map(|c| (&c.name, c)).collect();
-                bodies.extend(prep.defs.keys().map(|(name, _)| called[name]));
-            }
-            for e in contract_types::routes::component_expressions(bodies.into_iter()) {
-                if let Expr::Call(name, _, _) = e {
-                    if let Some((_, _, count)) = candidates.get_mut(name.as_str()) {
-                        *count += 1;
-                    }
+        // Count a retained component once per emitted body, regardless of its use count.
+        let mut bodies = vec![root];
+        if let Some(prep) = compiled {
+            let called: HashMap<_, _> = prep.called.iter().map(|c| (&c.name, c)).collect();
+            bodies.extend(prep.defs.keys().map(|(name, _)| called[name]));
+        }
+        let fns: HashMap<_, _> = file.fns.iter().map(|f| (f.name.as_str(), f)).collect();
+        let mut calls = HashMap::new();
+        for e in contract_types::routes::component_expressions(bodies.into_iter()) {
+            if let Expr::Call(name, _, _) = e {
+                if let Some((&name, _)) = fns.get_key_value(name.as_str()) {
+                    *calls.entry(name).or_insert(0usize) += 1;
                 }
             }
+        }
+        let mut budget = Self::default();
+        let mut share = |name: String, form| {
+            let row = None;
+            budget.shared.entry(name).or_insert(Shared { form, row });
+        };
+        for (&name, f) in &fns {
+            let Some(bytes) = arithmetic_bytes(f, shapes) else {
+                continue;
+            };
+            // A forwarded argument can cost a LoadLocal where inlining reused the local.
+            let saving = bytes.saturating_sub(5 + 3 * f.params.len());
             // Budget for the whole extension even when another table already
             // pays for the 17-byte header. Directory, digest, row and Return
-            // cost another 4 + 9 + 10 + 1 bytes.
-            for (name, (bytes, saving, count)) in candidates {
-                if count.saturating_mul(saving) > bytes + 41 {
-                    budget.shared.insert(name.to_owned(), None);
-                }
+            // cost another 4 + 9 + 11 + 1 bytes.
+            let count = calls.get(name).copied().unwrap_or(0);
+            if count.saturating_mul(saving) > bytes + 42 {
+                share(name.to_owned(), FunctionForm::Arithmetic);
+            }
+        }
+        // A page prints each repeated `fn` as one function already.
+        if native {
+            let mut general = General {
+                fns,
+                shapes,
+                seen: HashMap::new(),
+                order: Vec::new(),
+            };
+            for (name, form) in general.shared(calls) {
+                share(name, form);
             }
         }
         budget
@@ -169,34 +318,36 @@ pub(super) fn kind(ty: &Ty) -> exact_plan::TypeKind {
 pub(super) fn call(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
-    f: &FnDecl,
+    (f, body): (&FnDecl, &Expr),
     span: Span,
 ) -> Result<Ty, LowerError> {
-    let id = if let Some((id, steps)) = l.fn_budget.shared[&f.name] {
+    let Shared { form, row } = l.fn_budget.shared[&f.name];
+    let id = if let Some((id, steps)) = row {
         l.fn_budget.charge(steps, span)?;
         id
     } else {
-        let params = f
-            .params
-            .iter()
-            .enumerate()
-            .map(|(i, p)| (p.name.clone(), Ref::Local(i as u32), Ty::Number))
+        let types = l.types.shapes.fns[&f.name].0.iter();
+        let params = (f.params.iter().zip(types).enumerate())
+            .map(|(i, (p, ty))| (p.name.clone(), Ref::Local(i as u32), ty.clone()))
             .collect();
         let mut scope = Scope::default();
         scope.push(params);
         let arity = f.params.len() as u16;
-        let mut body = Asm::new();
+        let mut asm = Asm::new();
         let before = l.fn_budget.steps;
         let mut locals = arity;
-        compile_value(l, &mut body, &f.body, &scope, &mut locals, false)?;
-        let code = l.b.code(body);
-        let id = l.b.function(arity, code);
+        compile_value(l, &mut asm, body, &scope, &mut locals, false)?;
+        let code = l.b.code(asm);
+        let id = l.b.function(form, arity, code);
         let cost = l.fn_budget.steps - before;
-        l.fn_budget.shared.insert(f.name.clone(), Some((id, cost)));
+        let row = Some((id, cost));
+        l.fn_budget
+            .shared
+            .insert(f.name.clone(), Shared { form, row });
         id
     };
     asm.call_fn(id);
-    Ok(Ty::Number)
+    Ok(l.types.shapes.fns[&f.name].1.clone())
 }
 
 /// Whether the app can read the HTML of a paste: some value's `html`, or an event that it sends to

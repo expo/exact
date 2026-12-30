@@ -363,6 +363,118 @@ fn only_an_arithmetic_fn_is_compiled_once() {
     assert_eq!(runner.slot("s"), Some(&Value::str("+")));
 }
 
+fn for_target(target: &str, source: &str) -> exact_plan::Plan {
+    let path = super::control_roles::app("", "", source);
+    match contract::compile_path_ported_for_target(&path, target).unwrap() {
+        contract::PortCompiled::Ordinary(plan, _) => plan,
+        contract::PortCompiled::Collection(_) => panic!("no collection was declared"),
+    }
+}
+
+/// `fn`s over text, records, lists and options, each repeated often enough to share.
+/// `deep` calls two others, and `label` leaves text, so it stays where it is called.
+fn general_source() -> String {
+    let arms: Vec<_> = (0..40)
+        .map(|i| {
+            format!(
+                "(kind.toLowerCase() == \"k{i}\" && tier != \"t{}\" ? amount * {i} : {i})",
+                i % 7
+            )
+        })
+        .collect();
+    let arms = arms.join(" + ");
+    let calls: String = (0..8)
+        .map(|i| {
+            format!(
+                "  action a{i}(row: Row):\n    n = deep(\"K{i}\", row, tags) ? weight(\"K{i}\", tier, n) % 97 : n + {i}\n    seen = range(4).map(x => weight(`k${{x + {i}}}`, tier, x)).join(\",\")\n    s = label(row, tier)\n"
+            )
+        })
+        .collect();
+    format!(
+        r#"type Row = {{ kind: string, size: number, note: option<string> }}
+fn weight(kind: string, tier: string, amount: number) -> number = {arms}
+fn tagged(row: Row, tags: string[]) -> bool = (match row.note {{ case some(t) => tags.includes(t), case none => false }}) || row.size > 3 || row.kind.startsWith("z")
+fn deep(kind: string, row: Row, tags: string[]) -> bool = tagged(row, tags) && ({arms_of_row}) > 900
+fn label(row: Row, tier: string) -> string = weight(row.kind, tier, row.size) > 800 ? "large" : "small"
+component App:
+  state n = 1
+  state s = ""
+  state seen = ""
+  state tier = "t1"
+  state tags = ["x", "y"]
+  derive first = weight("k3", tier, n)
+  action next:
+    tier = tier == "t1" ? "t2" : "t1"
+{calls}  view:
+    column:
+      text `${{n}} ${{s}} ${{seen}} ${{first}}`
+      if deep("k5", Row(kind="k5", size=n, note=none), tags):
+        text "deep" testId="deep"
+"#,
+        arms_of_row = arms
+            .replace("amount", "row.size")
+            .replace("tier", "row.kind"),
+    )
+}
+
+#[test]
+fn a_native_plan_runs_a_large_repeated_fn_from_one_body() {
+    let source = general_source();
+    assert!(contract::compile(&source).unwrap().functions.is_empty());
+    let inline = for_target("web", &source);
+    assert!(inline.functions.is_empty());
+    let shared = for_target("ios", &source);
+    let forms: Vec<_> = shared
+        .functions
+        .iter()
+        .map(|f| (f.form(), f.arity))
+        .collect();
+    use exact_plan::FunctionForm::{Bool, Number};
+    assert_eq!(forms.len(), 2, "{forms:?}");
+    assert!(forms.contains(&(Number, 3)) && forms.contains(&(Bool, 3)));
+    let (before, after) = (inline.encode().len(), shared.encode().len());
+    assert!(after * 4 < before, "{before} to {after} bytes");
+
+    let (mut inline, mut shared) = (boot(inline), boot(shared));
+    let row = |kind: &str, size: f64, note| {
+        Value::record(vec![Value::str(kind), Value::Number(size), note])
+    };
+    let mut results = std::collections::BTreeSet::new();
+    for i in 0..24 {
+        let note = match i % 3 {
+            0 => Value::NONE,
+            1 => Value::some(Value::str("x")),
+            _ => Value::some(Value::str("absent")),
+        };
+        let row = row(&format!("k{i}"), f64::from(i % 5), note);
+        for runner in [&mut inline, &mut shared] {
+            runner
+                .act(&format!("a{}", i % 8), vec![row.clone()])
+                .unwrap();
+            if i % 4 == 3 {
+                runner.act("next", vec![]).unwrap();
+            }
+        }
+        for slot in ["n", "s", "seen"] {
+            assert_eq!(inline.slot(slot), shared.slot(slot), "{slot} after {i}");
+        }
+        assert_eq!(inline.derive("first"), shared.derive("first"));
+        let shown = |r: &Runner<NoData>| format!("{:?}", r.kernel().find_by_test_id("deep"));
+        assert_eq!(shown(&inline), shown(&shared), "{i}");
+        results.insert(format!("{:?}", inline.slot("n")));
+    }
+    assert!(results.len() > 8, "{results:?}");
+}
+
+/// The table and the evaluator that reads it are worth their cost in a large plan only.
+#[test]
+fn a_native_plan_keeps_a_small_general_fn_inline() {
+    let source = "fn sign(x: number, unit: string) -> bool = x > 0 && unit != \"m\"\ncomponent App:\n  state n = 1\n  view:\n    column:\n      text \"a\" aria-hidden=sign(n, \"m\")\n      text \"b\" aria-hidden=sign(n, \"s\")\n      text \"c\" aria-hidden=sign(n, \"h\")\n";
+    let plan = for_target("ios", source);
+    assert!(plan.functions.is_empty());
+    assert_eq!(plan.encode(), for_target("web", source).encode());
+}
+
 // Four calls per item exceed the derive budget if a numeric call consumes it.
 #[test]
 fn shared_calls_keep_the_inline_work_limits() {

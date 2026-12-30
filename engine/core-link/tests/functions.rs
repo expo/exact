@@ -104,3 +104,89 @@ fn scalar_counts_guard_numeric_and_named_rotations() {
     exact_core_link::emit_uikit(&plan, false, false, true, true).unwrap();
     exact_core_link::emit_android(&plan).unwrap();
 }
+
+/// Compile for a host, where a repeated general `fn` is one body.
+fn compile_for(name: &str, target: &str, source: &str) -> exact_plan::Plan {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fns-{name}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    match contract::compile_path_ported_for_target(&path, target) {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+        Ok(_) => panic!("{name}: no collection was declared"),
+        Err(e) => panic!("{name}: {e:?}"),
+    }
+}
+
+/// A `fn` over text, long enough that three calls are worth one body.
+fn weight() -> String {
+    let arms: Vec<_> = (0..60)
+        .map(|i| format!("(kind.toLowerCase() == \"k{i}\" && tier != \"t{i}\" ? amount * {i} : 1)"))
+        .collect();
+    format!(
+        "fn weight(kind: string, tier: string, amount: number) -> number = {}\nfn heavy(kind: string, tier: string, amount: number) -> bool = {} > 70\n",
+        arms.join(" + "),
+        arms.join(" + ")
+    )
+}
+
+/// Every place that takes a computed number or boolean takes a shared `fn` where it takes
+/// the same `fn` written out.
+#[test]
+fn a_shared_general_fn_links_wherever_its_expansion_does() {
+    let views = [
+        "column width=N height=N",
+        "column opacity=(N / 70)",
+        "column z-index=N flex-grow=N",
+        "column rotate=N scale=(N / 70)",
+        "column min-width=N max-height=N top=N aspect-ratio=N",
+        "text \"a\" font-size=N line-height=N letter-spacing=N",
+        "text \"a\" font-weight=N line-clamp=N",
+        "column background-color=(B ? \"red\" : \"blue\")",
+        "column display=(B ? \"flex\" : \"none\")",
+        "column border-style=\"solid\" border-width=(B ? 2 : 1)",
+        "text \"a\" font-weight=(B ? 700 : 400)",
+        "column flex-direction=(B ? \"row\" : \"column\")",
+        "column filter=(B ? \"blur(2px)\" : \"none\")",
+        "column rotate=(B ? \"15deg\" : \"none\")",
+        "column visibility=(B ? \"hidden\" : \"visible\")",
+        "column pointer-events=(B ? \"none\" : \"auto\") aria-hidden=B",
+        "button \"Go\" disabled=B aria-pressed=B press=go",
+        "progress value=N max=100 aria-label=\"p\"",
+        "if B:\n        text \"shown\"",
+        "for i in range(N) key=i:\n        text `${i}`",
+    ];
+    let mut linked = 0;
+    for (i, view) in views.iter().enumerate() {
+        let form = if view.contains('B') {
+            "heavy"
+        } else {
+            "weight"
+        };
+        let call = |kind: &str| format!("{form}(\"{kind}\", tier, amount)");
+        let fill = |kind: &str| view.replace(['N', 'B'], &call(kind));
+        let source = format!(
+            "{}component App:\n  state tier = \"t1\"\n  state amount = 3\n  state last = \"\"\n  action go:\n    last = `${{{}}}`\n    amount = amount + 1\n  view:\n    column:\n      {}\n      {}\n      text last\n",
+            weight(), call("k3"), fill("k1"), fill("k2")
+        );
+        let inline = contract::compile(&source).unwrap();
+        assert!(inline.functions.is_empty());
+        let shared = compile_for(&i.to_string(), "ios", &source);
+        assert_eq!(shared.functions.len(), 1, "{view}");
+        assert!(shared.encode().len() * 2 < inline.encode().len(), "{view}");
+        use exact_core_link::{emit_android, emit_appkit, emit_uikit, DYNAMIC};
+        let links = |p| {
+            [
+                emit_appkit(p, false, false, true, true).err(),
+                emit_uikit(p, false, false, true, true).err(),
+                emit_android(p).err(),
+                DYNAMIC.admit(p).err().map(|e| format!("{e:?}")),
+            ]
+        };
+        for (before, after) in links(&inline).into_iter().zip(links(&shared)) {
+            linked += usize::from(before.is_none());
+            assert!(before.is_some() || after.is_none(), "{view}: {after:?}");
+        }
+    }
+    assert!(linked > 3 * views.len(), "{linked} links");
+}

@@ -143,11 +143,12 @@ def advance (rows : List (Option Row)) (s : State) : Except Trap Result := do
     | some (.callFn i) =>
       match s.env.functions[i]? with
       | none => throw Trap.malformed
-      | some (arity, code) =>
+      | some (arithmetic, arity, code) =>
         match popN arity s.machine.stack with
         | none => throw Trap.malformed
         | some (args, rest) =>
-          unless args.all (fun v => v matches .num _) do
+          -- An arithmetic body checks its arguments. Any other checks them as it reads them.
+          unless !arithmetic || args.all (fun v => v matches .num _) do
             throw (.typeMismatch "CallFn")
           return .next (enterFn s code args rest)
     | _ => pure ()
@@ -276,15 +277,25 @@ example :
 /-- A function runs on its arguments and the caller continues after the call. -/
 example :
     (match run [] [.num 0x4008000000000000, .num 0x4010000000000000, .callFn 0, .num 0x3FF0000000000000, .add, .ret]
-      { functions := [(2, [.loadLocal 0, .loadLocal 1, .sub, .ret])] } [] 100 with
+      { functions := [(true, 2, [.loadLocal 0, .loadLocal 1, .sub, .ret])] } [] 100 with
       | .ok (.num x, _) => x == 0
       | _ => false) = true := by native_decide
 
 /-- Even an unused parameter must be a number. -/
 example :
     (match run [] [.bool true, .callFn 0, .ret]
-      { functions := [(1, [.num 0, .ret])] } [] 100 with
+      { functions := [(true, 1, [.num 0, .ret])] } [] 100 with
       | .error (.typeMismatch "CallFn") => true
+      | _ => false) = true := by native_decide
+
+/-- A general function takes text, branches and calls a function before it. -/
+example :
+    (match run [] [.str "a", .num 0x4008000000000000, .callFn 1, .ret]
+      { functions := [(true, 1, [.loadLocal 0, .neg, .ret]),
+          (false, 2, [.loadLocal 0, .str "a", .eq, .jumpIfFalse 5,
+            .loadLocal 1, .loadLocal 1, .callFn 0, .add, .jump 1,
+            .num 0x3FF0000000000000, .ret])] } [] 100 with
+      | .ok (.num x, _) => x == 0
       | _ => false) = true := by native_decide
 
 end Contract.VmRows

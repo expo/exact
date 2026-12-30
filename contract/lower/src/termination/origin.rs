@@ -106,7 +106,7 @@ impl Origins {
 
 /// Whether a call answers the same for the same arguments. A clock, the route and what the host
 /// measures do not.
-pub(super) fn repeats(f: Stdlib) -> bool {
+pub(crate) fn repeats(f: Stdlib) -> bool {
     use Stdlib::*;
     matches!(
         f,

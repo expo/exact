@@ -596,7 +596,13 @@ fn lower_with_sites(
             .zip(&shared)
             .map(|(f, body)| (f.name.as_str(), (f, body)))
             .collect(),
-        fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
+        fn_budget: expr::FnBudget::new(
+            file,
+            root,
+            selective,
+            &types.shapes,
+            !matches!(cx.shortcut_platform, None | Some("web")),
+        ),
         svg_depth: 0,
         in_dl_group: false,
         in_radio_row: false,

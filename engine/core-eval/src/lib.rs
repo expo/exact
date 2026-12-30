@@ -405,6 +405,18 @@ scope_methods! {
     send(&mut, index: usize, source: exact_plan::StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap>;
 }
 
+/// Marks the row of a function in the id that [`Scope::executable`] takes.
+pub const FUNCTION: u32 = 1 << 31;
+
+/// The code that [`Scope::executable`] answers for `id`.
+pub fn executable_code(plan: &Plan, id: u32) -> Option<exact_plan::Code> {
+    #[cfg(exact_functions)]
+    if id & FUNCTION != 0 {
+        return Some(plan.functions.get((id ^ FUNCTION) as usize)?.body);
+    }
+    Some(plan.derives.get(id as usize)?.body)
+}
+
 /// Committed sources and their settled changes, borrowed without subscribing.
 pub type SlotChanges<'a> = (
     &'a [exact_core::demand::bindings::Source<Value>],
@@ -471,7 +483,8 @@ pub trait Scope {
     fn resource(&mut self, _index: u32, _part: ResourcePart, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// A derive's lowered body, which the scope that owns the plan's derives holds.
+    /// The lowered body of a derive, or of a function when `id` has [`FUNCTION`] set. The
+    /// scope that owns the plan's derives holds both. [`executable_code`] finds the code.
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>>;
     /// Which expressions this session can share.
     #[cfg(exact_shared_derives)]
@@ -808,6 +821,9 @@ pub const MAX_CALL_DEPTH: usize = 64;
 /// List steps and derive calls one evaluation may take.
 const MAX_LISTS: usize = exact_plan::bytecode::MAX_LIST_STEPS as usize;
 const MAX_CALLS: usize = 65_536;
+/// The most function calls inside one another. The compiler refuses a longer chain.
+#[cfg(exact_functions)]
+const MAX_FUNCTION_DEPTH: usize = 32;
 
 /// Evaluate an argument at its caller's depth plus one.
 pub fn run_at_depth(
@@ -1035,16 +1051,26 @@ pub mod op {
             .scope
             .executable(derive)
             .ok_or_else(|| Trap::Malformed { pc })?;
-        // A derive starts above the caller's values and suspended callbacks.
+        let locals = f.locals.len();
+        enter(f, &body, locals, cut)
+    }
+    /// Run a body one call deeper, with the caller's locals from `locals_base` on as its own.
+    fn enter(
+        f: &mut Frame<'_>,
+        steps: &[Step],
+        locals_base: usize,
+        cut: u16,
+    ) -> Result<Value, Trap> {
+        // A body starts above the caller's values and suspended callbacks.
         // Whoever began the evaluation clears the storage, after a trap too.
         let mut child = Frame {
             stack_base: f.stack.len(),
-            locals_base: f.locals.len(),
+            locals_base,
             callback_base: f.callbacks.len(),
             stack: f.stack,
             locals: f.locals,
             callbacks: f.callbacks,
-            steps: &body,
+            steps,
             plan: f.plan,
             scope: f.scope,
             fuel: f.fuel,
@@ -1085,7 +1111,8 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
-    /// Keep arguments below a private stack floor. Arithmetic uses the caller's
+    /// A general body runs on its own steps, with the arguments as its first locals. For an
+    /// arithmetic one, keep the arguments below a private stack floor. Arithmetic uses the caller's
     /// existing storage and handlers without entering a derive or a callback.
     #[cfg(exact_functions)]
     pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -1093,6 +1120,18 @@ pub mod op {
         let row = &f.plan.functions[id as usize];
         let malformed = || Trap::Malformed { pc: s.pc };
         let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
+        if row.form() != exact_plan::FunctionForm::Arithmetic {
+            // A function reads no derive, so its calls stack on the deepest derive.
+            if f.depth >= super::MAX_CALL_DEPTH + MAX_FUNCTION_DEPTH {
+                return Err(Trap::CallDepth { pc: s.pc });
+            }
+            let body = f.scope.executable(FUNCTION | id).ok_or_else(malformed)?;
+            let locals = f.locals.len();
+            f.locals.extend(f.stack.drain(at..));
+            let result = enter(f, &body, locals, f.cut)?;
+            f.stack.push(result);
+            return Ok(());
+        }
         if !f.stack[at..].iter().all(|v| matches!(v, Value::Number(_))) {
             return Err(s.mismatch(Opcode::CallFn));
         }

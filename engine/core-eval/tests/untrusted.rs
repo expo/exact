@@ -2,7 +2,7 @@
 //! lowers, one past and far past its table, traps as malformed at its own
 //! position when a body lowered without a plan runs against another plan.
 use exact_core_eval::{lower, run, supported_opcode, write_linked_body, Frame, Scope, Step, Trap};
-use exact_plan::{Opcode, Operand, Plan, SlotsId, Value};
+use exact_plan::{FunctionForm, Opcode, Operand, Plan, SlotsId, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// The wire an opcode needs before it. Exhaustive, so an opcode added to the
@@ -139,7 +139,7 @@ fn a_function_call_takes_no_operand_from_outside_its_callback() {
     let mut body = exact_plan::asm::Asm::new();
     body.load_local(0).load_local(1).simple(Opcode::Add);
     let code = b.code(body);
-    b.function(2, code);
+    b.function(FunctionForm::Arithmetic, 2, code);
     let p = b.finish().unwrap();
     let number = |n: f64| [&[Opcode::Number as u8][..], &n.to_le_bytes()].concat();
     let op = |o: Opcode, arg: &[u8]| [&[o as u8][..], arg].concat();
@@ -781,7 +781,7 @@ fn function_bodies_are_checked_when_a_plan_is_built_or_decoded() {
     let mut code = Asm::new();
     code.load_local(0).simple(Opcode::Neg);
     let valid = b.code(code);
-    b.function(1, valid);
+    b.function(FunctionForm::Arithmetic, 1, valid);
     let mut p = b.finish().unwrap();
     Plan::decode(&p.encode()).unwrap();
     let mut accepted = Vec::new();
@@ -819,6 +819,42 @@ fn function_bodies_are_checked_when_a_plan_is_built_or_decoded() {
         p.code_mut().truncate(body.offset as usize);
     }
     assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[test]
+fn a_general_function_reads_its_parameters_and_the_rows_before_it() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionsId};
+    let mut b = PlanBuilder::from_plan(plan());
+    let mut code = Asm::new();
+    let (other, end) = (code.label(), code.label());
+    code.load_local(0).jump_if_false(other).number(1.).jump(end);
+    code.place(other).load_local(1).place(end);
+    let code = b.code(code);
+    b.function(FunctionForm::Number, 2, code);
+    b.function(FunctionForm::Number, 1, code);
+    let p = b.finish().unwrap();
+    Plan::decode(&p.encode()).unwrap();
+    for (name, seed) in [
+        ("state", Asm::new().load_slot(SlotsId(0))),
+        ("derive", Asm::new().load_derive(exact_plan::DerivesId(0))),
+        ("action parameter", Asm::new().load_param(0)),
+        ("write", Asm::new().number(1.).store_slot(SlotsId(0))),
+        ("itself", Asm::new().load_local(0).call_fn(FunctionsId(1))),
+    ] {
+        let bytes = std::mem::take(seed).finish();
+        let mut p = p.clone();
+        p.functions[1].body = exact_plan::Code {
+            offset: p.code_len() as u32,
+            len: bytes.len() as u32,
+        };
+        p.code_mut().extend(bytes);
+        let refused = Err(exact_plan::PlanError::BadReference {
+            table: "functions",
+            row: 1,
+            field: "body",
+        });
+        assert_eq!(p.validate_semantics(), refused, "{name}");
+    }
 }
 
 #[test]

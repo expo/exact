@@ -61,7 +61,7 @@ structure PlanInfo where
   /-- Every mutation: its name and slot. -/
   mutations : List (String × Nat) := []
   /-- Each compiled-once function: its arity and body bytes, as hex. -/
-  functions : List (Nat × String) := []
+  functions : List (Bool × Nat × String) := []
   bodies : List Body := []
   deriving Inhabited
 
@@ -252,9 +252,9 @@ def check (p : Program) (o : Oracle) (events : List Observe.ScriptEvent) (pi : P
     let code ← (decode pool (unhex bytes)).toOption
     pure { code, owner }
   let mut bodies := #[]
-  for ((arity, bytes), i) in pi.functions.zipIdx do
+  for ((arithmetic, arity, bytes), i) in pi.functions.zipIdx do
     match decode pool (unhex bytes) with
-    | .ok code => bodies := bodies.push (arity, code)
+    | .ok code => bodies := bodies.push (arithmetic, arity, code)
     | .error why => return [s!"UNDECODED function {i}: {why}", "sum 0 0 0 0 0 0 1"]
   let functions := bodies.toList
   let mut t : Tally := {}

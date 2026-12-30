@@ -285,6 +285,11 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
     exact_core_eval::context_reads!();
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
         let plan = self.state.plan.as_deref()?;
+        #[cfg(exact_functions)]
+        if id & exact_core_eval::FUNCTION != 0 {
+            let body = exact_core_eval::executable_code(plan, id)?;
+            return self.state.bodies.resolve(plan, body).ok();
+        }
         let row = plan.unsettled_body(id)?;
         #[cfg(test)]
         self.state.derive_runs.set(self.state.derive_runs.get() + 1);

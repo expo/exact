@@ -19,7 +19,7 @@ mod coverage;
 pub use coverage::Coverage;
 use coverage::Kind;
 mod inputs;
-mod origin;
+pub(crate) mod origin;
 #[cfg(test)]
 mod tests;
 mod values;

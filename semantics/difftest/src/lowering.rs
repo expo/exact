@@ -148,7 +148,14 @@ fn plan_info(plan: &Plan, shared: &[(String, String)]) -> String {
     let functions: Vec<String> = plan
         .functions
         .iter()
-        .map(|f| format!("({}, \"{}\")", f.arity, hex(plan.code(f.body))))
+        .map(|f| {
+            let arithmetic = f.form() == exact_plan::FunctionForm::Arithmetic;
+            format!(
+                "({arithmetic}, {}, \"{}\")",
+                f.arity,
+                hex(plan.code(f.body))
+            )
+        })
         .collect();
     format!(
         "{{ strings := #[{}],\n    types := #[{}],\n    slots := [{}],\n    derives := [{}],\n    executables := [{}],\n    resources := [{}],\n    mutations := [{}],\n    functions := [{}],\n    bodies := [{}] }}",
