@@ -328,7 +328,8 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             r#"image "symbol:star" -exact-symbol-scale="small""#,
             "Remove `-exact-symbol-scale`",
         ),
-        ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        (r#"box translate="1px 2px 3px""#, "Remove the third length"),
+        ("text \"Photo\" rotate=\"x 5deg\"", "Remove `rotate`"),
         (
             "row -exact-max-text-size=\"xxx-large\"",
             "Omit `-exact-max-text-size`",
