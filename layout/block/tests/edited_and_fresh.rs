@@ -66,6 +66,8 @@ mod measured_anew;
 mod natural_heights;
 #[path = "edited_and_fresh/new_heights.rs"]
 mod new_heights;
+#[path = "edited_and_fresh/old_baselines.rs"]
+mod old_baselines;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
 #[path = "edited_and_fresh/own_alignment.rs"]
@@ -389,6 +391,12 @@ fn job_after(
         // The deepest boxes first, so that those above are looked for.
         for (node, id) in placed.into_iter().rev() {
             assert_eq!(job.accepted_fragment(node), Some(id), "{node:?}");
+        }
+        // The baseline of a box that is no text can be of before an edit if nobody reads it.
+        for (node, .., (_, baselines)) in &mut now {
+            if !baseline_is_read(job.tree(), *node) {
+                *baselines = Baselines::default();
+            }
         }
         out.push(now);
     }

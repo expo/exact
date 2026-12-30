@@ -122,11 +122,15 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("SceneNativeViewContainer"));
+        assert!(swift.contains("MacNativePictures"));
+        assert_eq!(swift.contains("captureControlPage"), !release);
         assert!(selected.multi_window && swift.contains("extension SessionView: ExactRouteHost"));
         let (_, unrelated_swift) = emit_links(&select_for_plan(&unrelated, &cfg, release));
         assert!(!unrelated_swift.contains("extension SessionView: ExactRouteHost"));
         let (_, plain_swift) = emit_links(&select_for_plan(&plain, &cfg, release));
         assert!(!plain_swift.contains("ExactRouteHost"));
+        assert!(!plain_swift.contains("MacNativePictures"));
+        assert_eq!(plain_swift.contains("captureControlPage"), !release);
         assert!(!plain_swift.contains("exactModule") && !plain_swift.contains("NativeViewHost"));
     }
 }

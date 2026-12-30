@@ -319,7 +319,7 @@ fn intrinsic_horizontal_flex_uses_actual_content_constraints() {
         }
     );
     assert_eq!(observed(&s, b).rect.x, 240);
-    assert_eq!(observed(&s, root).baseline, 272);
+    assert_eq!(observed(&s, a).baseline, 48);
     calls.borrow_mut().clear();
     s.turn(|t| t.set_text(a, "ab")).unwrap();
     assert!(calls.borrow().contains(&129));
@@ -346,12 +346,15 @@ fn baseline_alone_crosses_the_boundary_and_reaches_the_host() {
     let mut s = CoreSession::with_text_measurer(13, Box::new(Grid(Font)));
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
     let (root, rows) = seeds::list(&mut s, 3);
-    let before = observed(&s, root);
+    let before = observed(&s, rows[0]);
     s.turn(|t| t.set_text(rows[0], "b")).unwrap();
-    assert_eq!(observed(&s, root).rect, before.rect);
-    assert_eq!((before.baseline, observed(&s, root).baseline), (640, 720));
+    let after = observed(&s, rows[0]);
+    assert_eq!(after.rect, before.rect);
+    assert_eq!((before.baseline, after.baseline), (640, 720));
+    // A box that holds boxes gives none.
+    assert_eq!(observed(&s, root).baseline, BASELINE_NOT_KNOWN);
     #[cfg(debug_assertions)]
-    assert_eq!(s.layout_counters().containers_laid_out, 1);
+    assert_eq!(s.layout_counters().containers_laid_out, 0);
 }
 
 #[test]

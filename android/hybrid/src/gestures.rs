@@ -48,6 +48,8 @@ pub struct HybridGestureSession {
     height_handles: std::collections::BTreeSet<u64>,
     #[cfg(any(test, exact_android_drag_timelines))]
     follows: std::collections::BTreeMap<u64, crate::keyframes::Follow>,
+    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    pub(crate) lists: std::collections::BTreeMap<u64, Vec<crate::keyframes::ListTrack>>,
 }
 
 #[cfg(any(test, exact_pinch))]
@@ -73,6 +75,8 @@ impl HybridGestureSession {
             height_handles: Default::default(),
             #[cfg(any(test, exact_android_drag_timelines))]
             follows: Default::default(),
+            #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+            lists: Default::default(),
         }
     }
 
@@ -399,6 +403,8 @@ impl HybridGestureSession {
         self.height_handles.remove(&node);
         #[cfg(any(test, exact_android_drag_timelines))]
         self.follows.remove(&node);
+        #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+        self.lists.remove(&node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
@@ -450,6 +456,19 @@ impl HybridGestureSession {
             ],
             active,
         )
+    }
+
+    #[cfg(any(test, all(exact_box_transforms, exact_android_keyframes)))]
+    pub(crate) fn sample_list(&self, node: u64) -> Option<[f64; 6]> {
+        let tracks = self.lists.get(&node)?;
+        let plays = self.engine.animation_plays(node);
+        tracks.iter().rev().find_map(|track| {
+            let play = plays.get(track.index)?;
+            track.sample(
+                &play.animation,
+                exact_motion::AnimationPlay::local(play, self.engine.now()),
+            )
+        })
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical `scroll=handoff` detent sheet.

@@ -581,7 +581,14 @@ pub fn build(request: &Request) -> Outcome {
         let default = format!(".exact/build/{}", request.host.unwrap_or("web"));
         request.cwd.join(request.string("out").unwrap_or(&default))
     };
-    let built = |p: &PathBuf| matches!(p.extension(), Some(e) if e == "apk" || e == "app");
+    // The Apple build writes its property list last: a bundle without one was never finished.
+    let built = |p: &PathBuf| match p.extension() {
+        Some(e) if e == "app" => {
+            p.join("Info.plist").is_file() || p.join("Contents/Info.plist").is_file()
+        }
+        Some(e) => e == "apk",
+        None => false,
+    };
     let files = std::fs::read_dir(out).into_iter().flatten().flatten();
     let old = files.map(|f| f.path()).find(built);
     let note = |p: PathBuf| format!("{} is from an earlier build.", p.display());
