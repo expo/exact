@@ -1055,7 +1055,7 @@ impl<C: Sources> Display<C> {
             targets.look.blur.update(win32::appearance::read_effects());
         }
         #[cfg(feature = "artwork")]
-        let detail = detail::Detail::default();
+        let detail = detail::Detail::told(size, pixels);
         #[cfg(all(windows, feature = "uniform"))]
         let labels = labels.map(|mut labels| {
             let artwork = calls.artwork().cloned().unwrap_or_default();

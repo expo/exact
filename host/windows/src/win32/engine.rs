@@ -3,8 +3,12 @@ use super::*;
 
 pub(super) fn tick(window: &Targets, sender: &Option<std::sync::Weak<Sender<Message>>>) {
     if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
+        let turn = window.capture(Input::Tick);
+        #[cfg(feature = "fields")]
+        tx.wake(turn);
         // A full channel already has a turn waiting to drain the mailbox.
-        let _ = tx.try_send(window.capture(Input::Tick));
+        #[cfg(not(feature = "fields"))]
+        let _ = tx.try_send(turn);
     }
 }
 

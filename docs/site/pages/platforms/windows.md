@@ -580,9 +580,9 @@ A file that is only in the cloud, for example in OneDrive, counts as part of the
 
 ## Show large photos
 
-An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A PNG or a WebP with an EXIF orientation is turned too.
+An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. The window decodes a picture when it is in the view or less than one view away, into the pixels that its box shows, and decodes it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A PNG or a WebP with an EXIF orientation is turned too.
 
-For network photos, the window shares 32 MiB between downloaded files and decoded pictures. When a reduced picture and its file fit together, the window can show more detail as the box grows without downloading the file again. To make room, it drops older files first, then older pictures. If the pair alone exceeds the budget, the window keeps the picture and downloads the file again when it needs more detail.
+A network picture downloads when the page mounts it. Its `load` action runs once the file is there, also for a picture that waits for the view to be decoded. The window keeps up to 64 MiB of the downloaded files, so it can decode them later and show more detail as a box grows. It drops the oldest file first and downloads that again when it needs it.
 
 | Picture | Largest file | Most pixels |
 | --- | --- | --- |

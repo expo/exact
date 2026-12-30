@@ -487,6 +487,27 @@ pub(crate) fn image_box(fit: u32, w: i32, h: i32, iw: f64, ih: f64) -> [f64; 4] 
     [(w - width) / 2., (h - height) / 2., width, height]
 }
 
+/// A picture's box: its layout size, its `object-fit`, and how dense the frame is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub size: (i32, i32),
+    pub fit: u32,
+    pub scale: (f32, f32),
+}
+
+impl Place {
+    /// The frame's pixels that a picture of this size takes here, at most all that it has. A box
+    /// that starts between two pixels can take one more or less.
+    pub fn needs(&self, natural: (u32, u32)) -> (u32, u32) {
+        let (w, h) = (natural.0.max(1), natural.1.max(1));
+        let (across, down) = self.size;
+        let [_, _, across, down] = image_box(self.fit, across, down, w.into(), h.into());
+        let side = |n: f64, scale: f32| (n.round() * f64::from(scale)).round() as u32;
+        let (across, down) = (side(across, self.scale.0), side(down, self.scale.1));
+        (across.clamp(1, w), down.clamp(1, h))
+    }
+}
+
 /// The pixels of one presented frame, row by row from the top left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {

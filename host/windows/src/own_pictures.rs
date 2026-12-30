@@ -130,7 +130,9 @@ impl Files {
                         let mut own = own.lock().unwrap();
                         let state = match (own.get(&source), state) {
                             // The page keeps the picture that it has.
-                            (Some(State::Loading(Some(size))), State::Failed(..)) => {
+                            (Some(State::Loading(Some(size))), State::Failed(..))
+                                if !detail.empty(&source) =>
+                            {
                                 detail.holds(&source, None);
                                 State::Taken(*size)
                             }
@@ -171,7 +173,7 @@ fn read(art: &Artwork, source: &str, detail: &Detail) -> Result<Shown, String> {
             Arc::new(bytes),
             File::Saved,
             &art.codec,
-            detail.cover(source),
+            &detail.cover(source, false),
         )
     };
     #[cfg(feature = "clipboard-read-image")]
