@@ -6966,8 +6966,7 @@ module:
 
 On iOS, the second grant adds `bluetooth-central` to
 [`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
-Exact does not restore Bluetooth state after iOS ends the app. A Linux module
-cannot require these grants. On Android, declare
+A Linux module cannot require these grants. On Android, declare
 [`android.permission.BLUETOOTH_CONNECT` and `android.permission.BLUETOOTH_SCAN`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
 in the module's `android/AndroidManifest.xml` and approve them in
 `android.permissions`.
@@ -6985,6 +6984,193 @@ filter some beacons out of scan results.
 
 Keep the permission in `android.permissions`. A module may request it with
 or without this flag. If a library sets the flag, the app must set it too.
+
+To rejoin a subscription after iOS reclaims the process, give the same
+Swift module all three grants. Add `requires app.launch` to the module
+above and `"app.launch"` to the app's `grants`. Use one of the module's
+operations in the app so the builder links it. The
+[launch hook](#run-a-module-at-launch-on-ios) gives the first window the
+instance that ran before any window opened. Core Bluetooth restores the
+subscription. The module owns the manager and saves incoming data.
+
+Check [Apple's relaunch rules](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules)
+for the target OS and accessory setup. A pending subscription needs a
+matching event. After a restart, unlock the phone once before testing.
+The grants alone cannot guarantee a wake. This example covers system
+termination under memory pressure and excludes a user force-quit.
+
+<details>
+<summary>Restore one accessory and read a buffered batch on iOS</summary>
+
+Add this to the provider alongside its generated operation methods. In a
+foreground operation, after opt-in and Bluetooth authorization, call
+`try enable(peripheral.identifier)` for a known accessory. Keep the
+restoration identifier stable across builds. The manager delivers callbacks
+on the main queue. Reattach the peripheral delegate immediately in
+`willRestoreState` and wait for `.poweredOn` before issuing commands.
+
+Replace the example service and characteristic UUIDs with the accessory's.
+Here the accessory holds one batch at a time. It signals on `FF01` and
+returns the batch in a single read of `FF02`. The first eight bytes are a
+unique batch ID. A signal that arrives before discovery completes stays
+pending until the module can read the batch. Use a file protection class
+that permits access while locked after the first unlock only if the
+app's data policy allows it.
+
+```swift
+import CoreBluetooth
+import ExactAppModules
+import Foundation
+
+final class StrapModule: ExactModule {
+  private var receiver: Receiver?
+
+  static let selection = URL.applicationSupportDirectory.appending(path: "strap.selection")
+
+  func enable(_ id: UUID) throws {
+    try FileManager.default.createDirectory(
+      at: URL.applicationSupportDirectory,
+      withIntermediateDirectories: true)
+    try Data(id.uuidString.utf8).write(
+      to: Self.selection,
+      options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    startIfEnabled()
+  }
+
+  func launch() { startIfEnabled() }
+
+  private func startIfEnabled() {
+    guard receiver == nil, let id = try? String(contentsOf: Self.selection, encoding: .utf8),
+      let selected = UUID(uuidString: id),
+      CBManager.authorization == .allowedAlways
+    else { return }
+    receiver = Receiver(selected)
+  }
+
+  override func destroy() { receiver = nil }
+}
+
+@MainActor
+private final class Receiver: NSObject, @preconcurrency CBCentralManagerDelegate,
+  @preconcurrency CBPeripheralDelegate
+{
+  private var central: CBCentralManager!
+  private var strap: CBPeripheral?
+  private var pending = false
+  private let ready = CBUUID(string: "FF01")
+  private let batch = CBUUID(string: "FF02")
+
+  private let selected: UUID
+  private let service = CBUUID(string: "FF00")
+
+  init(_ selected: UUID) {
+    self.selected = selected
+    super.init()
+    central = CBCentralManager(
+      delegate: self, queue: nil,
+      options: [CBCentralManagerOptionRestoreIdentifierKey: "strap.batches"])
+  }
+
+  func centralManager(_ central: CBCentralManager, willRestoreState state: [String: Any]) {
+    let devices = state[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral]
+    strap = devices?.first { $0.identifier == selected }
+    strap?.delegate = self
+  }
+
+  func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    guard central.state == .poweredOn else { return }
+    if strap == nil {
+      strap = central.retrievePeripherals(withIdentifiers: [selected]).first
+      strap?.delegate = self
+    }
+    guard let strap else { return }
+    if strap.state == .disconnected { central.connect(strap) }
+    if strap.state == .connected { resume(strap) }
+  }
+
+  func centralManager(_ central: CBCentralManager, didConnect device: CBPeripheral) {
+    if device === strap { resume(device) }
+  }
+
+  private func resume(_ device: CBPeripheral) {
+    if let found = device.services?.first(where: { $0.uuid == service }) {
+      if !subscribe(device, found) { device.discoverCharacteristics([ready, batch], for: found) }
+    } else {
+      device.discoverServices([service])
+    }
+  }
+
+  func peripheral(_ device: CBPeripheral, didDiscoverServices error: Error?) {
+    if error == nil, let found = device.services?.first(where: { $0.uuid == service }) {
+      device.discoverCharacteristics([ready, batch], for: found)
+    }
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didDiscoverCharacteristicsFor found: CBService,
+    error: Error?
+  ) {
+    if error == nil { _ = subscribe(device, found) }
+  }
+
+  private func subscribe(_ device: CBPeripheral, _ found: CBService) -> Bool {
+    guard let values = found.characteristics, values.contains(where: { $0.uuid == batch }),
+      let signal = values.first(where: { $0.uuid == ready })
+    else { return false }
+    if !signal.isNotifying { device.setNotifyValue(true, for: signal) }
+    readPending(device, found)
+    return true
+  }
+
+  private func readPending(_ device: CBPeripheral, _ found: CBService) {
+    guard pending, central.state == .poweredOn,
+      let data = found.characteristics?.first(where: { $0.uuid == batch })
+    else { return }
+    pending = false
+    device.readValue(for: data)
+  }
+
+  func peripheral(
+    _ device: CBPeripheral, didUpdateValueFor value: CBCharacteristic,
+    error: Error?
+  ) {
+    guard device === strap, error == nil, let found = value.service, found.uuid == service
+    else { return }
+    if value.uuid == ready {
+      pending = true
+      readPending(device, found)
+    } else if value.uuid == batch, let bytes = value.value, bytes.count > 8 {
+      let id = bytes.prefix(8).map { String(format: "%02x", $0) }.joined()
+      let file = URL.applicationSupportDirectory.appending(path: "strap-\(id)")
+      do {
+        try bytes.write(
+          to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      } catch {
+        NSLog("Could not store strap batch: %@", error.localizedDescription)
+      }
+    }
+  }
+}
+```
+
+Have the page operation list the `strap-` files in Application Support
+and key rows by batch ID. A repeated read replaces the same file. Keep
+the receiver on the module when the window opens. Creating another
+manager there would compete for the same restoration identifier.
+If the accessory requires an acknowledgment, send it only after the
+write succeeds. Handle failed reads and missed signals by querying the
+accessory for outstanding batches on reconnect. On opt-out, unsubscribe,
+cancel the connection, release the receiver and remove `strap.selection`.
+
+To check on a physical iPhone, confirm the subscription, disconnect the
+debugger and lock the phone. Confirm a system memory termination in the
+device logs before triggering a batch. Record the process launch,
+restoration callback, successful write and first window with timestamps
+without logging the payload. Verify that the write precedes the first
+window, that opening the app shows one row and that a second signal
+causes one read and adds one row.
+
+</details>
 
 Changing a selected purpose requires a new native release. An update that only
 changes an optional text is accepted, but the installed app keeps its old one.

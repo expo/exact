@@ -11,8 +11,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The session's journal lines, for a comparison of what each engine journals.
     #[doc(hidden)]
     pub fn journal_lines(&self) -> Vec<String> {
+        self.journal_since(&mut 0)
+    }
+    /// The lines since `read`, which moves to the journal's end. A new session starts a new journal.
+    #[doc(hidden)]
+    pub fn journal_since(&self, read: &mut usize) -> Vec<String> {
         let session = self.session.as_ref();
-        session.map_or(vec![], |session| session.journal().to_vec())
+        let journal = session.map_or(&[][..], |session| session.journal());
+        let start = core::mem::replace(read, journal.len());
+        journal.get(start..).unwrap_or(journal).to_vec()
     }
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();

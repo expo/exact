@@ -1,0 +1,13 @@
+component App:
+  state level: option<number> = none
+  action spoil:
+    level = some(7)
+  action set:
+    level = some(0.5)
+  view:
+    column:
+      button "Spoil" testId="spoil" press=spoil
+      button "Set" testId="set" press=set
+      image "symbol:sf/wifi" alt="Direct" -exact-symbol-value=level
+      for name in ["only"] key=name:
+        image "symbol:sf/wifi" alt=name -exact-symbol-value=level

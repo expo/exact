@@ -540,7 +540,8 @@ fn viewport_shape(
             | "showBorders"
             | "prefersReducedResourceUsage"
             | "accessibilityTextSize"
-            | "arrangementAvailable" => "bool",
+            | "arrangementAvailable"
+            | "liquidGlassAvailable" => "bool",
             "devicePixelRatio" => "option<number>",
             "anyPointer" => "string[]",
             "visualViewport" => {

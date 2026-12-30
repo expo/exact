@@ -1,5 +1,5 @@
-# run: cargo test -p exact-core-plan --lib schema_entries_have_one_disposition_and_no_stale_positive_rows
-# expect: test result: FAILED. 0 passed; 1 failed;
+# test: exact-core-plan lib tests::schema_entries_have_one_disposition_and_no_stale_positive_rows
+# expect: "style.press_cursor", "style.row_gap"
 --- a/engine/core-plan/src/support.rs
 +++ b/engine/core-plan/src/support.rs
 @@ -95,5 +95,6 @@ pub(crate) fn lookup(key: &str) -> Option<Lower> {

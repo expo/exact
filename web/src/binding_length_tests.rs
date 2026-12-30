@@ -454,8 +454,15 @@ fn a_numeric_slot_takes_the_units_its_row_accepts() {
         let (_temp, request) = width(value);
         refused(&request, "width needs a number or a numeric slot");
     }
+    // The page scales a terminal's column to pixels.
+    for (slot, css) in [("rem", "+\"rem + 25px)\"+"), ("ch", "*8)+\"px + 25px)\"+")] {
+        let (_temp, request) = width(&format!("calc(${{size}}{slot} + 25px)"));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains(css), "{slot}: {html}");
+    }
     let (_temp, request) = width("calc(${size}em + 25px)");
-    refused(&request, "width needs numeric slots in a fixed template");
+    refused(&request, "em is not supported inside calc()");
 }
 
 #[test]
@@ -614,7 +621,8 @@ fn numeric_style_templates_reject_invalid_literals_units_and_partial_slots() {
         "aspect-ratio=`2${n} / 1`",
         "transform-origin=`${n}em 1px`",
         "transform-origin=`${n}px 1.px`",
-        "line-height=`${n}em`",
+        "line-height=`${n}cqw`",
+        "line-height=`-${n}px`",
         "line-height=`${n}px${n}px`",
     ] {
         let (name, template) = style.split_once('=').unwrap();
