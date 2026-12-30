@@ -164,6 +164,11 @@ fn targets_over_a_limit_or_malformed_are_refused_by_name() {
             r#""targets":[{"POSITION":2,"other":"#,
             "targets[0]: POSITION",
         ),
+        (
+            r#""targets":["#,
+            r#""targets":[42,"#,
+            "targets[0]: expected an object",
+        ),
     ] {
         let (code, message) = edited(from, to);
         assert_eq!(code, "A-model-morph", "{message}");
@@ -199,6 +204,22 @@ fn targets_over_a_limit_or_malformed_are_refused_by_name() {
         ..Face::small()
     };
     assert_eq!(fault(&short.glb()).0, "A-model-keys");
+}
+
+#[test]
+fn a_mesh_the_scene_does_not_draw_adds_no_targets() {
+    let (json, bin) = models::split(&models::triangle("", ""));
+    let unused = r#""meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1},"indices":3,"targets":[{"POSITION":1}]}]},"#;
+    let with = json
+        .replace(r#""meshes":["#, unused)
+        .replace(r#""mesh":0"#, r#""mesh":1"#);
+    let bake = |json: &str| {
+        let glb = models::glb(json, bin.clone());
+        gltf::bake(&glb, "triangle.glb").unwrap().record
+    };
+    let record = bake(&with);
+    assert_eq!(record[5], 1);
+    assert!(record == bake(&with.replace(r#","targets":[{"POSITION":1}]"#, "")));
 }
 
 #[test]
@@ -254,4 +275,8 @@ fn a_damaged_record_is_refused() {
         }
         assert_eq!(MorphModel::read(&damaged).unwrap_err(), code, "{at}");
     }
+    // A curve's end past a 32-bit `usize`, which panicked in a web build.
+    let mut damaged = record.clone();
+    damaged[curves + 12..curves + 16].fill(0xff);
+    assert_eq!(MorphModel::read(&damaged).unwrap_err(), Refused::Order);
 }

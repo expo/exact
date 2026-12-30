@@ -1,11 +1,11 @@
 //! Morph targets as drawn, judged against a mesh whose vertices were moved by hand.
 use crate::{animation_scene, device, model_scene::files as models};
 use exact_game_3d::{
-    Animate, AnimationState, AtJoint, JointTurn, JointTurns, ModelLook, MorphWeights, Morphed,
-    Solids, Turned,
+    Animate, AnimationState, AtJoint, JointTurn, JointTurns, ModelAssets, ModelLook, MorphWeights,
+    Morphed, Solids, Turned,
 };
 use exact_game_asset::morph::{self, MorphModel};
-use exact_game_asset::{skeleton::Matrix, Entry, Model};
+use exact_game_asset::{skeleton::Matrix, Entry, Model, Refused, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
@@ -184,6 +184,9 @@ impl Run {
         let (renderer, state, refused) =
             animation_scene::renderer_listed(args, records, Some(build), false, false);
         assert!(refused.is_none(), "{refused:?}");
+        Self::of(control, renderer, state.unwrap())
+    }
+    fn of(control: Control, renderer: Renderer, state: AnimationState<Morphed<Turned>>) -> Self {
         let size = Size {
             width: 96.0,
             height: 64.0,
@@ -192,7 +195,7 @@ impl Run {
             sim: Sim::new::<Scene>(control, 1, Identity::default()).unwrap(),
             view: View::new(ViewId(0), size, 1.0).lit(),
             renderer,
-            state: state.unwrap(),
+            state,
             drawn: false,
             control,
         };
@@ -246,7 +249,7 @@ impl Run {
             "phase {phase}: {drawn:?}, expected {expected:?}"
         );
     }
-    fn rejected(&mut self) -> Vec<&'static str> {
+    fn rejected(&self) -> Vec<&'static str> {
         self.renderer
             .report(&self.sim, &self.view, 1.0)
             .rejected
@@ -471,7 +474,7 @@ fn faults_name_their_cause_and_leave_the_other_targets_set() {
     assert!(run.rejected().is_empty());
     // A model without targets has none to name.
     let plain = Face::small().moved(&[0.0; 2]).record();
-    let mut run = Run::with(listed(1.0, 0.0), vec![plain.clone()]);
+    let run = Run::with(listed(1.0, 0.0), vec![plain.clone()]);
     assert_eq!(run.rejected(), ["A-morph-targets"]);
     // An owner given another model finds the names again.
     let mut run = Run::with(listed(1.0, 0.0), vec![Face::small().record(), plain]);
@@ -536,6 +539,74 @@ fn a_producer_without_targets_refuses_the_model_and_names_the_fix() {
     assert_eq!(code, exact_game_asset::Refused::Version);
     #[cfg(debug_assertions)]
     assert!(code.fix().contains("morphed_models"));
+}
+
+fn assets(entries: &[Entry]) -> ModelAssets {
+    let catalogue = exact_game_asset::catalogue::write(256, [0; 2], entries, &[]);
+    ModelAssets::new(Shelf::default(), &catalogue).unwrap()
+}
+
+#[test]
+fn a_reservation_without_rows_or_past_64_mib_is_refused() {
+    let (_, entries) = listed_records(vec![Face::small().record()]);
+    let reserve = |words, rows| {
+        let mut entry = entries[0];
+        entry.bytes = 128 << 20;
+        entry.origin[1] = words;
+        let built = Solids::new().morphed_models::<()>(assets(&[entry]), 1, rows);
+        built.err()
+    };
+    // Three vertices' joint weights and the row's number come before the targets.
+    let most = (1 << 24) - 1 - 3 * 5 - 1;
+    assert_eq!(reserve(most, 5), None);
+    assert_eq!(reserve(most + 1, 5), Some("A-morph-capacity"));
+    assert_eq!(reserve(most, 0), Some("A-animate-capacity"));
+}
+
+#[test]
+fn a_refused_model_leaves_no_targets() {
+    let small = Face::small().record();
+    let plain = Face::small().moved(&[0.0; 2]).record();
+    let geometry = u32::from_le_bytes(plain[8..12].try_into().unwrap()) as usize;
+    let rigid = plain[40..40 + geometry].to_vec();
+    for (record, origin, rows, code) in [
+        (small.clone(), None, 4, Refused::AnimationRows),
+        (small, Some([1, 5]), 5, Refused::Unlike),
+        (plain, Some([1, 5]), 5, Refused::Unlike),
+        (rigid, Some([1, 5]), 5, Refused::Unlike),
+    ] {
+        let (records, mut entries) = listed_records(vec![record]);
+        entries[0].origin = origin.unwrap_or(entries[0].origin);
+        let built = Solids::new().morphed_models::<Turned>(assets(&entries), 1, rows);
+        let (solids, state) = built.unwrap();
+        let mut renderer = Renderer::new(Default::default(), 1, 1);
+        renderer.add(solids);
+        renderer.add(exact_game_post::Post::builtins().lit());
+        let mut arrival = state.assets().group("start", 65536).unwrap();
+        arrival
+            .record(entries[0].digest, records[0].1.clone())
+            .unwrap();
+        let refused = loop {
+            match arrival.step(&mut renderer) {
+                Ok(done) => assert!(!done, "{code:?}: the model arrived"),
+                Err(why) => break why,
+            }
+        };
+        assert_eq!(refused, code);
+        let control = Control {
+            absent: true,
+            ..Control::default()
+        };
+        let run = Run::of(
+            Control {
+                listed: true,
+                ..control
+            },
+            renderer,
+            state,
+        );
+        assert!(run.rejected().is_empty(), "{:?}", run.rejected());
+    }
 }
 
 /// What the scene gives a target of the head at the control's `head`.

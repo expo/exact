@@ -40,9 +40,17 @@ impl Morphs {
     }
 }
 
-/// Whether any mesh has targets.
-pub(crate) fn any(json: &Json) -> crate::gltf_json::Result<bool> {
-    for mesh in json.get("meshes").list()? {
+/// Whether a mesh that one of these nodes draws has targets.
+pub(crate) fn any(
+    json: &Json,
+    nodes: impl IntoIterator<Item = usize>,
+) -> crate::gltf_json::Result<bool> {
+    for node in nodes {
+        let mesh = json.get("nodes").at(node)?.get("mesh");
+        if mesh.absent() {
+            continue;
+        }
+        let mesh = json.get("meshes").at(mesh.index()?)?;
         for p in mesh.get("primitives").list()? {
             if !p.get("targets").absent() {
                 return Ok(true);
@@ -62,7 +70,7 @@ pub(crate) fn read(
 ) -> Result<Morphs> {
     let nodes = json.get("nodes").list().map_err(model_fault)?;
     let meshes = json.get("meshes").list().map_err(model_fault)?;
-    let any = any(json).map_err(model_fault)?;
+    let any = any(json, rig.iter().map(|n| n.source as usize)).map_err(model_fault)?;
     let mut out = Morphs {
         rows: Vec::new(),
         vertices: Vec::new(),
@@ -217,16 +225,17 @@ fn deltas(
         }
         Ok(Some(a))
     };
+    let Json::Object(attributes) = target else {
+        return Err(morph("expected an object"));
+    };
     let (positions, turns) = (read("POSITION")?, read("NORMAL")?);
-    if let Json::Object(attributes) = target {
-        let unread = attributes
-            .iter()
-            .find(|(name, _)| !["POSITION", "NORMAL", "TANGENT"].contains(&name.as_str()));
-        if let Some((name, _)) = unread {
-            return Err(morph(&format!(
-                "a target moves POSITION and NORMAL, not {name}"
-            )));
-        }
+    let unread = attributes
+        .iter()
+        .find(|(name, _)| !["POSITION", "NORMAL", "TANGENT"].contains(&name.as_str()));
+    if let Some((name, _)) = unread {
+        return Err(morph(&format!(
+            "a target moves POSITION and NORMAL, not {name}"
+        )));
     }
     for (v, deltas) in vertices.iter_mut().enumerate() {
         let vector = |a: Option<Accessor<'_>>| -> Result<[f32; 3]> {

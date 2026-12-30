@@ -368,9 +368,11 @@ fn check_row(c: &Catalogue, row: &[u8], next: u64, seeds: Seeded) -> Result<u64,
             + u64::from(width) * 36
             + u64::from(height) * 4
             + u64::from(a) * 48
-            + u64::from(b) * 96;
+            + u64::from(b) * 96
+            + u64::from(y) * 4;
         let valid = [place, sampling, form, border, keepers] == [3, 0, 0, 0, 0]
             && w(36) == 0
+            && ([x, y] == [0; 2] || (1..=crate::morph::WEIGHTS as u32).contains(&x) && y > width)
             && width > 0
             && height > 0
             && height.is_multiple_of(3)

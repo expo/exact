@@ -16,7 +16,7 @@ const ROW: usize = 12;
 
 /// A model's targets, once it has arrived.
 #[derive(Clone, Default)]
-struct Targets {
+pub struct Targets {
     /// The weights' names, sorted, each with its weight.
     names: Vec<(String, u16)>,
     defaults: Vec<f32>,
@@ -131,6 +131,8 @@ fn word(storage: &[u8], at: u32) -> u32 {
 impl<T: Layer> Layer for Morphed<T> {
     const ENABLED: bool = true;
     const MORPHS: bool = true;
+    /// The targets, and the device words after the one that names their row.
+    type Opened = (Targets, Vec<u8>);
     fn register(&self, r: &mut Registrar<'_>) {
         self.turns.register(r);
         r.look::<MorphWeights>();
@@ -242,15 +244,14 @@ impl<T: Layer> Layer for Morphed<T> {
         a.morphed_record(digest, bytes)
     }
     fn open(
-        &mut self,
+        &self,
         model: usize,
         bytes: &mut Vec<u8>,
-        storage: &mut [u8],
-    ) -> Result<Vec<Matrix>, Refused> {
+    ) -> Result<(Vec<Matrix>, Self::Opened), Refused> {
         let [first, weights, words] = self.places[model];
         if bytes[5] != 3 {
             return if weights == 0 {
-                Ok(Vec::new())
+                Ok(Default::default())
             } else {
                 Err(Refused::Unlike)
             };
@@ -275,29 +276,26 @@ impl<T: Layer> Layer for Morphed<T> {
                 targets.clips.push((clip.id, curves));
             }
         }
-        let mut words = storage[first as usize * 4 + 4..]
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut();
         let vertices = m.motion.geometry.counts()[0];
         let deltas = first + 1 + vertices + 1;
-        let mut put = |n: u32| *words.next().expect("catalogued words") = n.to_le_bytes();
-        put(deltas);
+        let mut storage = Vec::with_capacity(words as usize * 4);
+        storage.extend(deltas.to_le_bytes());
         for v in 0..vertices {
             let end = m.vertex(v).ok_or(Refused::Index)?.end;
-            put(deltas + end * 5);
+            storage.extend((deltas + end * 5).to_le_bytes());
         }
-        let at = deltas as usize * 4;
-        storage[at..at + m.deltas().len()].copy_from_slice(m.deltas());
+        storage.extend(m.deltas());
         *bytes = m.record.to_vec();
-        self.models[model] = targets;
-        Ok(rows)
+        Ok((rows, (targets, storage)))
     }
-    fn place(&self, model: usize, row: u32, storage: &mut [u8]) {
-        if !self.models[model].defaults.is_empty() {
-            let at = self.places[model][0] as usize * 4;
-            storage[at..at + 4].copy_from_slice(&row.to_le_bytes());
+    fn hold(&mut self, model: usize, (targets, words): Self::Opened, row: u32, storage: &mut [u8]) {
+        if words.is_empty() {
+            return;
         }
+        let at = self.places[model][0] as usize * 4;
+        storage[at..at + 4].copy_from_slice(&row.to_le_bytes());
+        storage[at + 4..at + 4 + words.len()].copy_from_slice(&words);
+        self.models[model] = targets;
     }
     fn weigh(
         &self,

@@ -202,18 +202,18 @@ impl Solids {
         self.unregistered("animated models", 0);
         let (models_count, vertices) = assets.animation_counts().ok_or("A-animate-capacity")?;
         let mut turns = L::default();
-        let (mut rows, mut words) = (rows, None);
+        let (mut stride, mut words) = (rows, None);
         if L::MORPHS {
             let (own, end) = vertices
                 .checked_mul(5)
                 .and_then(|n| turns.reserve(&assets.targets(), n))
                 .ok_or("A-morph-capacity")?;
-            rows = rows.checked_add(own).ok_or("A-animate-capacity")?;
+            stride = rows.checked_add(own).ok_or("A-animate-capacity")?;
             words = Some(end);
         }
         let matrix_bytes = instances
             .checked_add(models_count)
-            .and_then(|n| n.checked_mul(rows))
+            .and_then(|n| n.checked_mul(stride))
             .and_then(|n| n.checked_mul(48));
         let weights_bytes = vertices.checked_mul(20).and_then(|n| n.checked_add(4));
         if instances == 0
@@ -253,7 +253,7 @@ impl Solids {
             weights: vec![0; words.map_or(4 + first as usize * 20, |n| 4 + n as usize * 4)],
             weight_revision: 1,
             capacity: instances,
-            stride: rows,
+            stride,
             draw_stride: 0,
             staged: Vec::new(),
             runs: Vec::new(),
@@ -471,6 +471,7 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             .models
             .binary_search_by_key(&handle, |m| m.handle)
             .map_err(|_| Refused::Absent)?;
+        let (morphs, targets) = self.turns.open(i, &mut bytes)?;
         if bytes[5] == 1 {
             self.models[i].arrived = true;
             for n in 0..self.instances.len() {
@@ -480,7 +481,6 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             }
             return Ok(bytes);
         }
-        let morphs = self.turns.open(i, &mut bytes, &mut self.weights[4..])?;
         let owner = OwnedAnimatedModel::read(bytes)?;
         let model = owner.view();
         let rows = model.node_count() + model.joint_count();
@@ -523,7 +523,9 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             .collect();
         let weights = self.models[i].nodes.len() as u32 + model.joint_count();
         self.draw_stride = self.draw_stride.max(weights + own);
-        self.turns.place(i, weights, &mut self.weights[4..]);
+        if L::MORPHS {
+            self.turns.hold(i, targets, weights, &mut self.weights[4..]);
+        }
         self.weights[..4].copy_from_slice(&self.draw_stride.to_le_bytes());
         self.staged.resize(
             (self.capacity as usize + self.models.len()) * self.draw_stride as usize * 48,
@@ -553,14 +555,11 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
         };
         let model = owner.view();
         let binding = model.binding(part as u32).expect("checked binding");
-        let vertices = if L::MORPHS {
-            model
-                .geometry
-                .part(part as u32)
-                .expect("checked part")
-                .vertices
+        let targets = if L::MORPHS {
+            let part = model.geometry.part(part as u32).expect("checked part");
+            self.turns.targets(i, part.vertices, &self.weights[4..])
         } else {
-            [0; 2]
+            0
         };
         let values = [
             self.models[i]
@@ -574,7 +573,7 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
             } else {
                 self.models[i].weights as f32
             },
-            self.turns.targets(i, vertices, &self.weights[4..]) as f32,
+            targets as f32,
         ];
         for (i, value) in values.into_iter().enumerate() {
             bytes[64 + i * 4..68 + i * 4].copy_from_slice(&value.to_le_bytes());
@@ -624,7 +623,9 @@ impl<L: Layer> crate::producer::models::Motion for Palettes<L> {
     }
     #[cfg(not(exact_baked_shaders))]
     fn text(&self, text: &mut String) {
-        draw::text(text, L::text);
+        draw::vertex(text);
+        L::text(text);
+        draw::fragments(text);
     }
     fn defer(
         &mut self,

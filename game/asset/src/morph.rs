@@ -223,10 +223,11 @@ impl<'a> MorphModel<'a> {
         let mut next = 0;
         let count = self.sections[4].len() / 20;
         for (row, curve) in self.sections[3].as_chunks::<8>().0.iter().enumerate() {
-            let end = u32_at(curve, 0) as usize + u32_at(curve, 4) as usize;
-            if u32_at(curve, 0) as usize != next || end > count {
+            let [first, keys] = [0, 4].map(|at| u32_at(curve, at) as usize);
+            if first != next || keys > count - next {
                 return Err(Refused::Order);
             }
+            let end = first + keys;
             next = end;
             let (clip, weight) = (
                 row as u32 / self.weight_count(),

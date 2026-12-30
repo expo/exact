@@ -86,7 +86,9 @@ pub fn bake_at(bytes: &[u8], path: &str, hz: u32) -> std::result::Result<BakedMo
             .optional_list()
             .map_err(model_fault)?
             .is_empty()
-        || crate::gltf_morph::any(&json).map_err(model_fault)?;
+        || nodes(&json, true)
+            .and_then(|(_, _, sources)| crate::gltf_morph::any(&json, sources))
+            .map_err(model_fault)?;
     if animated {
         crate::gltf_motion::build(&json, &bin, path, hz)
     } else {

@@ -6,6 +6,7 @@ use crate::animation::AnimatedModel;
 use crate::model::ModelRecord;
 use crate::morph::MorphModel;
 
+#[inline(always)]
 fn animated(bytes: &[u8]) -> Result<ModelRecord<'_>, Refused> {
     AnimatedModel::read(bytes).map(|m| m.geometry)
 }

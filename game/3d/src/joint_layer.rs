@@ -15,6 +15,8 @@ pub trait Layer: Default + 'static {
     const ENABLED: bool = false;
     /// Whether models have morph weights, in the matrix rows after their joints.
     const MORPHS: bool = false;
+    /// The targets of a checked model.
+    type Opened;
     fn register(&self, _: &mut Registrar<'_>) {}
     /// Takes the changed looks.
     fn sync(&mut self, _: &Changes<'_>, _: Option<ViewId>) {}
@@ -46,19 +48,13 @@ pub trait Layer: Default + 'static {
     fn admit(&self, a: &mut Arrival, digest: u64, bytes: Vec<u8>) -> Result<(), Missed> {
         a.animated_record(digest, bytes)
     }
-    /// Takes the targets out of a model that arrived, writing what the device
-    /// reads of them into `storage`. Leaves the animated record in `bytes`.
-    /// Returns the default weights.
-    fn open(
-        &mut self,
-        _model: usize,
-        _bytes: &mut Vec<u8>,
-        _storage: &mut [u8],
-    ) -> Result<Vec<Matrix>, Refused> {
-        Ok(Vec::new())
-    }
-    /// Writes where the device finds an instance's weights among its rows.
-    fn place(&self, _model: usize, _row: u32, _storage: &mut [u8]) {}
+    /// Checks a model that arrived and takes its targets out, leaving the
+    /// animated record in `bytes`. Returns the default weights and the targets,
+    /// which [`Self::hold`] takes once nothing can refuse the model.
+    fn open(&self, _model: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, Self::Opened), Refused>;
+    /// Holds a model's targets and writes what the device reads of them into
+    /// `storage`: `row` is that of an instance's first weight.
+    fn hold(&mut self, _model: usize, _: Self::Opened, _row: u32, _storage: &mut [u8]) {}
     /// Mixes the clips' weights and the owner's at the phase into `rows`.
     fn weigh(&self, _: At<'_>, _model: usize, _phase: f32, _: &[InPlay<'_>], _: &mut [Matrix]) {}
     /// The storage word of the targets of a part's vertices, or zero for none.
@@ -82,7 +78,12 @@ pub trait Layer: Default + 'static {
         std::iter::empty()
     }
 }
-impl Layer for () {}
+impl Layer for () {
+    type Opened = ();
+    fn open(&self, _: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, ()), Refused> {
+        Ok((Vec::new(), ()))
+    }
+}
 
 #[derive(Clone)]
 struct Turn {
@@ -233,6 +234,10 @@ impl Turned {
 
 impl Layer for Turned {
     const ENABLED: bool = true;
+    type Opened = ();
+    fn open(&self, _: usize, _: &mut Vec<u8>) -> Result<(Vec<Matrix>, ()), Refused> {
+        Ok((Vec::new(), ()))
+    }
     fn register(&self, r: &mut Registrar<'_>) {
         r.look::<JointTurns>();
     }
