@@ -91,7 +91,13 @@ extension ExactNotificationsSession {
         detail: "Set onTap and omit the time and app path for a reminder with actions.")
     }
     let category = try NotificationAction.category(actions)
-    try await post(reminder, context: context, claimed: nil) { [self] targetCenter, request, call in
+    try await post(reminder, context: context, claimed: nil, prepare: register(category, context))
+  }
+
+  fileprivate func register(_ category: UNNotificationCategory, _ context: CallContext)
+    -> PrepareReminder
+  {
+    { [self] targetCenter, request, call in
       guard let registry = targetCenter as? any NotificationCategories else {
         throw ModuleCallError.invalidArgument(
           field: "actions", detail: "Use a notification center that supports categories.")
@@ -109,4 +115,23 @@ extension ExactNotificationsSession {
       return category.identifier
     }
   }
+}
+
+// Contract delivers responses through the app delegate, including on a cold launch.
+func prepareActions(
+  _ args: ExactNotifications_ScheduleLocalArgs, _ session: ExactNotificationsSession,
+  _ context: CallContext
+) throws -> PrepareReminder? {
+  guard let actions = args.actions, !actions.isEmpty else { return nil }
+  guard args.at == nil, args.daily == nil, args.tapUrl == nil else {
+    throw ModuleCallError.invalidArgument(
+      field: "actions", detail: "Omit at, daily and tapUrl for a reminder with actions.")
+  }
+  let category = try NotificationAction.category(
+    actions.map {
+      NotificationAction(
+        action: $0.action, title: $0.title, placeholder: $0.placeholder,
+        textInputButtonTitle: $0.textInputButtonTitle)
+    })
+  return session.register(category, context)
 }
