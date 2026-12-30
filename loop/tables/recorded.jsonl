@@ -2070,3 +2070,4 @@
 {"command":"cargo test -p exact-linux --features surface-snapshots --lib --test all","seconds":3.375,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-macos --lib embedded_presenters_link_with_a_host_session -- --ignored","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: bun install --frozen-lockfile\ncheck: bun test web/tests/app-code-browser.test.mjs && cargo test -p exact-static-web --lib app_data::code::tests::","build_prepare":"cargo build --locked -p exact-cli --bin exact","seconds":30.0,"build_seconds":12.9,"evidence":"apportioned"}
+{"command":"bun test web/tests/app-code-browser.test.mjs && cargo test -p exact-static-web --lib app_data::code::tests::","seconds":90.0,"build_seconds":0.0,"evidence":"apportioned"}
