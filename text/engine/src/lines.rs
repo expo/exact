@@ -56,7 +56,7 @@ fn safe_line_edge(cache: &CachedRun, byte: usize) -> bool {
     if shaping::joining_run(&cache.run) {
         byte == cache.run.bytes.start || byte == cache.run.bytes.end
     } else {
-        cache.safe_at(byte)
+        cache.cuts_at(byte)
     }
 }
 

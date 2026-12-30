@@ -593,6 +593,8 @@ component App:
         let asked = Arc::new(Mutex::new(Vec::new()));
         let log = asked.clone();
         let decoder = art.decoders.as_mut().unwrap().0.get_mut("photo").unwrap();
+        // A picture can need the library before the page calls the module.
+        assert!(decoder(photo, (80, 60)).is_some_and(|picture| picture.is_ok()));
         let original = decoder.clone();
         *decoder = Arc::new(move |file, size| {
             log.lock().unwrap().push(size);

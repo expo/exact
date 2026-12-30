@@ -35,7 +35,7 @@ impl Renderer {
             pixels.len() as u64,
             key.size.map(u64::from).iter().product::<u64>() * 4
         );
-        let opaque = is_opaque(pixels.as_chunks::<4>().0);
+        let opaque = pixels.opaque || is_opaque(pixels.as_chunks::<4>().0);
         self.add_picture(key, New::Bytes(pixels, 0), opaque);
     }
 
@@ -169,7 +169,13 @@ impl Renderer {
             .map(|(_, key)| key.pixels() as usize * 4)
             .sum();
         // What the rest of the frame writes fits too, so that the pictures are not copied again.
-        frame.bytes.reserve_exact(bytes.min(most) + REST);
+        let room = frame.bytes.len() + bytes.min(most) + REST;
+        if frame.bytes.capacity() < room {
+            // Memory that grows is copied with all that it has room for.
+            let mut larger = Vec::with_capacity(room);
+            larger.extend_from_slice(&frame.bytes);
+            frame.bytes = larger;
+        }
         let end = most.saturating_add(frame.bytes.len());
         for (index, key) in new {
             let kept = self.pictures.get_mut(&key).expect("a new picture");

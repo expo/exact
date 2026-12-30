@@ -36,8 +36,8 @@ pub(super) struct Stage {
     pub clipboard_write_image: bool,
     pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,
     originals: BTreeMap<String, PathBuf>,
-    /// The providers that the program loads.
-    pub libraries: Vec<Library>,
+    /// The providers that the program loads, with the names of their packages.
+    pub libraries: Vec<(String, Library)>,
 }
 
 impl Stage {
@@ -116,9 +116,27 @@ pub fn package() -> Result<Package, String> {{
 "#,
             library.build
         );
-        self.place(schema, vec![("mod.rs", package.into_bytes())])?;
-        self.libraries.push(library);
+        let name = self.place(schema, vec![("mod.rs", package.into_bytes())])?;
+        self.libraries.push((name, library));
         Ok(true)
+    }
+
+    /// Compile the providers that a Linux program loads and put them in `output`. No picture loads
+    /// one without a decoder.
+    pub fn compile(&mut self, root: &Path, cache: &Path, output: &Path) -> Result<(), String> {
+        for (name, library) in &self.libraries {
+            library.build(root, cache, exact_toolchain_api::TARGET, output)?;
+            let path = output.join(library.file());
+            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if library.image_decoder(&bytes).is_none() {
+                let file = self.files.get_mut(&format!("src/{name}/mod.rs"));
+                let file = file.ok_or("a provider lost its package")?;
+                let source = String::from_utf8_lossy(file);
+                let plain = source.replace("::library(", "::library_without_decoder(");
+                *file = plain.into_bytes();
+            }
+        }
+        Ok(())
     }
 
     fn place(

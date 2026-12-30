@@ -116,6 +116,7 @@ impl Driver {
         let package = Package {
             schema,
             open: Box::new(move || service(entered, held)),
+            library: None,
         };
         let grants = SessionGrants::default();
         let mut services =
