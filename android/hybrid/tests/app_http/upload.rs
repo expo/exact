@@ -193,7 +193,7 @@ fn a_failed_request_stops_reading_the_file() {
 #[test]
 fn progress_counts_the_bytes_that_were_written() {
     use exact_android::app_http::upload::send;
-    use exact_core_engine::ibex_carrier::upload::{FilePart, Progress};
+    use exact_service_http::upload::{FilePart, Progress};
     use std::cell::RefCell;
 
     const PIECE: usize = 64 * 1024;

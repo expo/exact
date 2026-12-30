@@ -11,60 +11,43 @@ build = "../../plan/build/field_defaults.rs"
 
 [[example]]
 name = "profile_call"
-required-features = ["vm"]
 test = true
 
 [features]
-default = ["vm"]
-vm = [
-    "dep:base64",
-    "dep:exact-data-crypto",
-    "dep:exact-engine-api",
-    "dep:exact-js-api",
-    "dep:exact-js-value",
-    "dep:exact-plan",
-    "dep:ibex-bc",
-    "dep:ibex-heap",
-    "dep:ibex-seam",
-    "dep:ibex-value",
-    "dep:ibex-vm",
-    "dep:libc",
-    "dep:getrandom",
-]
-test-zone = ["vm", "dep:tz-rs", "ibex-vm/host-time-zone"]
-intl = ["vm", "dep:exact-js-intl-catalogue"]
-# `download::stage`, for a host that writes a reply to an app file.
-reply-files = ["dep:exact-fs"]
+default = []
+test-zone = ["dep:tz-rs", "ibex-vm/host-time-zone"]
+intl = ["dep:exact-js-intl-catalogue"]
 # Direct functions (`exact:app`) and shared tables (`exact:table`) for compiled app code (LLP 1279 D1, D4).
-direct = ["vm", "dep:exact-library-abi", "dep:exact-library-carrier", "dep:exact-slab"]
+direct = ["dep:exact-library-abi", "dep:exact-library-carrier", "dep:exact-slab"]
 
 [dependencies]
 tz-rs = { version = "0.7.3", default-features = false, optional = true }
-base64 = { version = "0.23", optional = true }
-exact-data-crypto = { path = "../../data/crypto", optional = true }
-exact-engine-api = { path = "../../engine/api", optional = true }
-exact-fs = { path = "../../fs", optional = true }
+base64 = "0.23"
+exact-data-crypto = { path = "../../data/crypto" }
+exact-engine-api = { path = "../../engine/api" }
 exact-grants = { path = "../../grants" }
-exact-js-api = { path = "../api", optional = true }
+exact-js-api = { path = "../api" }
 exact-js-intl-catalogue = { path = "../intl", optional = true }
-exact-js-value = { path = "../value", optional = true }
+exact-js-value = { path = "../value" }
 exact-library-abi = { path = "../../app-library/abi", optional = true }
 exact-library-carrier = { path = "../../app-library/carrier", optional = true }
 exact-slab = { path = "../../app-library/slab", optional = true }
-exact-plan = { path = "../../plan", optional = true }
+exact-plan = { path = "../../plan" }
+exact-service-authority = { path = "../../services/authority" }
+exact-service-http = { path = "../../services/http" }
 url = "2.5"
-ibex-bc = { workspace = true, optional = true }
-ibex-heap = { workspace = true, optional = true }
-ibex-seam = { workspace = true, optional = true }
-ibex-value = { workspace = true, optional = true }
-ibex-vm = { workspace = true, features = ["web-apis"], optional = true }
+ibex-bc.workspace = true
+ibex-heap.workspace = true
+ibex-seam.workspace = true
+ibex-value.workspace = true
+ibex-vm = { workspace = true, features = ["web-apis"] }
 
 [target.'cfg(any(target_vendor = "apple", target_os = "android", target_os = "linux"))'.dependencies]
-ibex-vm = { workspace = true, features = ["host-time-zone"], optional = true }
-libc = { version = "0.2", optional = true }
+ibex-vm = { workspace = true, features = ["host-time-zone"] }
+libc = "0.2"
 
 [target.'cfg(not(unix))'.dependencies]
-getrandom = { version = "0.4", optional = true }
+getrandom = "0.4"
 
 [dev-dependencies]
 exact-slab = { path = "../../app-library/slab", features = ["test-golden"] }

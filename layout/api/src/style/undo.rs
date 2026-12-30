@@ -107,7 +107,7 @@ impl BoxStyle {
             && self.grid_item == other.grid_item
             && self.block == other.block
             && self.absolute_clearance == other.absolute_clearance
-            && self.inset_credit == other.inset_credit
+            && self.positioned_flags == other.positioned_flags
             && self.resolved_deps == other.resolved_deps
     }
 
@@ -690,6 +690,7 @@ impl SimpleTree {
             deps,
             hints,
             has_leaf: false,
+            has_old_baselines: Default::default(),
         };
         let index = self.free.pop().unwrap_or_else(|| {
             let i = self.slots.len().try_into().expect("node table exhausted");

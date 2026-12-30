@@ -44,7 +44,16 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. Standalone apps have no host login. The author must reset navigation
+generation. In a single-window iOS account development app, the login worker
+owns the realm and its reply queue. A login change drops both. A navigation
+reset retires only the actor. When the door queues a call, the engine’s
+ticket boundary identifies calls from before the last reset. Calls from the
+reset action itself belong to the new epoch. The worker checks the issuing
+epoch before dispatch and the door checks it again at delivery, even after
+waiting for the store lease. A token refresh preserves the login and realm.
+The account worker accepts one result per call with no pending host
+operations. Declared HTTP sources own authenticated requests.
+In apps without a host login the author must reset navigation
 at sign-out and on every change of user. State changes alone preserve the
 realm. Every navigation reset retires it. Unguarded resets stay local to the
 window. Guarded routes keep their existing shared authentication fence.

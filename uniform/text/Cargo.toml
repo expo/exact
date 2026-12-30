@@ -16,3 +16,6 @@ skrifa = { version = "0.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 exact-text = { path = "../../text/engine" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_lent_fonts)"] }

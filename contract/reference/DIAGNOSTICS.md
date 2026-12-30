@@ -6294,7 +6294,7 @@ a `…` on the slot's chain in `…`: …, and the slot's fill would not show
 ### `lower-anatomy-slot-placement`
 
 ```text
-`children` in `…` is …: a library component places its slot unconditionally
+`children` in `…` is …. Place it once outside any branch, loop or component call. For conditional or forwarded content, declare `@content: view` in place of `slot`, place `@content` in the body and fill `@content:` at the call.
 `…` declares `slot` and places no `children`: a library component places its slot once
 `…` places `children` again (the first at line …): a library component places its slot once
 ```
@@ -7145,9 +7145,10 @@ component A:
 ### `lower-decoration-field`
 
 ```text
-A field draws either `atoms` or `decorations`. Remove one
 An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
-`decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
+Remove either `atoms` or `decorations`
+The `…` of `decoration …` can change line breaks on `text`. Remove `…` or keep that decoration in a separate file
+`decorations` paints a `text` with its own string outside an inline run or SVG, a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
 ```
 
 ### `lower-decoration-style`

@@ -699,7 +699,7 @@ impl Report<'_> {
                     }
                 }
                 Some(PropId::Decorations) => self.refuse(
-                    "Windows does not support `decorations`. Omit it to keep the plain editable field. Use a plain `textarea` or text `input` on the web or in a standalone Android, iOS or macOS app."
+                    "Windows does not support `decorations`. Omit it or target the web, iOS or macOS. Android supports it on plain fields."
                         .into(),
                     Some(site),
                 ),

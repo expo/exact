@@ -80,7 +80,8 @@ private final class ParagraphContainer: NSTextContainer {
     -> NSAttributedString
   {
     #if TYPOGRAPHY
-      return paragraphText(level(source), white)
+      let painted = labelHighlights(host, id)?(source) ?? source
+      return paragraphText(level(painted), white)
     #else
       return source
     #endif
@@ -187,6 +188,15 @@ private final class ParagraphContainer: NSTextContainer {
     style.lineBreakStrategy = []
     display([.font: font, .paragraphStyle: style, .foregroundColor: host.labelInk(ink)])
   #endif
+}
+
+@MainActor func clearParagraphSelections(_ host: SessionView) {
+  for case let reader as SelectableParagraph in host.views.values
+  where reader.selectedRange.length > 0 {
+    reader.selectedRange = NSRange()
+    if reader.isFirstResponder { reader.resignFirstResponder() }
+    reader.delegate?.textViewDidChangeSelection?(reader)
+  }
 }
 
 @MainActor func resetRecycledParagraph(_ host: SessionView, _ view: UIView) {
