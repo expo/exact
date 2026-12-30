@@ -71,7 +71,7 @@ pub(super) fn open(
         page.note_popover(plan, at);
     }
     if census.native {
-        for key in crate::census::sites(&authored) {
+        for key in crate::census::sites(site, &authored) {
             if !census.drops(&key) {
                 census.record(key, "markup");
             }
@@ -149,7 +149,7 @@ pub(super) fn open(
         if !*live {
             for id in authored.bindings.iter() {
                 if !page.active.bound(site, plan.binding(id).id) {
-                    census.record(format!("binding {}", id.0), "markup");
+                    census.record(crate::census::binding_key(site, id), "markup");
                 }
             }
         }
@@ -733,7 +733,7 @@ pub(super) fn open(
                 && !*live
                 && !crate::active::reads_state(plan, b.expr)
             {
-                census.record(format!("binding {}", binding.0), "markup");
+                census.record(crate::census::binding_key(site, binding), "markup");
             }
         }
         census.record(key, "markup");
