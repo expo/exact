@@ -9,14 +9,29 @@ final class AudioModule: ExactModule {
   private var take = 0
   private var duration = 0.0
   private var startClockMs: Double?
+  private var looping = false
   private var playing: (AVAudioEngine, AVAudioPlayerNode)?
 
   func scheduleSounds(context: CallContext, args: LocalAudio_ScheduleSoundsArgs) async throws
     -> Double
   {
+    try await schedule(durationMs: args.durationMs, loop: false) {
+      try Self.mix(args.durationMs, args.samples, args.cues)
+    }
+  }
+
+  func loopSounds(context: CallContext, args: LocalAudio_LoopSoundsArgs) async throws -> Double {
+    try await schedule(durationMs: args.durationMs, loop: true) {
+      try Self.mix(args.durationMs, args.samples, args.cues)
+    }
+  }
+
+  private func schedule(
+    durationMs: Int64, loop: Bool, mix: @escaping @Sendable () throws -> [Float]
+  ) async throws -> Double {
     issued += 1
     let ticket = issued
-    let frames = try await Task.detached { try Self.mix(args) }.value
+    let frames = try await Task.detached(operation: mix).value
     try Task.checkCancellation()
     guard ticket > retiredThrough else { throw CancellationError() }
 
@@ -35,10 +50,13 @@ final class AudioModule: ExactModule {
     retiredThrough = ticket
     playing?.0.stop()
     playing = (engine, player)
-    duration = Double(args.durationMs)
+    duration = Double(durationMs)
+    looping = loop
     take = ticket
     startClockMs = nil
-    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) {
+    player.scheduleBuffer(
+      buffer, at: nil, options: loop ? .loops : [], completionCallbackType: .dataPlayedBack
+    ) {
       @Sendable [weak self, weak engine] _ in
       // An engine stop also triggers this callback. Sample its state before the actor hop.
       let interrupted = engine?.isRunning != true
@@ -57,7 +75,8 @@ final class AudioModule: ExactModule {
     if let (engine, _) = playing, !engine.isRunning { finish(reset: true) }
     let ms = playing == nil ? duration : measure()
     return TransportPosition(
-      take: Double(take), timeMs: min(duration, max(0, ms)), startClockMs: startClockMs)
+      take: Double(take), timeMs: looping ? max(0, ms) : min(duration, max(0, ms)),
+      startClockMs: startClockMs)
   }
 
   /// Returns the player's position, and notes when its first frame reached the output on the
@@ -67,7 +86,7 @@ final class AudioModule: ExactModule {
       let time = player.playerTime(forNodeTime: render), time.sampleRate > 0
     else { return 0 }
     let ms = Double(time.sampleTime) * 1000 / time.sampleRate
-    if render.isHostTimeValid {
+    if render.isHostTimeValid && (!looping || startClockMs == nil) {
       #if os(iOS)
         let latency = AVAudioSession.sharedInstance().outputLatency
       #else
@@ -90,6 +109,7 @@ final class AudioModule: ExactModule {
   }
 
   private func finish(reset: Bool) {
+    looping = false
     if reset {
       take = 0
       duration = 0
@@ -101,13 +121,15 @@ final class AudioModule: ExactModule {
     playing = nil
   }
 
-  nonisolated private static func mix(_ args: LocalAudio_ScheduleSoundsArgs) throws -> [Float] {
+  nonisolated private static func mix(
+    _ durationMs: Int64, _ samples: [String], _ cues: [SoundCue]
+  ) throws -> [Float] {
     let invalid = ModuleCallError.invalidArgument(
       field: "samples", detail: "Check the sample bank and cue bounds.")
-    guard (1...10000).contains(args.durationMs), (1...16).contains(args.samples.count),
-      (1...128).contains(args.cues.count), args.samples.reduce(0, { $0 + $1.utf8.count }) <= 128000
+    guard (1...60000).contains(durationMs), (1...16).contains(samples.count),
+      (1...128).contains(cues.count), samples.reduce(0, { $0 + $1.utf8.count }) <= 128000
     else { throw invalid }
-    let bank = try args.samples.map { sample -> [Float] in
+    let bank = try samples.map { sample -> [Float] in
       guard let data = Data(base64Encoded: sample), !data.isEmpty, data.count.isMultiple(of: 2),
         data.base64EncodedString() == sample
       else { throw invalid }
@@ -116,16 +138,17 @@ final class AudioModule: ExactModule {
         return Float(Int16(bitPattern: bits)) / 32768
       }
     }
-    var frames = [Float](repeating: 0, count: Int(args.durationMs) * 48)
-    for cue in args.cues {
+    var frames = [Float](repeating: 0, count: Int(durationMs) * 48)
+    for cue in cues {
       guard bank.indices.contains(Int(cue.sample)), (0...1).contains(cue.gain),
-        (0..<Double(args.durationMs)).contains(cue.atMs)
+        (0..<Double(durationMs)).contains(cue.atMs)
       else { throw invalid }
       let start = Int((cue.atMs * 48).rounded())
       let sound = bank[Int(cue.sample)]
       guard start + sound.count <= frames.count else { throw invalid }
       for i in sound.indices { frames[start + i] += sound[i] * Float(cue.gain) }
     }
-    return frames.map { min(1, max(-1, $0)) }
+    for i in frames.indices { frames[i] = min(1, max(-1, frames[i])) }
+    return frames
   }
 }

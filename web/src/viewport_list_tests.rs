@@ -107,6 +107,21 @@ if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]
     );
 }
 #[test]
+fn adopt_dynamic_symbol_and_its_next_sibling() {
+    let adoption = adopt_own_site(COLD.to_owned(), false, true).unwrap();
+    let check = r#"
+const field={localName:'input',dataset:{k:'n4'}};
+const art={localName:'svg',dataset:{k:'n3'},nextElementSibling:field};
+const photo={localName:'img',dataset:{k:'n3'},nextElementSibling:art};
+const other={localName:'svg',dataset:{k:'n30'},nextElementSibling:photo};
+adopt({firstElementChild:other},[{tag:'svg',key:'svg:n3:a'},{tag:'input',key:'n4:a'}]);
+if(other.dataset.k!=='n30'||photo.dataset.k!=='n3')throw Error('wrong element');
+if(art.dataset.k!=='svg:n3:a'||field.dataset.k!=='n4:a')throw Error('lost row');
+"#;
+    check_script(&format!("{adoption}{check}"), "");
+}
+
+#[test]
 fn viewport_retains_keys_without_staging_row_arrays() {
     let compiled = contained_plan();
     let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";

@@ -304,6 +304,53 @@ pub(super) fn assertion(step: &Step) -> Result<(String, String, TestComparison),
     Ok((format!("{label} {path}"), path.clone(), comparison))
 }
 
+pub(super) fn sound_request(step: &Step) -> (String, Op) {
+    let Step::ExpectSound {
+        src,
+        present,
+        at,
+        gain,
+        ends,
+        playback_rate,
+        pan,
+        by,
+        ..
+    } = step
+    else {
+        unreachable!()
+    };
+    let mut label = format!(
+        "expected sound {} {src:?}",
+        if *present { "has" } else { "missing" }
+    );
+    for (key, value) in [
+        ("at", at),
+        ("gain", gain),
+        ("ends", ends),
+        ("playbackRate", playback_rate),
+        ("pan", pan),
+    ] {
+        if let Some(value) = value {
+            label.push_str(&format!(" {key} {value}"));
+        }
+    }
+    if let Some(by) = by {
+        label.push_str(&format!(" by {by}"));
+    }
+    (
+        label,
+        Op::TestSound {
+            src: src.clone(),
+            at: *at,
+            gain: *gain,
+            ends: *ends,
+            rate: *playback_rate,
+            pan: *pan,
+            by: by.clone(),
+        },
+    )
+}
+
 pub(super) fn request(step: &Step) -> Result<(String, Op), String> {
     let (label, path, comparison) = assertion(step)?;
     Ok((label, Op::TestMatches { path, comparison }))
