@@ -119,6 +119,7 @@ paths = [
     "apps/apple-list/a-rotor.contract",
     "apps/apple-list/visible.contract",
     "apps/apple-navigation",
+    "apps/duo-lab/favorites.contract",
     "apps/fieldbook",
     "apps/apple-list/disclosure.contract",
     "apps/hello",
