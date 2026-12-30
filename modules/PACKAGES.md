@@ -499,9 +499,11 @@ scope a standard package grant to an origin.
 
 ### `@exact/vision`
 
-On iOS and macOS, add `"packages": ["@exact/vision"]` to `app.json`.
+Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
+three calls. Android supports only `detectFaces` and bundles the offline
+ML Kit detector only when you call it.
 For a file, grant read access to its folder, for example
-`"grants": ["fs.read app:/data"]`. You can also pass a photo ID from
+`"grants": ["fs.read app:/data"]`. On Apple hosts you can also pass a photo ID from
 `pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
 still shows the shot. Each viewfinder keeps its own shot. These session
 pictures need no file grant. Changing the folders that Vision may read
@@ -556,6 +558,7 @@ of it, or that the person looks at the camera. Check these fields:
 | `pose` | Angles in degrees. `yaw` is positive when the person turns to their left, `pitch` when they look up, and `roll` when they lean their head to their left. |
 | `landmarks` | Outlines of the features found, each with a `type` (`eye`, `mouth` or `nose`) and its points in `locations`. Vision also guesses the features it cannot see, so two eyes and a mouth do not prove a whole face. |
 | `faceCaptureQuality` | From 0 to 1, or `none`. Use it to compare photos of the same person. |
+| `android` | On Android, `leftEyeOpenProbability` and `rightEyeOpenProbability` are each a number from 0 to 1 or `none`. On Apple hosts the whole record is `none`. |
 
 The names follow the
 [Shape Detection API](https://wicg.github.io/shape-detection-api/#face-detection-api).
@@ -626,6 +629,18 @@ component Portrait(src: string, box: VisionBox, width: number):
 ```
 
 The crop changes only what the screen shows. The file keeps the whole photo.
+
+On Android, grant `fs.read app:/tmp` to run this example on a photo from
+`pickMedia` or to check the path from `takeStillPhoto` before discarding it.
+For a saved photo under `app:/data`, grant `fs.read app:/data` and use
+[the visitor example](packages/vision/tests/visitor/app.contract).
+To catch a blink, ask for another photo when either available eye probability
+is below 0.3. ML Kit returns points for the eyes and nose and up to three for
+the mouth. It reports no capture quality. The detector works on a copy with
+at most 2048 pixels per side and looks for faces about a tenth of its width
+or larger. Use the dimensions in the answer for the box and points.
+Check thresholds on the devices you use. The two detectors can disagree
+by several degrees.
 
 ### `@exact/barcode-scanner`
 

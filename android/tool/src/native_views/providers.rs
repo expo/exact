@@ -75,6 +75,7 @@ pub(super) fn granted(
             local::sign_in_provider(plan, id, sign_in::schema(), Target::Android)
         }
         scanner::ID => local::scanner::linked(plan),
+        local::vision::PACKAGE_ID => local::vision::linked(plan, id),
         language_model::ID => local::language_model::linked(plan, id),
         _ => {
             exact_core_plan::native_tables::reads_audio_level(plan, local::reads_level)?;
