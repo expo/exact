@@ -10,6 +10,7 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import android.provider.DocumentsContract as Docs
 import android.provider.OpenableColumns
 import java.io.File
@@ -42,8 +43,7 @@ class Files : ContentProvider() {
     val reads = mutableListOf<String>()
 
     val tree = Docs.buildTreeDocumentUri(FILES, "root")
-    var loading = false
-    var noExtras = false
+    var extras: Bundle? = Bundle()
     val children = mutableMapOf<String, List<String>>()
 
     fun photo(key: String, name: String) {
@@ -68,13 +68,13 @@ class Files : ContentProvider() {
     override fun query(uri: Uri, columns: Array<String>?, where: String?, values: Array<String>?, order: String?): Cursor {
         if (uri.lastPathSegment == "children") {
             return object : MatrixCursor(columns!!) {
-                override fun getExtras(): android.os.Bundle? = if (noExtras) null else android.os.Bundle().apply {
-                    putBoolean(Docs.EXTRA_LOADING, loading)
-                }
+                override fun getExtras() = this@Files.extras
             }.apply {
                 for (key in children.getValue(Docs.getDocumentId(uri))) {
                     val mime = when {
                         key in children -> Docs.Document.MIME_TYPE_DIR
+                        key == "null" -> null
+                        key == "empty" -> ""
                         key == "note" -> "text/plain"
                         else -> "image/png"
                     }
@@ -220,24 +220,59 @@ class FilePickerTest {
     @Test fun aProviderCanOmitExtrasButCannotDeliverAPartialListing() {
         provider.children["root"] = listOf("a")
         provider.photo("a", "a.png")
-        provider.loading = true
-        album()
-        choose(provider.tree)
-        assertEquals(listOf(FILE_ERROR) to "", sent.single())
+        for (extra in listOf(
+            Bundle().apply { putBoolean(Docs.EXTRA_LOADING, true) },
+            Bundle().apply { putString(Docs.EXTRA_ERROR, "Offline") },
+        )) {
+            provider.extras = extra
+            album()
+            choose(provider.tree)
+            assertEquals(listOf(FILE_ERROR) to "", sent.single())
+            sent.clear()
+        }
         assertTrue(provider.reads.isEmpty())
-        provider.noExtras = true
-        album()
-        choose(provider.tree)
-        assertEquals("Album/a.png", delivered().single()[1])
+        for (extra in listOf(null, Bundle().apply { putString(Docs.EXTRA_ERROR, null) },
+            Bundle().apply { putString(Docs.EXTRA_ERROR, "") })) {
+            provider.extras = extra
+            mount("image/*", folder = true)
+            picker.open(INPUT, GENERATION)
+            choose(provider.tree)
+            assertEquals("Album/a.png", delivered().single()[1])
+        }
         assertEquals("Import, a.png", scene.nodes.getValue(INPUT).label)
         mount("")
         assertEquals("Import, Choose file", scene.nodes.getValue(INPUT).label)
     }
 
+    @Test fun anAlbumNeedsItsOwnName() {
+        provider.children["root"] = listOf("a")
+        provider.photo("a", "a.png")
+        for (name in listOf(null, "", " ", ".", "..", "Album/")) {
+            provider.names["root"] = name
+            album()
+            choose(provider.tree)
+            assertEquals(name, listOf(FILE_ERROR) to "", sent.single())
+            sent.clear()
+        }
+        assertTrue(provider.reads.isEmpty())
+    }
+
+    @Test fun anImageWithoutAProviderTypeUsesItsExtension() {
+        shadowOf(android.webkit.MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("png", "image/png")
+        provider.children["root"] = listOf("null", "empty", "note")
+        provider.photo("null", "a.PNG")
+        provider.photo("empty", "b.png")
+        provider.photo("note", "c.png")
+        album()
+        choose(provider.tree)
+        assertEquals(listOf("Album/a.PNG", "Album/b.png"), delivered().map { it[1] })
+        assertTrue(delivered().all { it[2] == "image/png" })
+    }
+
     @Test fun aFolderNameCannotAddAnEmptyOrParentPathComponent() {
-        val keys = listOf("a", "b", "c", "d")
+        val keys = listOf("a", "b", "c", "d", "e")
         provider.children["root"] = keys
-        for ((key, name) in keys.zip(listOf(".", "..", "", null))) {
+        for ((key, name) in keys.zip(listOf(".", "..", "", null, "folder/"))) {
             provider.names[key] = name
             provider.children[key] = listOf("$key.png")
             provider.photo("$key.png", "$key.png")
@@ -245,6 +280,15 @@ class FilePickerTest {
         album()
         choose(provider.tree)
         assertEquals(keys.map { "Album/file/$it.png" }, delivered().map { it[1] })
+    }
+
+    @Test fun unfilteredFilesCanLackATypeOrUsableName() {
+        provider.children["root"] = listOf("null")
+        provider.photo("null", "unnamed/")
+        mount("", folder = true)
+        picker.open(INPUT, GENERATION)
+        choose(provider.tree)
+        assertEquals(listOf("Album/file", "application/octet-stream", "4"), delivered().single().drop(1))
     }
 
     @Test fun anEntryWithoutAnIdFailsTheWholeSelection() {
@@ -270,6 +314,11 @@ class FilePickerTest {
         album()
         choose(provider.tree)
         assertEquals(listOf(FILE_ERROR) to "too-many-files", sent.single())
+        assertNull(ShadowToast.getLatestToast())
+        takes = false
+        album()
+        choose(provider.tree)
+        assertEquals("Choose a folder with at most 10,000 matching files.", ShadowToast.getTextOfLatestToast())
         assertTrue(provider.reads.isEmpty())
         assertEquals(0, left())
     }

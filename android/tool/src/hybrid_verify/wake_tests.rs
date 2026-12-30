@@ -235,6 +235,7 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
     let select = "select aria-label=\"Size\":\n      option \"Small\" value=\"s\"";
     let (none, date): (&[_], &[_]) = (&[], &["ExactPickerHost"]);
     let files: &[_] = &["FileInputHost"];
+    let folders: &[_] = &["FileInputHost", "FolderOverflow"];
     let (time, menu): (&[_], &[_]) = (&["ExactPickerHost", "TimePickerKt"], &["SelectHost"]);
     for (control, picker) in [
         ("text \"Hello\"", none),
@@ -243,6 +244,10 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
         ("input type=\"time\" aria-label=\"Time\"", time),
         ("input type=\"datetime-local\" aria-label=\"At\"", time),
         ("input type=\"file\" aria-label=\"Import\"", files),
+        (
+            r#"input type="file" webkitdirectory=true aria-label="Album""#,
+            folders,
+        ),
         (select, menu),
     ] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
@@ -250,10 +255,14 @@ fn only_apps_with_a_date_a_file_input_or_a_select_ship_its_picker() {
             let dex = classes.iter().map(|c| format!("exact.android.{c}"));
             verify(&plan, false, &dex.collect(), "").is_ok()
         };
-        for present in [none, date, time, files, menu] {
+        for present in [none, date, time, files, folders, menu] {
             assert_eq!(ships(present), picker == present, "{control}, {present:?}");
         }
+        let mut unoptimized = picker.to_vec();
+        unoptimized.push("FileFoldersKt");
+        assert_eq!(ships(&unoptimized), picker == folders, "{control}");
         for stub in [
+            "FileFoldersStubKt",
             "ExactPickerHostStubKt",
             "FilePickerStubKt",
             "TimePickerStubKt",

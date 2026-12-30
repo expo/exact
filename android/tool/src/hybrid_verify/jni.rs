@@ -133,6 +133,7 @@ fn bridge_classes(
     let wall_clock = exact_core_link::plan_uses_android_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let sounds = exact_core_plan::sounds_required(plan);
+    let folders = exact_core_plan::folder_input(plan);
     let progress =
         (std::iter::once(plan).chain(widgets)).any(exact_core_link::plan_uses_android_progress);
     let widgets = dex.contains(super::widgets::NATIVE);
@@ -170,6 +171,14 @@ fn bridge_classes(
         ("ExactPickerHostStubKt", false, &[]),
         ("FileInputHost", needs_file_picker(plan), &[]),
         ("FilePickerStubKt", false, &[]),
+        // R8 can inline the tree reader. Both D8 and R8 keep the exception that identifies overflow.
+        ("FolderOverflow", folders, &[]),
+        (
+            "FileFoldersKt",
+            folders && dex.contains("exact.android.FileFoldersKt"),
+            &[],
+        ),
+        ("FileFoldersStubKt", false, &[]),
         ("ShowPickerKt", uses_show_picker(plan), &[]),
         ("ShowPickerStubKt", false, &[]),
         ("TimePickerKt", needs_time_picker(plan), &[]),

@@ -107,10 +107,10 @@ internal class FileAccept(accept: String) {
 }
 
 /** A provider chooses the name, so this takes the part after any folder, without control characters. */
-internal fun leaf(name: String?): String {
+internal fun leaf(name: String?): String? {
     val leaf = name.orEmpty().substringAfterLast('/').filterNot(Char::isISOControl).trim()
     // Half a surrogate pair cannot reach the session. Encoding replaces it.
-    return if (leaf in setOf("", ".", "..")) "file" else leaf.encodeToByteArray().decodeToString()
+    return if (leaf in setOf("", ".", "..")) null else leaf.encodeToByteArray().decodeToString()
 }
 
 /** A name for the copy that `app:` URLs can hold. The index keeps two files of one name apart. */
@@ -139,7 +139,7 @@ private fun ContentResolver.sources(files: List<Uri>, asked: FileRequest): List<
     if (files.any { it.scheme != ContentResolver.SCHEME_CONTENT }) throw IOException("Missing provider")
     if (FILE_FOLDERS && asked.folder) return folderFiles(files.single(), asked.accept)
     return files.map { uri ->
-        val name = leaf(displayName(uri))
+        val name = leaf(displayName(uri)) ?: "file"
         val mime = getType(uri).orEmpty().ifEmpty { "application/octet-stream" }
         if (!asked.accept.takes(name, mime)) throw IOException("The input does not take this file")
         PickSource(uri, name, mime)

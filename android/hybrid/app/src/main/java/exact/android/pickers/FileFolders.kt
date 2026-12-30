@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract as Docs
 import android.provider.DocumentsContract.Document
+import android.webkit.MimeTypeMap
 import java.io.IOException
 
 internal const val FOLDER = 512
@@ -16,7 +17,7 @@ internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<Pi
     val root = Docs.getTreeDocumentId(tree)
     val name = displayName(Docs.buildDocumentUriUsingTree(tree, root))
     val pending = ArrayDeque<Pair<String, String>>()
-    pending.add(root to leaf(name ?: throw IOException("Missing folder name")))
+    pending.add(root to (leaf(name) ?: throw IOException("Missing folder name")))
     val seen = hashSetOf(root)
     val files = ArrayList<PickSource>()
     val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
@@ -30,8 +31,11 @@ internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<Pi
             val type = it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
             while (it.moveToNext()) {
                 val id = it.getString(key) ?: throw IOException("Missing document ID")
-                val child = leaf(it.getString(title))
-                val mime = it.getString(type).orEmpty().ifEmpty { "application/octet-stream" }
+                val child = leaf(it.getString(title)) ?: "file"
+                val mime = it.getString(type).orEmpty().ifBlank {
+                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(child.substringAfterLast('.', "").lowercase())
+                        ?: "application/octet-stream"
+                }
                 if (mime == Document.MIME_TYPE_DIR) {
                     if (seen.add(id)) pending.add(id to "$path/$child")
                 } else if (accept.takes(child, mime)) {
@@ -40,7 +44,7 @@ internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<Pi
                 }
             }
             val extras = it.extras
-            if (extras != null && (extras.getBoolean(Docs.EXTRA_LOADING) || extras.containsKey(Docs.EXTRA_ERROR))) {
+            if (extras?.getBoolean(Docs.EXTRA_LOADING) == true || !extras?.getString(Docs.EXTRA_ERROR).isNullOrEmpty()) {
                 throw IOException("Incomplete folder listing")
             }
         }
