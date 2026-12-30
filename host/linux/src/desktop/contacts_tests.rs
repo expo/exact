@@ -75,6 +75,7 @@ const PAGE: &str = r#"component App:
 "#;
 
 const GRIP: f32 = 0.;
+const INNER: f32 = 40.;
 const INSIDE: f32 = 110.;
 const TALK: f32 = 180.;
 const HOLD: f32 = 210.;
@@ -149,7 +150,7 @@ async fn use_page() {
     logs(&hand, "inside:down 0 1 mouse true 5,5 0.5 false; ").await;
     cleared(&hand).await;
     // A button keeps its press, and the box around it hears the pointer.
-    hand.click("1", "Inner").await;
+    at(&hand, INNER, [50., 15.], &["click", "1"]).await;
     hand.shows(&status(0, 1)).await;
     logs(
         &hand,
@@ -214,6 +215,8 @@ async fn use_page() {
     hand.shows("Back").await;
     hand.click("1", "Back").await;
     hand.click("1", "Close").await;
+    hand.eventually(|w| labelled(w.upcast_ref(), "Close").is_none())
+        .await;
     at(&hand, HOLD, [20., 10.], &["click", "1"]).await;
     logs(
         &hand,

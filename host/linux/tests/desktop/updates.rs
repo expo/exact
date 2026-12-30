@@ -124,11 +124,11 @@ fn seeded_signed_gtk_only_compatible_content_reaches_the_next_opening() {
 #[test]
 #[ignore = "requires a GTK display"]
 fn seeded_before_unload_keeps_the_window_of_a_signed_release() {
-    use crate::desktop::close_tests::{window_tests, GUARD};
-    window_tests::held(
+    use crate::desktop::close_tests::{window_tests::use_guard, GUARD};
+    layers::tests::in_app(
         "updates::tests::seeded_before_unload_keeps_the_window_of_a_signed_release",
-        GUARD,
-        |kept| Box::pin(window_tests::use_guard(kept)),
+        contract::compile(GUARD).unwrap(),
+        use_guard(),
         |_, _| {
             let data = bytes_from_source("test.app", "Draft", false, GUARD);
             app(api::Provider::Plain, data).1.run()

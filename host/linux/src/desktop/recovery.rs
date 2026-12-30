@@ -365,6 +365,10 @@ fn group_recovery_on_gtk() {
                 .unwrap()
                 .vadjustment()
         };
+        // GTK scrolls to what gets the focus, in later frames.
+        let passed = Rc::new(Cell::new(false));
+        let far = passed.clone();
+        button("Far").connect_has_focus_notify(move |_| far.set(true));
         for (from, to) in MOVES {
             if from == "File 6" {
                 let axis = scroll(from);
@@ -376,6 +380,7 @@ fn group_recovery_on_gtk() {
             hand.key("space").await;
             hand.focused(to).await;
         }
+        assert!(!passed.get(), "the focus went by way of Far");
         assert_eq!(scroll("Far").value(), 0.);
         hand.0.close();
     });

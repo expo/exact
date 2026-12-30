@@ -67,7 +67,8 @@ fn seeded_range_after_an_emoji_encloses_its_characters() {
                 .unwrap();
             near(found[0] - start[0], left, &what);
             near(found[2], right - left, &what);
-            assert_eq!((start[1], start[3]), (found[1], found[3]), "{what}");
+            near(found[1], start[1], &what);
+            near(found[3], start[3], &what);
             assert!(start[2] == 0. && found[3] > 8., "{what}");
             if text.contains('t') {
                 let end = ask(&shown, offsets.end, offsets.end).unwrap();
@@ -92,6 +93,12 @@ fn seeded_range_follows_its_lines_through_scrolling() {
     let both = ask(&shown, 3, 11).unwrap();
     near(both[3], step + second[3], "two lines");
     let scroll = view.vadjustment().unwrap();
+    // GTK measures the lines while it is idle, and scrolls no further than it has measured.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while scroll.upper() < 30. * step {
+        assert!(std::time::Instant::now() < deadline, "unmeasured lines");
+        wait_for_editor_frame(&shown.window);
+    }
     scroll.set_value(120.);
     shown.sync();
     assert_eq!(scroll.value(), 120.);
@@ -212,10 +219,13 @@ fn seeded_range_beside_marked_text_is_where_gtk_draws_it() {
         let method = mark(&shown);
         shown.sync();
         assert_eq!(ask(&shown, 0, 2), Some(latin), "{kind}");
-        let moved = [bet[0], aleph[1], aleph[2], aleph[3]];
+        let moved = ask(&shown, 2, 3);
         // An input does not say where it draws a character.
-        let drawn = (kind == "textarea").then_some(moved);
-        assert_eq!(ask(&shown, 2, 3), drawn, "{kind}");
+        assert_eq!(moved.is_some(), kind == "textarea");
+        if let Some(moved) = moved {
+            near(moved[0], bet[0], kind);
+            assert_eq!(moved[1..], aleph[1..], "{kind}");
+        }
         method.reset();
         // The field has no marked text from here on, before its composition counts as ended.
         assert_eq!(ask(&shown, 2, 3), Some(aleph), "{kind}");

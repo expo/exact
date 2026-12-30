@@ -1304,7 +1304,9 @@ fn seeded_canvas_app_reports_a_size_after_the_frame_that_shows_it() {
 const FEED: &str = r#"component App:
   state pages = 0
   state log = ""
+  state shown = false
   action more(e: IntersectionObserverEntry):
+    shown = e.isIntersecting
     if e.isIntersecting:
       pages = pages + 1
   action say(name: string, value: string):
@@ -1316,7 +1318,7 @@ const FEED: &str = r#"component App:
           view height=400 flex-shrink=0
           column height=20 flex-shrink=0 intersect=more:
             text "Next page"
-      text `Pages ${pages}`
+      text `Pages ${pages} ${shown ? "in" : "out"}`
       input id="search" aria-label="Search" input=say("input ") change=say("change ")
       text log id="log"
       if pages > 5:
@@ -1384,18 +1386,20 @@ fn seeded_canvas_window_tells_an_element_that_it_scrolled_into_view() {
     alone(
         "canvas::tests::seeded_canvas_window_tells_an_element_that_it_scrolled_into_view",
         async {
-            let hand = Hand::opened("Pages 0").await;
+            let hand = Hand::opened("Pages 0 out").await;
             let next = labelled(hand.0.upcast_ref(), "Next page").unwrap();
             let port = next.ancestor(gtk4::ScrolledWindow::static_type());
             let axis = port.and_downcast::<gtk4::ScrolledWindow>().unwrap();
             let axis = axis.vadjustment();
             axis.set_value(200.);
             axis.set_value(320.);
-            hand.shows("Pages 1").await;
+            hand.shows("Pages 1 in").await;
             axis.set_value(315.);
             axis.set_value(0.);
+            // The element hears of what a frame shows, so one frame has to show the page without it.
+            hand.shows("Pages 1 out").await;
             axis.set_value(320.);
-            hand.shows("Pages 2").await;
+            hand.shows("Pages 2 in").await;
             hand.0.close();
         },
         |name| show_window(name, plan, ()),

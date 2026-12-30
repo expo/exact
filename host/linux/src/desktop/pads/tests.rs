@@ -124,7 +124,14 @@ async fn use_a_controller() {
     let field = labelled(&root, "").unwrap();
     field.grab_focus();
     press(&mut pad, BTN_SOUTH);
-    quiet().await;
+    // The window presses for an event as it reads it.
+    for _ in 0..1000 {
+        if rustix::io::ioctl_fionread(&pad).unwrap() == 0 {
+            break;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    assert_eq!(rustix::io::ioctl_fionread(&pad).unwrap(), 0);
     button("Good").grab_focus();
     press(&mut pad, BTN_NORTH);
     hand.shows("1 good, 5 again").await;
@@ -143,7 +150,7 @@ async fn use_a_controller() {
     hand.0.close();
 }
 
-/// Let the window read what the controller sent, before the page changes again.
+/// Let the page change before the next look at it.
 async fn quiet() {
     glib::timeout_future(Duration::from_millis(100)).await;
 }

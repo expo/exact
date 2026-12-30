@@ -278,7 +278,7 @@ pub(super) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
 
 #[cfg(test)]
 #[path = "../../tests/desktop/projection.rs"]
-mod tests;
+pub(super) mod tests;
 
 pub(super) struct Channels {
     pub open_web: Box<dyn Fn(String) + Send>,

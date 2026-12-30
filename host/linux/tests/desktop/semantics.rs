@@ -118,11 +118,22 @@ fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
     native
 }
 
-/// Waits for a frame with the keyboard focus. Wayland can map a window before it gives it the focus.
-pub(super) fn wait_for_focus(window: &Window) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+/// Gives the shown `window` the keyboard focus and waits for a frame with it. Wayland can map a
+/// window before it gives it the focus. An X display without a window manager gives a new window
+/// none once a test has moved the focus.
+pub(in crate::desktop) fn wait_for_focus(window: &Window) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     composition::wait_for_editor_frame(window);
-    while !window.is_active() {
+    let mut focus = None::<std::process::Child>;
+    if !window.is_active() && WidgetExt::display(window).backend().is_x11() {
+        let title = format!("Focus-{}-{:p}", std::process::id(), window.as_ptr());
+        window.set_title(Some(&title));
+        let search = ["search", "--sync", "--onlyvisible", "--name", &title];
+        let mut xdotool = std::process::Command::new("xdotool");
+        focus = Some(xdotool.args(search).arg("windowfocus").spawn().unwrap());
+    }
+    let mut asking = || (focus.as_mut()).is_some_and(|x| x.try_wait().unwrap().is_none());
+    while asking() || !window.is_active() {
         assert!(
             std::time::Instant::now() < deadline,
             "window did not activate"
