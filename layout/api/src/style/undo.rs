@@ -333,7 +333,7 @@ impl SimpleTree {
                 Display::Block | Display::Flex | Display::Grid | Display::GridLanes
             )
             && match old_s.position {
-                Position::Relative => true,
+                Position::Relative | Position::Sticky => true,
                 Position::Absolute => {
                     ps.position != Position::Static
                         && old_s.aspect_ratio.is_none()

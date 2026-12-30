@@ -21,7 +21,7 @@ pub(super) fn zero_gutter_overflow(s: &BoxStyle) -> bool {
 
 #[inline]
 fn reusable_child_style_ok(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
-    matches!(cs.position, Position::Static | Position::Relative)
+    in_flow(cs)
         && plain_placement(cs)
         && cs.block.is_none()
         && !info.has_text
