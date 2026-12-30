@@ -260,18 +260,23 @@ component App:
 fn markdown_keeps_bold_around_a_mention_and_link_syntax_inside_one_pill() {
     let kinds = r#"[{"name":"mention","prefix":"@"},{"name":"who","link":"who:"}]"#;
     let faces = r#"[{"source":"@ada","label":"Ada"}]"#;
-    let text = "**hi @ada there** [Sam](who:1) `@ada ` [@ada ](url)";
+    let text = "**hi @ada there** **[Sam](who:1) hi** `@ada ` [@ada ](url)";
     let source: Vec<_> = text.encode_utf16().collect();
     let tokens = exact_android::fields::atoms(&source, kinds, faces, false);
-    assert_eq!(tokens, r#"[[5,9,2,"Ada","Ada"],[18,30,1,"Sam","Sam"]]"#);
+    assert_eq!(tokens, r#"[[5,9,2,"Ada","Ada"],[20,32,1,"Sam","Sam"]]"#);
     let atoms = exact_markdown::Atoms::parse(kinds, faces);
     for reveal in [None, Some(exact_markdown::Range::new(5, 5))] {
         let rows = exact_android::fields::markdown::rows_with(&source, reveal, &atoms);
         assert!(rows
             .chunks_exact(3)
             .any(|r| r[0] <= 5 && r[1] >= 9 && r[2] > 0 && r[2] & 1 != 0));
+        assert!(
+            rows.chunks_exact(3)
+                .any(|r| r[0] <= 20 && r[1] >= 32 && r[2] == 1),
+            "{rows:?}"
+        );
         for row in rows.chunks_exact(3) {
-            assert!(row[..2].iter().all(|at| !(19..30).contains(at)), "{row:?}");
+            assert!(row[..2].iter().all(|at| !(21..32).contains(at)), "{row:?}");
         }
     }
 }

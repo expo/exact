@@ -101,11 +101,17 @@ internal open class PillEditText(context: Context) : EditText(context) {
     private fun targets(): List<PillSpan> {
         val text = text ?: return emptyList()
         if (!isEnabled || sendPill == null || BaseInputConnection.getComposingSpanStart(text) >= 0) return emptyList()
-        return text.pills(0, text.length).filter { it.atom!!.pressable }
+        if (this is ExactFieldHost.ExactEditText && inImeBatchEdit) return emptyList()
+        // Reused spans keep their insertion order when a pill is added before them.
+        return text.pills(0, text.length).filter { it.atom!!.pressable }.sortedBy(text::getSpanStart)
     }
 
-    private fun hit(event: MotionEvent) = targets().firstOrNull {
-        it.box.contains(event.x + scrollX - totalPaddingLeft, event.y + scrollY - totalPaddingTop)
+    private fun hit(event: MotionEvent): PillSpan? {
+        if (event.x < compoundPaddingLeft || event.x >= width - compoundPaddingRight ||
+            event.y < extendedPaddingTop || event.y >= height - extendedPaddingBottom) return null
+        val x = event.x + scrollX - compoundPaddingLeft
+        val y = event.y + scrollY - totalPaddingTop
+        return targets().firstOrNull { it.box.contains(x, y) }
     }
 
     private fun press(pill: PillSpan, meta: Int) {

@@ -46,24 +46,18 @@ pub fn rows_with(source: &[u16], reveal: Option<Range>, atoms: &exact_markdown::
         }
     };
     let mut quoted = quote_lookup();
+    // A metric boundary inside a replacement makes Android draw it twice. Move both
+    // ends of every run to the same edge so the opening character styles the whole pill.
+    let boundary = |at| {
+        let i = styled.atoms.partition_point(|a| a.range.end <= at);
+        match styled.atoms.get(i) {
+            Some(atom) if atom.range.start < at => atom.range.end,
+            _ => at,
+        }
+    };
     for span in &styled.spans {
-        // A metric span ending inside a replacement makes Android draw the pill twice.
-        // Keep the marks around the token and leave its internal link label to the pill.
-        let Range { mut start, mut end } = span.range;
-        let inside = |at| {
-            let i = styled.atoms.partition_point(|a| a.range.end <= at);
-            styled
-                .atoms
-                .get(i)
-                .map(|a| a.range)
-                .filter(|r| r.start < at)
-        };
-        if let Some(range) = inside(start) {
-            start = range.end;
-        }
-        if let Some(range) = inside(end) {
-            end = range.start;
-        }
+        let start = boundary(span.range.start);
+        let end = boundary(span.range.end);
         let marker = if quoted(start) { 0 } else { MARKER };
         let drawn = BOLD | ITALIC | CODE | STRIKE | LINK | marker;
         row(start, end, (span.style & drawn).into());
