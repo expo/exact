@@ -951,6 +951,56 @@ fn dev_preview_requires_a_native_host_and_an_exact_name() {
     }
 }
 
+#[test]
+fn dev_preview_leaves_unspecified_settings_to_the_window() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    fs::write(
+        &entry,
+        r#"component App:
+  view:
+    text "Root"
+
+preview "Narrow"(width=320, reduced-motion=false):
+  text "Row"
+
+preview "Default":
+  text "Row"
+"#,
+    )
+    .unwrap();
+    let mut session = contract::CompileSession::new();
+    let mut display = |name| {
+        let contract::PortCompiled::Ordinary(_, map) =
+            session.compile_dev_preview(&entry, "ios", name).unwrap()
+        else {
+            panic!("expected an ordinary plan")
+        };
+        map.preview_launch().unwrap().display.clone()
+    };
+    assert_eq!(
+        display("Narrow"),
+        json!({"width":320.0, "reduced-motion":false})
+    );
+    assert_eq!(display("Default"), json!({}));
+}
+
+#[cfg(target_os = "macos")]
+fn check_preview(listener: &Option<tempfile::TempDir>, dark: bool, font: u32) {
+    let dir = listener.as_ref().unwrap().path();
+    let mut actual = ios::preview(dir, &json!(true)).unwrap();
+    let labels = actual["labels"].take();
+    assert!(
+        labels.as_array().unwrap().contains(&json!(font)),
+        "{labels}"
+    );
+    actual.as_object_mut().unwrap().remove("labels");
+    assert_eq!(
+        actual,
+        json!({"applied":true, "width":320, "height":400, "dark":dark, "font":font})
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "opens the selected Contract preview in AppKit"]
@@ -971,12 +1021,14 @@ fn mac_preview_survives_a_missing_name_and_reloads_the_same_sample() {
             &format!(
                 r#"component Row(title: string, tap: action()):
   view:
-    button title press=tap
+    column:
+      text "Scale"
+      button title press=tap
 
 preview "Another":
   Row(title="Other sample")
 
-preview "{name}":
+preview "{name}"(width=320, height=400, scheme="dark", text-scale=1.5):
   Row(title="{value}")
 "#
             ),
@@ -998,6 +1050,20 @@ preview "{name}":
     let first = plan(&runner);
     assert!(first.contains("First value"));
     assert!(!first.contains("Other sample") && !first.contains("Ordinary root"));
+    let pid = runner.child.as_ref().unwrap().id();
+    check_preview(&runner.listener, true, 24);
+    let rows = app.path().join("rows.contract");
+    fs::write(
+        &rows,
+        fs::read_to_string(&rows)
+            .unwrap()
+            .replace("dark", "light")
+            .replace("1.5", "1.0"),
+    )
+    .unwrap();
+    runner.reload(&mut inputs).unwrap();
+    assert_eq!(runner.child.as_ref().unwrap().id(), pid);
+    check_preview(&runner.listener, false, 16);
     edit("Renamed", "Wrong value");
     assert!(runner.reload(&mut inputs).is_err());
     assert!(runner.child.as_mut().unwrap().try_wait().unwrap().is_none());
@@ -1033,12 +1099,14 @@ component App:
         "row.contract",
         r#"component Row(title: string, tap: action()):
   view:
-    button title press=tap
+    column:
+      text "Scale"
+      button title press=tap
 
 preview "Short":
   Row(title="First value")
 
-preview "Long":
+preview "Long"(width=320, height=400, scheme="dark", text-scale=1.5):
   Row(title="Another sample")
 "#,
     );
@@ -1060,6 +1128,14 @@ preview "Long":
     assert!(!sample.contains("First value") && !sample.contains("Ordinary root"));
     let pid = runner.launched_pid.unwrap();
     let rows = fs::read_to_string(app.path().join("row.contract")).unwrap();
+    check_preview(&runner.listener, true, 24);
+    write(
+        "row.contract",
+        &rows.replace("dark", "light").replace("1.5", "1.0"),
+    );
+    runner.reload(None).unwrap();
+    assert_eq!(runner.launched_pid, Some(pid));
+    check_preview(&runner.listener, false, 16);
     write("row.contract", &rows.replace("Long", "Missing"));
     assert!(runner.reload(None).is_err());
     assert!(pid_alive(pid));

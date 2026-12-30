@@ -1367,6 +1367,8 @@ struct MacTextMounts {
   var all = false, nodes = Set<UInt32>()
 }
 
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
+
 // A whole revision resets the system faces. The window resolves custom faces separately.
 struct MacUpdateFonts {
   private var faces: [(key: (CGFloat, UInt32, UInt32, UInt32, UInt32), font: NSFont)] = []
@@ -1376,7 +1378,8 @@ struct MacUpdateFonts {
     _ row: ExactSceneTextStyle?, _ style: MacTextStyleExtra?
   ) -> NSFont {
     let heading: ExactSceneHeading? = snapshot.row(id, .heading)
-    let size = CGFloat(heading?.size ?? snapshot.font(id) ?? Float(NSFont.systemFontSize))
+    let size = CGFloat(
+      heading?.size ?? snapshot.font(id) ?? previewFont(host) ?? Float(NSFont.systemFontSize))
     let weight = heading?.weight ?? row?.weight ?? 0
     let (family, slant, numeric) = (style?.family ?? 0, style?.slant ?? 0, style?.numeric ?? 0)
     return resolveMacCustomFont(host, family, size, weight, slant, numeric)

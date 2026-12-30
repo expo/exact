@@ -771,7 +771,9 @@ fn macos_wave4_dogfood_regressions_hold() {
 
     // 2. Default font size parity (`NSFont.systemFontSize`, never hardcoded 15pt).
     assert!(!applier.contains("snapshot.font(id) ?? 15"));
-    assert!(applier.contains("snapshot.font(id) ?? Float(NSFont.systemFontSize)"));
+    assert!(
+        applier.contains("snapshot.font(id) ?? previewFont(host) ?? Float(NSFont.systemFontSize)")
+    );
 
     // 3. Native `<button>` face detection ignores zero-sized child text nodes.
     assert!(applier.contains("cn.width > 0.5 && cn.height > 0.5"));

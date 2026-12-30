@@ -165,6 +165,7 @@ pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>
                         | "hello.plan"
                         | "hello.sites"
                         | "hello.selections"
+                        | "preview.json"
                         | "_CodeSignature/CodeResources"
                         | "exact-cohort.json"
                         | "embedded.mobileprovision"
@@ -298,6 +299,10 @@ pub(super) fn publish(
     // The running app reads source positions and styles from the tables of its own plan.
     let save = edit(next.path, true)?;
     send_edit(dir, &save)?;
+    let display = next.path.join("preview.json");
+    if display.is_file() {
+        preview(dir, &serde_json::from_slice(&std::fs::read(display)?)?)?;
+    }
     *running = built;
     Ok(())
 }
@@ -322,7 +327,7 @@ pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
-fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
+fn exchange(dir: &Path, bytes: &[u8], binary: bool) -> Result<Vec<u8>> {
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,
@@ -345,14 +350,31 @@ fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
     let timeout = Some(Duration::from_secs(10));
     socket.set_read_timeout(timeout)?;
     socket.set_write_timeout(timeout)?;
-    socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    if binary {
+        socket.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    }
     socket.write_all(bytes)?;
     let mut reply = String::new();
     BufReader::new(socket).read_line(&mut reply)?;
     if !reply.ends_with('\n') {
-        return Err("The simulator closed the connection before completing its reply.".into());
+        return Err(
+            "The development host closed the connection before completing its reply.".into(),
+        );
     }
-    applied(reply.as_bytes())
+    Ok(reply.into_bytes())
+}
+
+fn send_edit(dir: &Path, bytes: &[u8]) -> Result<()> {
+    applied(&exchange(dir, bytes, true)?)
+}
+
+/// Both development hosts accept a display record on the launcher's private socket.
+pub(super) fn preview(dir: &Path, display: &serde_json::Value) -> Result<serde_json::Value> {
+    let mut message = serde_json::to_vec(&serde_json::json!({"preview": display}))?;
+    message.push(b'\n');
+    let reply = exchange(dir, &message, false)?;
+    applied(&reply)?;
+    Ok(serde_json::from_slice(&reply)?)
 }
 
 pub(super) fn applied(reply: &[u8]) -> Result<()> {
@@ -368,7 +390,7 @@ pub(super) fn applied(reply: &[u8]) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn send_edit(_: &Path, _: &[u8]) -> Result<()> {
+fn exchange(_: &Path, _: &[u8], _: bool) -> Result<Vec<u8>> {
     Err("Simulator edits require macOS.".into())
 }
 

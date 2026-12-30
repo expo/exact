@@ -1051,6 +1051,10 @@ pub(super) fn compile_and_link(
         bridge += "uint8_t exact_session_tool(void *, uint32_t, uint32_t, uint32_t, const uint8_t *, size_t, double *, bool *);\n";
     }
     bridge += "#include \"Clock.h\"\n";
+    if ctx.resident.is_some_and(|recipe| recipe.preview) {
+        sources.push(root().join("apple/preview/PreviewDisplay.swift"));
+        sources.push(root().join("apple/preview/PreviewFrame.swift"));
+    }
     if ctx.resident.is_some() {
         bridge += &format!(
             "#include \"{}\"\n",

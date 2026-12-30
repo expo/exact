@@ -440,9 +440,11 @@ extension ExactMacAppDelegate {
   func replacePrimarySession(_ view: SessionView) { sessionView = view }
 }
 
+@inline(__always) private func mountPreview(_: NSWindow, _: some NSView) -> Bool { false }
+
 @MainActor func mountMacSession(_ view: SessionView, in win: ExactWindow) {
   view.autoresizingMask = [.width, .height]
   if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-  placeMacPage(win, view)
+  if !mountPreview(win, view) { placeMacPage(win, view) }
   (win.sessionView, win.initialFirstResponder) = (view, view)
 }

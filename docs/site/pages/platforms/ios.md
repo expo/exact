@@ -26,7 +26,23 @@ The first run can take several minutes to prepare the Simulator host. The termin
 
 To open one named example on the prebuilt Simulator host, run `exact dev ios --preview "Long title"`. Use the exact name of a `preview` in `app.contract` or one of its imports. Omitted callbacks do nothing. A save that needs a new view tree reopens the selected preview automatically. If an edit breaks the sample or renames it, the last working sample stays open until the selected name builds again.
 
-The sample uses the Simulator’s size, appearance and text settings. Run `contract previews app.contract --verify --json` to check the declared settings. The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
+For example, add this row and preview beside your app component.
+
+```contract
+component Row(title: string):
+  view:
+    column padding=16:
+      text title
+
+preview "Long title"(width=320, height=400, scheme="dark", text-scale=1.5):
+  Row(title="Long title")
+```
+
+The outline marks a 320 × 400 point viewport. Change `width` to `600` and save. If the example is wider than the screen, Exact lays it out at 600 points and scales it down to fit. Edit `scheme` or `text-scale` to see the same row change in place. A scale of 1.5 sets the root font to 24 points. Omit an option to follow the Simulator. The settings apply only to the preview window.
+
+Use `reduced-motion=true` to test a reduced motion media query. To check a countdown with a fixed `now`, run `contract previews app.contract --verify --json`. The Simulator uses its live clock.
+
+The preview leaves out the app root’s background tasks. A sample that makes no app calls can open even if `app.ts` imports `exact:secrets`.
 
 Previews that need a separate native link, such as a local Swift provider or `text-wrap="balance"`, cannot run here. For example, in `apps/shop`, try `exact dev ios --preview "Skeleton · Reduced Motion"`. Both `ProductCard` examples use balanced text. A split view needs a CLI built from an Exact checkout. Swift provider setup is unsupported.
 

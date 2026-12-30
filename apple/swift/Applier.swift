@@ -634,9 +634,8 @@ final class SessionView: UIView {
     #endif
     return bounds
   }
-  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
-    super.traitCollectionDidChange(previous)
-    (bodyFont, typographyCache) = (nil, nil)
+  @inline(__always) func refreshBodyFonts() {
+    (bodyFont, typographyCache) = (previewBody(self), nil)
     for (id, view) in views {
       if let label = view as? UILabel {
         label.font = platformFont(id)
@@ -646,6 +645,10 @@ final class SessionView: UIView {
       }
       controlFace(id)
     }
+  }
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    refreshBodyFonts()
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
     if colourChanged { scheduleHatchAppearanceRefresh(self) }
     #if APPEARANCE
@@ -1174,6 +1177,7 @@ private func refreshMountedOwners(_: some UIView) {}
 private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UIFont { f }
 /// `ContextClick` replaces this for an app that handles `contextmenu`.
 @inline(__always) private func moveContextClick(_: some UIView, to _: UIWindow?) {}
+@inline(__always) private func previewBody(_: some UIView) -> UIFont? { nil }
 @inline(__always) private func bodyTextFont<T: UIView>(_: T, _ body: UIFont, _ size: Float)
   -> UIFont
 {

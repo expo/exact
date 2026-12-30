@@ -7,7 +7,7 @@ final class AppViewport {
   private struct Sample: Equatable {
     let size: CGSize
     let zoom: CGFloat
-    let font = Float(NSFont.systemFontSize)
+    var font = Float(NSFont.systemFontSize)
     let insets: SIMD4<Float>
     let window: WindowSample
   }
@@ -82,9 +82,10 @@ final class AppViewport {
     let points = macSessionInsets(view) ?? view.safeAreaInsets
     let safe = readsNativeChain ? points : view.pageZoom.insets(points)
     let edges = SIMD4(Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left))
-    let next = Sample(
+    var next = Sample(
       size: size, zoom: view.pageZoom.factor, insets: edges,
       window: source.sample(view, safe: points, view.pageZoom))
+    if let font = previewFont(view) { next.font = font }
     let changed = next != last
     var result: Int32 = 0
     if changed {
@@ -114,6 +115,8 @@ final class AppViewport {
     return result
   }
 }
+
+@inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
 
 @inline(__always) private func needsMarginSample<T>(_: T) -> Bool { false }
 
