@@ -191,6 +191,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "bookmark_dirty",
             "bookmark_overlays",
             "patched_fragment",
+            "has_rows",
         ],
     ),
     (

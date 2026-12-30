@@ -173,8 +173,10 @@ fn try_answer_cold_block_inner(
     // A parent has asked `simple_child` of its child, and depends on what it depends on.
     let simple = || is_simple_block(tree, node, info);
     debug_assert!(depth == 0 || simple());
-    // A patched port can resume its own rows even when the parent kept an older placement.
-    if depth == 0 && !simple() || s.is_scroll_container() && cold.has_patched(node) {
+    // A patched port can resume the rows it saved even when the parent kept an older placement.
+    if depth == 0 && !simple()
+        || s.is_scroll_container() && cold.has_rows(node) && cold.has_patched(node)
+    {
         return None;
     }
     if s.is_scroll_container() && cold.keeps_rows(tree, (node, info), sp) {
