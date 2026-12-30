@@ -339,6 +339,7 @@ fn use_contexts<'a>(
                     .push((*span, chain, context, bad_kind));
             }
             Node::WithStyle { .. } => at.bad |= strict,
+            Node::Element { children, .. } if children.is_empty() => continue,
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -557,7 +558,8 @@ pub(crate) struct Prepared {
     keep: BTreeSet<String>,
     empty_guard_props: BTreeMap<String, BTreeSet<String>>,
     filter: Option<SiteFilter>,
-    // Retain at most the initial and final expansions of the same candidates.
+    // Publication may first drop whole components, then filter individual calls.
+    initial: Option<Box<(BTreeSet<String>, Selection)>>,
     unfiltered: Option<Box<Selection>>,
     pub(crate) types: Option<contract_types::Types>,
     pub(crate) expanded: contract_syntax::Expanded,
@@ -1046,6 +1048,7 @@ pub(crate) fn prepare_with_expanded_tier(
         .collect();
     let boxed = |name: &str| options.in_box.contains(name);
     let mut allowed_sites: Option<SiteFilter> = None;
+    let mut initial = None;
     let mut unfiltered = None;
     loop {
         if keep.is_empty() {
@@ -1064,15 +1067,18 @@ pub(crate) fn prepare_with_expanded_tier(
         }) {
             Some((p.expanded, p.called))
         } else {
-            previous
-                .as_mut()
-                .filter(|p| {
-                    p.keep == keep
-                        && p.empty_guard_props == empty_guard_props
-                        && allowed_sites.is_none()
-                })
-                .and_then(|p| p.unfiltered.take())
-                .map(|s| *s)
+            previous.as_mut().and_then(|p| {
+                if allowed_sites.is_some() {
+                    return None;
+                }
+                if p.keep == keep && p.empty_guard_props == empty_guard_props {
+                    return p.unfiltered.take().map(|s| *s);
+                }
+                if !empty_guard_props.is_empty() || !nested_inputs.is_empty() {
+                    return None;
+                }
+                p.initial.take_if(|s| s.0 == keep).map(|s| s.1)
+            })
         };
         let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
         let (ex, called, errors) = match reused {
@@ -1379,6 +1385,16 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         }
         if next_keep != keep {
+            // The full pass keeps both arms, so it never supplies empty guards.
+            if initial.is_none()
+                && expanded.decided_arms
+                && expanded.owning_arms
+                && allowed_sites.is_none()
+                && nested_inputs.is_empty()
+                && errors.is_empty()
+            {
+                initial = Some(Box::new((keep, (ex, called))));
+            }
             unfiltered = None;
             keep = next_keep;
             allowed_sites = None;
@@ -1454,6 +1470,7 @@ pub(crate) fn prepare_with_expanded_tier(
         return Some(Prepared {
             keep,
             empty_guard_props,
+            initial,
             unfiltered,
             filter: allowed_sites,
             types: crate::components_frames::with_signatures(

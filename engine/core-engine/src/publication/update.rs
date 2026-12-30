@@ -41,25 +41,27 @@ impl<const SELECT: u32> Sites<SELECT> {
         moves
     }
 
-    /// The last projection with only the rows the pending delta updates in place rebuilt.
+    /// Rebuild the changed rows in a staged projection. The caller owns the copy.
     #[cfg(exact_native)]
     pub(crate) fn update(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &mut NodeNumbers,
-        last: &Projection,
+        next: &mut Projection,
         mut updates: Vec<TextNode>,
         entries: &routing::Entries,
-    ) -> Result<Projection, String> {
-        let mut next = last.clone();
+    ) -> Result<(), String> {
+        self.add_parents(core, numbers, next, &mut updates);
         let tables = &mut next.tables;
-        core.table_work()
-            .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
-        self.add_parents(core, numbers, last, &mut updates);
         for (at, row) in next.rows.changes(updates).map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut tables.items[at].children);
+            let rank = if SELECT & exact_core_plan::PAINT_ORDER != 0 && self.stacking {
+                tables.sides.stacking.remove(&u64::from(node))
+            } else {
+                None
+            };
             tables.sides.remove(exact_scene::Removal::new(
                 node.into(),
                 exact_scene::Table::Node as u32,
@@ -68,7 +70,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let site = self.row_site(core, &host)?;
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(next.nav.as_mut()) {
                 let update =
-                    crate::native::Navigation::extract(node, &host.row, site.1, &self.plan, None)?;
+                    crate::native::Navigation::extract(node, &host.row, site.1, &self.plan)?;
                 nav.apply(node, update);
             }
             if self.has_dialogs() {
@@ -76,13 +78,15 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .apply(node, self.dialog_entry(core, &host, site.1)?);
             }
             tables.items[at] = self.row_with_site(core, host, site, &mut tables.sides)?;
-            self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
+            if let Some(rank) = rank {
+                tables.sides.stacking.insert(u64::from(node), rank);
+            }
             core.table_work().count(|c| c.sites_projected += 1);
         }
-        self.publish_controls(&mut next, core, numbers, entries)?;
+        self.publish_controls(next, core, numbers, entries)?;
         let tables = &mut next.tables;
         self.publish_scene_wide(core, numbers, Some(&tables.items), &mut tables.sides);
-        Ok(next)
+        Ok(())
     }
 
     /// The rows the pending delta updates, rebuilt beside the last projection without

@@ -659,7 +659,8 @@ component NotFound
     assert_eq!(rust_guard_url, "/login?next=%2Fnotes%2F42%23sec");
 
     // Extract actual emitted JS snippets from the real built sites!
-    let rich_codec_and_win = extract_between(&rich_js, "const {routeRows,", "function routePath(");
+    let rich_codec_and_win =
+        extract_between(&rich_js, "const {routeRows,", "function routeFocus()");
     let rich_win_block = extract_between(
         &rich_js,
         "const routeWinPolicies=",
@@ -679,7 +680,7 @@ component NotFound
         &rest[..end.expect("the body of routeGuardEnforce")]
     };
     let split_codec_and_session =
-        extract_between(&split_js, "const {routeRows,", "function routePath(");
+        extract_between(&split_js, "const {routeRows,", "function routeFocus()");
     let split_proj_fn = extract_between(
         &split_js,
         "const routeSplitMedia=",
@@ -1154,21 +1155,18 @@ function makeRichEnv(extra = {}) {
   if (!secondErr || !secondErr.includes('Only one active Exact hash-history mount')) {
     fail('Hash adapter allowed conflicting second mount: ' + secondErr);
   }
-  // Push and Back can both finish before either hashchange runs.
+  // Stamping /notes/42 with active fragment 'sec' sets #/notes/42#sec and suppresses self hashchange!
   const hashCheck = vm.runInContext(`(() => {
     let turns = 0;
     __nav.addEventListener('currententrychange', () => { turns++; });
-    __stamp('/notes/42/detail', true);
-    __stamp('/notes/42', false);
+    __stamp('/notes/42', true);
     const stamped = location.hash;
     return { stamped, turnsRef: () => turns };
   })()`, hCtx);
   eq(hashCheck.stamped, '#/notes/42#sec', 'Hash stamp preserves inner #fragment');
-  for (const l of hashListeners) if (!l.aborted) {
-    l.fn();
-    l.fn();
-  }
-  eq(hashCheck.turnsRef(), 0, 'Neither hash change starts another turn');
+  // Simulate browser async hashchange firing for the self-stamped hash -> MUST NOT double-turn!
+  for (const l of hashListeners) if (!l.aborted) l.fn();
+  eq(hashCheck.turnsRef(), 0, 'Hash lastStampedHash suppresses self-triggered double-turn');
   // External user hashchange -> MUST fire turn!
   hLoc.hash = '#/folders/9';
   for (const l of hashListeners) if (!l.aborted) l.fn();

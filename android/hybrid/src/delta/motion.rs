@@ -81,7 +81,8 @@ pub(super) fn encode_motion(
         };
         let keyframes = (snapshot.row::<KeyframeAnim>(id))
             .filter(|(row, _)| KEYFRAMES && row.flags & anim_flag::HAS_ENTER != 0);
-        let t = snapshot.row::<Transform>(id).map(|(t, _)| *t);
+        let transform = snapshot.row::<Transform>(id);
+        let t = transform.map(|(t, _)| *t);
         let t = if keyframes.is_some() {
             Some(observed(t.unwrap_or(Transform {
                 node: id,
@@ -109,7 +110,15 @@ pub(super) fn encode_motion(
         let translate = style(4);
         let rotate = style(128);
         // It disables every timing at once. Keyframes also mark values as untimed, without this bit.
-        let none = style(1 | 2 | 4 | 128).filter(|t| t.scale_timing.curve == u32::MAX);
+        let none = style(1 | 2 | 4 | 128 | 256).filter(|t| t.scale_timing.curve == u32::MAX);
+        #[cfg(exact_list_transitions)]
+        let list = style(exact_core_plan::presentation::LIST_TRANSITION)
+            .and(transform)
+            .filter(|(t, _)| {
+                t.has_list != 0 && (t.rotate_timing.curve == u32::MAX) == none.is_some()
+            });
+        #[cfg(not(exact_list_transitions))]
+        let list: Option<&(Transform, String)> = None;
         // Untimed observations keep the starting values for the next timed change.
         let flag = |curve, bit| if curve == u32::MAX { bit << 2 } else { bit };
         let flags = u32::from(scale.is_some())
@@ -118,7 +127,8 @@ pub(super) fn encode_motion(
             | translate.map_or(0, |t| flag(t.translate_timing.curve, 8))
             | rotate.map_or(0, |t| flag(t.rotate_timing.curve, 64))
             | keyframes.map_or(0, |_| 128)
-            | none.map_or(0, |_| 512);
+            | none.map_or(0, |_| 512)
+            | list.map_or(0, |_| 1024);
         push_u32(buf, flags);
         encode_timing(buf, scale.map(|t| t.scale_timing).unwrap_or_default());
         if let Some(t) = layout {
@@ -147,6 +157,12 @@ pub(super) fn encode_motion(
             #[cfg(any(test, exact_android_keyframes))]
             let wire = shaded.as_deref().unwrap_or(wire);
             push_str(buf, wire);
+        }
+        if let Some((t, functions)) = list {
+            if none.is_none() {
+                encode_timing(buf, t.rotate_timing);
+            }
+            push_str(buf, functions);
         }
     }
 }

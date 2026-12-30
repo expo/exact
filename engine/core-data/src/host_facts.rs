@@ -11,7 +11,8 @@ const MAX_JSON_DEPTH: usize = 32;
 /// Maximum surface record payload accepted on the host boundary (16 MiB, matching `MAX_HOST_WORK_BYTES`).
 pub const MAX_SURFACE_BYTES: usize = 16 * 1024 * 1024;
 
-fn is_surface(plan: &Plan, row: &ResourcesRow, name: &str) -> bool {
+/// Whether this row reads the surface whose record changed.
+pub fn is_surface(plan: &Plan, row: &ResourcesRow, name: &str) -> bool {
     row.each.len == 0
         && plan.str(row.source) == "exactSurface"
         && surface_name(plan, row) == Some(name)
@@ -239,6 +240,16 @@ pub struct HostFacts {
     #[cfg(any(not(exact_core_product), exact_frame_counts))]
     pub frames: FrameCounts,
     pub surfaces: BTreeMap<String, String>,
+}
+
+impl HostFacts {
+    /// Return the previous record so a refused turn can put it back.
+    pub fn replace_surface(&mut self, name: &str, value: Option<String>) -> Option<String> {
+        match value {
+            Some(text) => self.surfaces.insert(name.into(), text),
+            None => self.surfaces.remove(name),
+        }
+    }
 }
 
 impl Default for HostFacts {

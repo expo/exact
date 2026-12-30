@@ -728,6 +728,15 @@ fn filter_lists_write_each_css_string_in_one_allocation() {
 }
 
 #[test]
+fn font_relative_lengths_need_no_heap_storage() {
+    use exact_kernel_style::style::relative::{parse, Unit};
+    let ((em, rem), allocations, _, _) = measure(|| (parse("-.5e1Em"), parse(" 1.25REM ")));
+    assert_eq!(em, Some((Unit::Em, -5.0)));
+    assert_eq!(rem, Some((Unit::Rem, 1.25)));
+    assert_eq!(allocations, 0);
+}
+
+#[test]
 fn cell_lengths_and_paint_order_need_no_heap_storage() {
     use exact_kernel_style::style::cells;
     use exact_kernel_style::svg::PaintOrder;

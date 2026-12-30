@@ -43,7 +43,12 @@ pub(crate) struct Linked {
 
 impl Linked {
     pub fn new(op: Opcode, call: Option<Stdlib>, step: &Step) -> Self {
-        let operand = step.operand;
+        // Native callbacks read the whole input once. Drop the evaluator's field hint.
+        let operand = if op == Opcode::LoadDerive {
+            u64::from(step.operand as u32)
+        } else {
+            step.operand
+        };
         Self { op, call, operand }
     }
 }

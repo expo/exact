@@ -17,7 +17,7 @@ struct Region<B = template::ExecBody> {
 }
 pub use exact_core::keyed::text::{attach, find, role, views};
 pub type Row = exact_core::keyed::text::Row<Value>;
-use exact_core::{layout_seam::Constraints, CoreFault, SlotId, Turn};
+use exact_core::{keyed::tree::Siblings, layout_seam::Constraints, CoreFault, SlotId, Turn};
 pub fn mount(turn: &mut Turn<'_>, space: Constraints, rows: Vec<Row>) -> Result<SlotId, CoreFault> {
     exact_core::keyed::text::mount(turn, space, rows, Value::text)
 }
@@ -118,7 +118,7 @@ impl<'a> Item<'a> {
 macro_rules! forward_reads {
     ($outer:ident $(, $before:ident)?) => {
         exact_core_eval::forward_scope!($outer $(, $before)?;
-            derive, resource, projected_resource, mutation, resource_failure, mutation_failure,
+            derive, projected_derive, resource, projected_resource, mutation, resource_failure, mutation_failure,
             clock, routes, refuse, reads,
         );
         exact_core_eval::forward_scope!($outer; executable, slot_changes);
@@ -148,12 +148,7 @@ macro_rules! forward_frame {
             read_slot(&self.context, self.outer, self.track_owned, id, pc)
         }
         crate::forward_reads!(outer);
-        fn siblings(
-            &mut self,
-        ) -> Option<(
-            &mut exact_core::keyed::tree::Siblings<Value>,
-            &mut BTreeSet<usize>,
-        )> {
+        fn siblings(&mut self) -> Option<(&mut Siblings<Value>, &mut BTreeSet<usize>)> {
             self.forward_siblings
                 .then(|| self.outer.siblings())
                 .flatten()
@@ -426,15 +421,16 @@ impl<'a, 'h> Run<'a, 'h> {
         result
     }
 
-    fn reuse(
+    /// Charge a reused site and skip it, or return the frame opened for rendering.
+    fn begin<'s>(
         &mut self,
-        scope: &mut dyn Scope,
+        scope: &'s mut dyn Scope,
         position: usize,
         path: &str,
         rows: usize,
         guard_unchanged: bool,
         may_stand: bool,
-    ) -> bool {
+    ) -> Option<&'s Siblings<Value>> {
         let (parts, reads) = scope.siblings().unwrap();
         let bytes = parts.begin(
             position,
@@ -453,8 +449,10 @@ impl<'a, 'h> Run<'a, 'h> {
         );
         if let Some(bytes) = bytes {
             self.budget.0 += bytes;
+            None
+        } else {
+            Some(parts)
         }
-        bytes.is_some()
     }
 
     fn finish(&self, scope: &mut dyn Scope, position: usize, rows: usize, first_else: bool) {

@@ -1,5 +1,4 @@
 use super::*;
-use exact_core::SmallSort;
 use exact_core_plan::{host_facts::NATIVE_SHARE, ListName};
 use HostCommand::*;
 
@@ -254,6 +253,8 @@ pub(super) struct CommandTarget {
     pub(super) node: u32,
     pub(super) slot: SlotId,
     pub(super) unique: bool,
+    // Only a duplicate needs coverage, and only the winner can be compared again.
+    covered: Option<bool>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

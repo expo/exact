@@ -568,7 +568,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                 let node = self.independent(id, None)?;
                 #[cfg(exact_native)]
                 if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
-                    let name = nav.nodes.get(&node)?.props.name.as_deref();
+                    let name = nav.nodes.get(&node)?.name.as_deref();
                     if name.is_some_and(|s| nav.watched_names.contains(s))
                         || self
                             .scene
@@ -684,8 +684,8 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             }
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                 let mut update =
-                    crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
-                let held = &nav.nodes.get(&node)?.props;
+                    crate::native::Navigation::extract(node, row, site, &sites.plan).ok()?;
+                let held = nav.nodes.get(&node)?;
                 update.props.keep_disabled(held);
                 if update.route.is_some() || update.props != *held {
                     return None;

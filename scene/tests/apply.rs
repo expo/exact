@@ -156,6 +156,27 @@ fn a_whole_snapshot_replaces_a_node_only_with_a_newer_generation() {
 }
 
 #[test]
+fn shuffled_removals_name_the_first_bad_record_and_change_nothing() {
+    let from = nested();
+    let to = tables(&[(1, 1, &[], "")]);
+    let remove = |id, generation| {
+        let node = Node { node: id, generation, ..Node::default() };
+        Removal::new(node.key(), Table::Node as u32)
+    };
+    let (a, b, stale) = (remove(3, 1), remove(2, 1), remove(2, 2));
+    change(&from, &to, |r| r.removals = vec![a, b]).1.unwrap();
+    for (bad, expected) in [
+        ([a, b, a, b], "node 3 generation 1"),
+        ([a, b, a, stale], "node 3 generation 1"),
+        ([a, stale, a, b], "node 2 generation 2"),
+    ] {
+        let (scene, result) = change(&from, &to, |r| r.removals = bad.to_vec());
+        assert!(result.unwrap_err().contains(expected));
+        assert_eq!(scene.tables(), from);
+    }
+}
+
+#[test]
 fn seeded_a_removal_from_a_table_the_scene_does_not_name() {
     let (consumer, applied) = change(&row_a(), &row_x(), |c| c.removals.push(Removal::new(4, 99)));
     let refusal = applied.unwrap_err();

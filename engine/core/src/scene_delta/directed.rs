@@ -3,11 +3,6 @@ use crate::{
     slot::SLOT_LIMIT,
     CoreFault,
 };
-#[cfg(debug_assertions)]
-use alloc::rc::Rc;
-#[cfg(debug_assertions)]
-use core::cell::Cell;
-
 const WORDS: usize = 64;
 const PAGE_SLOTS: u32 = (WORDS * 64) as u32;
 const SET_PAGES: usize = (SLOT_LIMIT / PAGE_SLOTS) as usize;
@@ -57,8 +52,6 @@ fn place(slot: u32) -> (usize, usize) {
 pub(super) struct NodeSets {
     pages: Pool<Page>,
     dir: Pool<Dir>,
-    #[cfg(debug_assertions)]
-    row_reads: Rc<Cell<u64>>,
     root: Option<Handle<Dir>>,
 }
 
@@ -66,11 +59,6 @@ impl NodeSets {
     pub(super) fn give_back(&self) {
         self.pages.give_back();
         self.dir.give_back();
-    }
-
-    #[cfg(debug_assertions)]
-    pub(super) fn row_reads(&self) -> u64 {
-        self.row_reads.get()
     }
 
     #[cfg(debug_assertions)]
@@ -84,21 +72,6 @@ impl NodeSets {
             Members::Pane => Some(root.others[0].as_ref()?.read(read)),
             Members::Named => Some(root.others[1].as_ref()?.read(read)),
         })
-    }
-
-    #[inline]
-    pub(super) fn contains(&self, set: Members, slot: u32) -> bool {
-        let (p, bit) = place(slot);
-        let page = |d: &Dir| {
-            let page = d.pages.get(p)?.as_ref()?;
-            Some(page.read(|pg| (pg.words[bit / 64] & (1u64 << (bit % 64))) != 0))
-        };
-        let found = self.read(set, page).flatten().unwrap_or(false);
-        #[cfg(debug_assertions)]
-        if found {
-            self.row_reads.set(self.row_reads.get().saturating_add(1));
-        }
-        found
     }
 
     /// The caller checked that membership changes.
@@ -195,22 +168,28 @@ impl NodeSets {
         Ok(())
     }
 
-    /// Visit each slot of one set in order.
-    pub(super) fn for_each(&self, set: Members, mut visit: impl FnMut(u32)) {
+    /// Visit slots in order until the callback returns false.
+    pub(super) fn visit(&self, set: Members, mut visit: impl FnMut(u32) -> bool) {
         self.read(set, |d| {
             for (start, page) in (0u32..).step_by(PAGE_SLOTS as usize).zip(&d.pages) {
                 let Some(page) = page else {
                     continue;
                 };
-                page.read(|pg| {
+                let more = page.read(|pg| {
                     for (base, &word) in (start..).step_by(64).zip(&pg.words) {
                         let mut rest = word;
                         while rest != 0 {
-                            visit(base + rest.trailing_zeros());
+                            if !visit(base + rest.trailing_zeros()) {
+                                return false;
+                            }
                             rest &= rest - 1;
                         }
                     }
+                    true
                 });
+                if !more {
+                    break;
+                }
             }
         });
     }
@@ -262,9 +241,17 @@ mod tests {
         assert_eq!(set.pages.allocated_slots(), 4);
         assert_eq!(set.rank(4096), 3);
         assert_eq!(held.rank(4096), 4);
+        let mut prefix = alloc::vec::Vec::new();
+        held.visit(Directed, |slot| {
+            prefix.push(slot);
+            slot < 63
+        });
+        assert_eq!(prefix, [0, 63]);
         assert_eq!(set.rank(SLOT_LIMIT), 5);
-        assert!(held.contains(Directed, 63) && !set.contains(Directed, 63));
-        assert!(!held.contains(Directed, 128) && set.contains(Directed, 128));
+        assert_eq!(
+            slots(&held, Directed),
+            [0, 63, 64, 4095, 4096, SLOT_LIMIT - 1]
+        );
         // A change to one set leaves the others as they are.
         set.set(Pane, 0, true).unwrap();
         set.set(Named, SLOT_LIMIT - 1, true).unwrap();
@@ -276,7 +263,10 @@ mod tests {
 
     fn slots(set: &NodeSets, of: Members) -> alloc::vec::Vec<u32> {
         let mut slots = alloc::vec::Vec::new();
-        set.for_each(of, |slot| slots.push(slot));
+        set.visit(of, |slot| {
+            slots.push(slot);
+            true
+        });
         slots
     }
 

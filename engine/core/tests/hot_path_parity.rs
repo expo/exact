@@ -467,3 +467,37 @@ fn revisiting_nested_siblings_only_allocates_the_retained_children() {
         }
     }
 }
+
+#[test]
+fn a_row_can_keep_one_cell_without_copying_its_read_set() {
+    let mut parts = Box::new(Siblings::<u32>::default());
+    let mut reads = BTreeSet::new();
+    for (i, cell) in [0, 65534, 65535, usize::MAX].into_iter().enumerate() {
+        let path = format!("/{i}");
+        assert!(parts
+            .begin(i, &path, &mut reads, (i, i, 0), 1, false, |_| true)
+            .is_none());
+        reads.insert(cell);
+        let (_, allocations, _, _) = allocations::measure(|| {
+            parts.finish(i, &mut reads, (i + 1, i + 1, 0), false);
+        });
+        if cell < 65535 {
+            assert_eq!(allocations, 0);
+        }
+    }
+    assert_eq!(reads, BTreeSet::from([0, 65534, 65535, usize::MAX]));
+    let subs = Subscriptions::new(reads, Some(parts));
+    let mut next = subs.candidate(&BTreeSet::from([0, 65535]), &BTreeMap::new());
+    assert!(!next.stand());
+    let mut reads = BTreeSet::new();
+    for i in 0..4 {
+        let hit = next.begin(i, &format!("/{i}"), &mut reads, (i, i, 0), 1, false, |_| {
+            true
+        });
+        assert_eq!(hit, (i % 2 == 1).then_some(1));
+        if hit.is_none() {
+            next.finish(i, &mut reads, (i + 1, i + 1, 0), false);
+        }
+    }
+    assert_eq!(reads, BTreeSet::from([65534, usize::MAX]));
+}

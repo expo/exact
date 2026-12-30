@@ -589,3 +589,41 @@ fn apple_canvas_reads_the_current_scheme_and_accent_only_for_colours() {
         }
     }
 }
+
+#[test]
+fn surface_readers_commit_together_and_can_retry_a_refused_record() {
+    let plan = contract::compile(
+        r#"type Shelf = { label: string }
+type Item = { count: number }
+component App:
+  resource shelf = exactSurface("shelf") as shape Shelf
+  resource name = exactSurface("item") as shape Shelf
+  resource item = exactSurface("item") as shape Item
+  derive share = 10 / (item.count - 5)
+  view:
+    text `${shelf.label}/${name.label}/${share}` testId="selected"
+"#,
+    )
+    .unwrap();
+    let mut ui = boot_plan(Plan::decode(&plan.encode()).unwrap());
+    let mut report = |key: &str, json: Option<&str>, verdict: Verdict, shown: &str| {
+        assert_eq!(ui.set_surface_record(key, json), verdict);
+        present(&mut ui);
+        let node = node(&mut ui, "selected");
+        let Ok(Answered::Texts(text)) = ui.sync(Question::Text { node }) else {
+            panic!("missing selection")
+        };
+        assert_eq!(text, [shown]);
+    };
+    let shelf = Some(r#"{"label":"A"}"#);
+    let valid = Some(r#"{"label":"Book","count":7}"#);
+    let refused = Some(r#"{"label":"Map","count":5}"#);
+    let invalid = Some(r#"{"label":42,"count":6}"#);
+    report("shelf", shelf, Verdict::Accepted, "A//-2");
+    report("item", valid, Verdict::Accepted, "A/Book/5");
+    report("item", refused, Verdict::CommitRefused, "A/Book/5");
+    report("item", refused, Verdict::CommitRefused, "A/Book/5");
+    report("item", invalid, Verdict::AppRefused, "A/Book/5");
+    report("item", valid, Verdict::Accepted, "A/Book/5");
+    report("item", None, Verdict::Accepted, "A//-2");
+}
