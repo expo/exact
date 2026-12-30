@@ -1351,7 +1351,8 @@ pub(crate) use bars::{
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
+    navigation_controls, search_controls, tab_contexts, tab_drops, tab_fade, tab_menus,
+    uikit_search,
 };
 use bars::{is_header, projects_bar};
 
@@ -1411,8 +1412,9 @@ pub(crate) use inset_readers::style_reads;
 mod viewport;
 pub use viewport::glass_availability;
 pub use viewport::{
-    appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
-    keyboard_geometry, show_borders, viewport, viewport_preferences, window_corners,
+    appkit_viewport, appkit_viewport_reads, appkit_window_insets, color_differentiation, fold_env,
+    geometry_scroll, keyboard_geometry, show_borders, viewport, viewport_preferences,
+    window_corners,
 };
 pub(crate) use viewport::{keyboard_drag, reads_layout_region, resource_usage, screen_turn};
 
