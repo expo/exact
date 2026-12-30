@@ -15,6 +15,9 @@ impl crate::native_tables::NativeTables {
     };
 
     pub const fn silent(mut self) -> Self {
+        if self.host.is_none() {
+            self.host = Some(crate::AdmissionHost::Portable);
+        }
         self.sequence_observer = true;
         self
     }
@@ -32,6 +35,15 @@ impl crate::native_tables::NativeTables {
 }
 
 impl crate::Links {
+    /// A device-free sequence records commands and refuses those that require a device.
+    pub const fn silent_sequence(&self) -> bool {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if let Some(native) = self.native {
+            return native.preview && native.sequence_observer;
+        }
+        false
+    }
+
     fn controls_support<const SELECT: u32>(
         &self,
         (kind, name): (&str, &str),
@@ -119,10 +131,7 @@ impl crate::Links {
         match row {
             #[cfg(not(any(exact_core_no_std, exact_core_product)))]
             ("resource" | "completion", "exactTransport" | "exactMIDI") => {
-                facts
-                    && self
-                        .native
-                        .is_some_and(|n| n.preview && n.sequence_observer)
+                facts && self.silent_sequence()
             }
             ("resource" | "completion", "exactViewport") => data.viewport.is_some(),
             ("resource" | "completion", "exactGeometry" | "exactNativeChain") => {

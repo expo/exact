@@ -290,7 +290,7 @@ impl App for RsHttp {
         name,
         &source,
     )?;
-    http_symbols::check(&product, true)?;
+    http_symbols::check_library_http(&product, true)?;
     http_symbols::check_js_engine(&product, false)?;
     Ok(())
 }

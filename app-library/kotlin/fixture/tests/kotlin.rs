@@ -54,15 +54,15 @@ fn kotlin_value_codec_matches_rust_byte_for_byte() {
     ensure_jvm();
 
     // 1. Sample record from `app-library/sdk/src/value.rs` encoded on both sides.
-    let rust_sample = exact_app::Value::Record(vec![
-        exact_app::Value::Number(-1.5),
-        exact_app::Value::Bool(true),
+    let rust_sample = exact_app::__private::Value::Record(vec![
+        exact_app::__private::Value::Number(-1.5),
+        exact_app::__private::Value::Bool(true),
         "héllo".into(),
-        exact_app::Value::Unit,
-        exact_app::Value::Option(None),
-        exact_app::Value::some(exact_app::Value::List(vec![
+        exact_app::__private::Value::Unit,
+        exact_app::__private::Value::Option(None),
+        exact_app::__private::Value::some(exact_app::__private::Value::List(vec![
             "".into(),
-            exact_app::Value::Number(9e15),
+            exact_app::__private::Value::Number(9e15),
         ])),
     ]);
     let mut rust_bytes = Vec::new();
@@ -78,18 +78,18 @@ fn kotlin_value_codec_matches_rust_byte_for_byte() {
 
     // 2. Round-trip rich values through Kotlin decode + encode and compare exact bytes.
     let cases = [
-        exact_app::Value::Number(0.0),
-        exact_app::Value::Number(-0.0),
-        exact_app::Value::Number(f64::MIN_POSITIVE),
-        exact_app::Value::Bool(false),
-        exact_app::Value::Bool(true),
-        exact_app::Value::Text("".into()),
-        exact_app::Value::Text("héllo 🚀 日本語".into()),
-        exact_app::Value::Unit,
-        exact_app::Value::Option(None),
-        exact_app::Value::some(exact_app::Value::Option(None)),
-        exact_app::Value::List(vec![]),
-        exact_app::Value::Record(vec![]),
+        exact_app::__private::Value::Number(0.0),
+        exact_app::__private::Value::Number(-0.0),
+        exact_app::__private::Value::Number(f64::MIN_POSITIVE),
+        exact_app::__private::Value::Bool(false),
+        exact_app::__private::Value::Bool(true),
+        exact_app::__private::Value::Text("".into()),
+        exact_app::__private::Value::Text("héllo 🚀 日本語".into()),
+        exact_app::__private::Value::Unit,
+        exact_app::__private::Value::Option(None),
+        exact_app::__private::Value::some(exact_app::__private::Value::Option(None)),
+        exact_app::__private::Value::List(vec![]),
+        exact_app::__private::Value::Record(vec![]),
         rust_sample,
     ];
     for case in &cases {
@@ -123,9 +123,9 @@ fn kotlin_value_codec_matches_rust_byte_for_byte() {
 
     // 3. Nesting limit: 64 levels decode; 65 levels are rejected, matching Rust `DEEPEST`.
     let nested = |depth: usize| {
-        let mut v = exact_app::Value::Unit;
+        let mut v = exact_app::__private::Value::Unit;
         for _ in 0..depth {
-            v = exact_app::Value::some(v);
+            v = exact_app::__private::Value::some(v);
         }
         let mut out = Vec::new();
         v.encode(&mut out);

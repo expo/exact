@@ -141,6 +141,12 @@ pub(super) fn stage(
                 continue;
             }
             let mut api = codegen::generate_windows(&schema)?;
+            if schema.slices.iter().flat_map(|slice| &slice.grants).any(|grant| {
+                matches!(grant, exact_module_schema::GrantSpec::Capability { name } if name == "clipboard.write")
+            }) {
+                stage.clipboard_rgba = true;
+                api.push_str(&format!("pub use {host}::write_rgba;\n"));
+            }
             if schema.package_id == "local/screenshots"
                 && schema
                     .operations
@@ -567,6 +573,9 @@ fn program(
     }
     if stage.files.contains_key("src/login_item/mod.rs") {
         feature.push_str(r#", "login-item""#);
+    }
+    if stage.clipboard_rgba {
+        feature.push_str(r#", "clipboard-rgba""#);
     }
     if stage.files.contains_key(IMAGE) {
         feature.push_str(r#", "clipboard-image""#);
