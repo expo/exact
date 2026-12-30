@@ -3,14 +3,28 @@ use super::SwiftFiles;
 use exact_plan::{EventKind::Hover, Plan};
 use std::path::PathBuf;
 
+pub(super) fn pointer(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| plan.hover_pointer(h))
+}
+
 /// Link the recognizer and report whether it needs an engine receiver.
 pub(super) fn link_input(plan: &Plan, reloadable: bool, sources: &mut Vec<PathBuf>) -> bool {
     sources.swift(true, "hover/Hover");
-    sources.swift(
-        reloadable || plan.takes_event_record(Hover, 1),
-        "hover/HoverBox",
-    );
+    link_records(plan, reloadable, sources);
     reloadable || crate::selection::listens(plan, Hover)
+}
+
+/// An embedded host supplies the recognizer itself.
+pub(super) fn link_records(plan: &Plan, reloadable: bool, sources: &mut Vec<PathBuf>) {
+    let over = plan.handlers.iter().filter(|h| h.event == Hover);
+    let takes_box =
+        plan.takes_record(over, 1, |id| {
+            plan.action(id).params.iter().last().is_some_and(|param| {
+                plan.str(plan.type_(plan.param(param).ty).name) == "HoverEvent"
+            })
+        });
+    sources.swift(reloadable || takes_box, "hover/HoverBox");
+    sources.swift(reloadable || pointer(plan), "hover/HoverPointer");
 }
 
 pub(super) const ROW: &str = r#"

@@ -427,6 +427,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_size_limit"),
         (true, "exact_text_line_ink"),
         (true, "exact_key_routes"),
+        (true, "exact_hover_pointer"),
         (true, "exact_pointer_events"),
         (true, "exact_pointer_samples"),
         (true, "exact_context_events"),
@@ -545,7 +546,6 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
-    pub(super) update_refusals: bool,
     pub(super) control_focus: bool,
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
@@ -566,6 +566,7 @@ pub struct UIKitFeatures {
     pub(super) arrangement: bool,
     pub(super) hatches: bool,
     pub(super) key_routes: bool,
+    pub(super) hover_pointer: bool,
     pub(super) pointer_events: bool,
     pub(super) pointer_samples: bool,
     pub(super) scroll_drag_end: bool,
@@ -796,6 +797,7 @@ pub struct CoreArchivePlan {
     pub wall_clock: bool,
     pub frame_counts: bool,
     pub bundle_version: bool,
+    pub update_refusals: bool,
     pub share_results: bool,
     pub url_results: bool,
     /// A `share` with an HTML version of its text.
@@ -960,7 +962,7 @@ impl CoreArchivePlan {
             && !self.motion_results
             && !self.host_requires_std
             && !self.paint_order
-            && !self.uikit.update_refusals
+            && !self.update_refusals
             && !self.bundle_version
             && !self.root_settings
             && !self.restoration_state
@@ -1047,7 +1049,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),
         (plan.bundle_version, "exact_bundle_version"),
-        (plan.uikit.update_refusals, "exact_update_refusals"),
+        (plan.update_refusals, "exact_update_refusals"),
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.mac_margins, "exact_mac_margins"),
@@ -1066,6 +1068,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.box_edges, "exact_box_edges"),
         (plan.scroll_clip, "exact_scroll_clip"),
         (plan.hover_look, "exact_hover_look"),
+        (plan.uikit.hover_pointer, "exact_hover_pointer"),
         (plan.focus_look, "exact_focus_look"),
         (plan.scroll_zoom, "exact_scroll_zoom"),
         (plan.image_fade, "exact_image_fade"),

@@ -471,6 +471,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     crate::world_table::surfaces::admit(&config, plan)?;
     // A shader canvas runs on every Android version that an app without one does.
     let draws = world.is_some() || !crate::world_table::surfaces::declared(&config)?.is_empty();
+    let target = contract::Manifest::android_target(&config)?;
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, draws)?;
     let packages = local::native_packages(plan)?;
     let mut providers = String::new();
@@ -500,21 +501,29 @@ pub(crate) fn stage_or_check_with_cleartext(
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
     }
-    let plain_http =
-        network::sends(module)? || (!allow_cleartext && crate::app_code::plain_http(app, &config)?);
+    let plain_http = if allow_cleartext {
+        None
+    } else {
+        let http = network::with_video(
+            crate::app_code::plain_http(app, &config)?,
+            exact_core_plan::native_tables::video_start(plan),
+        );
+        network::config(network::sends(module)?, &http)
+    };
     let picture = exact_core_plan::native_tables::android_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let activities = activities::used(plan, &config);
-    let needs_activity = offline
+    let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
+        || offline
         || !icons.is_empty()
         || activities
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
         || folds
-        || plain_http
+        || plain_http.is_some()
         || picture
         || rtl
         || car.is_some()
@@ -1128,7 +1137,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             }
         }
     }
-    let mut base = crate::hybrid_verify::hybrid_manifest(min_sdk);
+    let mut base = crate::hybrid_verify::hybrid_manifest(min_sdk, target);
     if offline {
         network::omit_permissions(&mut base, &contributions)?;
     }
@@ -1204,8 +1213,8 @@ pub(crate) fn stage_or_check_with_cleartext(
         )?;
     }
     let mut manifest = protocol::stage(dir, manifest, &routes, &web, document, pushes)?;
-    if plain_http {
-        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
+    if let Some(config) = &plain_http {
+        manifest = network::stage(&dir.join(channels::RESOURCES), &manifest, config)?;
     }
     if pushes {
         manifest = channels::name_icon(&root, &manifest)?;

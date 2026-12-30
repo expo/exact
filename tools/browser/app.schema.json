@@ -2502,6 +2502,13 @@
               "default": ["arm64-v8a"],
               "description": "Native libraries to include in a direct Android APK built from source."
             },
+            "targetSdkVersion": {
+              "type": "integer",
+              "enum": [36, 37],
+              "default": 36,
+              "x-hint": "Set host.android.targetSdkVersion to 36 or 37.",
+              "description": "Android app behavior to opt into. Use 36 with @exact/local-network."
+            },
             "minSdkVersion": {
               "type": "integer",
               "minimum": 29,
