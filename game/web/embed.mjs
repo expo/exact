@@ -76,6 +76,10 @@ export function mount(canvas, options = {}) {
     ready, post, close,
     async send(topic, payload) { return live().send(topic, payload); },
     ...(/*embedFrames*/false ? { async onFrame(listener) { return live().onFrame(listener); } } : {}),
+    ...(/*embedModels*/false ? {
+      async loadModel(place, upload) { return live().loadModel(place, upload); },
+      async unloadModel(place) { return live().unloadModel(place); },
+    } : {}),
     ...(/*embedShake*/false ? { async allowShake() { return live().allowShake(); } } : {}),
     async renderScale(next) { return live().renderScale(next); },
   };

@@ -215,7 +215,7 @@ pub(super) fn inline_element(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let check_panel = ctx.tabs && !children.is_empty();
     let made = element_attrs(attrs, check_panel, subst);
     // A virtualized list that is a panel waits whole
@@ -243,20 +243,18 @@ pub(super) fn inline_element(
         let then = ctx.in_arm(tag, 0, super::Gate::Panel, |ctx| {
             inline_nodes(children, subst, ctx)
         });
-        then.map(|then| panel_arm(tag, then, span))
+        panel_arm(tag, then, span)
     } else {
         let in_element = std::mem::replace(&mut ctx.in_element, true);
         let children = inline_nodes(children, subst, ctx);
         ctx.in_element = in_element;
         children
     };
-    let children = children?;
     ctx.virtual_panel = virtual_panel;
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
     ctx.tabs = tabs;
     push_element(tag, positional, made, children, span, subst, ctx, out);
-    Ok(())
 }
 
 #[inline(never)]
@@ -388,24 +386,24 @@ pub(super) fn inline_fill(
     span: crate::Span,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let Some(fill) = ctx.fill.clone() else {
         let msg = match slot_name {
             None => "`children` belongs in a component that declares `slot`".to_string(),
             Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
         };
         ctx.refuse("syntax-children-without-slot", msg, span);
-        return Ok(());
+        return;
     };
     if fill.unknown {
         out.push(Node::Children { span });
-        return Ok(());
+        return;
     }
     let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
-        return Ok(());
+        return;
     };
     if ctx.overdrawn(fill.instance, nodes) {
-        return Ok(());
+        return;
     }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
@@ -431,8 +429,7 @@ pub(super) fn inline_fill(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     ctx.path = outer_path;
-    out.extend(body?);
-    Ok(())
+    out.extend(body);
 }
 
 #[inline(never)]
@@ -445,7 +442,7 @@ pub(super) fn inline_compiled_use(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     ctx.first_root = false;
     ctx.use_parents.push(ctx.instance);
     ctx.instances.push(Instance {
@@ -494,7 +491,7 @@ pub(super) fn inline_compiled_use(
         Vec::new()
     } else {
         let before = ctx.lifted_work();
-        let fill = inline_nodes(children, subst, ctx)?;
+        let fill = inline_nodes(children, subst, ctx);
         ctx.check_fill(name, span, before);
         fill
     };
@@ -507,7 +504,7 @@ pub(super) fn inline_compiled_use(
             span,
         };
         ctx.copied = true;
-        children.extend(super::use_node::inline_use(&copy, subst, ctx)?);
+        super::use_node::inline_use(&copy, subst, ctx, &mut children);
     }
     out.push(Node::Use {
         name: name.to_owned(),
@@ -515,7 +512,6 @@ pub(super) fn inline_compiled_use(
         children,
         span,
     });
-    Ok(())
 }
 
 #[inline(never)]
@@ -528,21 +524,19 @@ pub(super) fn inline_let(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let value = subst_expr(value, subst);
     ctx.binders.push(name.to_owned());
     ctx.lets.push((name.to_owned(), value));
     let body = inline_nodes(body, subst, ctx);
     ctx.binders.pop();
     let (_, value) = ctx.lets.pop().expect("pushed above");
-    let body = body?;
     out.push(Node::Let {
         name: name.to_owned(),
         value,
         body,
         span,
     });
-    Ok(())
 }
 
 #[inline(never)]
@@ -553,7 +547,7 @@ pub(super) fn inline_with_style(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let attrs = attrs
         .iter()
         .map(|a| Attr {
@@ -563,9 +557,8 @@ pub(super) fn inline_with_style(
             written: a.written,
         })
         .collect();
-    let body = inline_nodes(body, subst, ctx)?;
+    let body = inline_nodes(body, subst, ctx);
     out.push(Node::WithStyle { attrs, body, span });
-    Ok(())
 }
 
 #[inline(never)]
@@ -579,7 +572,7 @@ pub(super) fn inline_section(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let attrs = attrs
         .iter()
         .map(|a| Attr {
@@ -594,7 +587,6 @@ pub(super) fn inline_section(
     ctx.row_blocked |= when.is_some();
     let body = inline_nodes(body, subst, ctx);
     ctx.row_blocked = blocked;
-    let body = body?;
     out.push(Node::Section {
         name: name.to_owned(),
         attrs,
@@ -602,7 +594,6 @@ pub(super) fn inline_section(
         body,
         span,
     });
-    Ok(())
 }
 
 #[cfg(test)]
@@ -621,7 +612,7 @@ pub(super) fn inline_match_arms(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
+) {
     let tag = ctx.tag();
     let subject = subst_expr(subject, subst);
     let outcome = outcome.map(|o| super::subst::subst_outcome_subject(o, subst));
@@ -645,13 +636,13 @@ pub(super) fn inline_match_arms(
                 inline_nodes(&arm.body, subst, ctx)
             });
             ctx.binders.truncate(depth);
-            Ok(ViewMatchArm {
+            ViewMatchArm {
                 pattern: arm.pattern.clone(),
-                body: body?,
+                body,
                 span: arm.span,
-            })
+            }
         })
-        .collect::<Result<Vec<_>, SyntaxError>>()?;
+        .collect();
     out.push(Node::MatchArms {
         tag,
         subject,
@@ -659,7 +650,6 @@ pub(super) fn inline_match_arms(
         arms: inlined_arms,
         span,
     });
-    Ok(())
 }
 
 /// Whether `nodes` can mount a component instance: a use, or a fill whose

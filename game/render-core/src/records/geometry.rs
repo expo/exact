@@ -324,10 +324,17 @@ pub(crate) struct Geometry {
     /// Number of drawable indices or vertices, excluding any upload padding.
     pub elements: u32,
     pub arrival: Option<Box<[Dirty; 2]>>,
-    pub vertex: Option<Handle<Buffer>>,
+    pub vertex: Option<(Handle<Buffer>, u64)>,
     pub index: Option<(Handle<Buffer>, IndexFormat, u64)>,
-    /// Made by the first indexed draw with a base vertex and kept by index writes.
+    /// Built during preparation or on the first draw with a base vertex.
     extremes: OnceCell<Extremes>,
+}
+
+fn index_binding(indices: &Mirror, elements: u32) -> (IndexFormat, u64) {
+    match indices.stride() {
+        2 => (IndexFormat::Uint16, u64::from(elements) * 2),
+        _ => (IndexFormat::Uint32, u64::from(elements) * 4),
+    }
 }
 
 impl Geometry {
@@ -378,6 +385,15 @@ impl Geometry {
         }
     }
 
+    /// Build the range index on the worker so the first draw with a base
+    /// vertex never has to scan the full mesh.
+    pub fn prepare_indexed(&mut self) {
+        let indices = self.indices.as_ref().expect("prepare an indexed mesh");
+        self.extremes
+            .get_or_init(|| Extremes::of(indices, self.elements));
+        self.replay();
+    }
+
     pub fn replay(&mut self) {
         self.vertex = None;
         self.index = None;
@@ -391,34 +407,36 @@ impl Geometry {
         if self.vertex.is_some() {
             return;
         }
-        self.vertex = Some(gpu.buffer(w, self.vertices.byte_len(), BufferUsage::VERTEX));
+        let size = self.vertices.byte_len();
+        self.vertex = Some((gpu.buffer(w, size, BufferUsage::VERTEX), size));
         self.index = self.indices.as_ref().map(|m| {
             let handle = gpu.buffer(w, m.byte_len(), BufferUsage::INDEX);
-            let elements = u64::from(self.elements);
-            match m.stride() {
-                2 => (handle, IndexFormat::Uint16, elements * 2),
-                _ => (handle, IndexFormat::Uint32, elements * 4),
-            }
+            let (format, bytes) = index_binding(m, self.elements);
+            (handle, format, bytes)
         });
     }
 
     pub fn upload(&mut self, gpu: &mut Gpu, w: &mut Writer, limit: usize) -> bool {
-        if !self
-            .vertices
-            .upload_geometry(w, self.vertex.unwrap(), limit)
-        {
+        let (mut vertex, size) = self.vertex.unwrap();
+        let wanted = self.vertices.byte_len();
+        if size != wanted {
+            w.destroy(Kind::Buffer, vertex);
+            vertex = gpu.buffer(w, wanted, BufferUsage::VERTEX);
+            self.vertex = Some((vertex, wanted));
+        }
+        if !self.vertices.upload_geometry(w, vertex, limit) {
             return false;
         }
         let Some(m) = &mut self.indices else {
             return true;
         };
-        let (mut buffer, format, _) = self.index.unwrap();
-        if format == IndexFormat::Uint16 && m.stride() == 4 {
+        let (mut buffer, _, size) = self.index.unwrap();
+        let (format, bytes) = index_binding(m, self.elements);
+        if size.next_multiple_of(4) != m.byte_len() {
             w.destroy(Kind::Buffer, buffer);
-            let size = m.byte_len();
-            buffer = gpu.buffer(w, size, BufferUsage::INDEX);
-            self.index = Some((buffer, IndexFormat::Uint32, size));
+            buffer = gpu.buffer(w, m.byte_len(), BufferUsage::INDEX);
         }
+        self.index = Some((buffer, format, bytes));
         m.upload_geometry(w, buffer, limit)
     }
 

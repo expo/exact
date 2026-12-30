@@ -206,44 +206,6 @@ pub(super) fn keys(
     })
 }
 
-/// UIKit supplies grid keys and admits a toolbar only in a native bar.
-pub(crate) fn unsupplied(view: &[Node], target: Option<&str>) -> Vec<LowerError> {
-    let Some(host) =
-        target.filter(|host| !matches!(*host, "web" | "macos" | "linux" | "ios" | "android"))
-    else {
-        return Vec::new();
-    };
-    let controlled = controlled(view);
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    elements(view, &mut |attrs, children, span| {
-        let Some(role @ ("toolbar" | "grid")) = literal(attrs, "role") else {
-            return;
-        };
-        if role == "toolbar" && has(attrs, "toolbarPlacement")
-            || !unkeyed(attrs, children, span, &controlled)
-            || !seen.insert(span)
-        {
-            return;
-        }
-        let hosts = if role == "grid" {
-            "the web, macOS, Linux, Android and iOS"
-        } else {
-            "the web, macOS, Linux and Android"
-        };
-        let host_word = host;
-        let host = crate::control_roles::host_name(host);
-        out.push(LowerError {
-            id: "lower-role-keys",
-            message: format!(
-                "Only {hosts} give `role=\"{role}\"` one Tab stop and arrow keys. On {host}, write the keys in a `keydown` action, or write `role=(page.platform == \"{host_word}\" ? \"group\" : \"{role}\")` to leave each control to the Tab order"
-            ),
-            span,
-        });
-    });
-    out
-}
-
 /// `lower-nested-button`: a `button` inside a `button`, at the inner one. HTML allows
 /// no interactive content in a button (HTML § 4.10.6). Every host gives a press to the
 /// innermost button alone, but the outer button's accessible name takes in the inner
