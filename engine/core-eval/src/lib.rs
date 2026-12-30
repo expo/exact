@@ -1343,7 +1343,7 @@ handlers! {
 /// (`NaN === NaN` is `false`, `-0.0 === 0.0` is `true`), structural lists/records/options,
 /// and exact UTF-16/UTF-8 strings. Returns `None` on mismatched value kinds.
 pub fn equal(a: &Value, b: &Value) -> Option<bool> {
-    expressions::compare(a, b, false)
+    expressions::compare::<false>(a, b)
 }
 
 /// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
@@ -1365,7 +1365,16 @@ pub fn same(a: &Value, b: &Value) -> bool {
 
 /// Substitution preserves the sign of zero, including within records and lists.
 pub fn equivalent(a: &Value, b: &Value) -> bool {
-    expressions::compare(a, b, true) == Some(true)
+    expressions::compare::<true>(a, b) == Some(true)
+}
+
+fn any_number(value: &Value, test: impl Fn(f64) -> bool + Copy) -> bool {
+    match value {
+        Value::Number(n) => test(*n),
+        Value::List(items) | Value::Record(items) => items.iter().any(|v| any_number(v, test)),
+        Value::Option(Some(inner)) => any_number(inner, test),
+        _ => false,
+    }
 }
 
 /// A value as the core retains it: every NaN in it is the one NaN (LLP 1190 C10). A
