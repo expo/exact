@@ -362,3 +362,48 @@ fn nearest_preserves_the_reading_position_if_the_row_is_visible_after_resize() {
         assert_eq!(offset(&window), expected);
     }
 }
+
+const STRIP: &str = r#"component App
+  action start
+    scrollIntoView("strip", 700, inline="start")
+  action end
+    scrollIntoView("strip", 700, inline="end")
+  view
+    column width="100%" height="100%"
+      row
+        button "S" press=start width=40 height=20
+        button "E" press=end width=40 height=20
+      list id="strip" virtualized=true display="flex" gap=10 estimated-item-width=90 width=180 height=60
+        for n in range(1000) key=n
+          text `${n}` width=(n % 2 == 0 ? 90 : 60) height=20 testId=`card-${n}`
+"#;
+
+#[cfg(all(feature = "list-seek", feature = "shell"))]
+#[test]
+fn a_keyed_reveal_brings_the_card_of_a_strip_to_either_edge() {
+    let mut window = display(STRIP);
+    for (button, place) in [(20, 0.), (60, 90.)] {
+        for input in [Down(button, 10), Up(button, 10), Expose] {
+            window.dispatch(input, |f, _| Ok(f)).unwrap();
+        }
+        let card = window.host.find("card-700").expect("the card is mounted");
+        let x = window.host.view().snapshot.window_frame(card).unwrap().0;
+        assert_eq!(
+            x - window.host.presented().unwrap().scrollers[0].across,
+            place
+        );
+    }
+}
+
+#[cfg(not(feature = "shell"))]
+#[test]
+fn a_display_that_does_not_scroll_sideways_refuses_a_strip() {
+    // Without its keyed reveals, which only a display with `list-seek` takes.
+    let (component, page) = STRIP.split_once("  action start").unwrap();
+    let page = page.split_once("  view").unwrap().1;
+    let page = page.replace("press=start", "").replace("press=end", "");
+    let plan = contract::compile(&format!("{component}  view{page}")).unwrap();
+    let refused = Display::boot(plan, (180, 120), 96);
+    let message = refused.err().expect("a refusal");
+    assert!(message.contains("does not scroll sideways"), "{message}");
+}

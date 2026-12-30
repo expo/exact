@@ -38,6 +38,11 @@ pub mod desktop;
 pub mod event_streams;
 #[cfg(any(feature = "toggles", all(target_os = "linux", feature = "desktop")))]
 pub mod folder;
+#[cfg(any(
+    feature = "focus-groups",
+    all(target_os = "linux", feature = "desktop")
+))]
+mod focus_group;
 pub mod font;
 pub mod frame;
 pub mod host;

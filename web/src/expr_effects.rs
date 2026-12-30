@@ -47,6 +47,10 @@ pub(super) fn send(
         crate::world::permission::check(plan, &args)?;
         let args = args.join(",");
         statements.push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
+    } else if crate::world::model::sent(plan, i) {
+        crate::world::model::check(plan, name, &args)?;
+        let args = args.join(",");
+        statements.push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
     } else if crate::outbound::sent(plan, i) {
         if let Some(picture) = picture {
             return Err(crate::outbound::picture_refusal(&picture));

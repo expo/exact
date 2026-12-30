@@ -33,6 +33,8 @@ pub trait Output {
     fn say(&self, said: Said);
     fn picture(&self, width: u32, height: u32, rgba: &[u8]);
     fn describe(&self, text: String);
+    /// The left edge, the top and the height of the text cursor in points.
+    fn caret(&self, place: [f32; 3]);
 }
 /// The most messages that wait in either direction, and the bytes of those from the app.
 const MESSAGES: usize = 64;
@@ -47,6 +49,10 @@ pub enum Input {
     Args(Vec<u8>),
     Message(String),
     Key(Key),
+    /// The text that an input method has yet to commit.
+    Draft(String),
+    /// Ends the draft and inserts this text.
+    Commit(String),
     Point(Point),
     Focus(bool),
     Show(bool),
@@ -349,6 +355,8 @@ fn draw(
                 Input::Args(args) => session.pass(at, Text::Args, &args),
                 Input::Message(text) => session.pass(at, Text::Message, text.as_bytes()),
                 Input::Key(key) => session.key(at, key),
+                Input::Draft(text) => session.pass(at, Text::Draft, text.as_bytes()),
+                Input::Commit(text) => session.pass(at, Text::Commit, text.as_bytes()),
                 Input::Point(point) => session.point(at, point),
                 Input::Focus(focused) => session.focus(at, focused),
                 Input::Show(shown) => session.show(at, shown),
@@ -375,12 +383,7 @@ fn draw(
                 out.picture(w, h, rgba);
             }
         }
-        if let Some(record) = session.take(Told::Record) {
-            out.say(Said::Record(record));
-        }
-        if let Some(text) = session.take(Told::Description) {
-            out.describe(text);
-        }
+        tell(|kind| session.take(kind), out);
         messages(inbox, |kind| session.take(kind), |said| out.say(said))?;
         #[cfg(feature = "surface-snapshots")]
         if let Some((size, picture)) = completed {
@@ -475,6 +478,42 @@ fn snapshot_waits_for_the_draw_after_arguments_even_with_a_picture_in_flight() {
         hidden.try_recv(),
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     ));
+}
+
+fn tell(mut take: impl FnMut(Told) -> Option<String>, out: &impl Output) {
+    if let Some(record) = take(Told::Record) {
+        out.say(Said::Record(record));
+    }
+    if let Some(text) = take(Told::Description) {
+        out.describe(text);
+    }
+    if let Some(text) = take(Told::Caret) {
+        let mut numbers = text.split(' ').filter_map(|number| number.parse().ok());
+        out.caret([(); 3].map(|()| numbers.next().unwrap_or_default()));
+    }
+}
+#[cfg(test)]
+#[test]
+fn the_window_hears_where_the_text_cursor_is() {
+    struct Window(std::cell::Cell<[f32; 3]>);
+    impl Output for Window {
+        fn name(&self) -> &str {
+            "typed"
+        }
+        fn say(&self, _: Said) {}
+        fn picture(&self, _: u32, _: u32, _: &[u8]) {}
+        fn describe(&self, _: String) {}
+        fn caret(&self, place: [f32; 3]) {
+            self.0.set(place);
+        }
+    }
+    let window = Window(Default::default());
+    let mut told = Some("40 30.5 20".into());
+    tell(
+        |kind| told.take_if(|_| matches!(kind, Told::Caret)),
+        &window,
+    );
+    assert_eq!(window.0.get(), [40., 30.5, 20.]);
 }
 
 fn messages(
