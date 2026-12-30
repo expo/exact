@@ -14,6 +14,14 @@ fn entry_back_guarded(
     let (Some(node), Some(outlet)) = (slot_of(entry.node), slot_of(entry.outlet)) else {
         return false;
     };
+    #[cfg(exact_confirm_leave)]
+    if reader
+        .get(node)
+        .and_then(|row| row.properties.flag(PropId::ConfirmLeave as u16))
+        == Some(true)
+    {
+        return true;
+    }
     let Some(name) = reader
         .get(outlet)
         .and_then(|row| row.properties.string(StringProperty::NavigationBack))

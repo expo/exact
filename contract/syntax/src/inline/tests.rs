@@ -1456,3 +1456,35 @@ component Card(side: Side)
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(arms(&pruned), [(0, 1), (1, 0), (1, 1), (1, 1)]);
 }
+
+#[test]
+fn repeated_uses_place_reads_before_substituting_each_argument() {
+    let source = r#"component App
+  state n = 3
+  state items = [1, 2]
+  view
+    column
+      Counted(left=range(n), right=items)
+      Counted(left=range(n + 1), right=items)
+      Counted(left=items, right=range(n + 2))
+component Counted(left: number[], right: number[])
+  view
+    text `${left.length + left.length}/${right.length + right.length}`
+"#;
+    let view = super::inline(&crate::parse(source).unwrap()).unwrap();
+    let calls: Vec<_> = crate::Node::walk(&view)
+        .flat_map(crate::Node::exprs)
+        .flat_map(Expr::walk)
+        .filter_map(|e| match e {
+            Expr::Call(f, args, _) if f == "range" => Some(&args[0]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert!(matches!(calls[0], Expr::Ident(name, _) if name == "n"));
+    for (i, arg) in calls.iter().enumerate().skip(1) {
+        assert!(
+            matches!(arg, Expr::Binary(_, _, b, _) if matches!(**b, Expr::Number(n, _) if n == i as f64))
+        );
+    }
+}
