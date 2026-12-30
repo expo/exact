@@ -140,7 +140,6 @@
         "implicit": true,
         "source": "https://developer.apple.com/documentation/uikit/uiaccessibilitytraits/image"
       },
-      "appkit": "implicit",
       "name_from": "author",
       "control": false
     },
@@ -614,7 +613,11 @@
     },
     {
       "name": "row",
-      "uikit": null,
+      "uikit": {
+        "feature": "accessibility",
+        "element": false,
+        "source": "A layout row groups cells for keyboard navigation. VoiceOver reads its children in place."
+      },
       "appkit": "",
       "name_from": "content",
       "control": false,
@@ -3613,6 +3616,9 @@
         ["matrix", "f32", {"repeat": 6}],
         ["pivot_x", "f32"],
         ["pivot_y", "f32"]
+      ],
+      "list_transition_fields": [
+        ["functions", "str"]
       ],
       "rows": "transforms",
       "exclusive_arena": "positions",

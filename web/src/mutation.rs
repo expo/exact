@@ -1125,15 +1125,24 @@ pub(crate) fn script(
     census.handler_count(plan, census.emitted_handlers - emitted_start)?;
     let view_code = shapes.runtime(plan, reached.len(), detached || module_url) + &view_functions;
     let mut definitions = String::new();
+    plan.facts.append_actions(&mut definitions);
     if has_derives {
         definitions.push_str(equality);
         definitions.push_str(&crate::derive::for_page(plan, scoped, journal, root_only));
         let roots: &[&str] = if census.split_regions {
             &[]
         } else {
-            &[&head, &view, &view_code, &js, &boot_validation]
+            &[
+                &head,
+                &view,
+                &view_code,
+                &js,
+                &boot_validation,
+                &definitions,
+            ]
         };
-        definitions.push_str(&crate::derive::emit_reachable_definitions(plan, roots));
+        let derives = crate::derive::emit_reachable_definitions(plan, roots);
+        definitions.push_str(&derives);
     }
     let mut insert_head = |at: usize, code: &str| {
         head.insert_str(at, code);
@@ -1161,15 +1170,7 @@ pub(crate) fn script(
     }
     tail::cold_links(plan, census, &mut head)?;
     let encodes = tail::encodes(plan, page, launch, routed || standalone);
-    let head_length = head.len();
-    let mut activation = {
-        let after = [view.as_str(), js.as_str()];
-        crate::expr::script(plan, head, !equality.is_empty(), encodes, census, &after)?
-    };
-    page.boot.root = activation.len() - head_length;
-    page.region_edits
-        .iter_mut()
-        .for_each(|e| e.shift(0, activation.len() - head_length));
+    let mut activation = head;
     if plan.facts.tx_split {
         let _ = write!(activation, "const coldView=()=>{view};const view=()=>{{const n=routeTop()[1],f=regionViews.get(n);if(!f)throw Error('Region not loaded: '+n);return f();}};");
     } else {
@@ -1193,6 +1194,14 @@ pub(crate) fn script(
         script
     });
     activation.push_str(&js);
+    let activation = crate::expr::script(
+        plan,
+        activation,
+        !equality.is_empty(),
+        encodes,
+        census,
+        Some(page),
+    )?;
     #[cfg(test)]
     {
         let bytes = &census.publication_work.activation_bytes;

@@ -621,6 +621,7 @@ dependencies = [
  "exact-game-clips",
  "exact-game-clips-indexed",
  "exact-game-core",
+ "exact-game-glb",
  "exact-game-post",
  "exact-game-render-core",
  "exact-gpu-bake",
@@ -715,8 +716,8 @@ dependencies = [
  "exact-game-clips",
  "exact-game-clips-indexed",
  "exact-game-core",
+ "exact-game-glb",
  "exact-game-replay",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -1013,6 +1014,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-game-glb"
+version = "0.1.0"
+dependencies = [
+ "exact-game-asset",
+ "exact-game-asset-bake",
+ "exact-game-clips",
+ "exact-game-clips-indexed",
+ "exact-game-core",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "exact-game-greybox"
 version = "0.1.0"
 dependencies = [
@@ -1062,6 +1075,7 @@ dependencies = [
  "exact-game-clips-indexed",
  "exact-game-collide",
  "exact-game-core",
+ "exact-game-glb",
  "exact-game-input",
  "exact-game-native",
  "exact-game-native-sound",
@@ -1077,6 +1091,7 @@ dependencies = [
  "exact-game-tiles",
  "exact-game-web",
  "exact-game-web-sound",
+ "exact-gpu-device",
 ]
 
 [[package]]
@@ -1727,11 +1742,15 @@ dependencies = [
 name = "exact-game-surface"
 version = "0.1.0"
 dependencies = [
+ "exact-game-bake",
+ "exact-game-drift",
  "exact-game-host",
  "exact-game-mount",
  "exact-game-session",
  "exact-gpu-device",
+ "exact-gpu-metal",
  "exact-gpu-surface",
+ "objc2-metal 0.3.2",
 ]
 
 [[package]]

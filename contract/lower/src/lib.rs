@@ -42,12 +42,14 @@ mod class;
 mod collection;
 mod components;
 mod components_admit;
+mod components_admit_sites;
 mod components_census;
 pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_drawings;
 mod components_empty;
 mod components_frames;
+mod components_frames_exprs;
 mod components_inputs;
 mod components_styles;
 mod components_svg_tint;
@@ -287,6 +289,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
+    /// Whether a state can hold an event with fields that only some handlers fill.
+    saves_events: std::cell::OnceCell<bool>,
     /// Boxed, since unoptimised code copies a lowerer on the stack.
     sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
@@ -552,6 +556,7 @@ fn lower_with_sites(
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
+        saves_events: Default::default(),
         sharing: sharing::Sharing::new(ex),
         root,
         reveal_view: &full_ex.root.view,
@@ -1069,6 +1074,7 @@ fn lower_body<'a>(
             &prep.site_contexts,
             &ex.body_instances,
             &ex.owners,
+            &prep.keyed,
         )?;
     }
     let view = l.scene_view(view);

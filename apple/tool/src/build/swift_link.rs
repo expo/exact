@@ -499,6 +499,7 @@ pub(super) fn select_opt_in_hosts(
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         box_transforms: own.config.box_transforms,
+        list_transitions: own.config.list_transitions,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
@@ -787,6 +788,9 @@ pub(super) fn presenter_bridge(
     hooks.link_dialog_fields(&mut bridge, sources);
     if hooks.box_transforms {
         bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        if hooks.list_transitions {
+            bridge += "#define EXACT_LIST_TRANSITIONS 1\n";
+        }
         sources.swift(true, "transform/BoxList");
         sources.swift(true, "transform/ListHit");
     }

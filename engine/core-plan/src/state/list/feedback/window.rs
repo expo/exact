@@ -2,7 +2,38 @@
 use super::*;
 use crate::lists::{index::Window, JUMP_THRESHOLD};
 
+/// Each step back takes a layout pass. After this many a replacement settles at its end.
+const STEPS_BACK: u8 = 16;
+
 impl List {
+    /// If the measured tail still falls short, the spacer before it can
+    /// hide taller rows. Measure one viewport back and retry the same clip.
+    /// Returns the offset for this pass and the steps taken so far.
+    pub(super) fn replacement_offset(&self, index: &SizeIndex, height: f64, top: f64) -> (f64, u8) {
+        let requested = top - index.leading();
+        let end = index.max_offset(height);
+        if requested <= end {
+            return (requested.max(-index.leading()), 0);
+        }
+        let steps = self.placement.steps_back;
+        let Some(first) = self.window_rows().next() else {
+            return (end, 0);
+        };
+        if first == 0 || index.range_measured(0..first) {
+            return (end, 0);
+        }
+        if steps >= STEPS_BACK {
+            return (end, STEPS_BACK + 1);
+        }
+        let back = index.prefix(first).unwrap() - height;
+        (back.max(0.).min(end), steps + 1)
+    }
+
+    /// A pass on the way back shows no window that the reader left the end for.
+    fn stepping_back(&self) -> bool {
+        (1..=STEPS_BACK).contains(&self.placement.steps_back)
+    }
+
     pub(in crate::state::list) fn row_window(
         &self,
         index: &SizeIndex,
@@ -429,8 +460,9 @@ impl List {
                 .map_err(|_| CoreFault::InvalidPlan)?;
             let start = rows.contains(&0);
             let end = !rows.is_empty() && rows.end == index.len();
-            self.start_armed |= measured && !start;
-            self.edge_armed |= measured && !end;
+            let settled = measured && !self.stepping_back();
+            self.start_armed |= settled && !start;
+            self.edge_armed |= settled && !end;
             if handles_start && start && self.start_armed {
                 self.start_armed = false;
                 edge = Some(EventKind::Reachstart);

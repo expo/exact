@@ -23,3 +23,5 @@ paths = [
     "web/src/app_data_direct_tests.rs",
 ]
 reason = "Direct functions (`exact:app`) and shared IBSL v1 tables (`exact:table`) share one `#![no_std]` table crate (`exact-slab`) pinned by golden bytes across all consumers, pass typed rows with zero copy, enforce lifetimes at compile time, validate headers in O(1), catch panics and non-zero returns, check SHA-256 type digests at build and open, and route Contract flat-record lists straight into `EXACT_CALL` table views (LLP 1279 D1, D4)."
+builds = "One command builds and tests each package in turn, and some tests compile a small app.rs in a temporary folder."
+exclusive = ["build-directory"]

@@ -1,11 +1,11 @@
 import UIKit
 
 /// What offers an action on an element, in the order VoiceOver reads the actions.
-enum ElementActionSource: Int { case named, swipe, reorder }
+enum ElementActionSource: Int { case named, list, swipe, reorder }
 
 final class ElementAction: UIAccessibilityCustomAction {
   fileprivate(set) var source = ElementActionSource.named
-  /// The button of a `named` action.
+  /// The button of a named or list action.
   var button: UInt32 = 0
   var generation: UInt32 = 0
 }

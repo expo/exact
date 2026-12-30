@@ -406,6 +406,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
+    restoreMacValues(self, raw)
     sessionOpened(startControl: isPrimaryWindow)
   }
 
@@ -578,7 +579,10 @@ final class SessionView: SessionViewBase {
         defer { CATransaction.commit() }
         try apply(revision)
         let accepted = acknowledgeAppRevision(self, session, &ack)
-        if accepted { finishSelectPicks() }
+        if accepted {
+          invalidateMacValues(self)
+          finishSelectPicks()
+        }
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
         completeMacModuleCommands(self, accepted)
@@ -930,6 +934,12 @@ final class SessionView: SessionViewBase {
       return
     }
     if let error = macProbeSettingsError(self) { return presentRefusal(error) }
+    withNativePictures(for: png) {
+      self.writeProbe(report: report, png: png, scriptMetrics: scriptMetrics)
+    }
+  }
+
+  private func writeProbe(report: URL, png: URL?, scriptMetrics: [String: Any]) {
     var payload = probeMetrics()
     if !scriptMetrics.isEmpty { payload["script"] = scriptMetrics }
     if let png {
@@ -1060,13 +1070,17 @@ final class SessionView: SessionViewBase {
     if bare { content.layer?.backgroundColor = nil }
   }
 
+  var snapshotContent: NSView {
+    let front = macInputWindow(self)
+    return (front === window ? frontAppDialog(self) : front?.contentView) ?? self
+  }
+
   struct MissingWorldFrame: Error {}
 
   /// Whether the picture holds the pixels of every Metal world. With `complete`, a visible world
   /// without a frame at its size throws and leaves the file alone.
   func captureSnapshotPNG(to url: URL, complete: Bool = false) throws -> Bool {
-    let front = macInputWindow(self)
-    let content = (front === window ? frontAppDialog(self) : front?.contentView) ?? self
+    let content = snapshotContent
     content.layoutSubtreeIfNeeded()
     guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
       throw CocoaError(.fileWriteUnknown)

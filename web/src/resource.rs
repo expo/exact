@@ -594,6 +594,13 @@ impl<'a> NodeContext<'a> {
                     if census.refusals.keys().any(|(owner, _, _)| owner == &site) {
                         return Ok(());
                     }
+                    // Attribute printers inspect literal strings before choosing a runtime helper.
+                    // Routed views can move to separate modules, where a shared label needs a getter.
+                    let value = if prop != PropId::Text || plan.router.is_some() {
+                        crate::expr::fns::shared_string(plan, &value).unwrap_or(value)
+                    } else {
+                        value
+                    };
                     if prop == PropId::NavigationDetent && split::limits_stops(plan, node_site) {
                         sheet_limit = format!(",{}", keep(census, value.clone())?);
                     }
@@ -1403,6 +1410,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let view_fns = census.view_functions.take();
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
+    plan.facts.append_actions(&mut js);
     js.push_str(&view_fns);
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
     let embedded = census.fragment.is_some() || census.embed.is_some();
@@ -1468,7 +1476,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         maximum_start,
         &crate::list_maximum::runtime(plan, false, crate::list_maximum::Carrier::Resource),
     );
-    page.activation = crate::expr::script(plan, js, false, false, census, &[])?.into();
+    page.activation = crate::expr::script(plan, js, false, false, census, None)?.into();
     Ok(())
 }
 

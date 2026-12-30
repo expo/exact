@@ -28,7 +28,7 @@ a host that cannot link these providers.
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. The same iOS, macOS, Android and Linux apps, and Windows
-  apps, can copy a picture with `writeImage`. The same iOS, macOS and Linux
+  apps, can copy a picture with `writeImage`. The same iOS, macOS, Android and Linux
   apps can [paste one](#paste-a-picture) with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
@@ -832,7 +832,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 
 Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
 web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
-All six hosts support `writeImage`. iOS, macOS, Linux and the web support
+All six hosts support `writeImage`. Every host except Windows supports
 [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -949,7 +949,7 @@ then keeps what it had.
 
 #### Paste a picture
 
-On iOS, macOS, Linux and the web, `readImage` reads a copied picture in a
+On iOS, macOS, Android, Linux and the web, `readImage` reads a copied picture in a
 button press. It needs the `clipboard.read` grant.
 
 ```contract
@@ -978,6 +978,14 @@ other data of the file. `ClipboardImage` gives its `path`, its `type`
 fields are absent when there is no picture. On Linux and the web, a copied file
 is not a picture unless the app that copied it also offers its pixels.
 
+On Android, press Paste while the window has focus. The other app must
+offer an `image/*` clip with a `content://` address. Exact reads the picture
+through that app's provider. A denied read gives `PermissionDenied`.
+A read that takes longer than 1.5 seconds gives `UNAVAILABLE`, even if the
+window loses focus while waiting. If the window lacks focus when the picture
+arrives before the deadline, Exact discards it and gives `PermissionDenied`.
+A file named `photo.png` that contains text gives `INVALID_IMAGE`.
+
 Give `path` to `image`. It lasts until the window or page closes, so do not
 save it. On the web it is a `blob:` address, and on the other hosts it is below
 `app:/tmp/picked/`.
@@ -992,7 +1000,7 @@ paste reports one of these values in the failure's `code`.
 
 | Code | Reason |
 |---|---|
-| `PermissionDenied` | The person or the browser refused the read. Linux does not ask |
+| `PermissionDenied` | The person, provider or browser refused the read. Linux does not ask |
 | `UNAVAILABLE` | The clipboard does not give the picture. A web page without HTTPS has no clipboard to read |
 | `INVALID_IMAGE` | The host cannot decode the picture |
 | `PAYLOAD_TOO_LARGE` | The picture is over a limit |
@@ -1843,7 +1851,7 @@ no explanation there.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string`, `secret?: string` | `LocalAuthResult` | `local-auth` |
+| `authenticate` | `reason: string`, `secret?: string`, `hold?: "foreground"` | `LocalAuthResult` | `local-auth` |
 
 Call `authenticate` from a press. The system shows `reason`, which can take up
 to 256 bytes. If the person cannot use biometry, the system offers the device
@@ -1890,6 +1898,14 @@ does not accept the passcode. A successful prompt allows one `read`, `write`
 or `remove` on that name in the same session within 10 seconds. Another
 prompt for the name or the end of the module session cancels an unused unlock.
 Android and macOS refuse `secret`, as does iOS for an unprotected name.
+
+When the name's grant ends with `hold=`, as
+`secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`,
+pass `hold="foreground"` as well. The unlock then serves every `read` of the
+name until that time passes, its screen goes to the background or the device
+locks. A screen that is only inactive, as under Control Center, keeps it. A
+`write` or `remove` still needs its own prompt, which leaves the hold in
+place. iOS refuses `hold` for a name without `hold=`, before any prompt.
 
 The mutation's `then` action also runs after cancellation. Check the status
 before sending the operation that uses the unlock.

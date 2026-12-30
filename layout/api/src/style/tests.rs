@@ -877,7 +877,7 @@ fn styles_that_differ_in_one_field_are_unequal() {
             ..Default::default()
         },
         absolute_clearance: sides,
-        inset_credit: 1,
+        positioned_flags: BoxStyle::ROW_CONTAINS[0],
         resolved_deps: SubtreeDeps { viewport: 1, ..Default::default() },
     }
 }
@@ -892,4 +892,20 @@ fn flex_factors_are_equal_only_with_the_same_bits() {
     };
     assert_eq!(grows(f32::NAN), grows(f32::NAN));
     assert_ne!(grows(0.), grows(-0.));
+}
+
+/// An app writes `align-self` in both fields, and a block reads neither for a child in flow.
+#[test]
+fn a_wrapper_may_have_an_alignment() {
+    let mut style = BoxStyle {
+        display: Display::Block,
+        size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..Default::default()
+    };
+    assert!(style.is_wrapper());
+    style.align_self = AlignSelf::Center;
+    style.grid_item.align_self = GridAlignment::Standard(AlignSelf::Center);
+    assert!(style.is_wrapper());
+    style.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Center);
+    assert!(!style.is_wrapper());
 }

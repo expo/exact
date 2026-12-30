@@ -1370,3 +1370,7 @@ fn a_preference_follows_its_account_across_restarts() {
     host.sign_in("acct-a");
     check(&mut host, "dark");
 }
+
+#[cfg(feature = "account-actor")]
+#[path = "lifecycle/actor.rs"]
+mod actor;

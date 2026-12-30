@@ -59,13 +59,19 @@ pub(super) fn lower_ops(
     let ordered = scope.inherits_steps
         || scope.page
         || transactional && !scope.alternatives && (scope.ordered || action) && needs_order();
-    let counted =
-        scope.inherits_steps || scope.page || action && ops.iter().any(printer::joins_lists);
+    let counted = scope.inherits_steps
+        || scope.page
+        || scope.counts_steps
+        || action && ops.iter().any(printer::joins_lists);
     let mut calls = if counted && !ordered { &[] } else { calls };
     let budget = counted.then_some(scope.page);
     let mut each = scope.page;
-    let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
-    let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
+    let direct = ops.iter().any(|i| plan.direct_call(i).is_some());
+    let defer_writes = scope.shared_stores
+        || direct
+        || action && analysis::defer_writes(plan, code, ops, ordered, transactional);
+    let straight_stores =
+        defer_writes && !scope.shared_stores && !direct && !ops.iter().any(|i| fns::target(i.op));
     let mut deferred_stores: Vec<String> = Vec::new();
     // Both arms can use the same function-scoped variables. At a join reserve
     // the larger range so later assignments cannot overwrite a captured value.
@@ -88,12 +94,14 @@ pub(super) fn lower_ops(
         let name = temporary();
         assign(&name, value, out);
         value.js = name;
+        value.const_literal = false;
     };
     let store_input = |stack: &mut Slots, out: &mut String| -> Checked<Entry> {
         let mut value = pop(stack)?;
         // A literal has no reads or checks to preserve before the writes.
         // A known value can still wrap a check.
         if defer_writes
+            && !value.const_literal
             && (!ordered || temporary_id(&value.js).is_none())
             && serde_json::from_str::<serde::de::IgnoredAny>(&value.js).is_err()
         {
@@ -310,6 +318,9 @@ pub(super) fn lower_ops(
                         if let Some(test) = scope.credential_alternatives {
                             value.credential.literal = test(text);
                         }
+                        if value.js.len() >= 28 && fns::shares(scope) && !scope.timer_gate {
+                            value.js = fns::intern_const_table(plan, &value.js);
+                        }
                         value
                     })
                 }
@@ -324,6 +335,7 @@ pub(super) fn lower_ops(
                         && value.value.is_none()
                     {
                         value.js = format!("l{at}");
+                        value.const_literal = false;
                     } else if !scope.alternatives
                         && value.value.is_none()
                         && !value.simple_read()
@@ -335,6 +347,7 @@ pub(super) fn lower_ops(
                             let name = format!("l{}", locals.len());
                             value.binding = Some((value.js, statements.len()));
                             value.js = name;
+                            value.const_literal = false;
                         }
                     }
                     locals.push(value);
@@ -345,6 +358,7 @@ pub(super) fn lower_ops(
                     if let Some((argument, start)) = local.binding {
                         if let Some(body) = stack.last_mut() {
                             body.js = format!("(({})=>{})({argument})", local.js, body.js);
+                            body.const_literal = false;
                         } else {
                             let body = statements.split_off(start);
                             statements
@@ -574,6 +588,7 @@ pub(super) fn lower_ops(
                 Opcode::None => Some(Entry {
                     option: true,
                     option_tag: Some(false),
+                    const_literal: true,
                     value: (scope.finite_items
                         || scope.optional_style
                         || scope.authored_data.enabled())
@@ -616,8 +631,25 @@ pub(super) fn lower_ops(
                         return Ok(Some(field));
                     }
                     let items: Vec<_> = values.iter().map(|v| v.js.as_str()).collect();
-                    let js = format!("[{}]", items.join(","));
-                    let mut list = entry(fns::shared_list(plan, scope, ops, at, js), false);
+                    let raw_js = format!("[{}]", items.join(","));
+                    let is_const = !scope.page
+                        && values.iter().all(|v| v.const_literal)
+                        && fns::is_closed_const_literal(&raw_js);
+                    let const_bounded = is_const && printer::bounded_const_literal(&raw_js);
+                    let mut js = fns::shared_list(plan, scope, ops, at, raw_js);
+                    if is_const && js.len() >= 48 && fns::shares(scope) {
+                        js = fns::intern_const_table(plan, &js);
+                    } else if i.op == Opcode::Record
+                        && n >= 6
+                        && !is_const
+                        && !fns::is_analysis(scope)
+                    {
+                        if let Some(update) = printer::record_update(plan, &values, js.len()) {
+                            js = update;
+                        }
+                    }
+                    let mut list = entry(js, false);
+                    list.const_literal = is_const && !list.js.starts_with("$list");
                     list.style_type = values.iter().find_map(|v| v.style_type);
                     list.empty = i.op == Opcode::List && n == 0;
                     list.picture = values.iter().find_map(|v| {
@@ -630,6 +662,7 @@ pub(super) fn lower_ops(
                     } else if ordered
                         && i.op == Opcode::List
                         && values.len() > 1
+                        && !const_bounded
                         && !printer::bounded_list(&values)
                     {
                         printer::check_list(plan, &mut list);
@@ -845,6 +878,7 @@ pub(super) fn lower_ops(
                             *traps = true;
                             value.value = None;
                             value.js = checked_concat(&args[0].js, &args[1].js);
+                            value.const_literal = false;
                             // An immediate store evaluates its input once, at this point in the turn.
                             if !ops
                                 .get(at + 1)
@@ -1107,22 +1141,45 @@ pub(super) fn lower_ops(
                     None
                 }
                 Opcode::Return => None,
-                // The use's callback for the prop runs the caller's action inside this turn.
                 Opcode::CallActionProp => {
-                    let (_, prop) = plan
-                        .component_action_prop(exact_plan::ActionsId(id))
-                        .filter(|(def, _)| scope.component_def.is_some_and(|d| d.0 == def.0))
-                        .ok_or("action prop outside its component")?;
-                    let at = (stack.len().checked_sub(i.args[1] as usize))
-                        .ok_or("action prop arguments")?;
-                    let mut args: Vec<String> =
-                        stack.split_off(at).into_iter().map(|v| v.js).collect();
-                    let handler = scope.command_site.as_ref().map(|site| site.event);
-                    if handler.is_some() || scope.callback_event {
-                        let action = exact_plan::ActionsId(id);
-                        args.extend(crate::commands::callback_event(plan, action, handler)?);
+                    let at = stack
+                        .len()
+                        .checked_sub(i.args[1] as usize)
+                        .ok_or("action arguments")?;
+                    let args = stack.split_off(at);
+                    let target = exact_plan::ActionsId(id);
+                    if let Some(nav) = navigation.as_mut() {
+                        let plain = callbacks.is_empty() && choices.is_empty() && joins.is_empty();
+                        nav.call(plan, target, &args, plain);
                     }
-                    statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
+                    let mut args: Vec<String> = args.into_iter().map(|v| v.js).collect();
+                    if let Some((def, prop)) = plan.component_action_prop(target) {
+                        if !scope.component_def.is_some_and(|d| d.0 == def.0) {
+                            return Err("action prop outside its component".into());
+                        }
+                        let handler = scope.command_site.as_ref().map(|site| site.event);
+                        if handler.is_some() || scope.callback_event {
+                            args.extend(crate::commands::callback_event(plan, target, handler)?);
+                        }
+                        statements.push_str(&format!("$f[{prop}]({});", args.join(",")));
+                    } else {
+                        effects::shared_action(plan, target, transactional, scope, traps)?;
+                        statements
+                            .push_str(&format!("_a{id}(typeof k==='undefined'?null:k,$stores"));
+                        if effects::reads_fields(plan, target) {
+                            statements.push_str(choose(scope.gesture, ",e", ",{}"));
+                        }
+                        if crate::admission::clock::reads(plan, plan.action(target).body) {
+                            // Both bodies read the time of the turn once.
+                            let clock = choose(scope.timer_clock, "$clockAt", "actionElapsed()");
+                            statements.push_str(&format!(",{clock}"));
+                        }
+                        for arg in args {
+                            statements.push(',');
+                            statements.push_str(&arg);
+                        }
+                        statements.push_str(");");
+                    }
                     None
                 }
                 Opcode::Command => {
@@ -1250,7 +1307,7 @@ pub(super) fn lower_ops(
             // each required check before a local can discard its value.
             (true, 0) if action && (ordered || !needs_order()) => Ok(entry(String::new(), false)),
             (true, 1) => Ok(stack.pop().unwrap()),
-            (false, 0) if defer_writes => Ok(entry(
+            (false, 0) if defer_writes && !scope.shared_stores => Ok(entry(
                 format!("const $stores=[];{statements}for(const $store of $stores)$store();"),
                 false,
             )),
@@ -1258,6 +1315,7 @@ pub(super) fn lower_ops(
             (false, 1) if ordered || !callback_reads.is_empty() => {
                 let mut result = stack.pop().unwrap();
                 result.js = format!("(()=>{{{statements}return {};}})()", result.js);
+                result.const_literal = false;
                 Ok(result)
             }
             _ if action => Err(

@@ -53,6 +53,7 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
     guard ownsScene(session) else { return session.configuration }
+    prepareRenderer(application)
     let configuration = UISceneConfiguration(name: "Exact", sessionRole: session.role)
     configuration.delegateClass = appSceneDelegate(SceneDelegate.self)
     return configuration
@@ -242,6 +243,7 @@ func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?
 private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat? { nil }
 @MainActor private func observeWallClock(_: some UIViewController) {}
 @MainActor private func hearPads(_: some UIViewController) {}
+@MainActor private func prepareRenderer(_: some UIApplication) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
@@ -549,20 +551,7 @@ class ScreenController: WindowScreen {
         if host.contentRect.size != host.viewport { host.setNeedsLayout() }
         followOrigin(host)
       }
-      private var pageOrigin: CGPoint?
-      // A tab shown for the first time gets its bar after its page has a place. Under a bar as high
-      // as the last tab's, the document ends at its old size and no revision moves the page.
-      private func followOrigin(_ host: SessionView) {
-        guard window != nil, let entry = host.entryByNode[UInt32(clamping: tag)],
-          entry.modal_group == 0
-        else { return }
-        let origin = host.entryContent(entry).origin
-        guard origin != pageOrigin else { return }
-        guard host.framePage(UInt32(clamping: tag)) else {
-          return DispatchQueue.main.async { [weak self] in self?.setNeedsLayout() }
-        }
-        pageOrigin = origin
-      }
+      var pageOrigin: CGPoint?
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
         followBar()

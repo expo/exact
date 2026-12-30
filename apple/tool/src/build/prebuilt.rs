@@ -244,6 +244,10 @@ impl Recipe {
                 !canvas && (shared || app.box_transforms),
                 "exact_box_transforms",
             ),
+            (
+                !canvas && (shared || app.list_transitions),
+                "exact_list_transitions",
+            ),
             (shared || app.background_layers, "exact_background_layers"),
             (shared && !canvas, "exact_motion_results"),
             (shared, "exact_motion_transaction"),

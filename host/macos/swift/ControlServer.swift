@@ -402,7 +402,7 @@ final class MacControlServer {
         }
       }
       do {
-        _ = try host.captureSnapshotPNG(to: URL(fileURLWithPath: path), complete: true)
+        try await host.captureControlPage(to: URL(fileURLWithPath: path))
       } catch is SessionView.MissingWorldFrame {
         return Self.failure("a Metal world has not drawn a frame at this size yet")
       } catch {
