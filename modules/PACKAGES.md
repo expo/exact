@@ -1051,6 +1051,53 @@ link and names it in a warning. It stops if Contract names the picture. A Window
 of pictures used only for copying. A picture shown on the page must also
 meet the display limits. On iOS, macOS and Windows, the copy is canceled if the app is in the background when the picture finishes loading or the clipboard has changed.
 
+A Windows Rust module can copy a capture from memory. List `local/snip`
+under `packages` and `clipboard.write` under `grants` in `app.json`.
+In `modules/snip/module.contract`, ask for the grant.
+
+```text
+module:
+  requires clipboard.write
+  async copySelection() -> bool
+```
+
+In `modules/snip/windows/lib.rs`, replace the two sample pixels with
+the selection. Pass rows from top to bottom without padding. Each pixel
+has four bytes in red, green, blue, alpha order. Leave the color channels
+unmultiplied by alpha.
+
+```rust
+use super::api::{write_rgba, Context, CopySelectionArgs, Operations};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn copy_selection(&mut self, context: &Context, _: CopySelectionArgs) -> Result<bool, String> {
+        let pixels = [255, 0, 0, 255, 0, 0, 255, 128];
+        write_rgba(context, 2, 1, &pixels)?;
+        Ok(true)
+    }
+}
+```
+
+Call `copySelection` from a button and keep the window active until
+the call returns. The host puts a PNG with transparency and a bitmap
+on white on the clipboard. It writes no file. The width and height must
+give 1 to 64 million pixels. A buffer of any length other than
+`width × height × 4` bytes fails with an `RGBA length` error.
+
+```contract
+use copySelection from "local/snip"
+
+component App:
+  mutation copied as shape bool
+  action copy:
+    send copied = copySelection()
+  view:
+    button "Copy selection" press=copy
+```
+
 To wait for the copy, send `writeImage` to a `unit` mutation. Its `then`
 action runs only after the host writes the picture. For example, a Windows
 overlay with `host.windows.window.keepRunning` set to `true` can stay open

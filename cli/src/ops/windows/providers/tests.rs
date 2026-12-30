@@ -726,3 +726,51 @@ fn reader_links_only_the_services_it_grants() {
         }
     }
 }
+
+#[test]
+fn pixels_need_the_modules_clipboard_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let guide = include_str!("../../../../../modules/PACKAGES.md");
+    let block = |start| {
+        guide
+            .split("\n```")
+            .filter_map(|part| part.split_once('\n'))
+            .map(|(_, code)| code)
+            .find(|code| code.starts_with(start))
+            .unwrap()
+    };
+    let module = root.join("modules/snip");
+    fs::create_dir_all(module.join("windows")).unwrap();
+    fs::write(
+        module.join("windows/lib.rs"),
+        block("use super::api::{write_rgba"),
+    )
+    .unwrap();
+    fs::write(root.join("app.contract"), block("use copySelection ")).unwrap();
+    fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"packages":["local/snip"],"grants":["clipboard.write"]}"#).unwrap();
+    let declaration = block("module:\n  requires clipboard.write\n  async copySelection");
+    for granted in [false, true] {
+        let source = if granted {
+            declaration.to_owned()
+        } else {
+            declaration.replace("  requires clipboard.write\n", "")
+        };
+        fs::write(module.join("module.contract"), source).unwrap();
+        let package = super::super::compile(root, true).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let api = String::from_utf8_lossy(&stage.files["src/provider0/api.rs"]);
+        assert_eq!(api.contains("::write_rgba;"), granted);
+        let (_, manifest) = super::program(
+            (&stage, false, false),
+            contract::root::sdk_root(),
+            package.runner,
+            "pixels",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!(manifest.contains("clipboard-rgba"), granted);
+        assert!(!manifest.contains("clipboard-image"));
+    }
+}
