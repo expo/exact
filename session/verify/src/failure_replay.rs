@@ -22,7 +22,7 @@ impl Candidate {
             method: "call".into(),
             url: call.source.clone(),
             headers: vec![],
-            body: call.args.clone(),
+            body: call.args().into_owned(),
             forced: false,
             cacheable: false,
         }

@@ -409,7 +409,8 @@ impl<E: JsEngine, F: FnMut(&EngineConfig) -> Result<E, RuntimeFault>> StatelessD
     /// via `Engine::deliver`, passing canonical argument bytes straight across the engine seam
     /// without an intermediate `bytes -> exact_plan::Value -> bytes` round-trip (LLP 1208 D2).
     pub fn answer<C>(&mut self, call: &Call<C>) -> Reply {
-        if call.args.first().copied() != Some(6) {
+        let args = call.args();
+        if args.first().copied() != Some(6) {
             let fault = RuntimeFault::BadArguments {
                 detail: "arguments are not one plan list value".into(),
             };
@@ -452,7 +453,7 @@ impl<E: JsEngine, F: FnMut(&EngineConfig) -> Result<E, RuntimeFault>> StatelessD
             .engine
             .as_mut()
             .expect("engine ensured above")
-            .call_stateless_bytes(&self.module, &call.source, &call.args, sig);
+            .call_stateless_bytes(&self.module, &call.source, &args, sig);
 
         match result {
             Ok(outcome) => {

@@ -162,9 +162,10 @@ where
             pending.extend(session.take_source_calls(now));
         }
         if active.is_none() {
-            if let Some(call) = pending.pop_front() {
+            if let Some(mut call) = pending.pop_front() {
+                let args = call.take_args();
                 active = Some(call.capability);
-                if worker.is_err() || send.send((call.source, call.args)).is_err() {
+                if worker.is_err() || send.send((call.source, args)).is_err() {
                     wake();
                 }
             }

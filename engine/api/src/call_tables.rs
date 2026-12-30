@@ -2,6 +2,8 @@
 //! (`Arc<[u64]>`) on the engine thread so `Call<C>` stays `Send + Sync` and rows cross memory once
 //! into `EXACT_CALL` views (LLP 1279 D4).
 
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use exact_plan::{Plan, TypeKind, TypesId, Value};
@@ -46,18 +48,18 @@ impl RawCallArgs {
         (args_out, tables)
     }
 
-    pub fn into_plan_list_bytes(self) -> Vec<u8> {
+    pub fn to_plan_list_bytes(&self) -> Vec<u8> {
         let mut out = alloc::vec![6];
         out.extend_from_slice(&(self.args.len() as u32).to_le_bytes());
-        for arg in self.args {
+        for arg in &self.args {
             match arg {
-                EncodedArg::Value(b) => out.extend_from_slice(&b),
+                EncodedArg::Value(b) => out.extend_from_slice(b),
                 EncodedArg::Table {
                     words,
                     byte_len,
                     layout,
                 } => {
-                    write_ibsl_as_plan_list(&words, byte_len, &layout, &mut out);
+                    write_ibsl_as_plan_list(words, *byte_len, layout, &mut out);
                 }
             }
         }
@@ -81,31 +83,63 @@ pub fn source_has_table_param(plan: &Plan, source: &str) -> bool {
 }
 
 /// Encodes `values` for `source` when at least one parameter is a flat-record list.
-pub fn encode_call_args(plan: &Plan, source: &str, values: &[Value]) -> Option<RawCallArgs> {
-    let params = source_params(plan, source)?;
+/// Returns `Ok(None)` when `source` has no flat-record list parameters, or `Err(reason)` when a
+/// flat-record list argument violates size, finiteness, or shape rules (never silently falling back).
+pub fn encode_call_args(
+    plan: &Plan,
+    source: &str,
+    values: &[Value],
+) -> Result<Option<RawCallArgs>, String> {
+    let Some(params) = source_params(plan, source) else {
+        return Ok(None);
+    };
     if params.len() != values.len() {
-        return None;
+        return Ok(None);
     }
     let layouts: Vec<_> = params
         .iter()
         .map(|p| flat_list_layout(plan, p.ty))
         .collect();
     if !layouts.iter().any(Option::is_some) {
-        return None;
+        return Ok(None);
     }
     let mut args = Vec::with_capacity(values.len());
     for (val, layout) in values.iter().zip(layouts) {
         match (val, layout) {
             (Value::List(items), Some(layout)) => {
                 let rows = items.as_slice();
-                let (words, byte_len) = encode_words(&layout, rows.len(), |r, c| {
+                let mut cell_err: Option<String> = None;
+                let encoded = encode_words(&layout, rows.len(), |r, c| {
                     let Value::Record(fields) = &rows[r] else {
+                        cell_err.get_or_insert_with(|| {
+                            format!("flat table row {r} for `{source}` must be a record")
+                        });
                         return None;
                     };
-                    let col = layout.cols.get(c)?;
-                    (fields.len() == layout.cols.len())
-                        .then(|| value_to_cell(&fields[c], col.kind, col.nullable))?
-                })?;
+                    let Some(col) = layout.cols.get(c) else {
+                        return None;
+                    };
+                    if fields.len() != layout.cols.len() {
+                        cell_err.get_or_insert_with(|| {
+                            format!("flat table row {r} for `{source}` has the wrong field count")
+                        });
+                        return None;
+                    }
+                    match value_to_cell(&fields[c], col.kind, col.nullable) {
+                        Ok(cell) => Some(cell),
+                        Err(why) => {
+                            cell_err.get_or_insert_with(|| {
+                                format!("flat table column {c} for `{source}` {why}")
+                            });
+                            None
+                        }
+                    }
+                });
+                let Some((words, byte_len)) = encoded else {
+                    return Err(
+                        cell_err.unwrap_or_else(|| "flat table exceeds 16 MiB limit".to_string())
+                    );
+                };
                 args.push(EncodedArg::Table {
                     words,
                     byte_len,
@@ -113,10 +147,14 @@ pub fn encode_call_args(plan: &Plan, source: &str, values: &[Value]) -> Option<R
                 });
             }
             (_, None) => args.push(EncodedArg::Value(val.to_bytes())),
-            _ => return None,
+            (_, Some(_)) => {
+                return Err(format!(
+                    "flat table parameter for `{source}` requires a list"
+                ));
+            }
         }
     }
-    Some(RawCallArgs { args })
+    Ok(Some(RawCallArgs { args }))
 }
 
 fn source_params<'a>(plan: &'a Plan, source: &str) -> Option<&'a [exact_plan::SourceParamsRow]> {
@@ -126,7 +164,7 @@ fn source_params<'a>(plan: &'a Plan, source: &str) -> Option<&'a [exact_plan::So
         .get(start..start.checked_add(row.params.len as usize)?)
 }
 
-fn flat_list_layout(plan: &Plan, ty: TypesId) -> Option<RowLayout> {
+pub fn flat_list_layout(plan: &Plan, ty: TypesId) -> Option<RowLayout> {
     let list = plan.types.get(ty.0 as usize)?;
     let elem = (list.kind == TypeKind::List).then(|| plan.types.get(list.elem?.0 as usize))??;
     let count = elem.fields.len as usize;
@@ -151,19 +189,18 @@ fn scalar_of(plan: &Plan, ty: TypesId) -> Option<(ColKind, bool)> {
         TypeKind::Number => Some((ColKind::F64, false)),
         TypeKind::Bool => Some((ColKind::Bool, false)),
         TypeKind::String => Some((ColKind::Str, false)),
-        TypeKind::Unit => Some((ColKind::Unit, false)),
         TypeKind::Option => {
             let (kind, nested) = scalar_of(plan, row.elem?)?;
             (!nested).then_some((kind, true))
         }
-        TypeKind::List | TypeKind::Record => None,
+        TypeKind::Unit | TypeKind::List | TypeKind::Record => None,
     }
 }
 
-fn value_to_cell(val: &Value, kind: ColKind, nullable: bool) -> Option<Cell<'_>> {
+fn value_to_cell(val: &Value, kind: ColKind, nullable: bool) -> Result<Cell<'_>, &'static str> {
     let val = if nullable {
         match val {
-            Value::Option(None) => return Some(Cell::Null),
+            Value::Option(None) => return Ok(Cell::Null),
             Value::Option(Some(inner)) => inner.as_ref(),
             other => other,
         }
@@ -171,11 +208,11 @@ fn value_to_cell(val: &Value, kind: ColKind, nullable: bool) -> Option<Cell<'_>>
         val
     };
     match (kind, val) {
-        (ColKind::F64, Value::Number(n)) => Some(Cell::F64(*n)),
-        (ColKind::Bool, Value::Bool(b)) => Some(Cell::Bool(*b)),
-        (ColKind::Str, v) => v.as_str().map(Cell::Str),
-        (ColKind::Unit, Value::Unit) => Some(Cell::Unit),
-        _ => None,
+        (ColKind::F64, Value::Number(n)) if n.is_finite() => Ok(Cell::F64(*n)),
+        (ColKind::F64, Value::Number(_)) => Err("requires a finite number"),
+        (ColKind::Bool, Value::Bool(b)) => Ok(Cell::Bool(*b)),
+        (ColKind::Str, v) => v.as_str().map(Cell::Str).ok_or("requires a string"),
+        _ => Err("has the wrong value type"),
     }
 }
 
@@ -269,11 +306,28 @@ mod tests {
             ]),
             Value::Number(10.0),
         ];
-        let raw = encode_call_args(&plan, "sumOrders", &values).unwrap();
+        let raw = encode_call_args(&plan, "sumOrders", &values)
+            .unwrap()
+            .unwrap();
+        let expected_bytes = Value::list(values.clone()).to_bytes();
         assert_eq!(
-            Value::from_bytes(&raw.clone().into_plan_list_bytes()).unwrap(),
+            Value::from_bytes(&raw.to_plan_list_bytes()).unwrap(),
             Value::list(values)
         );
+        // 2.3: Call::with_raw_args exposes materialized plan bytes via args(), into_args(),
+        // PartialEq, and serde serialization so no call path can read empty args.
+        let call_raw =
+            crate::Call::with_raw_args(1u64, "t".into(), "sumOrders".into(), raw.clone());
+        let call_plain =
+            crate::Call::new(1u64, "t".into(), "sumOrders".into(), expected_bytes.clone());
+        assert_eq!(call_raw, call_plain);
+        assert_eq!(call_raw.args().as_ref(), expected_bytes.as_slice());
+        assert_eq!(
+            serde_json::to_string(&call_raw).unwrap(),
+            serde_json::to_string(&call_plain).unwrap()
+        );
+        assert_eq!(call_raw.into_args(), expected_bytes);
+
         let (scalar_args, tables) = raw.into_library_parts();
         assert_eq!(
             Value::from_bytes(&scalar_args).unwrap(),
@@ -282,5 +336,36 @@ mod tests {
         let (words, len) = &tables[0];
         let bytes: Vec<u8> = (0..*len).map(|i| word_byte(words, i)).collect();
         assert_eq!(bytes.as_slice(), &exact_slab::GOLDEN_ORDER_BYTES);
+    }
+
+    #[test]
+    fn refuses_non_finite_oversized_and_unit_flat_lists() {
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        let unit = b.primitive(TypeKind::Unit);
+        let row = b.record("Item", &[("x", num)]);
+        let list = b.list(row);
+        b.source("check", &[list], num);
+        let unit_row = b.record("Ev", &[("u", unit)]);
+        let unit_list = b.list(unit_row);
+        b.source("ev", &[unit_list], num);
+        let plan = b.finish().unwrap();
+
+        // 2.2: unit columns are not flat tables.
+        assert!(!source_has_table_param(&plan, "ev"));
+
+        // 2.7: non-finite number refused with clear error, never Ok(None).
+        let nan_args = alloc::vec![Value::list(alloc::vec![Value::record(alloc::vec![
+            Value::Number(f64::NAN)
+        ])])];
+        let err = encode_call_args(&plan, "check", &nan_args).unwrap_err();
+        assert!(err.contains("finite"), "{err}");
+
+        // 2.7: oversized list (> 16 MiB) refused with clear error, never Ok(None).
+        let huge_rows: Vec<Value> = (0..700_000)
+            .map(|_| Value::record(alloc::vec![Value::Number(1.0)]))
+            .collect();
+        let err = encode_call_args(&plan, "check", &[Value::list(huge_rows)]).unwrap_err();
+        assert!(err.contains("16 MiB"), "{err}");
     }
 }

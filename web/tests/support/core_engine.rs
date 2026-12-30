@@ -386,7 +386,7 @@ impl<D: DataSource> TestRunner<D> {
             }
             for call in calls {
                 let ticket = call.capability.ticket();
-                let args = match Value::from_bytes(&call.args) {
+                let args = match Value::from_bytes(&call.args()) {
                     Ok(Value::List(items)) => items.to_vec(),
                     _ => Vec::new(),
                 };

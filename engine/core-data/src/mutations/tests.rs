@@ -52,11 +52,21 @@ fn check_release_and_retirement<const CALLS: bool>() {
     let m = builder.mutation("save", SlotsId(0), TypesId(0));
     builder.mutation_refreshes(m, &[feed]);
     let plan = builder.plan();
-    let call = || host_call("save", "read", vec![]);
+    let call = || {
+        host_call(
+            #[cfg(exact_app_library)]
+            false,
+            "save",
+            "read",
+            vec![],
+        )
+    };
     let mut data: Data<true, CALLS> = Data {
         resources: vec![Resource {
             name: "feed".into(),
             source: "read".into(),
+            #[cfg(exact_app_library)]
+            has_table_param: false,
             ty: TypesId(0),
             context: 0,
             placeholder: Value::NONE,

@@ -195,7 +195,7 @@ impl IbexAppCarrier {
         self.start_issued(
             super::one_shot(Some((&call.target, kind))),
             &call.source,
-            &call.args,
+            &call.args(),
             None,
             |_| {},
         )

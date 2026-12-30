@@ -85,13 +85,13 @@ fn reaches_server(target: Option<Target>) -> bool {
 /// Only the host-send root includes the call encoder in a product.
 #[inline(never)]
 fn host_call(
-    #[cfg(exact_app_library)] plan: &Plan,
+    #[cfg(exact_app_library)] has_table_param: bool,
     target: &str,
     source: &str,
     args: Vec<Value>,
 ) -> Work {
     #[cfg(exact_app_library)]
-    let (encoded, raw_args) = if super::source_has_table_param(plan, source) {
+    let (encoded, raw_args) = if has_table_param {
         (Vec::new(), Some(args))
     } else {
         (encode_list(&args), None)
@@ -627,7 +627,7 @@ impl<
             } else if CALLS {
                 Ok(host_call(
                     #[cfg(exact_app_library)]
-                    plan,
+                    self.table_sources.contains(&source),
                     plan.str(row.name),
                     plan.str(source),
                     args,

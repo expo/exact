@@ -80,12 +80,12 @@ fn assert_retired_call_refused(app: &Path) {
     let new = <CoreEngine as Engine>::info(&current.capability);
     assert_eq!((old.session, old.ticket), (new.session, new.ticket));
     assert_ne!(old.generation, new.generation);
-    assert_ne!(retired.args, current.args);
+    assert_ne!(retired.args(), current.args());
 
     let before = restored.screen().unwrap();
     assert!(before.is_empty(), "{before:?}");
     let turn = restored.turns(0).len() as u64;
-    let reply = carrier.answer(&retired.source, &retired.args);
+    let reply = carrier.answer(&retired.source, &retired.args());
     let mut admissions = 0;
     let verdict = restored.deliver_recorded(&retired.capability, reply, |_| admissions += 1);
     let after = restored.screen().unwrap();
@@ -99,7 +99,7 @@ fn assert_retired_call_refused(app: &Path) {
     assert_eq!(admissions, 0);
     assert!(new_turns.is_empty(), "{new_turns:?}");
 
-    let reply = carrier.answer(&current.source, &current.args);
+    let reply = carrier.answer(&current.source, &current.args());
     assert_eq!(restored.deliver(&current.capability, reply), Verdict::Accepted);
     assert_eq!(restored.screen().unwrap(), ["next"]);
     assert_eq!(restored.turns(turn).len(), 1);

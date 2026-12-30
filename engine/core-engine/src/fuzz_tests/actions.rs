@@ -189,7 +189,10 @@ fn compare(
         }
         if let Some((seq, args)) = next {
             let call = calls.pop().unwrap();
-            if call.target != "answer" || call.source != "lookup" || call.args != args.to_bytes() {
+            if call.target != "answer"
+                || call.source != "lookup"
+                || call.args().as_ref() != args.to_bytes().as_slice()
+            {
                 return Err(format!("step {i}: call arguments"));
             }
             live.push((seq, call.capability));

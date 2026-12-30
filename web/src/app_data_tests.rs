@@ -39,7 +39,7 @@ fn open(plan: exact_plan::Plan, mut data: Count, url: &str) -> exact_core_engine
     engine.open(url).unwrap();
     let mut store = exact_data_seam::Store::new(data.grants(), []);
     for call in engine.take_calls() {
-        let args = match exact_plan::Value::from_bytes(&call.args) {
+        let args = match exact_plan::Value::from_bytes(&call.args()) {
             Ok(exact_plan::Value::List(items)) => items.to_vec(),
             _ => Vec::new(),
         };

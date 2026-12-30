@@ -190,39 +190,32 @@ impl<Cap> Libraries<Cap> {
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
     /// Under `--cfg exact_app_library`, pre-encoded flat-record lists move zero-copy into
-    /// `EXACT_CALL` views for `app.rs` sources and fall back to plan bytes for `app.ts` sources.
+    /// `EXACT_CALL` views for `app.rs` sources; untouched calls materialize plan bytes through
+    /// `Call::args()` / `Call::into_args()`.
     pub fn take(&mut self, calls: &mut Vec<Call<Cap>>, ticket_of: impl Fn(&Cap) -> u64) {
         if self.open.is_empty() {
-            #[cfg(exact_app_library)]
-            for call in calls.iter_mut() {
-                if let Some(raw) = call.raw_args.take() {
-                    call.args = raw.into_plan_list_bytes();
-                }
-            }
             return;
         }
-        #[cfg_attr(not(exact_app_library), allow(unused_mut))]
         for mut call in std::mem::take(calls) {
             if self.owner(&call.source).is_none() {
-                #[cfg(exact_app_library)]
-                if let Some(raw) = call.raw_args.take() {
-                    call.args = raw.into_plan_list_bytes();
-                }
                 calls.push(call);
                 continue;
             }
             let ticket = ticket_of(&call.capability);
             #[cfg(exact_app_library)]
-            if let Some(raw) = call.raw_args.take() {
-                let (args, raw_tables) = raw.into_library_parts();
+            {
+                let (args, raw_tables) = call.take_library_args();
                 let tables = raw_tables
                     .into_iter()
                     .map(|(words, len)| Table::from_words(words, len))
                     .collect();
                 self.ask_tables(ticket, call.capability, &call.source, args, tables);
-                continue;
             }
-            self.ask(ticket, call.capability, &call.source, call.args);
+            #[cfg(not(exact_app_library))]
+            {
+                let args = call.take_args();
+                self.ask(ticket, call.capability, &call.source, args);
+            }
         }
     }
 

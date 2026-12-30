@@ -100,7 +100,7 @@ pub fn drain_calls<D: exact_data_seam::DataSource>(engine: &mut CoreEngine, data
         }
         asked += calls.len();
         for call in calls {
-            let reply = adapter.answer(&call.source, &call.args);
+            let reply = adapter.answer(&call.source, &call.args());
             let verdict = engine.deliver(&call.capability, reply);
             debug_assert!(
                 matches!(verdict, Verdict::Accepted | Verdict::Cancelled),

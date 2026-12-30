@@ -720,10 +720,12 @@ impl Serve for Pinned {
     }
     fn ask(&mut self, _: &mut Door<'_>, call: Call<DoorCapability>) {
         self.next += 1;
+        let mut call = call;
+        let args = call.take_args();
         let asked = Asked {
             key: self.next,
             source: call.source,
-            args: call.args,
+            args,
         };
         self.carrier.ask(asked).unwrap();
         self.owed.insert(self.next, call.capability);
@@ -1009,10 +1011,12 @@ impl Serve for Naive {
             None => self.runtime.insert(self.start(scope)),
         };
         self.next += 1;
+        let mut call = call;
+        let args = call.take_args();
         let asked = Asked {
             key: self.next,
             source: call.source,
-            args: call.args,
+            args,
         };
         if let Err(why) = runtime.carrier.ask(asked) {
             self.runtime = None;

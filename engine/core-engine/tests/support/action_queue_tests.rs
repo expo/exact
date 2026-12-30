@@ -169,7 +169,7 @@ fn burst(seed: u64, queue: bool, follow: &str, full: bool) -> Result<(), String>
     let mut latest = None;
     for i in 0..count {
         let call = live.remove(rng.below(live.len()));
-        let Value::List(args) = Value::from_bytes(&call.args).unwrap() else {
+        let Value::List(args) = Value::from_bytes(&call.args()).unwrap() else {
             panic!("arguments")
         };
         let Value::Number(id) = args[0] else {

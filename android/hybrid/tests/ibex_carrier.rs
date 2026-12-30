@@ -455,7 +455,10 @@ export function summarizeNote(query: string): { title: string; words: number } {
             for call in session.take_source_calls(now) {
                 use exact_plan::Value;
                 assert_eq!(call.source, "greet");
-                assert_eq!(call.args, Value::list(vec![Value::str("alpha")]).to_bytes());
+                assert_eq!(
+                    call.args().as_ref(),
+                    Value::list(vec![Value::str("alpha")]).to_bytes().as_slice()
+                );
                 let inline = Value::record(vec![Value::str("inline")]);
                 assert_eq!(
                     session.complete_source(&call.capability, Ok(inline.to_bytes()), now),

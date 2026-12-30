@@ -55,7 +55,7 @@ struct Provider {
 impl Provider {
     fn pump(&mut self, engine: &mut CoreEngine) {
         for call in engine.released_calls() {
-            let Value::List(args) = Value::from_bytes(&call.args).unwrap() else {
+            let Value::List(args) = Value::from_bytes(&call.args()).unwrap() else {
                 panic!("arguments form a list")
             };
             let Value::Record(fields) = &args[0] else {

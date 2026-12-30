@@ -185,10 +185,12 @@ impl AccountJsCarrier {
         };
         self.next += 1;
         let key = self.next;
+        let mut call = call;
+        let args = call.take_args();
         let asked = Asked {
             key,
             source: call.source,
-            args: call.args,
+            args,
         };
         let sent = runtime.carrier.ask(asked);
         runtime.owed.insert(key, call.capability);

@@ -88,7 +88,7 @@ struct Clipboard {
 impl NativeModel for Clipboard {
     fn call(&mut self, request: LocalRequest) -> Result<Vec<u8>, CallFailure> {
         assert_eq!(request.operation, WRITE_URL);
-        let args = Value::from_bytes(&request.args).unwrap();
+        let args = Value::from_bytes(&request.args()).unwrap();
         let Value::List(args) = &args else { panic!("{args:?}") };
         let Value::Record(options) = &args[0] else { panic!("{args:?}") };
         // The fields of a record are in the order of their names: `title`, then `url`.

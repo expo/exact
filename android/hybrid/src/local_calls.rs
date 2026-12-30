@@ -188,7 +188,7 @@ impl Session {
                 .into_iter()
                 .map(|c| (c, false, None::<u32>));
             let activation = std::mem::take(&mut self.local_calls.activation);
-            for (call, _, _origin) in calls {
+            for (mut call, _, _origin) in calls {
                 if self.engine.sync_auth_fence() {
                     progressed = true;
                     break;
@@ -208,11 +208,12 @@ impl Session {
                     0
                 };
                 if exact_plan::is_account_source(&call.source) {
+                    let args = call.take_args();
                     let id = self.local_calls.issue(
                         call.capability,
                         "exact/account",
                         &call.source,
-                        &call.args,
+                        &args,
                         activated,
                     );
                     if call.source != "exactAccount" {
@@ -237,11 +238,12 @@ impl Session {
                 if let Some(row) = plan.module_named(&call.source) {
                     let package = plan.str(row.package);
                     if package.starts_with("local/") {
+                        let args = call.take_args();
                         let id = self.local_calls.issue(
                             call.capability,
                             package,
                             plan.str(row.declared),
-                            &call.args,
+                            &args,
                             activated,
                         );
                         #[cfg(feature = "app-modules")]

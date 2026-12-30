@@ -598,7 +598,7 @@ fn answer<C>(
         .ask(Asked {
             key,
             source: call.source.clone(),
-            args: call.args.clone(),
+            args: call.args().into_owned(),
         })
         .unwrap();
     let Heard::Answered(answer) = answers.recv_timeout(Duration::from_secs(30)).unwrap() else {

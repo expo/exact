@@ -430,7 +430,7 @@ impl Worker {
                                     Interim::info(&call.capability).ticket,
                                     Some((&call.target, Interim::info(&call.capability).kind())),
                                     &call.source,
-                                    &call.args,
+                                    &call.args(),
                                 );
                                 (call.capability, result)
                             })

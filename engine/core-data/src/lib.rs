@@ -249,6 +249,8 @@ enum SampleKind {
 struct Resource {
     name: String,
     source: String,
+    #[cfg(exact_app_library)]
+    has_table_param: bool,
     pub ty: TypesId,
     pub context: usize,
     pub placeholder: Value,
@@ -459,7 +461,7 @@ impl Resource {
             })
         } else {
             #[cfg(exact_app_library)]
-            let (encoded_args, raw_args) = if source_has_table_param(plan, &self.source) {
+            let (encoded_args, raw_args) = if self.has_table_param {
                 (Vec::new(), Some(args.as_slice().to_vec()))
             } else {
                 (encode_list(&args), None)
@@ -688,6 +690,8 @@ struct Data<
     pending_failures: Vec<(Target, u64, Failure)>,
     events: Events,
     mutations: Vec<mutations::Mutation<F>>,
+    #[cfg(exact_app_library)]
+    table_sources: Vec<exact_plan::StrId>,
     due: mutations::Deadlines,
     // Sends are numbered when sent, so a concluded failure orders against replies.
     sent: u64,

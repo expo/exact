@@ -59,6 +59,14 @@ impl AppLibraryState {
     pub(crate) fn http_next(&self) -> Arc<AtomicU64> {
         self.http_next.clone()
     }
+
+    #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
+    pub(crate) fn direct_libraries(&self) -> Vec<exact_library_session::Library> {
+        match &self.state {
+            State::Ready(libraries) => libraries.libraries(),
+            State::Pending(_) => Vec::new(),
+        }
+    }
 }
 
 #[cfg(not(exact_local_calls))]

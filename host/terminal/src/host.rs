@@ -535,7 +535,8 @@ impl<
         } else {
             let mut delivered_any = false;
             for call in pending_calls {
-                let mut reader = exact_plan::bytes::Reader::new(&call.args);
+                let args = call.args();
+                let mut reader = exact_plan::bytes::Reader::new(&args);
                 let decoded_args: Vec<Value> = match Value::decode(&mut reader) {
                     Ok(Value::List(items)) => items.to_vec(),
                     Ok(other) => vec![other],

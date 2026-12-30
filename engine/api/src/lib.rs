@@ -766,18 +766,18 @@ pub mod call_tables;
 pub use call_tables::RawCallArgs;
 mod call;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Call<C> {
     pub capability: C,
     /// The resource or mutation it answers.
     pub target: String,
     /// The source's name, as its `plan.sources` row spells it.
     pub source: String,
-    /// The arguments, as one list value in the plan's value encoding.
-    pub args: Vec<u8>,
+    /// The arguments, as one list value in the plan's value encoding (empty when `raw_args`
+    /// holds pre-encoded flat-record tables under `--cfg exact_app_library`).
+    args: Vec<u8>,
     #[cfg(exact_app_library)]
-    #[serde(skip)]
-    pub raw_args: Option<RawCallArgs>,
+    raw_args: Option<RawCallArgs>,
 }
 /// Why an app source's function gave no value; what the app's resource or send then shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

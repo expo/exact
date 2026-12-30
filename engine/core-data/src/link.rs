@@ -238,6 +238,8 @@ fn lower<
         resources.push(Resource {
             name: name.into(),
             source: source.into(),
+            #[cfg(exact_app_library)]
+            has_table_param: super::source_has_table_param(plan, source),
             ty,
             context: row.context as usize,
             placeholder: plan.page_default(row, placeholder, false),
@@ -322,6 +324,13 @@ fn lower<
         mutation_by_slot: sends.iter().enumerate().map(|(i, m)| (m.slot, i)).collect(),
         next: 1,
         mutations: vec![mutations::Mutation::default(); sends.len()],
+        #[cfg(exact_app_library)]
+        table_sources: plan
+            .sources
+            .iter()
+            .filter(|s| super::source_has_table_param(plan, plan.str(s.name)))
+            .map(|s| s.name)
+            .collect(),
         due: if SENDS
             && (F != 0 && !plan.mutation_failures.is_empty()
                 || sends

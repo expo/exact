@@ -122,7 +122,7 @@ impl Window {
     fn count(&self, input: &str) -> f64 {
         let call = self.batch.iter().find(|call| call.source == "count");
         let mut call = call.unwrap().clone();
-        call.args = Value::list(vec![Value::str(input)]).to_bytes();
+        call.set_args(Value::list(vec![Value::str(input)]).to_bytes());
         let calls = Request::Calls(vec![call], self.worker.scope.capture());
         self.worker.requests.send(calls).unwrap();
         let answers = self.worker.replies.recv_timeout(LIMIT).unwrap();

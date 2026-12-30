@@ -159,11 +159,12 @@ impl Checks {
             }
             if seen.path.len() == 1 && !self.tried_restore && !calls.cancelled.contains(&ticket) {
                 let key = (ticket, call.target.clone(), call.source.clone());
+                let call_args = call.args();
                 let oldest = self
                     .roots
                     .entry(key)
-                    .or_insert_with(|| (seen.observed.url.clone(), call.args.clone()));
-                if oldest.0 != seen.observed.url && oldest.1 != call.args {
+                    .or_insert_with(|| (seen.observed.url.clone(), call_args.clone().into_owned()));
+                if oldest.0 != seen.observed.url && oldest.1.as_slice() != call_args.as_ref() {
                     self.tried_restore = true;
                     let name = format!(
                         "app-call restore for ticket {ticket} from {} to {}",
@@ -280,7 +281,9 @@ where
         .calls
         .all
         .get(&ticket)
-        .filter(|c| c.args == old_args && c.source == call.source && c.target == call.target)
+        .filter(|c| {
+            c.args().as_ref() == old_args && c.source == call.source && c.target == call.target
+        })
         .filter(|_| old.calls.held.contains(&ticket))
         .ok_or("the restore did not replay the earlier live call")?;
     let mut newer = make()?;
