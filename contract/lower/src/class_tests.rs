@@ -90,6 +90,7 @@ fn box_shorthands_have_a_value_and_a_longhand_for_each_row() {
     }
 }
 
+#[test]
 fn a_shorthand_splits_only_beside_a_longhand_of_its_state() {
     let padding = attr("padding", lit("7px"));
     for (name, rows) in [
