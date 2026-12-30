@@ -323,7 +323,7 @@ pub(crate) fn inline_guard_calls(p: &Plan, b: &BindingsRow) -> bool {
 /// Select the guard reader for calls in closed style choices. A filter
 /// can also read the result of a call made by one of its inputs.
 pub fn guard_calls(p: &Plan) -> u32 {
-    if p.bindings.iter().any(|b| needs_guard_calls(p, &b)) {
+    if p.bindings.unique_iter().any(|b| needs_guard_calls(p, &b)) {
         GUARD_CALLS
     } else {
         0
