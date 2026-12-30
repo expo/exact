@@ -702,6 +702,8 @@ component App:
     );
     let plan = plan.finish().unwrap().encode();
     let generic = "native provider declined the request";
+    let linked = cfg!(feature = "clipboard-html");
+    let clipboard = |code| (code, if linked { code } else { "error" }, generic);
     for (body, code, message) in [
         ("busy", "busy", generic),
         ("invalidArgument", "invalidArgument", generic),
@@ -709,10 +711,12 @@ component App:
         ("Cancelled", "Cancelled", generic),
         ("MissingEntitlement", "MissingEntitlement", generic),
         ("AccountUnavailable", "AccountUnavailable", generic),
-        #[cfg(feature = "clipboard-html")]
-        ("INVALID_PNG", "INVALID_PNG", generic),
-        #[cfg(feature = "clipboard-html")]
-        ("PAYLOAD_TOO_LARGE", "PAYLOAD_TOO_LARGE", generic),
+        clipboard("INVALID_IMAGE"),
+        clipboard("UNREADABLE_SOURCE"),
+        clipboard("INVALID_PNG"),
+        clipboard("PAYLOAD_TOO_LARGE"),
+        ("UNKNOWN_CODE", "error", generic),
+        ("INVALID_IMAGE: private", "error", generic),
         ("INVALID_PNG: private", "error", generic),
         ("MissingEntitlement: private", "error", generic),
         ("busy: private", "error", generic),
@@ -1056,13 +1060,13 @@ fn background_local_calls_support_concurrent_promises_errors_and_cancellation() 
     let contract = r#"
 component App:
   resource r1 = bgConcurrent() as shape bool else empty()
-  resource r2 = bgCatchError() as shape bool else empty()
+  resource r2 = bgCatchError() as shape string else empty()
   resource r3 = bgBadReply() as shape bool else empty()
   resource r4 = bgWrongType() as shape bool else empty()
   resource r5 = bgExpire() as shape bool else empty()
   resource r6 = bgUncaught() as shape bool else empty()
   view:
-    text `${r1 ? "1" : "0"}${r2 ? "1" : "0"}${r3 ? "1" : "0"}${r4 ? "1" : "0"}${r5 ? "1" : "0"}${r6 ? "1" : "0"}`
+    text `${r1 ? "1" : "0"}${r2}${r3 ? "1" : "0"}${r4 ? "1" : "0"}${r5 ? "1" : "0"}${r6 ? "1" : "0"}`
 "#;
     let mut builder = PlanBuilder::from_plan(contract::compile(contract).unwrap());
     let str_ty = builder.primitive(TypeKind::String);
@@ -1108,14 +1112,16 @@ export async function bgConcurrent() {
   return a === "val-a" && b === "val-b";
 }
 export async function bgCatchError() {
-  for (const key of ["fail", "busy", "invalidArgument", "PermissionDenied"]) {
-    try { await fetchLocal({ key }); return false; }
+  const codes = [];
+  for (const key of ["fail", "busy", "invalidArgument", "PermissionDenied",
+                     "UNREADABLE_SOURCE", "INVALID_IMAGE", "UNKNOWN_CODE"]) {
+    try { await fetchLocal({ key }); return "unexpected success"; }
     catch (e) {
       if (e.message !== "native provider declined the request") throw e;
-      if (e.code !== (key === "fail" ? undefined : key)) return false;
+      codes.push(e.code === undefined ? "none" : e.code);
     }
   }
-  return true;
+  return codes.join(",");
 }
 export async function bgUncaught() {
   await fetchLocal({ key: "fail" });
@@ -1187,11 +1193,10 @@ export async function bgExpire() {
                 let _ = tx.send(id);
             }
         } else {
-            let body: &[u8] = match args.as_str() {
-                r#"{"key":"busy"}"# => b"busy",
-                r#"{"key":"invalidArgument"}"# => b"invalidArgument",
-                r#"{"key":"PermissionDenied"}"# => b"PermissionDenied",
-                _ => b"busy: /private/WAKE_PATH/db SELECT WAKE_SQL",
+            let fields: serde_json::Value = serde_json::from_str(&args).unwrap();
+            let body = match fields["key"].as_str().unwrap() {
+                "fail" => b"busy: /private/WAKE_PATH/db SELECT WAKE_SQL".as_slice(),
+                code => code.as_bytes(),
             };
             exact_ibex_local_bridge_complete(bridge, id, false, body.as_ptr(), body.len());
         }
@@ -1296,7 +1301,12 @@ export async function bgExpire() {
 
         let (ok, bytes, err, _, _) = run("bgCatchError", false, false);
         assert!(ok, "caught provider error failed: {err}");
-        assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::Bool(true));
+        let expected = if cfg!(feature = "clipboard-html") {
+            "none,busy,invalidArgument,PermissionDenied,UNREADABLE_SOURCE,INVALID_IMAGE,none"
+        } else {
+            "none,busy,invalidArgument,PermissionDenied,none,none,none"
+        };
+        assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::str(expected));
 
         let (ok, _, err, started, _) = run("bgBadReply", false, false);
         assert!(!ok, "malformed JSON reply must fail");

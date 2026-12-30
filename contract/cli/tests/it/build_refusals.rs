@@ -413,6 +413,45 @@ pub(super) fn install_driver(app: &App) -> std::path::PathBuf {
     tools
 }
 
+/// One helper refuses a field that it does not know. An older one ignores the functions of
+/// `app.rs` and cannot find `exact:app`.
+#[cfg(unix)]
+#[test]
+fn an_outdated_typescript_helper_is_named() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        include_str!("../../../../apps/web-fixture/data/app.contract"),
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    app.write(
+        "app.rs",
+        "fn twice(x: f64) -> f64 { x * 2.0 }\nexact_app::export!(direct: twice);",
+    );
+    let tools = install_driver(&app);
+    for reply in [
+        "echo 'Error: unknown field `direct_hex`' >&2; exit 1",
+        r#"echo '{"Err":{"code":"contract-ts-check","message":"Cannot find module '"'exact:app'"'"}}'"#,
+    ] {
+        fs::write(
+            tools.join("bin/exact-ts-build"),
+            format!("#!/bin/sh\ncat >/dev/null\n{reply}\n"),
+        )
+        .unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["build", "--target", "android"])
+            .args(PLAIN)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        let errors = diagnostics(&out, 1);
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(message.contains("exact-ts-build is older"), "{message}");
+        assert!(message.contains("cargo install"), "{message}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn stateless_bytecode_replaces_esm_only_on_supported_native_targets() {
