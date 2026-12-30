@@ -709,7 +709,12 @@ pub(super) fn check_report(
             }
         }
         if host == "windows" {
-            for refusal in windows::check(app_dir, map, &plan) {
+            for refusal in windows::check(
+                app_dir,
+                map,
+                &plan,
+                request.args.get("host-pack").is_some_and(Option::is_some),
+            ) {
                 refuse(
                     refusal.message,
                     None,

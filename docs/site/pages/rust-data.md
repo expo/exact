@@ -1,6 +1,6 @@
 # Answer data requests in Rust
 
-A `resource` can get its data from a function you write in Rust. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. Otherwise use [`app.ts`](typescript.md), because no form of Rust data runs on every host.
+A `resource` can get its data from a function you write in Rust. Use Rust when you already have the logic in a crate, or when a calculation is too slow in TypeScript. For ordinary app logic, use [`app.ts`](typescript.md).
 
 There are two forms, and an app uses one of them:
 
@@ -13,10 +13,8 @@ There are two forms, and an app uses one of them:
 | Linux | Yes | Yes |
 | macOS | No | Yes, from a clone |
 | Android | No | Yes, from a clone on macOS or Linux |
-| Windows | No | No |
+| Windows | No | Yes, from a clone on Windows |
 | `exact test` | Yes | Yes |
-
-Windows needs an `app.ts` export or a local module for these calls.
 
 On iOS, macOS, Android, Linux and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module can use live queries and no fixed answers.
 
@@ -141,7 +139,7 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 ## Live queries
 
-Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS and iOS apps.
+Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS, iOS and Windows apps.
 
 On Linux the app can also have [canvases that its own Rust and shaders draw](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
 
@@ -246,9 +244,19 @@ test "the next page brings new titles":
 
 For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json`.
 
+On Windows, use a CLI built from the same checkout as both Exact dependencies. Install Rust and the Desktop development with C++ workload of Visual Studio Build Tools. From the reader directory, run the following commands in PowerShell.
+
+```powershell
+exact check windows
+exact build windows
+.\target\exact-windows\build\Reader\Reader.exe
+```
+
+Press **Next page** to change “Field notes” to “A quieter harbor”. For automatic rebuilds, run `exact dev windows`. It watches the data crate, its local dependencies and the workspace files they use. A socket or terminal thread can [wake the window](#show-values-as-they-arrive) without a button press.
+
 Use this path for resource queries in an app without a collection or signed updates. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
 
-On iOS, macOS and Android, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
+On iOS, macOS, Android and Windows, a resource or mutation can also call [a local module](../../@main/modules/AUTHORING.md). For example, run `exact module new meter`, add `use read from "local/meter"` above `type Article`, and add `mutation answer as shape string` inside `App`. Replace the reader’s `next` action to ask the module for a reading and Rust for the next page.
 
 ```text
   action next:
@@ -256,7 +264,7 @@ On iOS, macOS and Android, a resource or mutation can also call [a local module]
     page = page + 1
 ```
 
-On Linux, an app can also have local modules or `copyText` beside its live queries. It then has no `app.ts`, collection or reminders, and its data crate keeps no secrets or files. Windows needs an `app.ts` export or a local module in place of the live Rust query.
+On Linux, an app can also have local modules or `copyText` beside its live queries. It then has no `app.ts`, collection or reminders, and its data crate keeps no secrets or files.
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
 
@@ -276,7 +284,7 @@ A [shader canvas](../../@main/contract/reference/docs/recipes/gpu-shader.md) fro
 
 ### Use other crates
 
-`data/` is an ordinary Cargo package in `exact test`, in `exact open`, in standalone Android and Apple apps and in an app that you build for Linux. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`.
+`data/` is an ordinary Cargo package in `exact test`, in `exact open`, in standalone Windows, Android and Apple apps and in an app that you build for Linux. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`.
 
 A crate that Exact does not use itself needs a lock of your own. After you add one, write the lock and commit it:
 
@@ -323,7 +331,7 @@ For `exact test`, Exact looks in `data/src/lib.rs` for one line that starts with
 data-source = "feeds::Reader"
 ```
 
-The standalone iOS, macOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
+The standalone iOS, macOS, Android and Windows builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
 
 ```rust
 exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());
@@ -421,7 +429,7 @@ impl DataSource for Reader {
 - **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot keep a secret in Rust.
 - **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
 - **Android** seals each value with a key in Android Keystore. A standalone app keeps the values across launches. Clearing the app’s data removes them.
-- **`exact open` and Apple Watch** refuse the grant or the query by name.
+- **`exact open`, Windows and Apple Watch** refuse the grant or the query by name.
 
 To try this in the reader without a sign-in service, replace `&new_token()?` with `"sample"`. To see which launch saves the value, add `return Ok(Value::Bool(false).into());` just after `store.set`. Use this view and run `exact build android`:
 
@@ -483,7 +491,7 @@ impl DataSource for Notes {
 - **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
 - **Android, iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot use them there.
 - **`exact test`** gives each test empty folders.
-- **`exact open` and Apple Watch** refuse the grant or the request by name.
+- **`exact open`, Windows and Apple Watch** refuse the grant or the request by name.
 
 ## What a query can do
 
