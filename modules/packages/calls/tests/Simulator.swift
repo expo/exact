@@ -19,11 +19,15 @@ import UIKit
   while !UserDefaults.standard.bool(forKey: "decline") && Date() < deadline {
     RunLoop.main.run(mode: .default, before: deadline)
   }
-  let activations = NotificationCenter.default.notifications(named: UIScene.didActivateNotification)
   Task { @MainActor in
-    for await _ in activations {
-      receiver.provider(kit, perform: CXEndCallAction(id))
-      return
+    while true {
+      let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+      if let window = scenes.first?.keyWindow, let root = window.rootViewController {
+        root.view.layoutIfNeeded()
+        receiver.provider(kit, perform: CXEndCallAction(id))
+        return
+      }
+      try await Task.sleep(for: .milliseconds(50))
     }
   }
 }
