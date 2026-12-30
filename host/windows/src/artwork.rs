@@ -33,6 +33,8 @@ pub struct Artwork {
     /// Where the app saves files, which `app:/data/` names.
     #[cfg(feature = "own-pictures")]
     pub folder: Option<std::path::PathBuf>,
+    #[cfg(feature = "clipboard-read-image")]
+    pub(crate) pasted: exact_linux_api::pasted::Pasted,
 }
 
 impl Artwork {
@@ -57,6 +59,8 @@ impl Artwork {
             codec: Default::default(),
             #[cfg(feature = "own-pictures")]
             folder: None,
+            #[cfg(feature = "clipboard-read-image")]
+            pasted: Default::default(),
         })
     }
 
@@ -148,9 +152,10 @@ pub(crate) fn pictures(
 ) -> (Pictures, Box<dyn Artist>) {
     let sizes = Sizes::default();
     #[cfg(feature = "own-pictures")]
-    let mut own = artwork.folder.clone().map(|folder| {
-        crate::own_pictures::Files::new(folder, artwork.codec.clone(), detail.clone(), wake.clone())
-    });
+    let mut own = artwork
+        .folder
+        .as_ref()
+        .map(|_| crate::own_pictures::Files::new(artwork.clone(), detail.clone(), wake.clone()));
     let painter = Painter {
         artwork: artwork.clone(),
         local: sizes.clone(),

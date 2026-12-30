@@ -609,6 +609,12 @@ impl Cache {
         Some((p.encoded.as_ref()?, p.natural))
     }
 
+    /// Whether `row` shows the picture of `url`, or that stands in for its own.
+    pub fn uses(&self, scene: &exact_scene::Snapshot, row: &ImageNodeRow, url: &str) -> bool {
+        let is = |source: &str| raster_key(&self.opening.aliases, source) == url;
+        is(&self.opening.source(row)) || is(stand_in(scene, row))
+    }
+
     /// Whether the picture of `row` itself is ready.
     fn shows(&self, row: &ImageNodeRow) -> bool {
         let source = self.opening.source(row);
