@@ -67,8 +67,10 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let secrets = secrets.then_some((api::live::SECRETS, api::live::SECRETS_REPAIR));
     let files = api::live::keeps_files(app);
     let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
+    let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     parts
+        .chain(sidebar)
         .chain(links)
         .chain(turns)
         .chain(video)

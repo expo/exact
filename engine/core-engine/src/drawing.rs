@@ -262,7 +262,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 &core.view.sites.roots,
             )?;
         prepared.sites.back_guards = core.view.sites.back_guards;
-        prepared.sites.drawn_bars = core.view.sites.drawn_bars;
+        prepared.sites.set_drawn_bars(core.view.sites.drawn_bars());
         #[cfg(exact_canvas_images)]
         {
             prepared.sites.portable_symbols = core.view.sites.portable_symbols;
