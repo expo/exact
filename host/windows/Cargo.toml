@@ -61,6 +61,10 @@ bench = false
 path = "koma/main.rs"
 required-features = ["koma"]
 
+[[test]]
+name = "app_code"
+required-features = ["app-code-direct-http"]
+
 [features]
 # Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without HTTP or a JS engine.
 app-code = ["display/app-code"]

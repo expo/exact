@@ -1,7 +1,7 @@
 //! Windows headless session test for compiled app code (`app.rs` and `app.c`, LLP 1279).
 //! Reuses the shared `fixture.rs`, `fixture.c`, and `suite.rs`, compiles real Windows DLLs with
 //! MSVC, and opens no window on the signed-in desktop.
-#![cfg(all(windows, feature = "app-code-direct-http"))]
+#![cfg(windows)]
 
 use display as exact_linux;
 use exact_plan::Value;
