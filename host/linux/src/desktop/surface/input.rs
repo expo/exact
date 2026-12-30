@@ -86,7 +86,15 @@ impl Composer {
         if key == gdk::Key::ISO_Level3_Shift {
             return Value::Name("AltGraph");
         }
-        if crate::keymap::is_name(name) && !composes {
+        let dead = key.name().is_some_and(|name| name.starts_with("dead_"));
+        let typed = key.to_unicode().filter(|typed| !typed.is_control());
+        let named = if crate::keymap::is_name(name) {
+            Some(name)
+        } else {
+            let types = dead || typed.is_some();
+            crate::keymap::unlocked(code).filter(|_| !types)
+        };
+        if let Some(name) = named.filter(|_| !composes) {
             if own(code) == 0 && !chord {
                 self.context.reset();
             }
@@ -107,14 +115,10 @@ impl Composer {
                 };
             }
         }
-        if key.name().is_some_and(|name| name.starts_with("dead_")) {
+        if dead {
             return Value::DEAD;
         }
-        let typed = key.to_unicode().filter(|typed| !typed.is_control());
-        typed.map_or_else(
-            || Value::Name(crate::keymap::unlocked(code).unwrap_or("")),
-            Value::Character,
-        )
+        typed.map_or(Value::Name(""), Value::Character)
     }
 }
 

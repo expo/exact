@@ -612,7 +612,7 @@ mod tests {
         (shift.shift, control.control, alt.alt) = (true, true, true);
         (graph.control, graph.alt) = (true, true);
         let typed = |character| Some(Value::Character(character));
-        let enter = ("Enter", "Enter");
+        let (enter, seven) = (("Enter", "Enter"), ("Numpad7", "7"));
         let yen = physical(0x7d << 16).unwrap();
         for (place, made, held, layout, key, flags) in [
             (E, typed('e'), none, None, Value::Character('e'), 0),
@@ -626,7 +626,8 @@ mod tests {
             // AltGr chose the character.
             (E, typed('€'), graph, None, Value::Character('€'), 0),
             (enter, None, control, None, Value::Name("Enter"), 2),
-            (("Numpad7", "7"), None, none, None, Value::Name("Home"), 0),
+            (seven, None, none, None, Value::Name("Home"), 0),
+            (seven, None, control, typed('7'), Value::Character('7'), 2),
             // The yen sign printed on this key is one character, though not one byte.
             (yen, typed('|'), shift, None, Value::Character('|'), 1),
         ] {

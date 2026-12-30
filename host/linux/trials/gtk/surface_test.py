@@ -262,6 +262,13 @@ KEYS = [
     (None, 48, "Quote true Dead"),
     (None, 22, "Backspace true Backspace"),
     (None, 26, "KeyE true e types e"),
+    (None, 48, "Quote true Dead"),
+    (None, 79, "Numpad7 true Home"),
+    (None, 26, "KeyE true e types e"),
+    # Compose, O and C.
+    (None, 135, "ContextMenu true Compose"),
+    (None, 32, "KeyO true Dead"),
+    (None, 54, "KeyC true © types ©"),
 ]
 # The key of a Japanese keyboard that has a yen sign printed on it.
 JAPANESE = [
@@ -439,7 +446,7 @@ def typed(shown):
     """Each key has the text of the layout and the modifiers, and so has the wheel."""
     subprocess.run(["setxkbmap", "jp"], check=True)
     strokes(shown, JAPANESE)
-    subprocess.run(["setxkbmap", "us", "-variant", "intl"], check=True)
+    subprocess.run(["setxkbmap", "us", "-variant", "intl", "-option", "compose:menu"], check=True)
     strokes(shown, KEYS)
     # AltGr is no Alt, also when the other Alt rises before it.
     shown.send("keydown", ALTGR)
@@ -454,7 +461,7 @@ def typed(shown):
     shown.get("Said wheel x true false Shift")
     shown.send("keyup", SHIFT)
     shown.get("Said ShiftLeft false Shift")
-    subprocess.run(["setxkbmap", "us"], check=True)
+    subprocess.run(["setxkbmap", "us", "-option", ""], check=True)
 
 
 def strokes(shown, keys):
