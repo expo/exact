@@ -18,6 +18,6 @@
 # A pen that taps with its side button held keeps the button it pressed: document and script +23 raw,
 # +28 / +17 Brotli.
 raw = 9164
-brotli = 2911
+brotli = 2921
 script = 8081
-script_brotli = 2604
+script_brotli = 2620

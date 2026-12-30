@@ -95,9 +95,8 @@ those out of view:
 ## H6. The hosts
 
 The web, the test runner, Linux and Windows apps and standalone UIKit, AppKit and
-Android apps window a horizontal list. A Mac app needs the list placement consumer
-to restore the reading key after a change. A host without it reports
-`list.window-axis`. The AppKit test `horizontal_list_placement` checks
+Android apps window a horizontal list. An iOS or Mac app with a collection, and an
+iOS app whose Canvas `data/` draws, report `list.window-axis`. The AppKit test `horizontal_list_placement` checks
 both engine owners in a hidden window. Fewer than 20 of 2,000 fields
 are mounted at the start, middle and end. After a keyed jump, a width
 change and a gap change, inserting a card before the focused field

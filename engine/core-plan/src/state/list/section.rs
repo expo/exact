@@ -98,7 +98,7 @@ pub(super) struct Section {
 
 struct Standing<'a>(&'a [Keyed]);
 impl Kept for Standing<'_> {
-    fn identity(&self, index: usize, key: &Value) -> Option<Rc<str>> {
+    fn identity(&self, index: usize, key: &Value) -> Option<String> {
         let row = self.0.get(index)?;
         exact_core_eval::equivalent(&row.key, key).then(|| row.identity.clone())
     }
@@ -177,13 +177,13 @@ impl Loop {
             return;
         }
         let known: BTreeMap<&str, Extent> = (self.rows.iter().zip(self.extents.iter()))
-            .map(|(row, extent)| (&*row.identity, *extent))
+            .map(|(row, extent)| (row.identity.as_str(), *extent))
             .collect();
         let mut changed = found.keyed.into_iter().peekable();
         let (rows, extents): (Vec<_>, Vec<_>) = (0..found.len)
             .map(|i| match changed.next_if(|(at, _)| *at == i) {
                 Some((_, row)) => {
-                    let known = known.get(&*row.identity);
+                    let known = known.get(row.identity.as_str());
                     let extent = known.copied().unwrap_or_default();
                     (row, extent)
                 }
@@ -259,10 +259,7 @@ impl Section {
     pub(super) fn position(&self, identity: &str) -> Option<Place> {
         let mut loops = self.loops.iter().enumerate();
         loops.find_map(|(at, each)| {
-            let row = each
-                .rows
-                .iter()
-                .position(|row| &*row.identity == identity)?;
+            let row = each.rows.iter().position(|row| row.identity == identity)?;
             Some((at, row))
         })
     }
@@ -751,7 +748,7 @@ impl List {
     }
 
     pub(super) fn section(&self, row: usize) -> Option<&Section> {
-        let key = &*self.get_row(row)?.identity;
+        let key = self.get_row(row)?.identity.as_str();
         self.sections.get(key).map(Rc::as_ref)
     }
 
@@ -967,7 +964,7 @@ fn a_section_index_skips_hidden_rows_and_shares_confirmed_heights() {
             .map(|i| {
                 let key = Value::Number(i as f64);
                 let row = Keyed {
-                    identity: Rc::from(i.to_string()),
+                    identity: i.to_string(),
                     key: key.clone(),
                     item: key,
                     bytes: 0,

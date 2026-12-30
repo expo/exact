@@ -4,13 +4,13 @@ import LocalReadingEditor
 import UIKit
 
 @main struct ReadingEdits {
-  struct Change: Decodable {
+  struct Change<T: Decodable>: Decodable {
     enum CodingKeys: String, CodingKey {
       case event = "exact:event"
       case args
     }
     let event: String
-    let args: [ReadingDocument]
+    let args: [T]
   }
 
   @MainActor static func main() throws {
@@ -20,10 +20,17 @@ import UIKit
     window.makeKeyAndVisible()
     var edits = [ReadingDocument]()
     var submissions = [ReadingDocument]()
+    var requests = [ReadingSelection]()
     var sizes = [CGSize]()
     let events = ExactNativeEvents(
       emit: { _, value in
-        let change = try! JSONDecoder().decode(Change.self, from: Data(value.utf8))
+        let data = Data(value.utf8)
+        if let request = try? JSONDecoder().decode(Change<ReadingSelection>.self, from: data) {
+          precondition(request.event == "editReading")
+          requests.append(request.args[0])
+          return
+        }
+        let change = try! JSONDecoder().decode(Change<ReadingDocument>.self, from: data)
         switch change.event {
         case "changed": edits.append(change.args[0])
         case "submitted": submissions.append(change.args[0])
@@ -38,6 +45,7 @@ import UIKit
       ], revision: 0)
     func props(_ document: ReadingDocument, key: String = "newline") throws -> [String: String] {
       [
+        "editReadingTitle": "Edit Reading",
         "document": String(decoding: try JSONEncoder().encode(document), as: UTF8.self),
         "returnKey": key,
       ]
@@ -382,6 +390,47 @@ import UIKit
     precondition(field.isScrollEnabled && field.returnKeyType == .default)
     field.insertText("\n")
     precondition(edits.last!.text.contains("\n") && submissions.count == 2)
+
+    let pair = ReadingDocument(
+      text: "🌱生と生",
+      readings: [initial.readings[0], Reading(start: 4, end: 5, reading: "い")], revision: 200)
+    try widget.setProps(props(pair))
+    let copy = UIAction(title: "Copy") { _ in }
+    func menu() -> UIMenu? {
+      field.delegate?.textView?(
+        field, editMenuForTextIn: field.selectedRange, suggestedActions: [copy])
+    }
+    field.selectedRange = NSRange(4..<5)
+    let choices = menu()!
+    precondition(choices.children.first === copy)
+    let item = choices.children.last as! UIAction
+    precondition(item.title == "Edit Reading")
+    UIControl().sendAction(item)
+    field.selectedRange = NSRange(2..<3)
+    UIControl().sendAction(item)
+    if #available(iOS 26, *) {
+      let ranges = [NSRange(2..<3), NSRange(4..<5)]
+      field.selectedRanges = ranges
+      precondition(
+        field.delegate?.textView?(
+          field, editMenuForTextInRanges: ranges.map(NSValue.init(range:)), suggestedActions: [copy]
+        ) == nil)
+    }
+    field.selectedRange = NSRange(4..<5)
+    UIControl().sendAction(item)
+    precondition(requests == [ReadingSelection(revision: 200, start: 4, end: 5, reading: "い")])
+    let stale = menu()!.children.last as! UIAction
+    let saved = requests[0]
+    try widget.command(
+      "correctReading",
+      args: [
+        "revision": saved.revision, "start": saved.start, "end": saved.end, "reading": "せい",
+      ])
+    precondition(edits.last?.readings.map(\.reading) == ["なま", "せい"])
+    UIControl().sendAction(stale)
+    precondition(requests.count == 1)
+    field.setMarkedText("生", selectedRange: NSRange(0..<1))
+    precondition(field.markedTextRange != nil && menu() == nil)
     print("passed")
   }
 }
