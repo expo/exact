@@ -8,22 +8,19 @@ use crate::control_emission::{pick, RowHooks};
 use crate::events::Template;
 use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::ArmsId;
-use std::collections::BTreeSet;
+use exact_plan::RegionsId;
 
-/// The arms whose region can change its rows. A page of one route never draws the other arms of the
-/// route's match, and never leaves its own.
-pub(crate) fn changing_arms(plan: &Plan) -> BTreeSet<ArmsId> {
-    let changes = |id: u32, region: &exact_plan::RegionsRow| {
-        plan.route_arm(id).is_none()
-            && crate::bindings::constant_condition(plan, region).is_none()
-            && crate::active::inputs_change(plan, vec![region.subject, region.key])
-    };
-    (0..)
-        .zip(plan.regions.iter())
-        .filter(|(id, region)| changes(*id, region))
-        .flat_map(|(_, region)| region.arms.iter())
-        .collect()
+/// Only inspect a region when a control can leave with it. Sibling controls share the answer.
+pub(crate) fn changing<'a>(plan: &'a Plan) -> impl FnMut(RegionsId) -> bool + 'a {
+    let mut known = vec![None; plan.regions.len()];
+    move |id| {
+        *known[id.0 as usize].get_or_insert_with(|| {
+            let region = plan.region(id);
+            plan.route_arm(id.0).is_none()
+                && crate::bindings::constant_condition(plan, &region).is_none()
+                && crate::active::inputs_change(plan, vec![region.subject, region.key])
+        })
+    }
 }
 
 /// Which elements that can leave hold state that no row describes.
@@ -40,17 +37,19 @@ pub(crate) struct Held {
 
 pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     use NodeType::*;
-    let changing = changing_arms(plan);
+    let mut changes = changing(plan);
+    let windows = crate::list_window::enabled(plan);
     let mut held = Held {
         steps: media || crate::head::enabled(plan) || crate::routes::split::selected(plan),
         routed: plan.router.is_some(),
         ..Held::default()
     };
     for (site, node) in plan.view_nodes() {
-        let holds = crate::regions::emitted_node(plan, &node)
-            && crate::projection::props::idref::arms(plan, site)
-                .iter()
-                .any(|arm| changing.contains(arm))
+        if held.any && (held.rows || !windows) {
+            break;
+        }
+        let holds = node.arm.is_some()
+            && crate::regions::emitted_node(plan, &node)
             && (matches!(
                 NodeType::from_wire(node.node_type),
                 Some(TextInput | Video | WebView | NativeView)
@@ -59,20 +58,34 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
                 || crate::projection::nodes::plan_element(plan, &node)
                     .is_ok_and(|(tag, _)| tag == "select")
                 || crate::route_scroll::is_scroller(plan, site, &node));
-        held.any |= holds;
-        held.rows |= holds && crate::list_window::contains_node(plan, &node);
+        if !holds {
+            continue;
+        }
+        // An element of a shared component leaves with any arm around one of its calls.
+        // The arm that changes can be in its body and the list around a call, at another place.
+        let (places, _) = plan.places_of(&[site]);
+        let mut arms = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
+        if arms.any(|(_, region)| changes(region)) {
+            held.any = true;
+            let mut parents = places.iter().map(|&(parent, _)| parent);
+            held.rows |= parents.any(|parent| crate::list_window::contains(plan, parent));
+        }
     }
     held
 }
 
 /// During a patch, `gone` maps each element that leaves to its parent. A patch that throws forgets
 /// them, and drops the row identities above each, so that the next patch compares those rows again.
-const HOLD: &str = "let gone;const stay=n=>{while(gone.has(n))n=n.nextElementSibling;return n;}/*steps*/;\
+const HOLD: &str =
+    "let gone;const stay=n=>{while(gone.has(n))n=n.nextElementSibling;return n;}/*steps*/;\
 function dropGone(){for(const [node,parent]of gone??[])/*remove*/gone?.clear();}\
 function holdGone(run){const held=gone;gone=new Map();try{run();dropGone();}\
-catch(error){for(let [node,parent]of gone){node._row=null;/*restore*/for(;parent;parent=parent.parentNode)parent._rows=parent._row=null;}/*rows*/throw error;}\
+/*refused*/\
 finally{gone=held;}}\
 function patch(...args){/*join*/holdGone(()=>patchHeld(...args));}function patchHeld(";
+
+/// Only a patcher that compares a row with the last one it wrote has these identities.
+const FORGET: &str = "catch(error){for(let [node,parent]of gone){node._row=null;/*restore*/for(;parent;parent=parent.parentNode)parent._rows=parent._row=null;}/*rows*/throw error;}";
 
 /// Whether an element is in one that leaves.
 const STEPS: &str = ",isLeaving=n=>[...gone?.keys()??[]].some(node=>node.contains?.(n))";
@@ -99,8 +112,19 @@ pub(crate) fn wire(
     dom: &mut String,
     hooks: &RowHooks,
     lists: bool,
+    compares: bool,
     held: Held,
 ) -> Result<(), String> {
+    // A held removal detaches nothing during the walk, so the live children need no copy. A leaf
+    // update patches one element through a parent that lists only it, so the walk reads `children`
+    // and not the sibling links. A new parent has no keys to claim.
+    *dom = dom.replace(
+        &format!("{}gone.set(node,parent);", crate::control_emission::CLAIM_ROWS),
+        "const old=new Map;if(parent.firstElementChild){\
+         for(const row of rows)old.set(row.key,0);\
+         for(const node of parent.children){\
+         const key=node.dataset.k;if(old.get(key)===0)old.set(key,node);else gone.set(node,parent);}}",
+    );
     // With exits, the function that owns the live children has another name.
     let entry = if dom.contains("function patchContent(") {
         "patchContent("
@@ -137,7 +161,10 @@ pub(crate) fn wire(
         *dom = dom.replace(from, to);
     }
     let retire = hooks.remove_now();
-    let mut hold = HOLD.replace("function patch(", &format!("function {entry}"));
+    // A list region, and a list window that holds a leaving element, always compare rows.
+    let compares = compares || lists || held.rows;
+    let mut hold = HOLD.replace("/*refused*/", pick(compares, FORGET));
+    hold = hold.replace("function patch(", &format!("function {entry}"));
     if lists {
         *dom = dom
             .replace("patch(unit,row.children", "patchHeld(unit,row.children")
@@ -161,7 +188,9 @@ pub(crate) fn wire(
         hold.insert_str(0, HOLD_RANGE);
         hold.patch("/*remove*/", &format!("if(parent){retire}"))?;
     } else {
-        hold.patch("/*restore*/", "")?;
+        if compares {
+            hold.patch("/*restore*/", "")?;
+        }
         hold.patch("/*remove*/", &retire)?;
     }
     // With exits, the copies take their places after the walk, so the elements leave before that.
@@ -171,7 +200,9 @@ pub(crate) fn wire(
         pick(join, "if(args[0]===r&&gone)return patchHeld(...args);"),
     )?;
     hold.patch("/*steps*/", pick(held.steps, STEPS))?;
-    hold.patch("/*rows*/", pick(held.rows, UNDO_ROWS))?;
+    if compares {
+        hold.patch("/*rows*/", pick(held.rows, UNDO_ROWS))?;
+    }
     if held.rows {
         hold.insert_str(0, HOLD_ROWS);
         let leave = if lists {

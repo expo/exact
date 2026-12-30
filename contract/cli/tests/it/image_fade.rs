@@ -21,7 +21,7 @@ fn hosts_without_a_stand_in_refuse_it_and_say_what_works() {
             let built = check_plan_target(&plan, host, Some(&map), path);
             let saved = check_plan_target(&plan, host, None, path);
             let checked = session.check_target(path, Some(host), &mut Default::default());
-            if matches!(host, "web" | "android" | "linux") {
+            if matches!(host, "web" | "android" | "linux" | "ios" | "macos") {
                 built.unwrap();
                 saved.unwrap();
                 checked.unwrap();
@@ -36,17 +36,14 @@ fn hosts_without_a_stand_in_refuse_it_and_say_what_works() {
             ] {
                 assert!(refusal.message.contains(part), "{refusal}");
             }
-            let fades = refusal.message.contains("`opacity` from its `load`");
-            assert_eq!(fades, matches!(host, "ios" | "macos"), "{refusal}");
             assert_eq!(saved.unwrap_err()[0].message, refusal.message);
             assert_eq!(built.unwrap_err()[0].message, refusal.message);
         }
     }
 }
 
-/// What the refusal says to write instead.
 #[test]
-fn a_smaller_image_under_a_fading_one_runs_where_a_stand_in_does_not() {
+fn apple_hosts_still_accept_an_explicit_transition_on_load() {
     let source = r#"component App:
   state ready = false
   action shown:

@@ -2,12 +2,14 @@
 # expect: shortest failing subsequence
 --- a/layout/api/src/incremental/children.rs
 +++ b/layout/api/src/incremental/children.rs
-@@ -249,7 +249,7 @@ impl SavedChildren<'_> {
+@@ -493,8 +493,9 @@
              return None;
          }
          let len = self.tree.children(self.node).len();
 -        let first = mark.first.min(len);
-+        let first = (mark.first + usize::from(mark.first < mark.end && mark.first < arena.get(mark.fragment).children.len())).min(len);
-         let old = arena.get(mark.fragment);
+         let old_children = arena.with(mark.fragment, |old| old.children.clone());
++        let late = mark.first < mark.end && mark.first < old_children.len();
++        let first = (mark.first + usize::from(late)).min(len);
          // With as many children as it had, a column is written over its kept list, and
          // otherwise after the children that stand before its first change.
+         let children = if len == old_children.len() {

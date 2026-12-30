@@ -199,7 +199,7 @@ fn seeded_library_resources_link_as_in_a_gradle_build() {
     fs::rename(libraries.join("widgets.aar"), libraries.join("form.aar")).unwrap();
     let library = |owner, namespace, attributes: &str| {
         let values = format!(
-            r#"<resources><declare-styleable name="Search">{attributes}</declare-styleable></resources>"#
+            r#"<resources><string name="search">Search</string><declare-styleable name="Search">{attributes}</declare-styleable></resources>"#
         );
         aar(
             &root,
@@ -251,4 +251,129 @@ fn seeded_library_resources_link_as_in_a_gradle_build() {
     );
     let error = stage_android_native_views(&plan, &root, &tmp.path().join("refused")).unwrap_err();
     assert!(error.contains("attr/icon"), "{error}");
+}
+
+#[test]
+#[ignore = "requires the Android SDK, aapt2 and javac"]
+fn seeded_a_service_and_the_app_name_the_files_of_a_library() {
+    if ran_apart(
+        "native_views::sdk_tests::library_resources::seeded_a_service_and_the_app_name_the_files_of_a_library",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
+    use crate::native_views::car::{verify, FILE};
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let service = r#"<service android:name="exact.local.one.Assist" android:exported="true"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+        <meta-data android:name="android.accessibilityservice" android:resource="@xml/assist"/></service>"#;
+    let car = r#"<meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc"/>"#;
+    declare_components(&root, service, &[service, car].concat());
+    let application = format!(
+        r#"<application xmlns:android="http://schemas.android.com/apk/res/android">{car}</application>"#
+    );
+    let library = |files: &str| {
+        let xml = r#"<automotiveApp><uses name="notification"/></automotiveApp>"#;
+        aar(&root, "one", "example.files", files, xml, &application);
+    };
+    let out = tmp.path().join("stage");
+    library(FILE);
+    let error = stage_android_native_views(&plan, &root, &out).unwrap_err();
+    assert!(error.contains("xml/assist"), "{error}");
+
+    library(&format!("{FILE} res/xml/assist.xml"));
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let ids = fs::read_to_string(out.join("resource-ids.txt")).unwrap();
+    let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
+    let tree = linked_manifest(&out, &package);
+    for name in ["assist", "automotive_app_desc"] {
+        let (_, id) = ids.split_once(&format!(":xml/{name} = ")).unwrap();
+        let named = format!("resource(0x01010025)=@{}", id.lines().next().unwrap());
+        assert_eq!(tree.matches(&named).count(), 1, "{ids}{tree}");
+    }
+
+    // The APK check takes the library's descriptor, and only without the service of app.json.
+    let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
+    let read = || unreachable!("only the descriptor of carAppService is read");
+    verify(&tree, true, true, Some(&manifest), read).unwrap();
+    verify(&tree, true, true, None, read).unwrap();
+    assert!(verify(&tree, true, false, None, read).is_err());
+    let config = root.join("app.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    for (key, declaration) in [
+        ("carMessagingService", serde_json::json!(true)),
+        (
+            "mediaBrowserService",
+            serde_json::json!({"name":"exact.local.one.Radio"}),
+        ),
+        (
+            "carAppService",
+            serde_json::json!({"name": "exact.local.one.Car", "category": "POI", "minCarApiLevel": 1}),
+        ),
+    ] {
+        json["host"]["android"] = serde_json::json!({(key): declaration});
+        fs::write(&config, json.to_string()).unwrap();
+        let manifest = crate::hybrid_verify::app_manifest(&root).unwrap();
+        assert!(verify(&tree, true, true, Some(&manifest), read).is_err());
+        let error = crate::check_manifests(&plan, &root, 29).unwrap_err();
+        assert!(error.contains("declares it too"), "{error}");
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK, aapt2 and javac"]
+fn seeded_application_xml_alone_binds_the_apk_manifest() {
+    if ran_apart(
+        "native_views::sdk_tests::library_resources::seeded_application_xml_alone_binds_the_apk_manifest",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
+    use crate::hybrid_verify::{component_tree, normalize_package};
+    use crate::native_views::check_release_class;
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    let metadata = r#"<meta-data android:name="example.settings" android:resource="@xml/a"/>"#;
+    declare_components(&root, "", metadata);
+    let application = format!(
+        r#"<application xmlns:android="http://schemas.android.com/apk/res/android">{metadata}</application>"#
+    );
+    aar(
+        &root,
+        "one",
+        "example.files",
+        "res/xml/a.xml res/xml/b.xml",
+        "<settings/>",
+        &application,
+    );
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let package = normalize_package("dev.exact.sdk").unwrap();
+    let tree = linked_manifest(&out, &package);
+    let release = fs::read(out.join("ExactModules.json")).unwrap();
+    let resources = fs::read(out.join("ExactResources.json")).unwrap();
+    let services = Default::default();
+    let receipt = fs::read(out.join("ExactKeep.json")).ok();
+    let source = fs::read_to_string(out.join("release.kt")).unwrap();
+    let marker = source.split_once("internal class ").unwrap().1.trim();
+    let classes = [format!("exact.android.app.{marker}")].into();
+    let check = |tree| {
+        check_release_class(
+            &classes,
+            Some(&release),
+            Some(&resources),
+            None,
+            component_tree(tree).0,
+            &services,
+            receipt.as_deref(),
+        )
+    };
+    check(&tree).unwrap();
+    let file = out.join("AndroidManifest.xml");
+    let manifest = fs::read_to_string(&file).unwrap();
+    fs::write(file, manifest.replace("@xml/a", "@xml/b")).unwrap();
+    let changed = linked_manifest(&out, &package);
+    assert_ne!(tree, changed);
+    assert!(check(&changed).unwrap_err().contains("DEX disagrees"));
 }

@@ -15,10 +15,8 @@ pub(super) fn installed(id: &str) -> PathBuf {
     Path::new("/usr/lib").join(id).join("app")
 }
 
-fn package(path: &Path) -> Result<(api::App, exact_plan::Plan), String> {
-    let bytes =
-        fs::read(path.with_file_name("app.exact")).map_err(|_| "Missing Linux account package")?;
-    package_api::decode_with_plan(&bytes)
+fn bytes(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path.with_file_name("app.exact")).map_err(|_| "Missing Linux account package".into())
 }
 
 fn owned(path: &Path) -> bool {
@@ -36,26 +34,60 @@ pub(super) fn verify_install(id: &str, login: &package_api::AuthConfig) -> Resul
             "Install the {id} Debian package to enable browser sign-in."
         ));
     }
-    let (app, _) = package(&path)?;
-    if app.id != id || app.dev || &package_api::get(&app)?.auth != login {
-        return Err(format!(
-            "Rebuild and reinstall {id} with the matching sign-in settings."
-        ));
-    }
-    Ok(())
+    signs_in_alike(&bytes(&path)?, id, login)
+}
+
+pub(super) fn signs_in_alike(
+    installed: &[u8],
+    id: &str,
+    login: &package_api::AuthConfig,
+) -> Result<(), String> {
+    // This build cannot read the record of one that links other features.
+    let app = package_api::decode(installed).ok();
+    let alike = app.is_some_and(|app| {
+        let account = package_api::get(&app);
+        app.id == id && !app.dev && account.is_ok_and(|account| &account.auth == login)
+    });
+    alike.then_some(()).ok_or_else(|| {
+        format!("Rebuild and reinstall {id} with the features and sign-in settings of this build.")
+    })
 }
 
 pub fn run(commands: bool) -> Result<(), String> {
     let provider = api::Provider::account(commands && cfg!(feature = "commands"));
-    run_with(provider, commands)
+    run_with(
+        provider,
+        commands,
+        #[cfg(feature = "providers")]
+        None,
+    )
 }
 
 #[cfg(feature = "script")]
 pub fn run_script() -> Result<(), String> {
-    run_with(api::Provider::AccountScript, true)
+    run_with(
+        api::Provider::AccountScript,
+        true,
+        #[cfg(feature = "providers")]
+        None,
+    )
 }
 
-fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
+/// The program that an app with the clipboard builds for itself. `identity` is the digest of its
+/// package.
+#[cfg(feature = "providers")]
+pub(in crate::desktop) fn run_linked(
+    identity: [u8; 32],
+    linked: start::Linked,
+) -> Result<(), String> {
+    run_with(api::Provider::Providers, true, Some((identity, linked)))
+}
+
+fn run_with(
+    provider: api::Provider,
+    commands: bool,
+    #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
+) -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = super::LaunchUrl::split(&args)?;
     let arg = match args {
@@ -68,11 +100,20 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
         return Ok(());
     }
     let path = std::env::current_exe().map_err(|e| e.to_string())?;
-    let (app, plan) = package(&path)?;
+    let bytes = bytes(&path)?;
+    #[cfg(feature = "providers")]
+    if let Some((identity, _)) = &linked {
+        api::providers::check_identity(&bytes, *identity)?;
+    }
+    let (app, plan) = package_api::decode_with_plan(&bytes)?;
     if app.provider(&plan) != provider {
         return Err("wrong Linux account presenter".into());
     }
     entry.check(&plan)?;
+    #[cfg(feature = "providers")]
+    let connected = linked
+        .map(|(_, linked)| start::connect(&app, &plan, linked))
+        .transpose()?;
     if arg == Some("--verify") {
         return Ok(());
     }
@@ -90,6 +131,7 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
             None => return Ok(()),
         },
     };
+    let turns = exact_core_plan::plan_reads_orientation(&plan);
     let mut options = Options::collection(&app.id, commands, &plan, dev);
     options.entry = entry.clone();
     options.hint_delays = app.hint_delays;
@@ -110,6 +152,17 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
     };
     #[cfg(feature = "script")]
     let script = record.module.map(|module| (plan, module));
+    #[cfg(feature = "providers")]
+    let services = connected.map(|connected| {
+        options.editors = connected.editors;
+        connected.calls
+    });
+    let answers = Answers {
+        #[cfg(feature = "script")]
+        script,
+        #[cfg(feature = "providers")]
+        services,
+    };
     let package_api::Account { auth, envelope, .. } = *record;
     browser::launch(&app.id, auth.clone(), callback, move |browser| {
         let root = data_root()?.join("accounts");
@@ -144,14 +197,6 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
                 other => other.to_string(),
             })
         };
-        present(
-            config,
-            open,
-            browser,
-            app.name,
-            options,
-            #[cfg(feature = "script")]
-            script,
-        )
+        present(config, open, browser, app.name, options, answers, turns)
     })
 }

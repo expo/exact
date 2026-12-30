@@ -674,3 +674,57 @@ console.log("OK");
 "##;
     node::run_at(p, &[SURFACE, script].concat());
 }
+
+#[test]
+fn seeded_sdui_map_comes_right_before_the_first_script() {
+    let source = r#"routes nav
+  home "/" render=build
+  login "/login" render=build
+component App
+  state count = 0
+  action loaded
+    count = count + 1
+  action leave
+    nav = reset(nav, "/login")
+  view
+    main navigationKey=`${top(nav).id}`
+      button "Leave" press=leave
+      remote-surface
+        text "Slot"
+"#;
+    let preview = r#"      iframe src="https://preview.example.org/" sandbox="allow-scripts" title="Preview" load=loaded
+"#;
+    let script = serde_json::json!({"script": {"src": "assets/setup.mjs", "type": "module"}});
+    for (source, head, next) in [
+        (source.to_owned(), vec![], "</head>"),
+        (
+            source.to_owned(),
+            vec![&script],
+            "<script src=\"/assets/setup.",
+        ),
+        (
+            source.to_owned() + preview,
+            vec![&script],
+            "<script type=\"module\" src=\"/exact-preview.",
+        ),
+    ] {
+        let (_dir, build) = crate::regressions_tests::fixture(&source);
+        std::fs::create_dir(build.app.join("assets")).unwrap();
+        std::fs::write(build.app.join("assets/setup.mjs"), "").unwrap();
+        let manifest = serde_json::json!({
+            "app": {"id": "dev.example.test", "name": "Test"},
+            "host": {"web": {"head": head}},
+        });
+        std::fs::write(build.app.join("app.json"), manifest.to_string()).unwrap();
+        let site = crate::prepare(&build).unwrap();
+        for file in ["index.html", "login/index.html"] {
+            let html = std::str::from_utf8(&site.files[file]).unwrap();
+            // The script that hides a page of an ended session stays the first of the document.
+            let (before, map) = html.split_once("<script type=\"importmap\">").unwrap();
+            assert!(before.contains("<plaintext hidden>"), "{file}: {next}");
+            let (_, after) = map.split_once("exact-stream.mjs").unwrap();
+            let (_, after) = after.split_once("</script>").unwrap();
+            assert!(after.starts_with(next), "{file}: {}", &after[..80]);
+        }
+    }
+}

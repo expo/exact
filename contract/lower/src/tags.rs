@@ -86,7 +86,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             ],
             &[(PropId::SemanticTag, "widget-surface")],
         ),
-        "column" => view(COLUMN, &[]),
+        "column" | "template" => view(COLUMN, &[]),
         "row" => view(
             &[(StyleId::Display, "flex"), (StyleId::FlexDirection, "row")],
             &[],
@@ -408,9 +408,11 @@ pub(crate) fn paragraph(tag: &str) -> bool {
 /// Whether an attribute sets style rows.
 pub fn style(name: &str) -> bool {
     // A state part's row (`:disabled opacity`, LLP 1121 D8) is the row it is.
-    let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
+    let Some((_, row)) = contract_syntax::state::state_of(name) else {
+        return crate::style_names::position(name).is_some();
+    };
     matches!(
-        attr(name),
+        attr(row),
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)
     )
 }
@@ -419,6 +421,20 @@ pub(crate) use host_transforms::host_transform_recipients;
 mod valued;
 pub(crate) use valued::requires_authored_value;
 pub use valued::{attr_valued, prop_ty, rows, PropTy};
+
+// Keep the literal arms that the vocabulary reads. Index them once, as for styles.
+macro_rules! indexed {
+    (match $name:ident { $($key:literal => $value:expr,)* _ => $other:expr, }) => {{
+        use crate::style_names::{find, index, slots};
+        const NAMES: &[&str] = &[$($key,)*];
+        const TARGETS: &[AttrTarget] = &[$($value,)*];
+        static ROWS: [u16; slots(NAMES.len())] = index(NAMES);
+        match find($name, NAMES, &ROWS) {
+            Some(i) => TARGETS[i].clone(),
+            None => $other,
+        }
+    }};
+}
 
 /// Look up an attribute.
 pub fn attr(name: &str) -> Option<AttrTarget> {
@@ -436,7 +452,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
     if let Some(target) = crate::style_names::lookup(name) {
         return Some(target);
     }
-    Some(match name {
+    Some(indexed!(match name {
         "-exact-lift-shape" => Prop(LiftInset),
         "-exact-lift-background" => Prop(LiftBackground),
         "-exact-safe-area-extend" => Prop(SafeAreaExtend),
@@ -612,6 +628,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "loop" => Prop(Loop),
         "muted" => Prop(Muted),
         "preload" => Prop(Preload),
+        "-exact-video-start" => Prop(VideoStart),
         "playsinline" => Prop(Playsinline),
         "crossorigin" => Prop(Crossorigin),
         "controlslist" => Prop(Controlslist),
@@ -627,9 +644,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
-        "canStartPictureInPictureAutomaticallyFromInline" => {
-            Prop(CanStartPictureInPictureAutomaticallyFromInline)
-        }
+        "canStartPictureInPictureAutomaticallyFromInline" =>
+            Prop(CanStartPictureInPictureAutomaticallyFromInline),
         "exitsFullScreenWhenPlaybackEnds" => Prop(ExitsFullScreenWhenPlaybackEnds),
         "showsTimecodes" => Prop(ShowsTimecodes),
         "allowsVideoFrameAnalysis" => Prop(AllowsVideoFrameAnalysis),
@@ -676,6 +692,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1075.003 §3.5 — the route's content scroll view, by HTML id.
         "navigationScroll" => Prop(NavigationScroll),
         "searchResultsPlacement" => Prop(SearchResultsPlacement),
+        "hidesNavigationBar" => Prop(HidesNavigationBar),
         "searchScopeActivation" => Prop(SearchScopeActivation),
         "searchBarPlacement" => Prop(SearchBarPlacement),
         // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
@@ -830,9 +847,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // `WKWebView`'s words under the platform's key (`frames.rs`).
         "partition" => Prop(Partition),
         "messageOrigins" => Prop(MessageOrigins),
-        "apple.allowsBackForwardNavigationGestures" => {
-            Prop(AppleAllowsBackForwardNavigationGestures)
-        }
+        "apple.allowsBackForwardNavigationGestures" =>
+            Prop(AppleAllowsBackForwardNavigationGestures),
         "apple.allowsMagnification" => Prop(AppleAllowsMagnification),
         "apple.inactiveSchedulingPolicy" => Prop(AppleInactiveSchedulingPolicy),
         // The Popover API, by its own names (LLP 1021 D1): a container with `popover` is
@@ -975,7 +991,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
                 .find(|row| row.name == name)?
                 .prop,
         ),
-    })
+    }))
 }
 
 /// The name an old nickname or DOM camelCase spelling became (LLP 1017 §8.1), so the refusal of
@@ -1117,6 +1133,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",
         "symbol-palette" => "-exact-symbol-palette",
+        "symbol-scale" | "imageScale" => "-exact-symbol-scale",
         "symbol-variant" => "-exact-symbol-variant",
         "symbol-value" => "-exact-symbol-value",
         "symbol-effect" => "-exact-symbol-effect",

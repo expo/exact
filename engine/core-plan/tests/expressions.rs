@@ -952,7 +952,7 @@ fn a_dialog_whose_dataset_cannot_be_read_keeps_the_backdrop_of_its_plan() {
         ),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state raw = \"payload\"\n  view:\n    dialog aria-label=\"Edit\" data-note=raw:\n{rows}      text \"Draft\"\n"
+            "component App:\n  state raw = \"payload\"\n  view:\n    dialog aria-label=\"Edit\" data-note=raw:\n{rows}      text \"exact-find\"\n"
         ))
         .unwrap();
         assert_eq!(has_backdrops(&plan), declared);
@@ -967,9 +967,8 @@ fn a_dialog_whose_dataset_cannot_be_read_keeps_the_backdrop_of_its_plan() {
             .find(|b| b.kind == BindingKind::Prop && b.id == exact_schema::PropId::Dataset as u16)
             .unwrap()
             .expr = opaque;
-        assert_eq!(
-            has_backdrops(&Plan::decode(&plan.encode()).unwrap()),
-            declared
-        );
+        let decoded = Plan::decode(&plan.encode()).unwrap();
+        assert_eq!(has_backdrops(&decoded), declared);
+        assert!(!exact_core_plan::native_tables::editor_find(&decoded));
     }
 }

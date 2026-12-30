@@ -17,6 +17,10 @@ fn styled(weight: u16, size: f32) -> FontStyle {
 }
 
 fn shape(text: &str, style: &FontStyle, target: Range<usize>) -> ShapedRun {
+    shape_at(BidiLevel(0), text, style, target)
+}
+
+fn shape_at(level: BidiLevel, text: &str, style: &FontStyle, target: Range<usize>) -> ShapedRun {
     let mut shaper = BundledShaper::default();
     let font = shaper.fallback(text, style, Lang(0))[0].1;
     let first = text.chars().find(|ch| ch.is_alphabetic()).unwrap_or(' ');
@@ -27,7 +31,7 @@ fn shape(text: &str, style: &FontStyle, target: Range<usize>) -> ShapedRun {
         target,
         font,
         features: FeatureSetId(0),
-        level: BidiLevel(0),
+        level,
         script: Script(script(first) as u32),
         lang: Lang(0),
     };
@@ -114,7 +118,7 @@ fn seeded_text_in_another_weight_is_refused() {
 #[test]
 fn digits_have_one_width_where_the_text_asks_for_it() {
     let mut shaper = BundledShaper::default();
-    let backup = shaper.fallback("Ω", &FontStyle::default(), Lang(0))[0].1;
+    let backup = shaper.fallback("ḥ", &FontStyle::default(), Lang(0))[0].1;
     let mut widths = |font, features| {
         let request = ShapeRequest {
             paragraph: "0123456789",
@@ -144,29 +148,45 @@ fn digits_have_one_width_where_the_text_asks_for_it() {
     }
 }
 
+/// Letters that kern, that join and that have rules for what stands around them, with accents that
+/// have glyphs of their own.
 #[test]
 fn a_text_cut_where_it_may_be_has_the_same_glyphs() {
-    let text = "AVATAR Type -> f\u{301}e\u{301}, 10x20 office.";
-    let style = styled(400, 17.);
-    let whole = shape(text, &style, 0..text.len());
-    let mut cuts = 0;
-    let unsafe_at = whole.unsafe_to_break.as_ref().unwrap();
-    for (at, glyph) in whole.glyphs.iter().enumerate().skip(1) {
-        let cut = glyph.cluster as usize;
-        if unsafe_at[at] || whole.glyphs[at - 1].cluster as usize == cut {
-            continue;
+    let parts = [
+        "A", "V", "T", "o", "y", ".", " ", "-", ">", "=", "1", "x", "0", "f", "i", "\u{301}",
+        "\u{323}", "g\u{303}", "\u{200d}", "Т", "а", "\"", "(", "W", ",",
+    ];
+    let mut seed = 1_u32;
+    let mut any = |of: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) as usize % of
+    };
+    let (mut cuts, mut accents) = (0, 0);
+    for level in [0, 1].repeat(300) {
+        let text: String = (0..12).map(|_| parts[any(parts.len())]).collect();
+        let style = styled([400, 500, 600, 700][any(4)], 17.);
+        let shape = |target| shape_at(BidiLevel(level), &text, &style, target);
+        let whole = shape(0..text.len());
+        let mut starts: Vec<_> = whole.glyphs.iter().map(|g| g.cluster as usize).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        accents += usize::from(starts.len() < whole.glyphs.len());
+        let unsafe_at = whole.unsafe_to_break.as_ref().unwrap();
+        assert_eq!(unsafe_at.len(), starts.len(), "{text:?}");
+        for (&cut, _) in starts.iter().zip(unsafe_at).skip(1).filter(|(_, no)| !**no) {
+            cuts += 1;
+            let mut parts = [shape(0..cut), shape(cut..text.len())];
+            if level == 1 {
+                parts.reverse();
+            }
+            let parts = parts.iter().flat_map(|part| &part.glyphs);
+            assert!(parts.eq(&whole.glyphs), "{text:?} at {level} cut at {cut}");
         }
-        cuts += 1;
-        let before = shape(text, &style, 0..cut);
-        let after = shape(text, &style, cut..text.len());
-        let parts: Vec<_> = before.glyphs.iter().chain(&after.glyphs).collect();
-        assert_eq!(
-            parts,
-            whole.glyphs.iter().collect::<Vec<_>>(),
-            "cut at {cut}"
-        );
     }
-    assert!((10..text.len()).contains(&cuts), "{cuts} cuts");
+    assert!(
+        cuts > 2_000 && accents > 200,
+        "{cuts} cuts, {accents} accents"
+    );
 }
 
 #[test]
@@ -183,7 +203,7 @@ fn a_line_is_as_tall_as_in_a_browser() {
         let font = shaper.fallback(text, &style, Lang(0))[0].1;
         (font, shaper.metrics(font))
     };
-    let ((plain, own), (backup, stands_in)) = (line("Viet"), line("Việt"));
+    let ((plain, own), (backup, stands_in)) = (line("Nahr"), line("Naḥr"));
     assert_ne!(plain, backup);
     assert_eq!(own, stands_in);
 }
@@ -268,7 +288,7 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         parts.collect::<Vec<_>>()
     };
     let backup = Face::of(
-        BundledShaper::default().fallback("Ω", &style, Lang(0))[0]
+        BundledShaper::default().fallback("ḥ", &style, Lang(0))[0]
             .1
             .0,
     );
@@ -283,13 +303,13 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
     );
     // A word is in one font, with the space after it.
     assert_eq!(
-        parts("to Việt, by 日本ệ", &style),
+        parts("to Naḥr, by 日本ḥ", &style),
         row(&[
             ("to ", ours),
-            ("Việt, ", backup),
+            ("Naḥr, ", backup),
             ("by ", ours),
             ("日本", theirs),
-            ("ệ", backup)
+            ("ḥ", backup)
         ])
     );
     // Spaces and joiners stay with what is before them, and a character that is to look like an
@@ -308,10 +328,10 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         font: FontId::generic(4, false),
         ..styled(400, 20.)
     };
-    let (extra, bold) = (parts("a", &title)[0].1, parts("Ω", &styled(600, 20.))[0].1);
+    let (extra, bold) = (parts("a", &title)[0].1, parts("ḥ", &styled(600, 20.))[0].1);
     assert_eq!(
-        parts("to Việt 日", &title),
-        row(&[("to ", extra), ("Việt ", bold), ("日", theirs)])
+        parts("to Naḥr 日", &title),
+        row(&[("to ", extra), ("Naḥr ", bold), ("日", theirs)])
     );
     assert_ne!(extra, parts("a", &style)[0].1);
     let mono = FontStyle {
@@ -327,10 +347,10 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
     let slanted = parts("a", &italic)[0].1;
     assert_eq!(slanted.platform(), None);
     assert_eq!(
-        parts("to Việt, “by” 日", &italic),
+        parts("to Naḥr, “by” 日", &italic),
         row(&[
             ("to ", slanted),
-            ("Việt, ", theirs),
+            ("Naḥr, ", theirs),
             ("“by” ", slanted),
             ("日", theirs)
         ])

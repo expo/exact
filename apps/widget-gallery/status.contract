@@ -1,0 +1,402 @@
+use Viewport, wrapPhase from "./viewport.contract"
+
+fn clampNum(v: number, lo: number, hi: number) -> number:
+  min(hi, max(lo, v))
+
+fn twoDigits(n: number) -> string:
+  n < 10 ? `0${n}` : `${n}`
+
+fn starSize(step: number, offset: number) -> number:
+  let slot = (step + offset) % 10
+  slot < 3 ? 3 : 2
+
+fn pressureTopSpan(index: number, step: number, chartH: number) -> number:
+  let t = step * 6.2831853 / 30
+  let env = 0.24 + 0.76 * sin(3.14159265 * (index + 0.5) / 21)
+  let wave1 = 0.5 + 0.5 * sin(index * 0.62 - t)
+  let wave2 = 0.5 + 0.5 * cos(index * 1.18 + t * 2)
+  let maxReach = max(14, chartH / 2 - 4)
+  clampNum(3 + env * (maxReach * (0.24 + 0.76 * wave1 * (0.42 + 0.58 * wave2))), 3, maxReach)
+
+fn pressureBotSpan(index: number, step: number, chartH: number) -> number:
+  let t = step * 6.2831853 / 30
+  let env = 0.24 + 0.76 * sin(3.14159265 * (index + 0.5) / 21)
+  let wave1 = 0.5 + 0.5 * sin(index * 0.62 - t + 0.35)
+  let wave2 = 0.5 + 0.5 * cos(index * 1.18 + t * 2 - 0.25)
+  let maxReach = max(14, chartH / 2 - 4)
+  clampNum(3 + env * (maxReach * (0.22 + 0.74 * wave1 * (0.44 + 0.56 * wave2))), 3, maxReach)
+
+// The transparent track in circuit.png follows this path over one turn.
+fn trackPointX(a: number, trackW: number) -> number:
+  let u = 0.88 * cos(a)
+  let v = 0.35 * sin(a) + 0.11 * sin(3 * a) - 0.04 * cos(a)
+  let rx = u * 0.788 - v * 0.616
+  trackW * (0.50 + rx * 0.52)
+
+fn trackPointY(a: number, trackH: number) -> number:
+  let u = 0.88 * cos(a)
+  let v = 0.35 * sin(a) + 0.11 * sin(3 * a) - 0.04 * cos(a)
+  let ry = u * 0.616 + v * 0.788
+  trackH * (0.49 + ry * 0.60)
+
+component Daylight:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive step = wrapPhase(phase)
+  derive padX = clampNum(round(snapshot_viewport.width * 0.055), 12, 20)
+  derive innerW = clampNum(snapshot_viewport.width - padX * 2, 224, 304)
+  derive pillGap = 6
+  derive pillsW = innerW - pillGap * 2
+  derive nowW = round(pillsW * 0.46)
+  derive sunsetW = round(pillsW * 0.21)
+  derive duskW = pillsW - nowW - sunsetW
+  derive pillH = clampNum(round(snapshot_viewport.height * 0.29), 30, 38)
+  derive rowGap = clampNum(round(snapshot_viewport.height * 0.065), 6, 10)
+  derive sunFrac = 0.22 + 0.16 * (0.5 - 0.5 * cos((step - 4) * 6.2831853 / 30))
+  derive sunCx = clampNum(round(nowW * sunFrac), 16, max(16, nowW - 16))
+  derive sunCy = round(pillH / 2)
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerW gap=rowGap:
+        row width=innerW gap=pillGap align-items="center":
+          column width=nowW padding-left=8:
+            text "Now" font-size=11
+              font-weight=500
+              color="daylight.label"
+              line-clamp=1
+          column width=sunsetW align-items="center":
+            text "Sunset" font-size=11
+              font-weight=500
+              color="daylight.later"
+              line-clamp=1
+          column width=duskW align-items="center":
+            text "Dusk" font-size=11
+              font-weight=500
+              color="daylight.later"
+              line-clamp=1
+        row width=innerW gap=pillGap align-items="center":
+          view position="relative" width=nowW height=pillH border-radius=24 background-image="linear-gradient(to right, #52afff, #c4d6e5, #f2c49e)":
+            view position="absolute"
+              left=(sunCx - 8)
+              top=(sunCy - 8)
+              width=16
+              height=16
+              border-radius=8
+              background-color="daylight.halo"
+            view position="absolute"
+              left=(sunCx - 6.5)
+              top=(sunCy - 6.5)
+              width=13
+              height=13
+              border-radius=7
+              background-color="ink.white"
+          view position="relative"
+            width=sunsetW
+            height=pillH
+            border-radius=24
+            background-image="linear-gradient(to right, #f6c17e, #ed7e7c)"
+          view position="relative" width=duskW height=pillH border-radius=24 background-image="linear-gradient(to right, #eb7da3, #7759a1, #273266)":
+            view position="absolute"
+              left=round(duskW * 0.68)
+              top=round(pillH * 0.24)
+              width=starSize(step, 0)
+              height=starSize(step, 0)
+              border-radius=2
+              background-color=(step % 10 < 3 ? "ink.white" : step % 10 < 6 ? "daylight.stars" : "daylight.dim")
+            view position="absolute"
+              left=round(duskW * 0.80)
+              top=round(pillH * 0.36)
+              width=starSize(step, 3)
+              height=starSize(step, 3)
+              border-radius=2
+              background-color=((step + 3) % 10 < 3 ? "ink.white" : (step + 3) % 10 < 6 ? "daylight.stars" : "daylight.dim")
+            view position="absolute"
+              left=round(duskW * 0.62)
+              top=round(pillH * 0.62)
+              width=starSize(step, 6)
+              height=starSize(step, 6)
+              border-radius=2
+              background-color=((step + 6) % 10 < 3 ? "ink.white" : (step + 6) % 10 < 6 ? "daylight.stars" : "daylight.dim")
+            view position="absolute"
+              left=round(duskW * 0.74)
+              top=round(pillH * 0.72)
+              width=starSize(step, 8)
+              height=starSize(step, 8)
+              border-radius=2
+              background-color=((step + 8) % 10 < 3 ? "ink.white" : (step + 8) % 10 < 6 ? "daylight.stars" : "daylight.dim")
+            view position="absolute"
+              left=round(duskW * 0.86)
+              top=round(pillH * 0.56)
+              width=starSize(step, 5)
+              height=starSize(step, 5)
+              border-radius=2
+              background-color=((step + 5) % 10 < 3 ? "ink.white" : (step + 5) % 10 < 6 ? "daylight.stars" : "daylight.dim")
+        row width=innerW gap=pillGap align-items="center":
+          column width=nowW padding-left=8:
+            text "5:50 PM" font-size=11
+              font-weight=500
+              color="daylight.label"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+          column width=sunsetW align-items="center":
+            text "in 57m" font-size=11
+              font-weight=500
+              color="daylight.later"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+          column width=duskW align-items="center":
+            text "8:12" font-size=11
+              font-weight=500
+              color="daylight.later"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+
+component Pressure:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive step = wrapPhase(phase)
+  derive padX = clampNum(round(snapshot_viewport.width * 0.06), 14, 22)
+  derive innerW = clampNum(snapshot_viewport.width - padX * 2, 220, 300)
+  derive chartH = clampNum(snapshot_viewport.height - 54, 48, 76)
+  derive midY = chartH / 2
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerW gap=8:
+        row width=innerW justify-content="space-between" align-items="center":
+          row align-items="flex-end" gap=5:
+            text "82" font-size=19
+              font-weight=500
+              line-height="22px"
+              color="pressure.number"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+            column padding-bottom=2:
+              text "mmHg" font-size=11
+                font-weight=500
+                color="pressure.unit"
+                line-clamp=1
+          text "5 min" font-size=11
+            font-weight=600
+            color="ink.white"
+            font-variant-numeric="tabular-nums"
+            line-clamp=1
+        view position="relative" width=innerW height=chartH:
+          for i in range(21) key=i:
+            view position="absolute"
+              left=(round(3 + i * (innerW - 6) / 20) - 1)
+              top=(clampNum(round(midY - pressureTopSpan(i, step, chartH)), 0, round(midY - 4)) + 3)
+              width=2
+              height=max(2, clampNum(round(midY + pressureBotSpan(i, step, chartH)), round(midY + 4), chartH - 6) - clampNum(round(midY - pressureTopSpan(i, step, chartH)), 0, round(midY - 4)))
+              background-color="pressure.range"
+          for i in range(21) key=i:
+            view position="absolute"
+              left=(round(3 + i * (innerW - 6) / 20) - 3)
+              top=clampNum(round(midY - pressureTopSpan(i, step, chartH)), 0, round(midY - 4))
+              width=6
+              height=6
+              border-radius=3
+              background-color="pressure.dot"
+          for i in range(21) key=i:
+            view position="absolute"
+              left=(round(3 + i * (innerW - 6) / 20) - 3)
+              top=clampNum(round(midY + pressureBotSpan(i, step, chartH)), round(midY + 4), chartH - 6)
+              width=6
+              height=6
+              border-radius=3
+              background-color="pressure.dot"
+
+component Parking:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive step = wrapPhase(phase)
+  derive padX = clampNum(round(snapshot_viewport.width * 0.07), 16, 26)
+  derive innerW = clampNum(snapshot_viewport.width - padX * 2, 220, 296)
+  derive ringSize = clampNum(round(snapshot_viewport.height * 0.38), 42, 52)
+  derive totalSec = 93 - step
+  derive mins = floor(totalSec / 60)
+  derive secs = totalSec - mins * 60
+  derive timeLabel = `${mins}:${twoDigits(secs)}`
+  // The countdown crosses the bottom of the ring at 90 seconds.
+  // The diagonal of this box goes from the centre to the time on the dial.
+  derive half = ringSize / 2
+  derive angle = (90 - totalSec) * 3.14159265 / 90
+  derive dx = sin(angle)
+  derive dy = cos(angle)
+  derive reach = half / max(max(dx, -dx), dy)
+  derive edgeW = max(dx, -dx) * reach
+  derive edgeH = dy * reach
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      row width=innerW justify-content="space-between" align-items="center":
+        view position="relative" width=ringSize height=ringSize background-color="parking.track":
+          view width=half
+            height=half
+            background-image="linear-gradient(to bottom, #9bf2ec, #69d3cc)"
+          // Stop the fill inside the diagonal overlay to avoid a bright seam.
+          // The centre of the ring mask hides the unfilled inner corner.
+          view width=(totalSec > 90 ? half + edgeW : half - edgeW / 2)
+            height=edgeH
+            background-image="linear-gradient(to bottom, #69d3cc, #3f8d8a)"
+          if totalSec > 90:
+            view position="absolute"
+              left=half
+              top=half
+              width=edgeW
+              height=edgeH
+              background-image="linear-gradient(to top right, #24393c00 49%, #24393c 51%)"
+          if totalSec < 90:
+            view position="absolute"
+              left=(half - edgeW)
+              top=half
+              width=edgeW
+              height=edgeH
+              background-image="linear-gradient(to bottom right, #24393c00 49%, #24393c 51%)"
+          image "assets/meter-ring.png" position="absolute"
+            left=0
+            top=0
+            width=ringSize
+            height=ringSize
+            aria-hidden=true
+        row align-items="flex-end" gap=5:
+          column padding-bottom=4:
+            text "Meter Remaining" font-size=11
+              font-weight=500
+              color="parking.label"
+              line-clamp=1
+          text timeLabel font-size=26
+            font-weight=300
+            line-height="30px"
+            color="parking.time"
+            font-variant-numeric="tabular-nums"
+            line-clamp=1
+
+// The first two strokes taper underneath the car on tight turns.
+fn trailWidth(brush: number, i: number) -> number:
+  brush * (i == 0 ? 0.55 : i == 1 ? 0.8 : 1)
+
+component Circuit:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive step = wrapPhase(phase)
+  derive padX = clampNum(round(snapshot_viewport.width * 0.055), 12, 20)
+  derive innerW = clampNum(snapshot_viewport.width - padX * 2, 224, 304)
+  derive innerH = clampNum(snapshot_viewport.height - 20, 88, 122)
+  derive trackW = round(innerW * 0.48)
+  derive tableW = innerW - trackW - 10
+  derive trackH = innerH - 16
+  derive angle = (4 / 7 + step / 30) * 6.2831853
+  derive sector = 0.375 * 6.2831853
+  derive brush = min(trackH * 0.17, trackW * 0.13)
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      row width=innerW height=innerH gap=10 align-items="center":
+        column width=trackW height=innerH justify-content="space-between":
+          view position="relative" width=trackW height=trackH background-color="circuit.road":
+            // The artwork defines both edges. Colour the road behind the car.
+            for i in range(30) key=i:
+              view position="absolute"
+                left=(trackPointX(angle - (i + 1) * 0.1, trackW) - trailWidth(brush, i) / 2)
+                top=(trackPointY(angle - (i + 1) * 0.1, trackH) - trailWidth(brush, i) / 2)
+                width=trailWidth(brush, i)
+                height=trailWidth(brush, i)
+                border-radius=999
+                background-color=(i < 8 ? "circuit.lead" : i < 24 ? "circuit.trail" : "circuit.shadow")
+            image "assets/circuit.png" position="absolute"
+              left=0
+              top=0
+              width=trackW
+              height=trackH
+              object-fit="fill"
+              aria-hidden=true
+            view position="absolute"
+              left=(trackPointX(sector, trackW) - 3.5)
+              top=(trackPointY(sector, trackH) - 3.5)
+              width=7
+              height=7
+              border-radius=4
+              background-color="circuit.sector"
+            view position="absolute"
+              left=(trackPointX(angle, trackW) - 4)
+              top=(trackPointY(angle, trackH) - 4)
+              width=8
+              height=8
+              border-radius=4
+              background-color="ink.white"
+          column padding-left=4:
+            text "Sector 2" font-size=11
+              font-weight=500
+              color="circuit.label"
+              line-clamp=1
+        column width=tableW justify-content="center" gap=5:
+          row width=tableW justify-content="flex-end":
+            text "Lap 5" font-size=11
+              font-weight=600
+              color="circuit.lap"
+              line-clamp=1
+          view width=tableW height=1 background-color="circuit.rule"
+          row width=tableW justify-content="space-between" align-items="center":
+            text "Lap 4" font-size=11
+              font-weight=500
+              color="circuit.number"
+              line-clamp=1
+            text "1:16:36" font-size=11
+              font-weight=500
+              color="circuit.time"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+          view width=tableW height=1 background-color="circuit.separator"
+          row width=tableW justify-content="space-between" align-items="center":
+            text "Lap 3" font-size=11
+              font-weight=500
+              color="circuit.number"
+              line-clamp=1
+            text "1:17:24" font-size=11
+              font-weight=500
+              color="circuit.time"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+          view width=tableW height=1 background-color="circuit.separator"
+          row width=tableW justify-content="space-between" align-items="center":
+            text "Lap 2" font-size=11
+              font-weight=500
+              color="circuit.number"
+              line-clamp=1
+            text "1:18:15" font-size=11
+              font-weight=500
+              color="circuit.time"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+
+component Direction:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive step = wrapPhase(phase)
+  derive innerW = clampNum(snapshot_viewport.width - 24, 90, 120)
+  derive nudge = round(3 * (0.5 - 0.5 * cos(step * 6.2831853 / 30)))
+  derive meters = 57 - step
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      row width=innerW justify-content="space-between" align-items="center":
+        column padding-left=nudge:
+          image "symbol:sf/arrow.right" width=24
+            height=24
+            font-weight=600
+            color="direction.arrow"
+            aria-label="Turn right"
+        text `${meters}m` font-size=20
+          testId="turn"
+          font-weight=500
+          line-height="24px"
+          color="direction.arrow"
+          font-variant-numeric="tabular-nums"
+          line-clamp=1

@@ -89,18 +89,24 @@ final class Observe: XCTestCase {
     let backdrop = app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2))
     backdrop.tap()
     XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["Closed 1"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Closed 0"].waitForExistence(timeout: 5))
 
-    app.buttons["Guarded"].tap()
-    XCTAssertTrue(app.staticTexts["Guard 0"].waitForExistence(timeout: 5))
-    backdrop.tap()
-    let guarded = app.staticTexts["Guard 1"]
-    XCTAssertTrue(guarded.waitForExistence(timeout: 5))
-    let start = guarded.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    start.press(
-      forDuration: 0.1,
-      thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.93)))
-    XCTAssertTrue(app.staticTexts["Guard 2"].waitForExistence(timeout: 5))
+    // Adapting to a sheet does not give a popover a cancel event.
+    let guarded = app.staticTexts["Guard 0"]
+    for drag in [false, true] {
+      app.buttons["Guarded"].tap()
+      XCTAssertTrue(guarded.waitForExistence(timeout: 5))
+      if drag {
+        let start = guarded.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(
+          forDuration: 0.1,
+          thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.93)))
+      } else {
+        backdrop.tap()
+      }
+      XCTAssertTrue(guarded.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.buttons["Guarded"].waitForExistence(timeout: 5))
+    }
   }
 
   func testDevelopmentDialog() { walk(app("development")) }

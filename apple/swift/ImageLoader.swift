@@ -6,12 +6,17 @@ final class LoadedImage {
   let decodedOnMain = Thread.isMainThread
   /// For an `app:/` picture whose file nothing wrote to during the read.
   var file: AppImageFile?
-  init(_ cg: CGImage, natural: CGSize, mode: UIImage.RenderingMode, scale: CGFloat? = nil) {
+  /// What it keeps in memory: its pixels, or the file of one that is not decoded.
+  let bytes: Int
+  init(
+    _ cg: CGImage, natural: CGSize, mode: UIImage.RenderingMode, scale: CGFloat? = nil,
+    bytes: Int? = nil
+  ) {
     let scale = scale ?? CGFloat(cg.width) / natural.width
     image = UIImage(cgImage: cg, scale: scale, orientation: .up).withRenderingMode(mode)
     self.natural = natural
+    self.bytes = bytes ?? cg.bytesPerRow * cg.height
   }
-  var bytes: Int { image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0 }
 }
 
 // URLSession + ImageDiskCache own encoded bytes; bounded concurrent priority scheduler owns decodes.
@@ -65,6 +70,8 @@ final class ImageLoader {
   private var assetFlights: [NSString: AssetFlight] = [:]
   var failureBackoff = ImageFailureBackoff()
   var priorityRebalancePending = false
+  /// The views that wait for a picture, or ask for theirs once they are near.
+  let waiting = NSHashTable<UIView>.weakObjects()
   private(set) var delivered: NSMutableSet?
   private var decoded: [NSString: (image: LoadedImage, source: PictureSource)] = [:]
   private var decodedOrder: [NSString] = []
@@ -142,13 +149,31 @@ final class ImageLoader {
       statsLock.unlock()
     #endif
   }
-  func assetKey(_ name: String, _ pixels: CGSize) -> (NSString, Int) {
-    let styleRaw = UITraitCollection.current.userInterfaceStyle.rawValue
-    let rawMax = max(1, Int(ceil(max(pixels.width, pixels.height))))
-    let whole = Int(ImagePixels.whole.width)
-    let bucket = rawMax <= 128 ? 128 : rawMax <= 384 ? 384 : rawMax < whole ? 768 : whole
-    return ("asset:\(name):\(bucket):\(styleRaw)" as NSString, bucket)
+  struct AssetThumbnail {
+    let pixels: CGSize
+    let fit: UInt32
+
+    var bucket: CGFloat {
+      let edge = max(pixels.width, pixels.height)
+      if edge >= ImagePixels.whole.width { return ImagePixels.whole.width }
+      return edge <= 128 ? 128 : edge <= 384 ? 384 : 768
+    }
+
+    func key(_ name: String) -> NSString {
+      let style = UITraitCollection.current.userInterfaceStyle.rawValue
+      // The short edge of a crop can vary within one thumbnail bucket.
+      let size = fit == 3 ? "cover:\(pixels.width)x\(pixels.height)" : "\(Int(bucket))"
+      return "asset:\(style):\(size):\(name)" as NSString
+    }
+
+    func limit(_ natural: CGSize) -> CGFloat {
+      if fit == 3 {
+        return min(768, ImagePixels.longestEdge(natural, pixels: pixels, fit: fit))
+      }
+      return min(bucket, max(natural.width, natural.height))
+    }
   }
+
   init(
     decodedLimit: Int = 32 * 1024 * 1024,
     partition: String = "public",
@@ -259,12 +284,18 @@ final class ImageLoader {
     let store = !flight.fromDisk && !flight.noStore && statusError == nil
     let response = flight.response
     let work = {
+      // The uniform renderer's picture keeps its encoded bytes, so it is made of the stored ones.
+      let keeps = store && first.pixels == ImagePixels.whole
+      let bytes = keeps ? self.diskCache.keep(url, response: response, data: data) : data
       let result = Result {
         try ImageDiskCache.decodeRemote(
-          data, pixels: first.pixels, fit: first.fit, scale: first.scale)
+          bytes, pixels: first.pixels, fit: first.fit, scale: first.scale)
       }.mapError { statusError ?? $0 }
-      if store, case .success = result {
+      switch result {
+      case .success where store && !keeps:
         self.diskCache.store(url, response: response, data: data)
+      case .failure where keeps: self.diskCache.remove(url)
+      default: break
       }
       DispatchQueue.main.async {
         flight.decoding = false
@@ -414,11 +445,12 @@ final class ImageLoader {
   // UIKit permits off-main named asset lookup on iOS 9 and later. Immutable images are safe on any thread.
   // https://developer.apple.com/documentation/uikit/uiimage/init(named:)
   @discardableResult func loadAsset(
-    _ name: String, pixels: CGSize, priority: ImagePriority = .visible,
+    _ name: String, pixels: CGSize, fit: UInt32 = 2, priority: ImagePriority = .visible,
     done: @escaping (Result<LoadedImage, Error>) -> Void
   ) -> (NSString, UUID)? {
     dispatchPrecondition(condition: .onQueue(.main))
-    let (cacheKey, maxBucket) = assetKey(name, pixels)
+    let thumbnail = AssetThumbnail(pixels: pixels, fit: fit)
+    let cacheKey = thumbnail.key(name)
     let appFile = name.utf8.starts(with: "app:/".utf8)
     let pictures = self.pictures
     guard !pictures.expired(name) else {
@@ -439,10 +471,10 @@ final class ImageLoader {
       return (flightKey, ticket)
     }
     let traits = UITraitCollection.current
-    let jobId = scheduler.enqueue(priority: priority) { [weak self] in
+    scheduler.enqueue(id: ticket, priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
         if let loaded = try ImageDiskCache.decodeAsset(
-          name, appFile: appFile, bucket: maxBucket, picture: pictures.read(name))
+          name, appFile: appFile, thumbnail: thumbnail, picture: pictures.read(name))
         {
           return loaded
         }
@@ -451,10 +483,17 @@ final class ImageLoader {
         }
         let natW = image.size.width * image.scale
         let natH = image.size.height * image.scale
-        let scale = min(1.0, max(pixels.width / max(1, natW), pixels.height / max(1, natH)))
-        let target = CGSize(
-          width: max(1, (natW * scale).rounded()),
-          height: max(1, (natH * scale).rounded()))
+        let target: CGSize
+        if fit == 3 {
+          // UIKit fits the source into a box in points.
+          let edge = thumbnail.limit(CGSize(width: natW, height: natH)) / image.scale
+          target = CGSize(width: edge, height: edge)
+        } else {
+          let scale = min(1, max(pixels.width / max(1, natW), pixels.height / max(1, natH)))
+          target = CGSize(
+            width: max(1, (natW * scale).rounded()),
+            height: max(1, (natH * scale).rounded()))
+        }
         guard let prepared = image.preparingThumbnail(of: target), let cg = prepared.cgImage else {
           throw NSError(domain: "bundled image \(name) is missing", code: 1)
         }
@@ -469,12 +508,15 @@ final class ImageLoader {
           // so subsequent rows referencing the same bundled JPEG hit cache immediately.
           self.remember(loaded, cacheKey, source: name)
         }
-        guard let entry = self.assetFlights.removeValue(forKey: flightKey) else { return }
+        // A cancelled decode can finish after a second request for the same key.
+        guard self.assetFlights[flightKey]?.jobId == ticket,
+          let entry = self.assetFlights.removeValue(forKey: flightKey)
+        else { return }
         for waiter in entry.waiters.values { waiter.done(result) }
       }
     }
     assetFlights[flightKey] = AssetFlight(
-      jobId: jobId, waiters: [ticket: (CacheOnlyField(nil), done)])
+      jobId: ticket, waiters: [ticket: (CacheOnlyField(nil), done)])
     return (flightKey, ticket)
   }
   func cancelAsset(_ key: NSString, _ ticket: UUID) {

@@ -194,6 +194,9 @@ internal class KeyboardMotion(private val scene: SceneState) {
 
     val isMoving get() = remaining != 0f
 
+    /** The boxes that are shown between their places in two layouts now. */
+    val moving: Set<Int> get() = if (isMoving) shifts.keys else emptySet()
+
     /** Run [block] on committed geometry between frames. */
     fun <T> settled(block: () -> T): T {
         val at = remaining

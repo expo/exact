@@ -55,32 +55,6 @@ fn failure(error: glib::Error) -> String {
     }
 }
 
-pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
-    if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
-        if !exact_linux_api::origin::reminder_path(path)
-            || !destinations.is_some_and(|plan| {
-                crate::desktop::LaunchUrl::reminder(path)
-                    .check(plan)
-                    .is_ok()
-            })
-        {
-            return Err("Use a declared application path such as /notes/1 for tapUrl.".into());
-        }
-    }
-    if args
-        .get("id")
-        .and_then(Json::as_str)
-        .is_some_and(|id| id.trim().is_empty())
-        || args
-            .values()
-            .filter_map(Json::as_str)
-            .any(|s| s.contains('\0'))
-    {
-        return Err("Use a nonempty reminder id and text without null characters".into());
-    }
-    Ok(())
-}
-
 /// The number that this call puts on the app's icon. Zero clears it.
 pub(super) fn badge(operation: &str, args: &Fields) -> Option<u32> {
     match operation {
@@ -94,7 +68,7 @@ pub(super) fn badge(operation: &str, args: &Fields) -> Option<u32> {
 /// sender leaves the bus. <https://wiki.ubuntu.com/Unity/LauncherAPI>
 fn dock(ctx: &Context, count: u32) -> Result<(), String> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(failure)?;
-    let Some(id) = ctx.data_dir.as_deref().and_then(Path::file_name) else {
+    let Some(id) = ctx.data_dir().ok().and_then(Path::file_name) else {
         return Ok(());
     };
     let fields = BTreeMap::from([
@@ -201,7 +175,7 @@ impl Reminders {
         if let Some(bus) = &self.bus {
             return Ok(bus.clone());
         }
-        let Some(dir) = ctx.data_dir.as_deref().filter(|dir| installed(dir)) else {
+        let Some(dir) = ctx.data_dir().ok().filter(|dir| installed(dir)) else {
             return gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
                 .map_err(failure);
         };

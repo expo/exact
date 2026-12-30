@@ -627,6 +627,10 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
         xml = self.android_xml(29)
         meta = dict(id="dev.exact.shop", name="Shop", version="1.0", build="1", rehearsal=True)
         release.android_manifest(xml, meta)
+        opted = dict(meta, targetSdkVersion=37)
+        release.android_manifest(xml.replace("36", "37"), opted)
+        with self.assertRaisesRegex(ValueError, "target API 37"):
+            release.android_manifest(xml, opted)
         with self.assertRaises(ValueError):
             release.android_manifest(xml, dict(meta, rehearsal=False))
         for old, bad in [("36", "28"), ("36", "37"), ("29", "30"), ('android:minSdkVersion="29"', ""),
@@ -652,21 +656,27 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             with self.assertRaisesRegex(ValueError, "host.android.minSdkVersion"):
                 release.android_manifest(xml.replace("33", "29"), dict(drawn, minSdkVersion=29))
 
-    def test_android_minimum_comes_from_approved_app(self):
+    def test_android_sdk_levels_come_from_approved_app(self):
         root, meta = self.prepared("android")
         meta["rehearsal"] = True
         path = self.app / "app.json"
         config = json.loads(path.read_bytes())
-        for minimum in [30, 28, 37, "30", None]:
-            config["host"] = {"android": {"minSdkVersion": minimum}}
+        cases = [(minimum, 37, []) for minimum in [30, 28, 37, "30", None]]
+        cases.extend([(30, 38, []), (30, "37", []), (30, 37, ["@exact/local-network"])])
+        for minimum, target, packages in cases:
+            config["host"] = {"android": {"minSdkVersion": minimum, "targetSdkVersion": target}}
+            config["packages"] = packages
             path.write_bytes(release.encode(config))
             meta["source"] = release.source_id(self.app)
             (root / "input.json").unlink(missing_ok=True)
             approval = release.seal(root, meta)
-            with self.subTest(minimum=minimum), patch.dict(release.os.environ, {}, clear=True):
-                if minimum == 30:
+            with self.subTest(minimum=minimum, target=target, packages=packages), patch.dict(release.os.environ, {}, clear=True):
+                if target != 37 or packages:
+                    with self.assertRaisesRegex(ValueError, "host.android.targetSdkVersion"):
+                        release.approve(self.app, root, approval, "android", "", "")
+                elif minimum == 30:
                     approved = release.approve(self.app, root, approval, "android", "", "")
-                    release.android_manifest(self.android_xml(30), approved)
+                    release.android_manifest(self.android_xml(30).replace("36", "37"), approved)
                     with self.assertRaisesRegex(ValueError, "minimum API 30"):
                         release.android_manifest(self.android_xml(29), approved)
                 else:

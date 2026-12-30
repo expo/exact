@@ -780,6 +780,18 @@ impl exact_core_plan::RootSettings for Settings {
     }
 }
 
+/// A product without the reader of a stored height opens at the font's own height.
+fn leaves_height_unset<const D: bool, const E: bool, const R: bool, const S: u32>(
+    mut engine: CoreEngine<D, E, R, S>,
+) {
+    engine.open("/").unwrap();
+    let lines = engine.journal_lines();
+    assert!(
+        (lines.iter()).any(|line| line.ends_with(": invalid line-height value; unset")),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn restored_line_height_is_open_before_mount_and_on_reveal() {
     use std::sync::Arc;
@@ -820,12 +832,7 @@ fn restored_line_height_is_open_before_mount_and_on_reveal() {
         verify(interpreter, base);
         let mut generated = product!(plan, LINKS, column);
         generated.set_root_settings(settings);
-        let refusal = generated.open("/").unwrap_err();
-        assert!(
-            refusal.detail.starts_with("Invalid `line-height` binding ")
-                && refusal.detail.contains(r#"on testId "direct""#),
-            "{refusal:?}"
-        );
+        leaves_height_unset(generated);
     }
     assert!(CLOSED.styles.unwrap().line_height.is_none());
     refuses_incomplete::<{ LINKS.selection() }>(
@@ -1169,12 +1176,7 @@ fn a_conditional_height_keeps_setting_defaults_and_writes() {
     let plan = height_plan!("conditional-setting-leading");
     let mut engine = product!(plan, LINKS);
     engine.set_root_settings(std::sync::Arc::new(Settings("space.lg")));
-    let error = engine.open("/").unwrap_err();
-    assert!(
-        error.detail.starts_with("Invalid `line-height` binding ")
-            && error.detail.contains(r#"on testId "direct""#),
-        "{error:?}"
-    );
+    leaves_height_unset(engine);
 }
 
 #[test]

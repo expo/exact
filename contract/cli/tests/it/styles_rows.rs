@@ -4,6 +4,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::folder::Folder;
 use exact_kernel_style::Color;
 use exact_plan::Value;
 
@@ -1087,9 +1088,7 @@ fn contain_intrinsic_height_keeps_common_style_checks() {
     );
 
     // 4. Theme token check (Forma colour & length tokens).
-    let dir = std::env::temp_dir().join(format!("exact3-cih-theme-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("app.forma"),
         "forma t\n\ntheme\n  ink = #111111\n  space.row = 12px\n",
@@ -1105,7 +1104,6 @@ fn contain_intrinsic_height_keeps_common_style_checks() {
         let err = contract::compile_path(&path).unwrap_err();
         assert_eq!(err.id, "forma-kind", "{token}: {err}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1132,7 +1130,7 @@ fn containment_inherit_refusal_names_css_wide_keywords() {
 
 #[test]
 fn contract_fmt_resolves_imported_styles_in_both_modes() {
-    let app = super::diagnostics::App::new("format-imported-style");
+    let app = super::diagnostics::App::new();
     app.write(
         "styles.contract",
         "style Card:\n  padding=12\nstyle Private:\n  padding=8\n",
@@ -1210,7 +1208,7 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
             Some(host),
         )
     };
-    for host in ["web", "ios", "macos", "linux", "android"] {
+    for host in ["web", "ios", "macos", "linux", "android", "windows"] {
         assert!(check(source, host).ok, "{host}");
     }
     for (from, to, remedy) in [
@@ -1237,7 +1235,7 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
             "{host}: {source}"
         );
     };
-    refuses(source, "windows", "anchor-name");
+    refuses(source, "tvos", "anchor-name");
     let popover = "popover=\"auto\"";
     for (more, why) in [
         ("position-area=(up ? \"top\" : \"bottom\")", "one literal"),

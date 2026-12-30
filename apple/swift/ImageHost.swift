@@ -81,20 +81,16 @@ extension SessionView {
 
   func scheduleImagePriorityRebalance() {
     guard !imageLoader.priorityRebalancePending else { return }
-    var waiting: Bool {
-      views.values.contains {
-        guard let view = $0 as? SceneImageView else { return false }
-        return view.hasDeferredLazyLoad || view.hasActiveImageInterest
-      }
-    }
-    guard !imageLoader.flights.isEmpty || waiting else { return }
+    guard !imageLoader.flights.isEmpty || imageLoader.waiting.anyObject != nil else { return }
     imageLoader.priorityRebalancePending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.imageLoader.priorityRebalancePending = false
       let port = self.contentRect
-      for case let view as SceneImageView in self.views.values
-      where view.hasActiveImageInterest || view.hasDeferredLazyLoad {
+      for case let view as SceneImageView in self.imageLoader.waiting.allObjects
+      where self.views[UInt32(clamping: view.tag)] === view
+        && (view.hasActiveImageInterest || view.hasDeferredLazyLoad)
+      {
         let frame = view.window != nil ? view.convert(view.bounds, to: self) : view.frame
         view.setImagePriority(
           classifyImagePriority(frame: frame, contentRect: port, inWindow: view.window != nil))
@@ -110,7 +106,9 @@ extension SessionView {
     // symbol's place depends on the size of its item.
     if view.displayedImage?.isSymbolImage == true, let snapshot,
       (snapshot.row(next, .imagesource) as ExactSceneImageSource?)?.kind == 2,
-      view.shows(symbol: currentImageSource(snapshot, next), symbolFont(next, snapshot))
+      view.shows(
+        symbol: currentImageSource(snapshot, next), symbolFont(next, snapshot),
+        symbolScale(snapshot.row(next, .imagestyle) as ExactSceneImageStyle?))
     {
       return view.keepRecycledSymbol()
     }
@@ -223,7 +221,8 @@ extension SessionView {
     let paint = row?.kind == 2 ? symbolPaint(style, tint) : nil
     if row?.kind == 2, let list = listSymbolConfiguration(snapshot, id) {
       view.listSymbol = true
-      view.preferredSymbolConfiguration = paint.map { list.applying($0) } ?? list
+      let configuration: UIImage.SymbolConfiguration? = paint.map { list.applying($0) } ?? list
+      view.preferredSymbolConfiguration = scaledSymbol(configuration, symbolScale(style))
     } else {
       view.listSymbol = false
       view.preferredSymbolConfiguration = paint
@@ -237,10 +236,12 @@ extension SessionView {
     #endif
     let replace = imageReplacement(view, style, source)
     defer { replace?() }
+    prepareImageArrival(view, snapshot, id, source, row?.kind ?? 0)
     view.configure(
       source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint,
       label: snapshot.name(id), loader: imageLoader, initialSize: initialSize, lazy: lazy,
-      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style)
+      symbolFont: row?.kind == 2 ? symbolFont(id, snapshot) : nil, symbolValue: symbolValue(style),
+      symbolScale: symbolScale(style)
     ) { [weak self, weak view] size in
       guard let self = self, let view = view, self.views[id] === view else { return }
       // Clearing a source can reset intrinsic size. A nonempty source
@@ -263,7 +264,7 @@ extension SessionView {
       self.queueImageSize(session, revision, id, n.generation, source, size)
       if let size, size.width > 0, size.height > 0 {
         refreshChromeImage(self, id, n.generation)
-        notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view)
+        notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view, size)
       }
     }
   }
@@ -326,7 +327,7 @@ extension SessionView {
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String
 ) {}
 @MainActor func notifyImageLoadedHook(
-  _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+  _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?, _: CGSize
 ) {}
 @MainActor func notifyImageFailedHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
@@ -339,6 +340,8 @@ extension SessionView {
 ) -> (() -> Void)? { nil }
 
 private func symbolValue<T>(_ style: T?) -> UInt32 { 0 }
+@inline(__always) private func scaledSymbol<T>(_ font: T, _: UInt32) -> T { font }
+@inline(__always) private func symbolScale<T>(_ style: @autoclosure () -> T?) -> UInt32 { 0 }
 private func variableButtonSymbol<T>(_ name: String, _ style: T?) -> UIImage? { nil }
 private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
   .SymbolConfiguration?
@@ -346,3 +349,7 @@ private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
 private func symbolForeground<T>(_ style: T?) -> UIColor? { nil }
 
 @MainActor private func tabShowsImage(_: some UIView, _: UInt32) -> Bool { false }
+
+@inline(__always) private func prepareImageArrival<T>(
+  _ view: T, _: Snapshot, _: UInt32, _: String, _: UInt32
+) {}

@@ -116,6 +116,28 @@ fn letter_spacing(text: &str) -> Option<V> {
     None
 }
 
+/// A bound distance of an underline. A percentage has a reader of its own.
+#[cfg(exact_decoration_ink)]
+fn underline_offset(value: Literal<'_>) -> Option<V> {
+    let points = |n| length(P::TEXT_UNDERLINE_OFFSET, n, true);
+    let text = match value {
+        Literal::Number(n) => return points(n),
+        Literal::Str(text) => text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']),
+        Literal::Bool(_) => return None,
+    };
+    if text.eq_ignore_ascii_case("auto") {
+        return Some(V::Auto);
+    }
+    if text_number(text) == Some(0.) {
+        return points(0.);
+    }
+    // It takes the units of a letter spacing.
+    match letter_spacing(text).filter(|_| !text.eq_ignore_ascii_case("normal"))? {
+        V::Factor(px) => points(f32::from_bits(px).into()),
+        relative => Some(relative),
+    }
+}
+
 fn literal_colour(s: &str) -> Option<u32> {
     if s.eq_ignore_ascii_case("transparent") {
         return Some(0);
@@ -331,6 +353,8 @@ pub fn value_in(
             Some(V::Factor((n as f32).to_bits()))
         }
         (P::LETTER_SPACING, Literal::Str(s)) => letter_spacing(s),
+        #[cfg(exact_decoration_ink)]
+        (P::TEXT_UNDERLINE_OFFSET, value) => underline_offset(value),
         (P::COLOR, Literal::Str(s)) => {
             if let Some(c) = literal_colour(s) {
                 return Some(V::Color(c));

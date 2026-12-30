@@ -177,6 +177,8 @@ final class Snapshot {
 /// No keyboard opens in this harness.
 @MainActor func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 
+@MainActor func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }
+
 @MainActor
 final class SessionView: UIView, UINavigationControllerDelegate {
   var snapshot: Snapshot?
@@ -557,6 +559,36 @@ enum Main {
     }
   }
 
+  static func checkLinkContact(_ window: UIWindow, _ session: SessionView) {
+    final class Finger: UITouch {
+      override var majorRadius: CGFloat { 6.25 }
+      override func location(in view: UIView?) -> CGPoint { .zero }
+    }
+    final class Locked: UIEvent {
+      override var modifierFlags: UIKeyModifierFlags { [.alphaShift] }
+    }
+    final class Link: UIView, UIContextMenuInteractionDelegate {
+      func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+      ) -> UIContextMenuConfiguration? { nil }
+    }
+    let hold = window.gestureRecognizers!.first {
+      $0.delegate is ContextClick && $0 is UILongPressGestureRecognizer
+    }!
+    let link = Link()
+    let menu = UIContextMenuInteraction(delegate: link)
+    link.addInteraction(menu)
+    session.addSubview(link)
+    let owner = hold.delegate as! ContextClick
+    _ = owner.gestureRecognizer(hold, shouldReceive: Locked())
+    _ = owner.gestureRecognizer(hold, shouldReceive: Finger())
+    func contact() -> String? { linkContext(session, menu, .zero)?.1 }
+    check(contact()?.hasSuffix(",80|12.5,0,0") == true, "link lost the contact or Caps Lock")
+    let modal = UIWindow(frame: window.bounds)
+    modal.addSubview(link)
+    check(contact()?.hasSuffix(",16|1.0,0,0") == true, "modal link reused another window's touch")
+  }
+
   static func main() async {
     if CommandLine.arguments.last?.hasPrefix("hosted") == true {
       exit(
@@ -577,6 +609,7 @@ enum Main {
 
     let snap = Snapshot()
     session.snapshot = snap
+    if !hosted { checkLinkContact(window, session) }
 
     if #available(iOS 17.0, *) {
       snap.nodes[70] = ExactSceneNode(node: 70, generation: 1)
@@ -747,6 +780,16 @@ enum Main {
     strip.removeFromSuperview()
     hiddenStrip.removeFromSuperview()
     if #available(iOS 18.0, *), let bar = initialTabBar {
+      // An interactive pop can change the toolbar before the engine publishes a new route.
+      let full = nav.view.frame
+      homeVC.toolbarItems = [UIBarButtonItem(systemItem: .add)]
+      session.preparePopChrome(nav, homeVC, stack: nil, animated: false)
+      let bottom = nav.view.convert(nav.view.bounds, to: bar).maxY
+      check(bottom <= bar.bounds.minY, "Back left the toolbar under the tabs")
+      session.preparePopChrome(nav, detailVC, stack: nil, animated: false)
+      check(nav.view.frame == full, "cancelling Back left space above the tabs")
+      homeVC.toolbarItems = nil
+
       let row = UILabel(frame: session.bounds)
       session.insertSubview(row, at: 0)
       session.accessibilityElements = [row] + session.tabBarAccessibleViews()

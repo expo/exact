@@ -38,7 +38,7 @@ async function run(args, more = {}) {
 const dist = resolve('game/target/layered'), record = `${dist}/native.json`;
 await rm(dist, { recursive: true, force: true });
 await mkdir(`${dist}/shared`, { recursive: true });
-await run(['cargo', 'test', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--test', 'layers', 'layered'], { LAYERED_RECORD: record });
+await run(['cargo', 'test', '-q', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--test', 'all', 'layers::the_layered_example_draws_and_its_hostile_commands_are_refused'], { LAYERED_RECORD: record });
 const compilerPath = await cargoArtifact(['build', '-q', '--release', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--example', 'layered_wasm', '--target', 'wasm32-unknown-unknown'], { name: 'layered_wasm', kind: 'example', extension: 'wasm' }, { env });
 // The ring with the device's shared validation, as a development page has it.
 const ringTarget = resolve('gpu/target/ring-development');

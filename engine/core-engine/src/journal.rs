@@ -29,6 +29,17 @@ pub(super) fn write(plan: &Plan, slot: SlotsId, value: &Value) -> Write {
     }
 }
 
+#[cfg(not(exact_core_no_std))]
+pub(super) fn resource_write(plan: &Plan, index: usize, value: &Value) -> Write {
+    let mut text = String::new();
+    exact_core_plan::untyped(value, &mut text);
+    Write {
+        slot: plan.str(plan.resources[index].name).into(),
+        value: text,
+        source: None,
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -63,10 +74,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let session = self.session.as_ref().expect("committed session");
         let value = |slot| session.slot(slot).expect("committed slot").clone();
-        let held = slots.iter().map(|&slot| (slot, value(slot))).collect();
+        let held = slots
+            .iter()
+            .map(|&slot| (state::HeldTarget::Slot(slot), value(slot)))
+            .collect();
         let index = self.log.next_index();
         let frames = self.log.frames.get_or_insert_default();
         frames.held.push((index, held));
+        true
+    }
+
+    /// Defers formatting a landed resource value into `Write.value` JSON text until `turns()` is
+    /// actually read, avoiding multi-megabyte serialization on large resource lists when no
+    /// reader inspects the turn log.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn hold_resource_write(&mut self, resource: usize, value: &Value) -> bool {
+        #[cfg(any(exact_native, exact_engine_development))]
+        if cfg!(exact_engine_development) || self.log.passwords.is_some() {
+            return false;
+        }
+        let index = self.log.next_index();
+        let frames = self.log.frames.get_or_insert_default();
+        frames.held.push((
+            index,
+            vec![(state::HeldTarget::Resource(resource), value.clone())],
+        ));
         true
     }
 
@@ -112,6 +144,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(exact_engine_development)]
         let verdict = self.present_authored(verdict, &mut writes);
+        #[cfg(exact_engine_development)]
+        let verdict = self.record_sequence(verdict, &mut writes);
         #[cfg(any(exact_native, exact_engine_development))]
         self.mask_passwords(&mut writes);
         // Observe every committed interval, even if a later turn undoes it before the host reads.

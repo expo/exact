@@ -24,8 +24,9 @@ enum Part {
 struct Splice {
     at: usize,
     end: usize,
-    /// The parent's depth: of two splices at one place, the deeper parent's comes first.
-    depth: usize,
+    /// At a shared insertion point the parents' subtrees overlap. The deeper
+    /// parent comes later in the held preorder and its insertion goes first.
+    parent_index: usize,
     parts: Vec<Part>,
     /// Each held part's range and its offset in the new run, by range.
     held: Vec<(usize, usize, usize)>,
@@ -35,7 +36,6 @@ struct Splice {
 struct Run {
     x: SlotId,
     ix: usize,
-    depth: usize,
     ids: Vec<SlotId>,
     staged_children: Option<Vec<u32>>,
     /// Its splices: each gap between two children that stay, with its parts.
@@ -104,7 +104,7 @@ use exact_core::scene_delta::TextNode;
 use exact_scene::Node;
 
 impl Splice {
-    fn new(at: usize, end: usize, depth: usize, slots: Vec<Slot>) -> Self {
+    fn new(at: usize, end: usize, parent_index: usize, slots: Vec<Slot>) -> Self {
         let mut parts = Vec::new();
         let mut held = Vec::new();
         let mut offset = 0;
@@ -132,7 +132,7 @@ impl Splice {
         Self {
             at,
             end,
-            depth,
+            parent_index,
             parts,
             held,
         }
@@ -310,42 +310,35 @@ impl Built {
         items
     }
 
-    /// The revision's change: the records in the new preorder, the side rows, and the
-    /// removals, nodes in held preorder first, then by table and key, as the comparison of
-    /// whole projections orders them.
-    #[cfg(not(exact_native))]
-    pub(crate) fn change(&mut self) -> publisher::Change<'_> {
-        let (items, rows, removals) = self.build_delta_parts();
-        publisher::Change {
-            items,
-            rows,
-            removals,
-        }
-    }
-
     #[cfg(exact_native)]
     pub(crate) fn stage_nav(
         &mut self,
         last: &Projection,
         pushed: &BTreeSet<u64>,
         scene: &exact_scene::Snapshot,
+        same_properties: impl Fn(u32) -> bool,
     ) -> bool {
         let Some(nav) = &last.nav else { return false };
         if !self.rows.entries.is_empty()
             || !self.backs.is_empty()
             || self.removals.iter().any(|r| r.table == Table::Entry as u32)
+            || !nav.keeps_routes(&self.removed, pushed)
         {
             return false;
         }
-        let rebuilt: Vec<u32> = self.rebuilt.iter().map(|&(_, n, ..)| n).collect();
-        self.nav_unchanged = nav.unchanged(
-            &self.removed,
-            &rebuilt,
-            &self.nav_updates,
-            pushed,
-            &last.tables.sides,
-            scene,
-        );
+        let reads = crate::tab_bar::BarReads::new(nav, &last.tables.sides, scene);
+        self.nav_unchanged = self
+            .nav_updates
+            .iter()
+            .all(|(node, update)| reads.keeps_update(*node, update))
+            && self.rebuilt.iter().all(|(_, node, _, children)| {
+                !reads.reads_change(*node, || children.is_none() && same_properties(*node))
+            });
+        if self.nav_unchanged {
+            // Only the page publishes its bar. A row rebuild leaves it out.
+            self.rebuilt_removals
+                .retain(|r| r.table != Table::Chrome as u32);
+        }
         self.nav_unchanged
     }
 
@@ -354,6 +347,10 @@ impl Built {
     #[cfg(exact_native)]
     pub(crate) fn stage_menus(&mut self, last: &Projection, scene: &exact_scene::Snapshot) -> bool {
         let dialogs = &last.dialogs;
+        #[cfg(exact_invokers)]
+        if !self.held.is_empty() && dialogs.repeated_ids() {
+            return false;
+        }
         if self
             .removed
             .iter()
@@ -384,40 +381,23 @@ impl Built {
         true
     }
 
-    /// Direct delta parts for `walk_native` when no native chrome/composition overlays apply
-    /// (`LLP 1250.003` D1: eliminates double `Tables::clone` and `placed()` full-scene maps).
-    #[cfg(exact_native)]
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn native_change(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
-        self.build_delta_parts()
-    }
-
     /// Add the rows of nodes that this change leaves in place.
     #[cfg(exact_native)]
     pub(crate) fn add_rows(&mut self, rows: Sides) {
         self.rows.merge(rows);
     }
 
-    /// The native producer returns the upserts after validation. They contain
-    /// every created row and rebuilt side upsert.
-    #[cfg(exact_native)]
-    pub(crate) fn retain_native_rows(&mut self, rows: Sides) {
-        self.fresh_rows = None;
+    /// Install the same side rows that the publisher encoded.
+    pub(crate) fn retain_rows(&mut self, rows: Sides) {
         self.rows = rows;
     }
 
+    /// Nodes in preorder, side upserts and removals in wire order.
     #[allow(clippy::type_complexity)]
-    fn build_delta_parts(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
-        #[cfg(exact_native)]
+    pub(crate) fn build_delta_parts(&mut self) -> (Vec<&Item>, Sides, Vec<Removal>) {
         let mut rows = core::mem::take(&mut self.rows);
-        #[cfg(not(exact_native))]
-        let mut rows = self.rows.clone();
-        if let Some(fresh) = self.fresh_rows.as_deref_mut() {
-            #[cfg(exact_native)]
-            let created = core::mem::take(fresh);
-            #[cfg(not(exact_native))]
-            let created = fresh.clone();
-            rows.merge(created);
+        if let Some(fresh) = self.fresh_rows.take() {
+            rows.merge(*fresh);
         }
         let mut sides = core::mem::take(&mut self.removals);
         sides.extend(self.rebuilt_removals.iter().copied());
@@ -523,8 +503,9 @@ impl Built {
                     nav.apply(node, update);
                 }
             }
-            let rebuild_dialogs = self.has_dialogs && self.staged_menus.is_none();
-            if self.has_dialogs {
+            let dialogs = exact_core_plan::DIALOG_ROWS && self.has_dialogs;
+            let rebuild_dialogs = dialogs && self.staged_menus.is_none();
+            if dialogs {
                 for &(_, node, _) in &self.removed {
                     last.dialogs.remove(node);
                 }
@@ -563,6 +544,45 @@ impl<const SELECT: u32> Sites<SELECT> {
         last: &Projection,
         built: &Built,
     ) -> bool {
+        #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+        if self.custom_sidebar() && !self.drawn_bars() {
+            use crate::viewport::owner::is_custom_sidebar_aside;
+            let reader = core.reader();
+            let current = |node: u32| {
+                last.tables
+                    .sides
+                    .tab_bar_items
+                    .get(&u64::from(node))
+                    .is_some_and(|(item, _)| item.flags == crate::tab_bar::CUSTOM_SIDEBAR_FLAG)
+            };
+            // Hiding an ancestor can promote a different aside even when both asides survive.
+            let changed = |node: u32| {
+                let hidden = last
+                    .tables
+                    .sides
+                    .roles
+                    .get(&u64::from(node))
+                    .is_some_and(|(r, _)| r.state & exact_scene::state::DISPLAYNONE != 0);
+                current(node)
+                    || numbers
+                        .id(node)
+                        .and_then(|slot| reader.get(slot))
+                        .is_some_and(|row| {
+                            row.layout.is_some_and(|l| l.display == Display::None) != hidden
+                                || is_custom_sidebar_aside(&row)
+                        })
+            };
+            if built.removed.iter().any(|&(_, node, _)| current(node))
+                || built.rebuilt.iter().any(|&(_, node, _, _)| changed(node))
+                || built.fresh.iter().any(|f| {
+                    reader
+                        .get(f.id)
+                        .is_some_and(|row| is_custom_sidebar_aside(&row))
+                })
+            {
+                return false;
+            }
+        }
         let (items, rows, removals) = (&built.items, &built.rows, &built.rebuilt_removals);
         (!self.reorder || !built.list_changed && self.keeps_lists(core, numbers, last))
             && (!self.snap || self.keeps_snap(core, numbers, last, items, rows, removals))
@@ -688,14 +708,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             Ok(i + 1)
         };
-        let depth = |mut x: SlotId| {
-            let mut d = 0;
-            while let Some(id) = reader.get(x).and_then(|r| r.layout?.parent) {
-                d += 1;
-                x = id;
-            }
-            d
-        };
         let mut staged = StagedNumbers::default();
         let mut built = Built {
             fresh: Vec::with_capacity(created.len()),
@@ -703,7 +715,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             removed: Vec::with_capacity(removed.len()),
             entries: entries.clone(),
             #[cfg(exact_native)]
-            has_dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs,
+            has_dialogs: self.has_dialogs(),
             #[cfg(exact_native)]
             links: self.native.copied(),
             #[cfg(test)]
@@ -711,18 +723,21 @@ impl<const SELECT: u32> Sites<SELECT> {
             ..Built::default()
         };
         // A child holding another changed parent must stay outside its parent's splices.
-        let mut holds_change = BTreeSet::new();
-        if change.parents.len() > 1 {
-            for &parent in &change.parents {
-                let mut next = Some(parent);
-                while let Some(id) = next {
-                    if !holds_change.insert(id) {
-                        break;
+        let holds_change = core::cell::LazyCell::new(|| {
+            let mut holds_change = BTreeSet::new();
+            if change.parents.len() > 1 {
+                for &parent in &change.parents {
+                    let mut next = Some(parent);
+                    while let Some(id) = next {
+                        if !holds_change.insert(id) {
+                            break;
+                        }
+                        next = reader.get(id).and_then(|r| r.layout?.parent);
                     }
-                    next = reader.get(id).and_then(|r| r.layout?.parent);
                 }
             }
-        }
+            holds_change
+        });
         // Each changed parent's run, found with provisional numbers: a number staged for a
         // created node never equals a held one, and the held ones are the numbers' values.
         let mut provisional = StagedNumbers::default();
@@ -737,9 +752,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut runs: Vec<Run> = Vec::with_capacity(change.parents.len());
         for &x in &change.parents {
             let ix = at(x)?;
-            let order = reader.child_order(x);
-            let mut ids = Vec::with_capacity(order.len() as usize);
-            ids.extend((0..order.len()).filter_map(|i| order.get(i)));
+            let mut ids = Vec::new();
+            reader.append_children(x, &mut ids);
             let target = if reuse_staged {
                 &mut staged
             } else {
@@ -804,8 +818,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     }
                     (Vec::new(), alloc::vec![(came.len(), gone.len())])
                 } else {
-                    let was: BTreeMap<u32, usize> =
-                        gone.iter().enumerate().map(|(i, &g)| (g, i)).collect();
+                    let was = exact_core::small_map(gone.iter().enumerate().map(|(i, &g)| (g, i)));
                     let places: Vec<Option<usize>> =
                         came_numbers.iter().map(|n| was.get(n).copied()).collect();
                     let weight = |i: usize| {
@@ -867,18 +880,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             runs.push(Run {
                 x,
                 ix,
-                depth: if change.parents.len() > 1 {
-                    depth(x)
-                } else {
-                    0
-                },
                 ids,
                 staged_children: reuse_staged.then_some(new),
                 splices,
             });
         }
         let mut spans: Vec<(usize, core::cmp::Reverse<usize>, usize)> = (runs.iter())
-            .flat_map(|r| (r.splices.iter()).map(|&(a, e, _)| (a, core::cmp::Reverse(r.depth), e)))
+            .flat_map(|r| (r.splices.iter()).map(|&(a, e, _)| (a, core::cmp::Reverse(r.ix), e)))
             .collect();
         spans.small_sort();
         // Of two runs at one place, the first must be an insertion at the end of a deeper
@@ -908,7 +916,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             for (si, (at_, _, parts)) in run.splices.iter().enumerate() {
                 for (j, p) in parts.iter().enumerate() {
                     if matches!(p, Slot::Created(_)) {
-                        events.push(((2 * at_, usize::MAX - run.depth, j + 1), r, Some((si, j))));
+                        events.push(((2 * at_, usize::MAX - run.ix, j + 1), r, Some((si, j))));
                     }
                 }
             }
@@ -973,12 +981,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         built.splices.reserve(runs.len());
         for run in runs {
             for (at_, end_, slots) in run.splices {
-                built.splices.push(Splice::new(at_, end_, run.depth, slots));
+                built.splices.push(Splice::new(at_, end_, run.ix, slots));
             }
         }
         built
             .splices
-            .small_sort_by_key(|s| (s.at, core::cmp::Reverse(s.depth)));
+            .small_sort_by_key(|s| (s.at, core::cmp::Reverse(s.parent_index)));
         built.index_held();
         // Every held item a splice drops is a removed node, and every removed node is one.
         let replaced: usize = built.splices.iter().map(|s| s.end - s.at).sum();
@@ -1069,24 +1077,17 @@ impl<const SELECT: u32> Sites<SELECT> {
     fn stage_native_host(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
-        node: u32,
         host: &HostRow,
-        nav_children: Option<&[u32]>,
+        site: Site,
         built: &mut Built,
     ) -> Result<(), String> {
+        let node = host.node;
         if const { SELECT & exact_core_plan::NATIVE_BAR != 0 } && self.navigation {
-            let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
-            let update = crate::native::Navigation::extract(
-                node,
-                &host.row,
-                site.1,
-                &self.plan,
-                nav_children.map(<[u32]>::to_vec),
-            )?;
+            let update = crate::native::Navigation::extract(node, &host.row, site, &self.plan)?;
             built.nav_updates.push((node, update));
         }
-        if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-            let entry = self.dialog_entry(core, host)?;
+        if self.has_dialogs() {
+            let entry = self.dialog_entry(core, host, site)?;
             built.dialog_updates.push((node, entry));
         }
         Ok(())
@@ -1116,13 +1117,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return Ok(None);
             }
             let row = reader.get(id).ok_or("a created node is not mounted")?;
-            let order = reader.child_order(id);
-            let children = if order.len() == 0 {
+            ids.clear();
+            reader.append_children(id, ids);
+            let children = if ids.is_empty() {
                 Vec::new()
             } else {
-                ids.clear();
-                ids.reserve(order.len() as usize);
-                ids.extend((0..order.len()).filter_map(|i| order.get(i)));
                 #[cfg(all(test, debug_assertions))]
                 if self.defects.misnumbered {
                     seed_misnumbered(
@@ -1152,8 +1151,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 outlet: None,
                 key: None,
             };
+            let site = self.row_site(core, &host)?;
             #[cfg(exact_native)]
-            self.stage_native_host(core, node, &host, Some(&host.children), built)?;
+            self.stage_native_host(core, &host, site.1, built)?;
             let sides = built.fresh_rows.get_or_insert_with(Box::default);
             #[cfg(exact_native)]
             {
@@ -1162,7 +1162,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     self.snap_row(core, &reader, &host.row, sides);
                 }
             }
-            let item = self.row(core, host, sides)?;
+            let item = self.row_with_site(core, host, site, sides)?;
             core.table_work().count(|c| c.sites_projected += 1);
             built.fresh.push(Fresh { id, item });
         }
@@ -1194,9 +1194,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             .copied()
             .collect();
         let host = HostRow::update(node, row, read).map_err(fault)?;
+        let site = self.row_site(core, &host)?;
         #[cfg(exact_native)]
         {
-            self.stage_native_host(core, node, &host, children.as_deref(), built)?;
+            self.stage_native_host(core, &host, site.1, built)?;
             let reordered = children.is_some();
             built.list_changed |=
                 self.reorder && self.reads_reorder(core, numbers, last, &host.row, reordered);
@@ -1205,7 +1206,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 self.snap_row(core, &core.reader(), &host.row, fresh);
             }
         }
-        let record = self.row(core, host, fresh)?.node;
+        let record = self.row_with_site(core, host, site, fresh)?.node;
         self.keep_paint_order(node, &last.tables.sides, fresh);
         core.table_work().count(|c| {
             c.sites_projected += 1;
@@ -1224,6 +1225,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 },
             ));
         }
+        #[cfg(all(exact_native, exact_translate_math))]
+        self.settle_offsets(core, numbers, last, fresh);
         let compared = last.tables.sides.diff_node(
             u64::from(node),
             self.stacking,

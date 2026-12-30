@@ -22,8 +22,13 @@ mod ios;
 mod ios_development;
 #[path = "table/ios_filters.rs"]
 mod ios_filters;
+#[path = "table/late_refusals.rs"]
+mod late_refusals;
 #[path = "table/lengths.rs"]
 mod lengths;
+#[cfg(target_os = "macos")]
+#[path = "table/mac_push.rs"]
+mod mac_push;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "table/macos_build.rs"]
@@ -44,6 +49,8 @@ mod reference;
 mod replies;
 #[path = "table/run_time_dial.rs"]
 mod run_time_dial;
+#[path = "table/sign_in.rs"]
+mod sign_in;
 #[path = "table/signing.rs"]
 mod signing;
 #[path = "table/states.rs"]
@@ -293,7 +300,7 @@ keyframes grow:
 }
 
 #[test]
-fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
+fn macos_accepts_directional_touch_action_on_pans_and_canvases() {
     let app = br#"component App:
   action drag(dx: number, dy: number):
     let moved = dx
@@ -309,15 +316,43 @@ fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
       canvas surface=meter() touch-action="pan-x pan-y" width=20 height=20
       canvas surface=meter() touch-action="pan-y" width=20 height=20
       canvas surface=meter() touch-action="pinch-zoom" width=20 height=20
+      canvas surface=meter() touch-action="manipulation" width=20 height=20
 "#;
     let (out, _) = run("exact check macos", &[("app.contract", app)]);
     assert_eq!(
         finding_sites(&out, "host.macos.touch-action"),
-        [6, 7, 12, 13].map(|line| ("app.contract", line))
+        [7].map(|line| ("app.contract", line))
     );
     assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
     let (out, _) = run("exact check android", &[("app.contract", app)]);
     assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}
+
+/// These hosts read `touch-action` only as a literal, in a shared body too.
+#[test]
+fn a_shared_body_names_a_computed_touch_action() {
+    let view = r#"column touch-action=(on ? "none" : "auto"):
+      text "Pad"
+"#;
+    let app = "component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n    column:\n      button \"Flip\" press=flip\n";
+    let inline = format!("{app}      {}", view.replace("\n      ", "\n        "));
+    let shared = format!(
+        "{app}      Pad(on=on)\n      Pad(on=false)\n\ncomponent Pad(on: bool):\n  view:\n    {view}"
+    );
+    for host in ["macos", "android", "linux"] {
+        for (source, line) in [(&inline, 8), (&shared, 13)] {
+            let (out, _) = run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            );
+            assert_eq!(
+                finding_sites(&out, "style-binding.computed"),
+                [("app.contract", line)],
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
 }
 
 #[test]
@@ -745,7 +780,7 @@ fn fix_states_its_model_in_the_same_words_in_its_schema_and_its_rule() {
 
 #[test]
 fn dev_refuses_unsupported_registered_host_without_session_engine_wording() {
-    let (envelope, _) = run("exact dev android", &[]);
+    let (envelope, _) = run("exact dev tvos", &[]);
     assert_eq!(envelope.verdict, Verdict::Usage);
     assert_eq!(envelope.findings[0].id, "cli.host-unsupported");
     let rendered = exact_cli::render::envelope(&envelope);
@@ -904,13 +939,10 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
-    for (host, works) in [
-        ("linux", "bind `transition` to a state"),
-        ("windows", "each change already shows at once"),
-    ] {
+    for host in ["linux", "windows"] {
         let findings = format!("{:?}", check(host).findings);
         assert!(
-            findings.contains("motion") && findings.contains(works),
+            findings.contains("motion") && findings.contains("bind `transition` to a state"),
             "{host}: {findings}"
         );
     }
@@ -931,26 +963,25 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
       button "Next" id="next" press=grade
       box id="card" width=48 height=48 opacity=(away ? 0 : 1) transition="opacity 200ms ease"
 "#;
-    let app = br#"{"app":{"id":"com.example.deck","name":"Deck"}}"#;
-    for (host, works) in [
-        ("web", None),
-        ("ios", None),
-        ("macos", None),
-        ("android", Some("call the action directly")),
-        ("linux", Some("call the action directly")),
-        ("windows", Some("do what `next` does in this action")),
-    ] {
-        let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];
-        let out = run(&format!("exact check {host} app.contract"), &files).0;
-        let findings = format!("{:?}", out.findings);
-        assert_eq!(out.exit_code == 0, works.is_none(), "{host}: {findings}");
-        if let Some(works) = works {
-            assert!(
-                findings.contains("motion") && findings.contains(works),
-                "{host}: {findings}"
-            );
-        }
+    let check = |host: &str, renderer: &str| {
+        let app = format!(
+            r#"{{"app":{{"id":"com.example.deck","name":"Deck"}},"renderer":"{renderer}"}}"#
+        );
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        run(&format!("exact check {host} app.contract"), &files).0
+    };
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let out = check(host, "platform");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let findings = format!("{:?}", check("windows", "uniform").findings);
+    assert!(
+        findings.contains("do what `next` does in this action"),
+        "{findings}"
+    );
 }
 
 #[test]

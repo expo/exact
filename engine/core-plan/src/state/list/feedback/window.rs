@@ -2,7 +2,48 @@
 use super::*;
 use crate::lists::{index::Window, JUMP_THRESHOLD};
 
+/// Each step back takes a layout pass. After this many a replacement settles at its end.
+const STEPS_BACK: u8 = 16;
+
 impl List {
+    /// If the measured tail still falls short, the spacer before it can
+    /// hide taller rows. Measure one viewport back and retry the same clip.
+    /// Returns the offset for this pass and the steps taken so far.
+    pub(super) fn replacement_offset(&self, index: &SizeIndex, height: f64, top: f64) -> (f64, u8) {
+        let requested = top - index.leading();
+        let end = index.max_offset(height);
+        if requested <= end {
+            return (requested.max(-index.leading()), 0);
+        }
+        let steps = self.placement.steps_back;
+        // A reveal can keep its row mounted apart. Step back from the rows around the viewport.
+        let shown = index.band(self.offset, self.offset + height).start;
+        let mut run = None::<Range<usize>>;
+        for row in self.window_rows() {
+            match &mut run {
+                Some(run) if run.end == row => run.end += 1,
+                Some(_) if row > shown => break,
+                _ => run = Some(row..row + 1),
+            }
+        }
+        let Some(Range { start: first, .. }) = run else {
+            return (end, 0);
+        };
+        if first == 0 || index.range_measured(0..first) {
+            return (end, 0);
+        }
+        if steps >= STEPS_BACK {
+            return (end, STEPS_BACK + 1);
+        }
+        let back = index.prefix(first).unwrap() - height;
+        (back.max(0.).min(end), steps + 1)
+    }
+
+    /// A pass on the way back shows no window that the reader left the end for.
+    fn stepping_back(&self) -> bool {
+        (1..=STEPS_BACK).contains(&self.placement.steps_back)
+    }
+
     pub(in crate::state::list) fn row_window(
         &self,
         index: &SizeIndex,
@@ -19,7 +60,13 @@ impl List {
         };
         let compact = [height * 0.25, height * 0.35];
         let lead = if self.jump_buffer.is_some() {
-            compact
+            // At the end, spend the clipped lead above the viewport. A tall
+            // row there can change the first scroll back when measured.
+            if tall::ROWS && tail == 0. && self.options.estimate > compact[1] {
+                shifted(compact)
+            } else {
+                compact
+            }
         } else {
             self.lead_mult.map(|multiple| height * multiple)
         };
@@ -73,7 +120,7 @@ impl List {
             return window(lead);
         };
         if matches!(jump, JumpBuffer::Fixed) {
-            return window(compact);
+            return window(lead);
         }
         // Try a jump threshold on each side when both extensions can fit a row.
         let side = height * JUMP_THRESHOLD;
@@ -423,8 +470,9 @@ impl List {
                 .map_err(|_| CoreFault::InvalidPlan)?;
             let start = rows.contains(&0);
             let end = !rows.is_empty() && rows.end == index.len();
-            self.start_armed |= measured && !start;
-            self.edge_armed |= measured && !end;
+            let settled = measured && !self.stepping_back();
+            self.start_armed |= settled && !start;
+            self.edge_armed |= settled && !end;
             if handles_start && start && self.start_armed {
                 self.start_armed = false;
                 edge = Some(EventKind::Reachstart);
@@ -436,11 +484,50 @@ impl List {
         // Trading top padding for bottom padding can keep the total
         // height unchanged while moving every row.
         let extent = (index.leading(), index.scroll_extent());
+        #[cfg(exact_window_rotors)]
+        {
+            self.rotor_changed |= extent != before;
+        }
         Ok(WindowFeedback {
             offset: (self.offset + index.leading()).max(0.0),
             maximum: index.max_offset(height) + index.leading(),
             measured: measured && extent == before,
             edge,
         })
+    }
+}
+
+#[cfg(exact_window_rotors)]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn published_rotor(&mut self, id: SlotId) {
+        if let Some((list, _)) = self.window_mut(id) {
+            list.rotor_changed = false;
+        }
+    }
+}
+
+impl crate::paint::Reader<'_> {
+    #[cfg(exact_window_rotors)]
+    pub fn rotor_changed(&self, id: SlotId) -> bool {
+        self.windows
+            .and_then(|w| w.get(id))
+            .is_some_and(|(list, _)| list.rotor_changed)
+    }
+
+    /// The index used for keyed reveals and the position of each displayed child.
+    /// A spacer occupies a child slot but has no row.
+    pub fn indexed_rows(
+        &self,
+        id: SlotId,
+    ) -> Option<(
+        core::cell::Ref<'_, SizeIndex>,
+        impl Iterator<Item = Option<usize>> + '_,
+    )> {
+        let list = self.windows?.get(id)?.0;
+        let children = list.mounted.iter().map(|mount| match mount.child {
+            Child::Row(i) => Some(i),
+            Child::Space(..) => None,
+        });
+        Some((list.index.borrow(), children))
     }
 }

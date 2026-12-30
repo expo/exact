@@ -41,47 +41,52 @@ impl<const SELECT: u32> Sites<SELECT> {
         moves
     }
 
-    /// The last projection with only the rows the pending delta updates in place rebuilt.
+    /// Rebuild the changed rows in a staged projection. The caller owns the copy.
     #[cfg(exact_native)]
     pub(crate) fn update(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &mut NodeNumbers,
-        last: &Projection,
+        next: &mut Projection,
         mut updates: Vec<TextNode>,
         entries: &routing::Entries,
-    ) -> Result<Projection, String> {
-        let mut next = last.clone();
+    ) -> Result<(), String> {
+        self.add_parents(core, numbers, next, &mut updates);
         let tables = &mut next.tables;
-        core.table_work()
-            .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
-        self.add_parents(core, numbers, last, &mut updates);
         for (at, row) in next.rows.changes(updates).map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut tables.items[at].children);
+            let rank = if SELECT & exact_core_plan::PAINT_ORDER != 0 && self.stacking {
+                tables.sides.stacking.remove(&u64::from(node))
+            } else {
+                None
+            };
             tables.sides.remove(exact_scene::Removal::new(
                 node.into(),
                 exact_scene::Table::Node as u32,
             ));
             let host = HostRow::update(node, row, children).map_err(fault)?;
+            let site = self.row_site(core, &host)?;
             if let Some(nav) = crate::native::with_bar::<SELECT, _>(next.nav.as_mut()) {
-                let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
                 let update =
-                    crate::native::Navigation::extract(node, &host.row, site.1, &self.plan, None)?;
+                    crate::native::Navigation::extract(node, &host.row, site.1, &self.plan)?;
                 nav.apply(node, update);
             }
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
-                next.dialogs.apply(node, self.dialog_entry(core, &host)?);
+            if self.has_dialogs() {
+                next.dialogs
+                    .apply(node, self.dialog_entry(core, &host, site.1)?);
             }
-            tables.items[at] = self.row(core, host, &mut tables.sides)?;
-            self.keep_paint_order(node, &last.tables.sides, &mut tables.sides);
+            tables.items[at] = self.row_with_site(core, host, site, &mut tables.sides)?;
+            if let Some(rank) = rank {
+                tables.sides.stacking.insert(u64::from(node), rank);
+            }
             core.table_work().count(|c| c.sites_projected += 1);
         }
-        self.publish_controls(&mut next, core, numbers, entries)?;
+        self.publish_controls(next, core, numbers, entries)?;
         let tables = &mut next.tables;
         self.publish_scene_wide(core, numbers, Some(&tables.items), &mut tables.sides);
-        Ok(next)
+        Ok(())
     }
 
     /// The rows the pending delta updates, rebuilt beside the last projection without
@@ -102,9 +107,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         self.add_parents(core, numbers, last, updates);
         #[cfg(exact_native)]
-        if !self.keeps_bars(core, numbers, last, updates, pushed, scene) {
+        let Some(nav_updates) = self.stage_bars(core, numbers, last, updates, pushed, scene) else {
             return Ok(None);
-        }
+        };
         let Some(stacking_updates) =
             self.check_stacking_updates(core, Some(numbers), last, updates)
         else {
@@ -112,6 +117,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let reader = core.reader();
         let mut staged = Staged {
+            #[cfg(exact_native)]
+            nav_updates,
             stacking_updates,
             ..Staged::default()
         };
@@ -130,7 +137,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return Ok(None);
             }
         }
-        // `keeps_bars` has refused every visit and every node around one.
+        // `stage_bars` has refused every visit and every node around one.
         #[cfg(exact_native)]
         let visits_refused = crate::native::with_bar::<SELECT, _>(last.nav.as_ref()).is_some();
         #[cfg(not(exact_native))]
@@ -161,6 +168,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                 {
                     return Ok(None);
                 }
+                #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+                if self.custom_sidebar()
+                    && (row.layout.is_some_and(|l| l.display == Display::None)
+                        != scene.display_none(node)
+                        || last
+                            .tables
+                            .sides
+                            .tab_bar_items
+                            .get(&u64::from(node))
+                            .is_some_and(|(item, _)| {
+                                item.flags == crate::tab_bar::CUSTOM_SIDEBAR_FLAG
+                            })
+                        || crate::viewport::owner::is_custom_sidebar_aside(row))
+                {
+                    return Ok(None);
+                }
                 #[cfg(exact_native)]
                 {
                     self.keep_reorder(node, &last.tables.sides, &mut fresh);
@@ -173,12 +196,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 stand_in.extend(held.children.first().copied());
                 let host = HostRow::update(node, row.clone(), core::mem::take(&mut stand_in))
                     .map_err(fault)?;
+                let site = self.row_site(core, &host)?;
                 #[cfg(exact_native)]
                 let dialog = self
-                    .dialogs
-                    .then(|| self.dialog_entry(core, &host))
+                    .has_dialogs()
+                    .then(|| self.dialog_entry(core, &host, site.1))
                     .transpose()?;
-                let built = self.row(core, host, &mut fresh)?;
+                let built = self.row_with_site(core, host, site, &mut fresh)?;
                 stand_in = built.children;
                 let record = built.node;
                 #[cfg(exact_native)]
@@ -232,6 +256,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     return Err("seeded: refused after the first rebuilt row".into());
                 }
             }
+            #[cfg(all(exact_native, exact_translate_math))]
+            self.settle_offsets(core, numbers, last, &mut fresh);
             let compared = last.tables.sides.diff_nodes(
                 &keys[..batch.len()],
                 self.stacking,

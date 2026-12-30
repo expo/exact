@@ -127,6 +127,7 @@ fn passing_a_fetch_clears_each_method_at_that_prefix() {
         table.arm(&Step::AnswerFetch {
             prefix: prefix.into(),
             method: method.map(String::from),
+            request: None,
             status,
             headers: vec![],
             body: String::new(),

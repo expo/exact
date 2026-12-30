@@ -77,3 +77,10 @@ extension SelectableParagraph {
     set { super.accessibilityCustomActions = newValue }
   }
 }
+
+@MainActor func pendingParagraphMenu(_ view: UITextView) -> Int? {
+  guard let observer = view.delegate as? ParagraphSelection,
+    !observer.delivered(view.selectedRange)
+  else { return nil }
+  return observer.selectionVersion
+}

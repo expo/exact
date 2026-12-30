@@ -190,7 +190,7 @@ pub fn card() -> String {
         out += &format!("{l}\n");
     }
     out += &format!("{intrinsics}\n\n");
-    out += "tags: attributes; on events. Every tag also takes CSS styles and colour roles (`vocab <style>`)\n";
+    out += "tags: attributes; on events. CSS and colours in `vocab <style>`\n";
     for t in tag_lines() {
         // A tag with a positional value (`text "…"`, `image "…"`) is written with it.
         let names: Vec<String> = t

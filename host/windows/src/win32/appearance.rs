@@ -4,7 +4,7 @@
 use super::*;
 use display::paint::Contrast;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings};
@@ -18,6 +18,11 @@ pub(crate) struct Look {
     text: AtomicU32,
     contrast: Mutex<Option<Contrast>>,
     active: AtomicBool,
+    /// The person turned the animations of windows off.
+    #[cfg(feature = "motion")]
+    still: AtomicBool,
+    #[cfg(feature = "dialog-blur")]
+    pub(crate) blur: crate::backdrop::settings::Blur,
     #[cfg(feature = "resident")]
     pub(super) kept: resident::Kept,
     /// The size of the page while the window fills its monitor.
@@ -26,9 +31,50 @@ pub(crate) struct Look {
     /// Escape left the full screen and is still down.
     #[cfg(feature = "resident")]
     left: AtomicBool,
+    /// How the display is turned, in an app that reads it: `exact_plan::orientation::SCREEN` bits
+    /// and [`READS`].
+    turn: AtomicU32,
+    /// The display that `turn` describes, as the number of its handle.
+    monitor: AtomicUsize,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
     moved: AtomicBool,
+}
+
+/// Marks a turn that the app reads. No bit of `exact_plan::orientation::SCREEN` is here.
+const READS: u32 = 1;
+
+fn monitor(hwnd: HWND) -> HMONITOR {
+    unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }
+}
+
+/// How this display is turned; none if Windows does not say.
+fn turn(shown: HMONITOR) -> Option<u32> {
+    let mut monitor = MONITORINFOEXW::default();
+    monitor.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    let read = unsafe {
+        GetMonitorInfoW(shown, (&raw mut monitor).cast()) != 0
+            && EnumDisplaySettingsW(monitor.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode)
+                != 0
+    };
+    if !read {
+        return None;
+    }
+    // DMDO_90 is a device turned counterclockwise, so its picture is turned clockwise. The size
+    // is that of the turned picture.
+    let quarters = unsafe { mode.Anonymous1.Anonymous2.dmDisplayOrientation };
+    let wide = mode.dmPelsWidth > mode.dmPelsHeight;
+    Some(exact_plan::orientation::display(quarters, wide))
+}
+
+/// The primary position of the main display.
+fn upright() -> u32 {
+    let [width, height] = [SM_CXSCREEN, SM_CYSCREEN].map(|edge| unsafe { GetSystemMetrics(edge) });
+    exact_plan::orientation::display(0, width > height)
 }
 
 pub(super) struct Watch(UISettings, i64);
@@ -43,6 +89,109 @@ impl Drop for Watch {
 fn system(index: SYS_COLOR_INDEX) -> u32 {
     let [red, green, blue, _] = unsafe { GetSysColor(index) }.to_le_bytes();
     u32::from_be_bytes([red, green, blue, 255])
+}
+
+#[cfg(feature = "dialog-blur")]
+pub(super) use effects::EffectWatch;
+
+#[cfg(feature = "dialog-blur")]
+mod effects {
+    use super::*;
+    use windows_sys::Win32::System::{Power::*, SystemServices::GUID_POWER_SAVING_STATUS};
+
+    use crate::backdrop::settings::EFFECTS;
+
+    pub(crate) struct EffectWatch {
+        power: HPOWERNOTIFY,
+        transparency: Option<(UISettings, i64)>,
+    }
+
+    impl EffectWatch {
+        pub(crate) fn watch(hwnd: HWND, look: &Look) -> Self {
+            let power = unsafe {
+                RegisterPowerSettingNotification(
+                    hwnd,
+                    &GUID_POWER_SAVING_STATUS,
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                )
+            };
+            let window = hwnd as usize;
+            let changed = TypedEventHandler::<UISettings, _>::new(move |_, _| {
+                unsafe { PostMessageW(window as HWND, EFFECTS, 0, 0) };
+                Ok(())
+            });
+            let settings = theme::settings().ok();
+            let cookie = settings
+                .as_ref()
+                .and_then(|s| s.AdvancedEffectsEnabledChanged(&changed).ok());
+            look.blur.update(effects(settings.as_ref()));
+            let transparency = settings.zip(cookie);
+            Self {
+                power,
+                transparency,
+            }
+        }
+    }
+
+    impl Drop for EffectWatch {
+        fn drop(&mut self) {
+            if self.power != 0 {
+                unsafe { UnregisterPowerSettingNotification(self.power) };
+            }
+            if let Some((settings, cookie)) = &self.transparency {
+                let _ = settings.RemoveAdvancedEffectsEnabledChanged(*cookie);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "dialog-blur")]
+fn effects(settings: Option<&UISettings>) -> crate::backdrop::Effects {
+    use windows_sys::Win32::{Graphics::Dwm::DwmIsCompositionEnabled, System::Power::*};
+    let mut composition = 0;
+    let mut power = SYSTEM_POWER_STATUS::default();
+    crate::backdrop::Effects {
+        composition: unsafe { DwmIsCompositionEnabled(&mut composition) >= 0 && composition != 0 },
+        saving_power: unsafe {
+            GetSystemPowerStatus(&mut power) == 0 || power.SystemStatusFlag != 0
+        },
+        transparency: settings
+            .and_then(|s| s.AdvancedEffectsEnabled().ok())
+            .unwrap_or(false),
+    }
+}
+
+#[cfg(feature = "dialog-blur")]
+pub(crate) fn read_effects() -> crate::backdrop::Effects {
+    effects(theme::settings().ok().as_ref())
+}
+
+/// "Animation effects" in the system's settings.
+#[cfg(feature = "motion")]
+fn still() -> bool {
+    let mut animates = 1;
+    let target = (&raw mut animates).cast();
+    let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, target, 0) };
+    read != 0 && animates == 0
+}
+
+/// How long the display shows one frame, in milliseconds.
+#[cfg(feature = "motion")]
+pub(super) fn frame_time() -> f64 {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
+    let mut timing = DWM_TIMING_INFO {
+        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    let read = unsafe { DwmGetCompositionTimingInfo(null_mut(), &mut timing) };
+    let rate = timing.rateRefresh;
+    let frame = 1000. * f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator);
+    let sane = read >= 0 && (1. ..=100.).contains(&frame);
+    if sane {
+        frame
+    } else {
+        1000. / 60.
+    }
 }
 
 fn contrast() -> Option<Contrast> {
@@ -113,8 +262,20 @@ impl Look {
         self.text.store(percent, Ordering::Release);
     }
 
-    pub(super) fn watch(self: &Arc<Self>, hwnd: HWND) -> Option<Watch> {
+    /// `turns` is whether the app reads how the display is turned.
+    pub(super) fn watch(self: &Arc<Self>, hwnd: HWND, turns: bool) -> Option<Watch> {
+        if turns {
+            let shown = monitor(hwnd);
+            let now = turn(shown);
+            if now.is_some() {
+                self.monitor.store(shown as usize, Ordering::Release);
+            }
+            let now = now.unwrap_or_else(upright) | READS;
+            self.turn.store(now, Ordering::Release);
+        }
         *self.contrast.lock().unwrap() = contrast();
+        #[cfg(feature = "motion")]
+        self.still.store(still(), Ordering::Release);
         self.active
             .store(unsafe { GetForegroundWindow() } == hwnd, Ordering::Release);
         let settings = theme::settings().ok()?;
@@ -131,9 +292,35 @@ impl Look {
         Some(Watch(settings, cookie))
     }
 
+    /// Whether the person turned the animations of windows off.
+    #[cfg(feature = "motion")]
+    pub(crate) fn stands_still(&self) -> bool {
+        self.still.load(Ordering::Acquire)
+    }
+
+    /// How the display is turned, if the app reads it.
+    pub(crate) fn turn(&self) -> Option<u32> {
+        let turn = self.turn.load(Ordering::Acquire);
+        (turn != 0).then_some(turn & !READS)
+    }
+
     /// True when the engine has something new to read.
-    pub(super) fn message(&self, message: u32, wparam: WPARAM) -> bool {
+    pub(super) fn message(&self, hwnd: HWND, message: u32, wparam: WPARAM) -> bool {
         match message {
+            // A window can move to a display that is turned another way.
+            WM_DISPLAYCHANGE | WM_MOVE if self.turn().is_some() => {
+                let shown = monitor(hwnd);
+                // A drag sends many moves on one display.
+                if message == WM_MOVE && self.monitor.load(Ordering::Acquire) == shown as usize {
+                    return false;
+                }
+                // Without an answer the last one stays, and the next move asks again.
+                let Some(now) = turn(shown) else {
+                    return false;
+                };
+                self.monitor.store(shown as usize, Ordering::Release);
+                self.turn.swap(now | READS, Ordering::AcqRel) != now | READS
+            }
             WM_ACTIVATE => {
                 let active = wparam as u32 & 0xffff != WA_INACTIVE;
                 self.active.swap(active, Ordering::AcqRel) != active
@@ -143,6 +330,11 @@ impl Look {
             WM_SYSCOLORCHANGE | WM_SETTINGCHANGE | WM_THEMECHANGED => {
                 let now = contrast();
                 let changed = std::mem::replace(&mut *self.contrast.lock().unwrap(), now) != now;
+                #[cfg(feature = "motion")]
+                let changed = {
+                    let now = still();
+                    changed | (self.still.swap(now, Ordering::AcqRel) != now)
+                };
                 // A new zone or locale arrives as a setting.
                 #[cfg(feature = "place")]
                 let changed = changed
@@ -159,6 +351,11 @@ impl Look {
         minimized: bool,
     ) -> Result<(), String> {
         display.host.set_contrast(*self.contrast.lock().unwrap());
+        #[cfg(feature = "motion")]
+        display.reduce_motion(self.stands_still(), minimized)?;
+        if let Some(turn) = self.turn() {
+            display.host.follow_turn(turn)?;
+        }
         #[cfg(feature = "place")]
         {
             let told = self.moved.swap(false, Ordering::AcqRel);

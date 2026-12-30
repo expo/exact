@@ -103,10 +103,9 @@ extension SessionView {
     guard let session, !retired, let node = scene.node(id) else { return false }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: id, generation: node.generation)
-    guard postAppNativeEventWithRequest(session, target, kind.rawValue, request, wire, scene) else {
-      return false
-    }
-    take()
-    return true
+    let delivered = postAppNativeEventWithRequest(
+      session, target, kind.rawValue, request, wire, scene)
+    if delivered || !macCoreOffMain { take() }
+    return delivered
   }
 }

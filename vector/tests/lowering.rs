@@ -3,10 +3,9 @@
 
 use std::path::Path;
 
-use exact_vector::lower::lower_plan;
-mod seed;
+use super::seed::{self, Seed};
+use exact_vector::lower::{lower_plan, template};
 use exact_vector::record::{encode, Dynamic, Geometry, Paint, Seg};
-use seed::Seed;
 
 fn plan(dir: &str) -> exact_plan::Plan {
     contract::compile_path(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir).join("app.contract")).unwrap()
@@ -71,6 +70,25 @@ fn an_empty_conditional_arm_keeps_the_drawing() {
         assert_eq!(drawing.record.view_box, Some([0.0, 0.0, 100.0, 60.0]));
         assert_eq!(drawing.record.label.as_deref(), Some("Daily total"));
     }
+}
+
+#[test]
+fn a_view_box_joined_by_signs_or_points_is_drawn() {
+    let lower = |view_box: &str| {
+        let source = format!(
+            "component App:\n  view:\n    svg width=24 height=24 viewBox=\"{view_box}\":\n      rect width=4 height=4\n"
+        );
+        let (records, refusals) = lower_plan(&contract::compile(&source).unwrap(), None);
+        (records.first().and_then(|r| r.record.view_box), refusals.len())
+    };
+    assert_eq!(lower("-5-5 24 24"), (Some([-5.0, -5.0, 24.0, 24.0]), 0));
+    assert_eq!(lower(".5.5 24 12"), (Some([0.5, 0.5, 24.0, 12.0]), 0));
+    for bad in ["0,,0 24 24", "0 0 0 24"] {
+        assert_eq!(lower(bad), (None, 1), "{bad}");
+    }
+    let icon = |view_box| template(view_box, "M0 0H4V4Z", false).map(|r| r.view_box);
+    assert_eq!(icon("0-960 960 960"), Ok(Some([0.0, -960.0, 960.0, 960.0])));
+    assert!(icon("0 0 0 24").is_err());
 }
 
 #[test]
@@ -282,6 +300,38 @@ component Tile(x: number, tint: string):
             panic!("expected a rectangle");
         };
         assert_eq!(x, expected);
+    }
+}
+
+/// The body around a drawing is shared if the drawing is fixed. Otherwise each call bakes its own.
+#[test]
+fn a_drawing_in_a_shared_body_is_baked_once() {
+    let source = |r: &str| {
+        format!(
+            r#"component App:
+  view:
+    column:
+      Tile(r=2)
+      Tile(r=4)
+
+component Tile(r: number):
+  state n = 0
+  action tap:
+    n = n + 1
+  view:
+    row:
+      button press=tap appearance="none":
+        text `${{n}}`
+      svg width=r height=24 viewBox="0 0 24 24":
+        circle cx=12 cy=12 r={r} fill="currentColor"
+"#
+        )
+    };
+    for (r, expected) in [("3", 1), ("r", 2)] {
+        let plan = contract::compile(&source(r)).unwrap();
+        let (records, refusals) = lower_plan(&plan, None);
+        assert!(refusals.is_empty(), "{refusals:?}");
+        assert_eq!(records.len(), expected, "r={r}");
     }
 }
 

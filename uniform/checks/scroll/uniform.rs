@@ -39,7 +39,7 @@ fn main() {
     );
     let photographs = list::photographs();
     let first = page.items.iter().find_map(|item| match item {
-        Item::Image(image) => Some(image.key),
+        Item::Image(index) => Some(page.images[*index as usize].key),
         _ => None,
     });
     let started = std::time::Instant::now();

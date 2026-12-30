@@ -17,6 +17,7 @@ pub(crate) struct Defects {
     /// It leaves the created nodes' side rows out of its revision and the kept tables.
     pub drop_fresh_side: bool,
     /// It keeps the snap rows of every other node, whatever changed.
+    #[cfg(exact_native)]
     pub stand: bool,
 }
 
@@ -163,12 +164,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             numbers,
             &entries.pushed,
             &self.plan,
-            self.dialogs,
+            self.has_dialogs(),
             self.native.copied(),
         )?;
-        if let Some(nav) = crate::native::with_bar::<SELECT, _>(projection.nav.as_ref()) {
-            self.publish_tab_bars(&core.reader(), numbers, &mut projection.tables, nav.tabbed);
-        }
+        self.publish_tab_bars(core, numbers, projection);
         Ok(())
     }
 
@@ -189,7 +188,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.repeated_reads.set(self.repeated_reads.get() + 1);
             Self::kind(
                 &self.plan,
-                Site::with_styles(&self.plan, declared, None, self.clips),
+                Site::with_styles::<SELECT>(&self.plan, declared, None, self.clips, self.stacking),
                 None,
                 self.hidden_text,
             )
@@ -235,10 +234,15 @@ pub(super) fn header_flags<const SELECT: u32>(
 }
 
 pub(super) fn custom_segments<const SELECT: u32>(role: u32, row: &TextNode) -> bool {
-    use exact_scene::Role::{Radiogroup, Tablist};
+    use exact_scene::Role;
+    let none = |mask| row.layout.is_some_and(|l| l.appearance & mask == mask & 10);
     SELECT & exact_core_plan::PROPERTY_WORDS != 0
-        && (role == Radiogroup as u32 || role == Tablist as u32)
-        && row.layout.is_some_and(|layout| layout.appearance & 3 == 2)
+        && match Role::of(role) {
+            Some(Role::Radiogroup | Role::Tablist) => none(3),
+            // A tab with a layout of its own computes to none too. Bit 3 says that the app wrote it.
+            Some(Role::Tab) => none(11),
+            _ => false,
+        }
 }
 
 // A product for one app selects its pickers, as every Android host does. An Apple host for any
@@ -275,7 +279,10 @@ pub(super) fn editor_flags(kind: Kind, row: &TextNode) -> u32 {
         };
     }
     if kind != Kind::Field {
-        return 0;
+        // The Android canvas draws a select with `appearance="none"` without its fill and arrow.
+        let plain = cfg!(all(exact_android_canvas, exact_select_control)) && kind == Kind::Select;
+        return u32::from(plain && row.layout.is_some_and(|l| l.appearance & 11 == 10))
+            * exact_scene::flag::FIELDBARE;
     }
     let multiline = row
         .properties
@@ -467,7 +474,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if inputs.has_effect() {
                 return None;
             }
-            if crate::stacking::can_change(&self.plan, site) {
+            if site.dynamic_stacking {
                 fresh.push((id, inputs));
             }
         }
@@ -479,6 +486,8 @@ impl<const SELECT: u32> Sites<SELECT> {
 /// they make is published.
 #[derive(Default)]
 pub(crate) struct Staged {
+    #[cfg(exact_native)]
+    pub(crate) nav_updates: Vec<(u32, crate::native::NavUpdate)>,
     #[cfg(exact_native)]
     pub(super) dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
     pub(crate) stacking_updates: Vec<(SlotId, crate::stacking::Inputs)>,
@@ -497,8 +506,10 @@ impl Staged {
         removals: &[exact_scene::Removal],
     ) {
         #[cfg(exact_native)]
-        for (node, entry) in self.dialog_updates {
-            last.dialogs.apply(node, entry);
+        if exact_core_plan::DIALOG_ROWS {
+            for (node, entry) in self.dialog_updates {
+                last.dialogs.apply(node, entry);
+            }
         }
         for (at, item) in self.items {
             last.tables.items[at].node = item.node;
@@ -519,10 +530,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         paint: &mut exact_core_plan::paint::PaintInputs<'_>,
     ) {
         let declared = |id| Some(self.site(core, id)?.1.declaration);
-        if let Some(code) = paint.round(core, &declared, row) {
-            let held = self.concentric.take();
-            let mut held = held.unwrap_or_else(|| Box::new((code, Vec::new())));
-            held.1.push(row.id);
+        if let Some(code) = paint.concentric.following() {
+            let mut held = self.concentric.take().unwrap_or_default();
+            paint.round(core, &declared, row, &held.window);
+            held.code = Some(code);
+            held.boxes.push(row.id);
             self.concentric.set(Some(held));
         }
     }
@@ -538,7 +550,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let Some(mut held) = self.concentric.take() else {
             return;
         };
-        let (code, boxes) = &mut *held;
         let (last, changed) = change.unzip();
         let declared = |id| Some(self.site(core, id)?.1.declaration);
         let differ = |id, corners: &exact_core_plan::paint::Corners| {
@@ -564,7 +575,16 @@ impl<const SELECT: u32> Sites<SELECT> {
             ];
             shown != *corners
         };
-        (code.refresh)(core, &declared, &differ, boxes, changed);
+        if let Some(code) = held.code {
+            (code.refresh)(
+                core,
+                &declared,
+                &differ,
+                &held.window,
+                &mut held.boxes,
+                changed,
+            );
+        }
         self.concentric.set(Some(held));
     }
 }
@@ -588,7 +608,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         rows: &exact_scene::Sides,
         removals: &[exact_scene::Removal],
     ) -> bool {
-        #[cfg(test)]
+        #[cfg(all(test, exact_native))]
         if self.defects.stand {
             return true;
         }
@@ -778,15 +798,4 @@ pub(super) fn written_row(style: &exact_core::style_ir::ComputedStyle) -> bool {
         FlexDirection::Row | FlexDirection::RowReverse
     ) && (style.written(StylePropId::FLEX_DIRECTION)
         || style.display == Display::Flex && style.written(StylePropId::DISPLAY))
-}
-
-/// Whether a popover, which can be a menu, holds the node.
-#[cfg(exact_native)]
-pub(super) fn in_popover(core: &exact_core_plan::paint::Reader<'_>, id: SlotId) -> bool {
-    let reader = core.reader();
-    let parent = |id: SlotId| reader.get(id)?.layout?.parent;
-    core::iter::successors(parent(id), |&id| parent(id)).any(|id| {
-        let columns = reader.get(id).and_then(|row| row.properties.carried());
-        columns.is_some_and(|c| c.get(PropId::Popover as u16).is_some())
-    })
 }

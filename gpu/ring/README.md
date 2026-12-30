@@ -8,8 +8,9 @@ validation, which `page.mjs` connects when the export is present. The worker and
 Call `submit(bigintId, bytes)` with an ArrayBuffer or byte view, including a
 view into wasm memory at an offset. Development runs shared Rust validation
 before execution. Both builds preflight every wire tag, length and handle
-generation before touching the GPU. The executor also checks arena bounds,
-object identities and backend limits. It does not duplicate rendering validation.
+generation before touching the GPU. The executor also checks arena bounds, buffer
+write ranges, object identities and backend limits. A refusal names the index of its
+command. It does not duplicate rendering validation.
 Keep the input bytes unchanged and their buffer attached until the terminal
 reply. Grow wasm memory only after that borrow ends. Buffer and texture uploads
 receive subarray views of the frame arena.

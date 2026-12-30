@@ -8,7 +8,7 @@ use exact_plan::{FetchesRow, Plan};
 
 pub const LOOPBACK_CLIENT_HEADER: &str = "X-Exact-Loopback-Client";
 
-pub const HEADERS_REPAIR: &str = "No custom headers are sent, except `X-Exact-Loopback-Client` to http://127.0.0.1 or http://[::1], with a value of up to 64 letters, digits, dots, hyphens or underscores.";
+pub const HEADERS_REPAIR: &str = "For a page GET, omit `Accept` and `{secret:…}`. Pass the token as a source argument. On POST and PATCH the only custom header is `X-Exact-Loopback-Client`. On every method it requires http://127.0.0.1 or http://[::1] and a fixed value of 1 to 64 letters, digits, dots, hyphens or underscores.";
 
 /// Whether `value` may name the app, in public, to the local service at `url`.
 pub fn loopback_client(url: &str, value: &str) -> bool {
@@ -38,18 +38,28 @@ pub fn asks_by_post(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a desktop window can send each header that `request` declares: the client
-/// identifier, and the content type of a JSON body. The compiler refuses a repeated header.
+/// Only an account fills a secret. For an ordinary GET the engine supplies Accept.
+/// A picture source can choose its own format (LLP 1162.003).
 pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
     plan.fetch_parts(request.headers).all(|(name, value)| {
         if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
             loopback_client(plan.str(request.url), value)
+        } else if plan.str(request.method) == "GET" {
+            !value.contains("{secret:")
+                && (!name.eq_ignore_ascii_case("accept") || plan.answers_picture(request))
         } else {
             name.eq_ignore_ascii_case("content-type")
                 && value == "application/json"
                 && !plan.str(request.body).is_empty()
         }
     })
+}
+
+/// An older presenter can read a picture with headers but refuse a page that uses them.
+pub fn reads_with_headers(plan: &Plan) -> bool {
+    plan.fetches
+        .iter()
+        .any(|r| !r.headers.is_empty() && plan.str(r.method) == "GET" && !plan.answers_picture(&r))
 }
 
 /// The compiler expands path arguments. An argument must never select an authority.
@@ -107,14 +117,17 @@ pub(crate) fn window_sources(
         if !names.insert(name) {
             return Err("duplicate Linux data source".into());
         }
-        if matches!(name, "exactPage" | "exactViewport") {
+        if matches!(name, "exactPage" | "exactViewport")
+            || name == "exactGeometry" && super::presenter::list_geometry(plan)
+        {
             let window = provider.data_commands() || super::module_commands(app, plan);
             if !window && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());
             }
             ids.insert(id);
         }
-        if name == "exactTime" && clock(app, plan) {
+        // Its two zeros need no window.
+        if name == exact_plan::FRAMES || name == "exactTime" && clock(app, plan) {
             ids.insert(id);
         }
         if name == "exactSurface" && app.surfaces.is_some() {
@@ -132,6 +145,18 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
     for call in plan.modules.iter() {
         if call.source.0 as usize >= plan.sources.len() || !sources.insert(call.source.0 as usize) {
             return Err("each Linux module operation needs its own source".into());
+        }
+    }
+    #[cfg(all(feature = "providers", feature = "queries"))]
+    if matches!(&app.payload, Some(super::Payload::Providers(data)) if data.has_queries()) {
+        for name in exact_core_plan::app_source_names(plan) {
+            sources.extend(plan.sources.iter().position(|s| plan.str(s.name) == name));
+        }
+    }
+    #[cfg(feature = "app-code")]
+    if let Some(code) = &app.app_code {
+        for name in &code.sources {
+            sources.extend(plan.sources.iter().position(|s| plan.str(s.name) == name));
         }
     }
     for read in plan.fetches.iter() {
@@ -152,6 +177,13 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
                 ));
             }
         }
+        // A compile for Linux accepts this address only for a request that Linux never makes.
+        if plan.str(read.origin) == Plan::SERVING_ORIGIN
+            && plan.page_platform() == Some("linux")
+            && sources.insert(read.source.0 as usize)
+        {
+            continue;
+        }
         // The connection carries the message, so it has no address of its own.
         let message = socket_message(&app.streams, plan, &read);
         let headers = request_headers(plan, &read);
@@ -163,7 +195,6 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         };
         if !valid
             || !sources.insert(read.source.0 as usize)
-            || plan.str(read.origin) == Plan::SERVING_ORIGIN
             || !(message || declared_url(&app.streams, plan, &read))
         {
             if let Some(why) = invalid_socket_url(plan.str(read.url)) {
@@ -226,8 +257,33 @@ component App:
         }
     }
 
+    /// Only a compile for Linux judged that no request of Linux needs the page's server.
     #[test]
-    fn client_identifier_admission_is_limited_to_numeric_loopback() {
+    fn a_plan_for_linux_can_keep_a_path_of_the_web_page() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
+                .unwrap();
+        let mut plan = contract::compile(
+            r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+        )
+        .unwrap();
+        plan.app_id.clone_from(&app.id);
+        assert!(network(&app, &plan).is_err());
+        plan.bind_page_target("linux").unwrap();
+        assert_eq!(network(&app, &plan), Ok(()));
+    }
+
+    #[test]
+    fn only_a_get_sends_headers_and_the_client_identifier_stays_on_loopback() {
         let app: App =
             serde_json::from_str(r#"{"id":"dev.example.client","name":"Client","dev":true}"#)
                 .unwrap();
@@ -255,16 +311,27 @@ component Inbox:
         let marker = (LOOPBACK_CLIENT_HEADER, "mail-reader");
         let local = "http://127.0.0.1:1/{name}";
         let long = "a".repeat(65);
+        let reader = "https://example.test/{name}";
+        let own = [
+            (reader, &[("Authorization", "Bearer {name}")][..]),
+            (local, &[("Content-Type", "application/json")]),
+            (local, &[marker, ("X-Key", "k")]),
+        ];
         for method in ["GET", "POST", "PATCH"] {
+            for (url, headers) in own {
+                let sent = check(method, url, headers);
+                assert_eq!(
+                    sent.is_ok(),
+                    method == "GET",
+                    "{method} {headers:?}: {sent:?}"
+                );
+            }
             for url in [local, "http://[::1]:1/{name}"] {
                 assert_eq!(check(method, url, &[marker]), Ok(()), "{method}");
             }
             for (url, headers) in [
                 ("https://example.test/{name}", &[marker][..]),
                 ("https://127.0.0.1:1/{name}", &[marker]),
-                (local, &[("Authorization", "mail-reader")]),
-                (local, &[("Content-Type", "application/json")]),
-                (local, &[marker, ("X-Key", "k")]),
                 (local, &[(LOOPBACK_CLIENT_HEADER, "two words")]),
                 (local, &[(LOOPBACK_CLIENT_HEADER, "")]),
                 (local, &[(LOOPBACK_CLIENT_HEADER, long.as_str())]),
@@ -274,6 +341,41 @@ component Inbox:
                     check(method, url, headers).expect_err(&format!("{method} {url} {headers:?}"));
                 assert!(refusal.contains(LOOPBACK_CLIENT_HEADER), "{refusal}");
             }
+        }
+    }
+
+    #[test]
+    fn a_picture_source_sends_its_headers_and_needs_a_presenter_that_keeps_pictures() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.photos","name":"Photos","dev":true}"#)
+                .unwrap();
+        let check = |shape: &str, name: &str, value: &str| {
+            let mut plan = contract::compile(&format!(
+                r#"source thumb(id: string, token: string) -> {shape}:
+  url "https://photos.example/{{id}}"
+  header "{name}" "{value}"
+component App:
+  resource picture = thumb("a", "t")
+  view:
+    text "Photo"
+"#
+            ))
+            .unwrap();
+            plan.app_id.clone_from(&app.id);
+            network(&app, &plan)
+                .map(|()| crate::presenter::package_protocol(&app, &plan).contains("-pictures"))
+        };
+        assert_eq!(check("Image", "Authorization", "Bearer {token}"), Ok(true));
+        assert_eq!(check("Image", "X-Key", "k"), Ok(true));
+        for (shape, name, value) in [
+            ("string", "Accept", "application/xml"),
+            ("string", "Authorization", "Bearer {secret:token}"),
+            ("Image", "Authorization", "Bearer {secret:token}"),
+            // This header names the app to a service on the same computer.
+            ("Image", LOOPBACK_CLIENT_HEADER, "photos"),
+        ] {
+            let refusal = check(shape, name, value).unwrap_err();
+            assert!(refusal.contains(HEADERS_REPAIR), "{name}: {refusal}");
         }
     }
 }

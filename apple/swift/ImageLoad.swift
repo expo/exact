@@ -7,11 +7,13 @@ import ObjectiveC
   extension SessionView {
     fileprivate var imageResultsReady: Bool { acknowledgement == nil }
 
-    fileprivate func postImageResult(_ applied: Snapshot, _ id: UInt32, _ event: SceneNativeEvent)
+    fileprivate func postImageResult(
+      _ applied: Snapshot, _ id: UInt32, _ result: ImageLoadResult
+    )
       -> Bool
     {
       guard let target = applied.nativeTarget(id) else { return false }
-      return nativeInput(target, event)
+      return nativeInput(target, result.event, value: result.value)
     }
   }
 #endif
@@ -29,7 +31,7 @@ private struct ImageLoadIdentity: Equatable {
 
 private struct PendingImageLoad {
   let identity: ImageLoadIdentity
-  let event: SceneNativeEvent
+  let result: ImageLoadResult
   let requiresView: Bool
   weak var view: AnyObject?
 }
@@ -87,22 +89,25 @@ final class ImageLoadHost {
     kind: UInt32,
     source: String,
     view: AnyObject?,
-    event: SceneNativeEvent
+    result: ImageLoadResult
   ) {
     guard !source.isEmpty else { return }
     let host = ensure(on: sessionView)
     let identity = ImageLoadIdentity(generation: generation, kind: kind, source: source)
     guard host.phase != .refused else { return }
     // A resize can turn a cached thumbnail into a miss, or restore it.
-    if cacheOnlyImage(kind), host.pending[id]?.event != event { host.pending[id] = nil }
+    if cacheOnlyImage(kind), host.pending[id]?.result.event != result.event {
+      host.pending[id] = nil
+    }
     if let last = host.delivered[id], last.identity == identity,
-      !cacheOnlyImage(kind) || last.event.value == event
+      !cacheOnlyImage(kind) || last.event.value == result.event
     {
       return
     }
     guard host.pending[id]?.identity != identity else { return }
     host.pending[id] = PendingImageLoad(
-      identity: identity, event: event, requiresView: view != nil, view: view)
+      identity: identity, result: result, requiresView: view != nil,
+      view: view)
     host.schedule(sessionView)
   }
 
@@ -141,8 +146,8 @@ final class ImageLoadHost {
         source: sessionView.currentImageSource(applied, id))
       guard current == entry.identity else { continue }
       // The action can synchronously apply a new source, retiring this identity.
-      delivered[id] = (entry.identity, CacheOnlyField(entry.event))
-      if sessionView.postImageResult(applied, id, entry.event) {
+      delivered[id] = (entry.identity, CacheOnlyField(entry.result.event))
+      if sessionView.postImageResult(applied, id, entry.result) {
         schedule(sessionView)
         return
       }

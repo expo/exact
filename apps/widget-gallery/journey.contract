@@ -1,0 +1,479 @@
+use Viewport, wrapPhase from "./viewport.contract"
+
+fn clamp(value: number, lo: number, hi: number) -> number = min(hi, max(lo, value))
+
+fn wave(step: number) -> number:
+  let k = ((floor(step) % 12) + 12) % 12
+  k < 6 ? k - 3 : 9 - k
+
+fn glucoseBaseHeight(index: number) -> number:
+  let samples = [12, 24, 15, 28, 22, 36, 26, 20, 26, 34, 38, 46, 66, 58, 86, 64, 48, 34, 26, 18, 28, 14, 24]
+  samples.at(index) ?? 0
+
+fn glucoseBaseTop(index: number) -> number:
+  let samples = [58, 48, 56, 42, 48, 36, 44, 50, 58, 62, 50, 34, 16, 20, 4, 16, 28, 38, 44, 50, 44, 54, 46]
+  samples.at(index) ?? 0
+
+fn glucoseBarHeight(index: number, p: number, chartH: number) -> number:
+  let delta = wave(index * 2 + p) * 3
+  let pct = clamp(glucoseBaseHeight(index) + delta, 12, 92)
+  clamp(round(chartH * pct / 100), 5, chartH)
+
+fn glucoseBarTop(index: number, p: number, chartH: number) -> number:
+  let h = glucoseBarHeight(index, p, chartH)
+  let shift = wave(index + p) * 2
+  let pct = clamp(glucoseBaseTop(index) + shift, 2, 86)
+  clamp(round(chartH * pct / 100), 0, chartH - h)
+
+fn glucoseBarTone(index: number, p: number) -> number:
+  let delta = wave(index * 2 + p) * 3
+  let h = glucoseBaseHeight(index) + delta
+  let top = glucoseBaseTop(index) + wave(index + p) * 2
+  (
+    (index >= 8 && index <= 10) ? 1 :
+    (h >= 54 || top <= 18) ? 3 :
+    (h >= 38 || top <= 32) ? 2 : 0
+  )
+
+fn formatTenths(tenths: number) -> string:
+  let whole = floor(tenths / 10)
+  let rem = tenths - whole * 10
+  `${whole}.${rem}`
+
+fn deliveryEta(p: number) -> string = (
+  p < 10 ? "15-30 min" :
+  p < 18 ? "10-20 min" :
+  p < 25 ? "5-15 min" : "2-5 min"
+)
+
+component Flight:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive p = wrapPhase(phase)
+  derive compact = snapshot_viewport.width < 280 || snapshot_viewport.height < 118
+  derive innerW = max(220, snapshot_viewport.width - 4)
+  derive codeW = compact ? 52 : 60
+  derive rowGap = compact ? 6 : 8
+  derive trackW = max(80, innerW - codeW * 2 - rowGap * 2)
+  derive trackH = compact ? 7 : 8
+  derive trackTop = floor((24 - trackH) / 2)
+  derive planeSize = compact ? 18 : 22
+  derive planeTop = floor((24 - planeSize) / 2)
+  derive mins = 70 - p * 2
+  derive fillW = clamp(round(trackW * (0.34 + p * 0.54 / 29)), 18, trackW - 8)
+  derive glowW = max(10, floor(fillW * 0.42))
+  derive planeLeft = clamp(fillW - floor(planeSize * 0.52), 4, trackW - planeSize)
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerW gap=(compact ? 3 : 5):
+        row width=innerW justify-content="space-between" align-items="center":
+          text "San Francisco" font-size=(compact ? 11.5 : 13)
+            font-weight=500
+            color="flight.city"
+            line-clamp=1
+          text "Edmonton" font-size=(compact ? 11.5 : 13)
+            font-weight=500
+            color="flight.city"
+            line-clamp=1
+        row width=innerW align-items="center" gap=rowGap:
+          column width=codeW align-items="flex-start":
+            text "SFO" font-size=(compact ? 23 : 27)
+              font-weight=500
+              line-height=(compact ? "26px" : "30px")
+              color="ink.white"
+              line-clamp=1
+          view width=trackW height=24 position="relative":
+            view position="absolute"
+              left=0
+              top=trackTop
+              width=trackW
+              height=trackH
+              border-radius=999
+              background-color="flight.track"
+            view position="absolute"
+              left=0
+              top=trackTop
+              width=fillW
+              height=trackH
+              border-radius=999
+              background-color="flight.route"
+            view position="absolute"
+              left=(fillW - glowW)
+              top=trackTop
+              width=glowW
+              height=trackH
+              border-radius=999
+              background-color="flight.glow"
+            column position="absolute" left=planeLeft top=planeTop width=planeSize height=planeSize align-items="center" justify-content="center":
+              image "symbol:sf/airplane" width=planeSize
+                height=planeSize
+                color="ink.white"
+                aria-hidden=true
+          column width=codeW align-items="flex-end":
+            text "YEG" font-size=(compact ? 23 : 27)
+              font-weight=500
+              line-height=(compact ? "26px" : "30px")
+              color="ink.white"
+              text-align="end"
+              line-clamp=1
+        row width=innerW justify-content="space-between" align-items="center":
+          text "9:59 PM" font-size=(compact ? 11.5 : 13)
+            font-weight=400
+            color="flight.city"
+            font-variant-numeric="tabular-nums"
+            line-clamp=1
+          text `Arrives in ${mins}m` font-size=(compact ? 11.5 : 13)
+            testId="arrival"
+            font-weight=500
+            color="flight.eta"
+            font-variant-numeric="tabular-nums"
+            line-clamp=1
+          text "12:59 AM" font-size=(compact ? 11.5 : 13)
+            font-weight=400
+            color="flight.city"
+            font-variant-numeric="tabular-nums"
+            line-clamp=1
+
+component Pickup:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive p = wrapPhase(phase)
+  derive compact = snapshot_viewport.width < 280 || snapshot_viewport.height < 118
+  derive innerW = max(220, snapshot_viewport.width - 4)
+  derive trackH = compact ? 24 : 28
+  derive badge = trackH - 6
+  derive iconSize = compact ? 10 : 12
+  derive midLeft = floor((innerW - badge) / 2)
+  derive endLeft = innerW - badge - 3
+  derive fillW = clamp(round(innerW * (0.24 + p * 0.68 / 29)), badge + 10, innerW)
+  derive pastMid = fillW >= midLeft + floor(badge / 2)
+  derive nearEnd = fillW >= endLeft
+  derive etaMin = 50 - floor(p / 6)
+  derive avatarSize = compact ? 24 : 28
+  derive pillW = compact ? 44 : 52
+  derive pillH = compact ? 24 : 28
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerW gap=(compact ? 9 : 12):
+        row width=innerW justify-content="space-between" align-items="center":
+          text "Picking up order" font-size=(compact ? 12 : 13.5)
+            font-weight=500
+            color="pickup.title"
+            line-clamp=1
+          text `ETA 5:${etaMin}` font-size=(compact ? 12 : 13.5)
+            font-weight=500
+            color="pickup.eta"
+            font-variant-numeric="tabular-nums"
+            line-clamp=1
+        view width=innerW height=trackH position="relative":
+          view position="absolute"
+            left=0
+            top=0
+            width=innerW
+            height=trackH
+            border-radius=999
+            background-color="pickup.route"
+          view position="absolute"
+            left=0
+            top=0
+            width=fillW
+            height=trackH
+            border-radius=999
+            background-color="pickup.current"
+          column position="absolute" left=3 top=3 width=badge height=badge border-radius=999 background-color="pickup.item" align-items="center" justify-content="center":
+            image "symbol:sf/shippingbox.fill" width=iconSize
+              height=iconSize
+              color="pickup.home"
+              aria-hidden=true
+          column position="absolute" left=midLeft top=3 width=badge height=badge border-radius=999 background-color=(pastMid ? "pickup.item" : "pickup.pending") align-items="center" justify-content="center":
+            image "symbol:sf/car.fill" width=(iconSize + 1)
+              height=(iconSize + 1)
+              color=(pastMid ? "pickup.home" : "pickup.badge")
+              aria-hidden=true
+          column position="absolute" left=endLeft top=3 width=badge height=badge border-radius=999 background-color=(nearEnd ? "pickup.item" : "pickup.route") align-items="center" justify-content="center":
+            image "symbol:home-fill" width=iconSize
+              height=iconSize
+              color=(nearEnd ? "pickup.home" : "pickup.badge")
+              aria-hidden=true
+        row width=innerW justify-content="space-between" align-items="center":
+          row align-items="center" gap=(compact ? 8 : 10):
+            column width=avatarSize height=avatarSize border-radius=999 background-color="pickup.avatar" border-width=2 border-style="solid" border-color="pickup.face" align-items="center" justify-content="center":
+              image "symbol:sf/person.fill" width=(compact ? 11 : 13)
+                height=(compact ? 11 : 13)
+                color="pickup.profile"
+                aria-hidden=true
+            text "Courier" font-size=(compact ? 13 : 14.5)
+              font-weight=500
+              color="pickup.label"
+              line-clamp=1
+          row align-items="center" gap=8:
+            column width=pillW height=pillH border-radius=999 background-color="pickup.control" align-items="center" justify-content="center":
+              image "symbol:sf/phone.fill" width=(compact ? 11 : 12)
+                height=(compact ? 11 : 12)
+                color="pickup.icon"
+                aria-hidden=true
+            column width=pillW height=pillH border-radius=999 background-color="pickup.control" align-items="center" justify-content="center":
+              image "symbol:sf/message.fill" width=(compact ? 11 : 12)
+                height=(compact ? 11 : 12)
+                color="pickup.icon"
+                aria-hidden=true
+
+component Glucose:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive p = wrapPhase(phase)
+  derive compact = snapshot_viewport.width < 280 || snapshot_viewport.height < 118
+  derive innerW = max(220, snapshot_viewport.width - 4)
+  derive chartH = clamp(snapshot_viewport.height - (compact ? 56 : 62), 40, 68)
+  derive barW = compact ? 3 : 4
+  derive readingTenths = 72 + wave(p + 3)
+  derive deltaTenths = 22 - floor((p % 12) / 4)
+  derive rising = wave(p + 3) > wave(p + 2)
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      column width=innerW gap=(compact ? 4 : 6):
+        row width=innerW justify-content="space-between" align-items="center":
+          row align-items="flex-end" gap=5:
+            text formatTenths(readingTenths) font-size=(compact ? 18 : 21)
+              font-weight=500
+              line-height=(compact ? "20px" : "23px")
+              color="glucose.number"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+            text "mmol/L" font-size=(compact ? 11 : 12.5)
+              font-weight=400
+              line-height=(compact ? "15px" : "17px")
+              color="glucose.unit"
+              line-clamp=1
+          row align-items="center" gap=4:
+            image (rising ? "symbol:send" : "symbol:download") width=11
+              height=11
+              color="glucose.number"
+              aria-hidden=true
+            text formatTenths(deltaTenths) font-size=(compact ? 13 : 14.5)
+              font-weight=500
+              color="glucose.number"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+        row width=innerW height=chartH justify-content="space-between" align-items="flex-start":
+          for i in range(23) key=i:
+            view width=barW height=chartH position="relative":
+              view position="absolute"
+                left=0
+                top=glucoseBarTop(i, p, chartH)
+                width=barW
+                height=glucoseBarHeight(i, p, chartH)
+                border-radius=999
+                background-color=(glucoseBarTone(i, p) == 0 ? "glucose.baseline" : glucoseBarTone(i, p) == 1 ? "glucose.low" : glucoseBarTone(i, p) == 2 ? "glucose.rising" : "glucose.peak")
+        view width=innerW height=13 position="relative":
+          view position="absolute" left=floor(innerW * 0.18) top=0:
+            text "1PM" font-size=10
+              font-weight=500
+              color="glucose.axis"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+          view position="absolute" left=floor(innerW * 0.50) top=0:
+            text "2PM" font-size=10
+              font-weight=500
+              color="glucose.axis"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+          view position="absolute" right=0 top=0:
+            text "NOW" font-size=10
+              font-weight=500
+              color="glucose.axis"
+              line-clamp=1
+
+component Delivery:
+  props:
+    phase: number
+  inject:
+    snapshot_viewport: Viewport
+  derive p = wrapPhase(phase)
+  derive compact = snapshot_viewport.width < 280 || snapshot_viewport.height < 118
+  derive innerW = max(220, snapshot_viewport.width - 4)
+  derive mapSize = clamp(min(snapshot_viewport.height - 8, floor(innerW * 0.36)), 84, 112)
+  derive gx1 = floor(mapSize * 0.28)
+  derive gx2 = floor(mapSize * 0.56)
+  derive gx3 = floor(mapSize * 0.80)
+  derive gy1 = floor(mapSize * 0.24)
+  derive gy2 = floor(mapSize * 0.56)
+  derive gy3 = floor(mapSize * 0.80)
+  derive seg1 = gy2 - gy1
+  derive seg2 = gx3 - gx1
+  derive seg3 = gy3 - gy2
+  derive totalLen = seg1 + seg2 + seg3
+  derive traveled = clamp(round(totalLen * (0.28 + p * 0.70 / 29)), 6, totalLen)
+  derive a1 = min(traveled, seg1)
+  derive a2 = clamp(traveled - seg1, 0, seg2)
+  derive a3 = clamp(traveled - seg1 - seg2, 0, seg3)
+  derive dotX = traveled <= seg1 ? gx1 : traveled <= seg1 + seg2 ? gx1 + a2 : gx3
+  derive dotY = traveled <= seg1 ? gy1 + a1 : traveled <= seg1 + seg2 ? gy2 : gy2 + a3
+  view:
+    column width=snapshot_viewport.width height=snapshot_viewport.height background-color="card.black" align-items="center" justify-content="center":
+      row width=innerW align-items="center" justify-content="space-between" gap=(compact ? 10 : 14):
+        column flex=1 min-width=0 gap=(compact ? 8 : 11):
+          column gap=2:
+            text "STATUS" font-size=(compact ? 9.5 : 10.5)
+              font-weight=600
+              letter-spacing=0.6
+              color="delivery.label"
+              line-clamp=1
+            text "Out for delivery" font-size=(compact ? 15.5 : 17.5)
+              font-weight=500
+              color="delivery.title"
+              line-clamp=1
+          column gap=2:
+            text "ETA" font-size=(compact ? 9.5 : 10.5)
+              font-weight=600
+              letter-spacing=0.6
+              color="delivery.label"
+              line-clamp=1
+            text deliveryEta(p) font-size=(compact ? 15.5 : 18)
+              font-weight=500
+              color="delivery.time"
+              font-variant-numeric="tabular-nums"
+              line-clamp=1
+        view width=mapSize height=mapSize border-radius=14 background-color="delivery.map" border-width=1 border-style="solid" border-color="delivery.street" position="relative":
+          view position="absolute"
+            left=(gx1 + 4)
+            top=(gy1 + 4)
+            width=max(4, gx2 - gx1 - 6)
+            height=max(4, gy2 - gy1 - 6)
+            border-radius=3
+            background-color="delivery.block"
+          view position="absolute"
+            left=(gx2 + 4)
+            top=(gy1 + 4)
+            width=max(4, gx3 - gx2 - 6)
+            height=max(4, gy2 - gy1 - 6)
+            border-radius=3
+            background-color="delivery.block"
+          view position="absolute"
+            left=(gx1 + 4)
+            top=(gy2 + 4)
+            width=max(4, gx2 - gx1 - 6)
+            height=max(4, gy3 - gy2 - 6)
+            border-radius=3
+            background-color="delivery.block"
+          view position="absolute"
+            left=(gx2 + 4)
+            top=(gy2 + 4)
+            width=max(4, gx3 - gx2 - 6)
+            height=max(4, gy3 - gy2 - 6)
+            border-radius=3
+            background-color="delivery.block"
+          view position="absolute"
+            left=gx1
+            top=1
+            width=2
+            height=(mapSize - 2)
+            background-color="delivery.avenue"
+          view position="absolute"
+            left=gx2
+            top=1
+            width=2
+            height=(mapSize - 2)
+            background-color="delivery.avenue"
+          view position="absolute"
+            left=gx3
+            top=1
+            width=2
+            height=(mapSize - 2)
+            background-color="delivery.avenue"
+          view position="absolute"
+            left=1
+            top=gy1
+            width=(mapSize - 2)
+            height=2
+            background-color="delivery.avenue"
+          view position="absolute"
+            left=1
+            top=gy2
+            width=(mapSize - 2)
+            height=2
+            background-color="delivery.avenue"
+          view position="absolute"
+            left=1
+            top=gy3
+            width=(mapSize - 2)
+            height=2
+            background-color="delivery.avenue"
+          view position="absolute"
+            left=(gx1 - 0.5)
+            top=(gy1 - 0.5)
+            width=3
+            height=(seg1 + 2)
+            border-radius=2
+            background-color="delivery.route"
+          view position="absolute"
+            left=(gx1 - 0.5)
+            top=(gy2 - 0.5)
+            width=(seg2 + 3)
+            height=3
+            border-radius=2
+            background-color="delivery.route"
+          view position="absolute"
+            left=(gx3 - 0.5)
+            top=(gy2 - 0.5)
+            width=3
+            height=(seg3 + 2)
+            border-radius=2
+            background-color="delivery.route"
+          view position="absolute"
+            left=(gx1 - 0.5)
+            top=(gy1 - 0.5)
+            width=3
+            height=(a1 + 2)
+            border-radius=2
+            background-color="delivery.marker"
+          if a2 > 0:
+            view position="absolute"
+              left=(gx1 - 0.5)
+              top=(gy2 - 0.5)
+              width=(a2 + 3)
+              height=3
+              border-radius=2
+              background-color="delivery.marker"
+          if a3 > 0:
+            view position="absolute"
+              left=(gx3 - 0.5)
+              top=(gy2 - 0.5)
+              width=3
+              height=(a3 + 2)
+              border-radius=2
+              background-color="delivery.marker"
+          view position="absolute"
+            left=(gx1 - 4)
+            top=(gy1 - 4)
+            width=10
+            height=10
+            border-radius=3
+            background-color="ink.white"
+          view position="absolute"
+            left=(gx3 - 2.5)
+            top=(gy3 - 2.5)
+            width=7
+            height=7
+            border-radius=999
+            background-color="delivery.title"
+          view position="absolute"
+            left=(dotX - 6)
+            top=(dotY - 6)
+            width=14
+            height=14
+            border-radius=999
+            background-color="delivery.pin"
+          view position="absolute"
+            left=(dotX - 3)
+            top=(dotY - 3)
+            width=8
+            height=8
+            border-radius=999
+            background-color="ink.white"

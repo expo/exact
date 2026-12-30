@@ -199,6 +199,123 @@ fn ios_encodes_every_field_of_records_with_options() {
 }
 
 #[test]
+fn swift_record_protocols_survive_literals_and_prior_declarations() {
+    let select = |sources: &[&str]| {
+        let mut protocols = super::super::calls::RecordProtocols::default();
+        for text in sources {
+            protocols.read("LocalWords", Path::new("Words.swift"), text);
+        }
+        protocols.selected()
+    };
+    let row = "extension Lexicon.WordSummary: WordReply.Fields {}";
+    for prefix in [
+        r#"@MainActor let token = /[^"]+/"#,
+        r##"@MainActor let token = #/[^"/]+/#"##,
+        r##"@MainActor let token = #/
+            [^"]+
+            /#"##,
+        "import struct Foundation.Date\ntypealias Keys<T> = [T] where T: Hashable",
+        r#"let unfinished = /[^"]+"#,
+    ] {
+        let records = select(&[&format!("{prefix}\n{row}")]);
+        assert!(records.contains_key("WordReply"), "{prefix}");
+    }
+    let division = format!("let quotient = 48/2; {row}");
+    assert!(select(&[&division]).contains_key("WordReply"));
+    let attributed = "extension Row: @MainActor LocalWords.WordReply.Fields {}";
+    assert!(select(&[attributed]).contains_key("WordReply"));
+    let own = "extension WordReply { protocol Fields { var id: Int64 { get } } }";
+    assert!(select(&[row, own]).is_empty());
+    assert!(select(&[own, row]).is_empty());
+    assert!(select(&[row, "extension WordReply { typealias Fields = RowFields }"]).is_empty());
+    let conditional = format!("#if os(iOS)\n{own}\n#endif");
+    assert_eq!(select(&[&conditional, row])["WordReply"], "!((os(iOS)))");
+    assert!(select(&[
+        r##"let pattern = #/extension Row: WordReply.Fields {}/#"##,
+        "extension Row: Other.WordReply.Fields {}",
+        "import struct Foundation.Date\nvar key: WordReply.Fields { .x }",
+    ])
+    .is_empty());
+}
+
+#[test]
+fn swift_record_protocols_follow_the_provider_sources_on_each_host() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/words");
+    for host in ["apple", "ios", "macos"] {
+        fs::create_dir_all(dir.join(host)).unwrap();
+    }
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.words"},"packages":["local/words"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "type Fields = { default: string }
+type Page = { words: Fields[], Fields: string }
+module:
+  view word-list:
+    prop page: Page
+",
+    )
+    .unwrap();
+    let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let id = "local/words";
+    plan.add_view(&local::view_tag(id, "word-list"), (id, id), false, &[], "");
+    let shared = dir.join("apple/Provider.swift");
+    fs::write(
+        &shared,
+        r#"// Fields.Fields
+let example = "Page.Fields"
+let key = \Page.Fields
+let value = Other.Page.Fields
+extension Row: OtherFields.Fields, Page.FieldsExtra {}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("ios/Row.swift"),
+        "extension Row: `Fields` /* row */ .Fields {}",
+    )
+    .unwrap();
+    let bindings = |target| {
+        resolve(&plan, root, target)
+            .unwrap()
+            .providers
+            .remove(0)
+            .bindings
+    };
+    assert!(!bindings(Target::Macos).contains("protocol Fields"));
+    let ios = bindings(Target::Ios);
+    assert_eq!(ios.matches("public protocol Fields").count(), 1);
+    assert!(ios.contains("var `default`: String { get }"));
+    fs::write(
+        &shared,
+        "#if os(iOS)
+extension Batch: Page.Fields {}
+#elseif os(macOS)
+extension Batch: Sendable,
+  Page.Fields {}
+#endif",
+    )
+    .unwrap();
+    let mac = bindings(Target::Macos);
+    assert!(mac.contains("#if (os(iOS)) || !(os(iOS)) && (os(macOS))"));
+    assert!(mac.contains("typealias _ExactFields = Fields"));
+    assert!(mac.contains("var words: [_ExactFields] { get }"));
+    assert!(mac.contains("var Fields: String { get }"));
+
+    fs::write(
+        &shared,
+        "extension Fields { protocol Fields { var `default`: String { get } } }",
+    )
+    .unwrap();
+    assert!(!bindings(Target::Ios).contains("protocol Fields"));
+}
+
+#[test]
 fn selects_a_live_provider_and_emits_an_ordered_subscription() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -349,6 +466,111 @@ fn reading_desk_builds_linked_providers_first_and_keeps_sibling_order() {
 }
 
 #[test]
+fn legacy_sdk_can_supply_a_controller_without_naming_the_hook_in_app_source() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let entry = root.join("app.contract");
+    fs::write(&entry, "component App:\n  view:\n    sample-panel\n").unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.panel","name":"Panel"},"modules":["sample-panel"]}"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let apple = root.join("modules/apple");
+    fs::create_dir_all(&apple).unwrap();
+    fs::write(apple.join("Panel.swift"), "import Panel").unwrap();
+    let selected = || {
+        resolve(&plan, root, Target::Ios)
+            .unwrap()
+            .may_embed_controller()
+    };
+    assert!(!selected());
+    let sdk = apple.join("SDK/Panel");
+    fs::create_dir_all(&sdk).unwrap();
+    fs::write(sdk.join("Package.swift"), "").unwrap();
+    assert!(selected());
+}
+
+#[test]
+fn only_a_slot_links_child_placement() {
+    let root = root().join("apple/tool/tests/native_views");
+    for (name, slotted) in [("slots", true), ("gauge", false)] {
+        let dir = root.join(name);
+        let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+        assert_eq!(exact_core_link::plan_uses_native_slots(&plan), slotted);
+        let packages = resolve(&plan, &dir, Target::Ios).unwrap();
+        let mut files = Vec::new();
+        packages.add_host_sources("iphonesimulator", &mut files);
+        assert!(files.iter().any(|path| path.ends_with("NativeMount.swift")));
+        assert_eq!(
+            files.iter().any(|path| path.ends_with("NativeSlots.swift")),
+            slotted
+        );
+    }
+}
+
+#[test]
+fn an_empty_card_needs_no_placement_host() {
+    let dir = root().join("apple/tool/tests/native_views/slots");
+    let plan = contract::compile_path_source(
+        &dir.join("app.contract"),
+        "use glass-card from \"local/card\"\ncomponent App:\n  view:\n    glass-card title=\"Empty\"\n",
+    )
+    .unwrap();
+    assert!(!exact_core_link::plan_uses_native_slots(&plan));
+    for target in [Target::Ios, Target::Macos] {
+        let packages = resolve(&plan, &dir, target).unwrap();
+        assert!(!packages.slots);
+        assert!(packages.can_reuse_host());
+    }
+}
+
+#[test]
+fn widget_back_links_only_for_history_with_a_native_bar_and_navigation_back() {
+    use crate::build::{core_product::Selected, BuildAction};
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let apple = dir.join("modules/apple");
+    fs::create_dir_all(&apple).unwrap();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"dev.exact.panel","name":"Panel"},"modules":["sample-panel"]}"#,
+    )
+    .unwrap();
+    let provider = apple.join("Panel.swift");
+    let links = |back: &str, bar: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/":
+    detail "/detail"
+component App:
+  view:
+    main {back}:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` {bar}:
+          sample-panel
+"#
+        );
+        let plan = contract::compile_path_source(&dir.join("app.contract"), &source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.packages = resolve(&plan, dir, Target::Ios).unwrap();
+        let mut files = Vec::new();
+        swift_link::select_opt_in_hosts(&plan, dir, false, false, false, &mut files, &own).unwrap();
+        assert!(files.iter().any(|p| p.ends_with("NativeViewHost.swift")));
+        files.iter().any(|p| p.ends_with("WidgetBack.swift"))
+    };
+    let back = r#"navigationBack="back""#;
+    let bar = r#"navigationBar="auto""#;
+    fs::write(&provider, "class Panel {}").unwrap();
+    assert!(!links(back, bar));
+    fs::write(&provider, "extension Panel: ExactNavigationHistory {}").unwrap();
+    assert!(links(back, bar));
+    assert!(!links("", bar));
+    assert!(!links(back, ""));
+}
+
+#[test]
 fn only_reachable_providers_supply_views_on_the_selected_host() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -366,20 +588,69 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
         fs::create_dir_all(dir.join("ios")).unwrap();
         fs::write(
             dir.join("module.contract"),
-            "module:\n  view map-view:\n    prop city: string\n",
+            "module:\n  view map-view:\n    prop city: string\n  view sibling-view:\n    slot\n",
         )
         .unwrap();
         fs::write(dir.join("ios/Provider.swift"), "").unwrap();
     }
     let providers = resolve(&plan, root, Target::Ios).unwrap();
     assert_eq!(providers.providers.len(), 2);
+    assert!(!providers.slots);
     assert!(providers.independent_providers());
+    let mut installed = Packages::default();
+    installed.enable_installed_abi();
+    assert!(installed.may_embed_controller());
+    assert!(installed.may_supply_history());
     let sibling = root.join("modules/other/ios/Provider.swift");
-    fs::write(&sibling, "import LocalFirst").unwrap();
+    fs::write(
+        &sibling,
+        r##"class Card {
+        // override var viewController: UIViewController? { nil }
+        // extension Page: ExactNavigationHistory {}
+        let info = "ExactNavigationHistory"
+        /* outer /* nested */ var viewController */
+        let log = "var viewController"
+        let message = "title \(label ?? "var viewController")"
+        let example = #"""
+            class Sample { var viewController: UIViewController? }
+            """#
+        var viewControllerName = ""
+        func show() { var viewController = 0 }
+    }
+    struct State { var viewController: Int }"##,
+    )
+    .unwrap();
+    assert!(!providers.may_embed_controller());
+    assert!(!providers.may_supply_history());
+    fs::write(&sibling, "extension Card: ExactNavigationHistory {}").unwrap();
+    assert!(providers.may_supply_history());
+    assert!(!providers.may_embed_controller());
+    fs::write(
+        &sibling,
+        "import LocalFirst\nclass Card: LocalOther_MapView { override var /* child */ viewController: UIViewController? { dictionary } }",
+    )
+    .unwrap();
+    assert!(providers.may_embed_controller());
+    assert!(!providers.may_supply_history());
     assert!(!providers.independent_providers());
     fs::remove_file(&sibling).unwrap();
     assert!(!providers.independent_providers());
     fs::write(sibling, "").unwrap();
+    let binary = root.join("modules/first/ios/Frameworks/iphoneos/Card.framework");
+    fs::create_dir_all(&binary).unwrap();
+    let framework = resolve(&plan, root, Target::Ios).unwrap();
+    assert!(framework.may_embed_controller() && framework.may_supply_history());
+    fs::rename(
+        root.join("modules/first/ios/Frameworks"),
+        root.join("saved"),
+    )
+    .unwrap();
+    let package = root.join("modules/other/apple/SDK/Card");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("Package.swift"), "").unwrap();
+    let packaged = resolve(&plan, root, Target::Ios).unwrap();
+    assert!(packaged.has_swift_packages() && packaged.may_embed_controller());
+    assert!(packaged.may_supply_history());
     assert!(providers.providers[0].bindings.contains("FirstModule.self"));
     assert!(providers.providers[1].bindings.contains("OtherModule.self"));
     assert!(resolve(&plan, root, Target::Macos).is_err());
@@ -544,6 +815,7 @@ typealias SceneNativeEvent = ExactNativeAction
     let manager = AppModuleHost.owned(by: host)
     let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app, userActivation: false, foreground: true)
     let module = manager.module(LocalOneProvider())!
+    precondition(module.context.developmentDataDirectory == nil)
     let bytes = try await LocalOneInvoke(module, "read", context, Data(#"{"default":"fallback"}"#.utf8))
     precondition(String(decoding: bytes, as: UTF8.self) == #""Onefallback""#)
     func checkRecord(_ reply: Data, _ expected: Data) throws {
@@ -792,7 +1064,10 @@ typealias SceneNativeEvent = ExactNativeAction
     let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
     let lines = crate::run("xcrun", &args).unwrap();
     assert!(lines.contains("Provider.swift"));
-    let ran = std::process::Command::new(&bin).output().unwrap();
+    let ran = std::process::Command::new(&bin)
+        .env("EXACT_MAC_DEVELOPMENT_DATA", app)
+        .output()
+        .unwrap();
     let log = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{log}");
     let notices: Vec<_> = log
@@ -1051,4 +1326,59 @@ fn seeded_ios_location_follows_the_selected_recorder() {
     assert!(subset
         .delivery_capabilities()
         .is_subset(&full.delivery_capabilities()));
+}
+
+#[test]
+fn only_exit_readers_link_metric_kit() {
+    let examples = root().join("modules/packages/device/tests");
+    let both = tempfile::tempdir().unwrap();
+    fs::copy(
+        examples.join("exits/app.json"),
+        both.path().join("app.json"),
+    )
+    .unwrap();
+    fs::write(
+        both.path().join("app.contract"),
+        format!(
+            r#"use exitReasons, ExitReason, networkChanges, NetworkState from "{}"
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  resource link = networkChanges() as shape NetworkState
+  view:
+    text `${{exits.length}} ${{link.connection}}`
+"#,
+            local::device::PACKAGE_ID,
+        ),
+    )
+    .unwrap();
+    for host in ["ios", "macos"] {
+        for (app, exits, core) in [
+            (examples.join("exits"), true, false),
+            (examples.join("reconnect"), false, true),
+            (both.path().to_owned(), true, true),
+        ] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&app.join("app.contract"), host).unwrap()
+            else {
+                panic!()
+            };
+            let packages = if host == "ios" {
+                ios(&plan, &app)
+            } else {
+                macos(&plan, &app)
+            }
+            .unwrap();
+            let files = &packages.providers[0].sources;
+            let links = |file| files.iter().any(|path| path.ends_with(file));
+            assert_eq!(links("ExitReasons.swift"), exits);
+            assert_eq!(links("DeviceModule.swift"), !core);
+            assert_eq!(links("ExactDevice.swift"), core);
+            assert_eq!(
+                packages.providers[0]
+                    .bindings
+                    .contains("provider.exitReasons("),
+                exits
+            );
+        }
+    }
 }

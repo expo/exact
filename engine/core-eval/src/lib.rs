@@ -47,7 +47,7 @@ pub fn format_number(n: f64) -> String {
     exact_num::push_js(n, &mut s);
     s
 }
-use exact_plan::{bytes::Reader, ActionsId, Opcode, Operand, Plan, SlotsId, Stdlib, StrId, Value};
+use exact_plan::{bytes::Reader, ActionsId, Opcode, Plan, SlotsId, Stdlib, StrId, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuestionSite {
@@ -384,6 +384,8 @@ scope_methods! {
     slot(&mut, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap>;
     slot_changes(&) -> Option<exact_core_eval::SlotChanges<'_>>;
     derive(&mut, id: u32, pc: usize) -> Result<Value, Trap>;
+    projected_derive(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
+    projected_resource(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
     resource(&mut, id: u32, part: exact_core_eval::ResourcePart, pc: usize) -> Result<Value, Trap>;
     mutation(&mut, id: usize, failed: bool, pc: usize) -> Result<Value, Trap>;
     resource_failure(&mut, id: usize, pc: usize) -> Result<Value, Trap>;
@@ -458,6 +460,14 @@ pub trait Scope {
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// Read a settled record for an immediate field access. The field step still checks it.
+    fn projected_derive(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
+        self.derive(id, pc)
+    }
+    /// Read a resource record for an immediate field access.
+    fn projected_resource(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
+        self.resource(id, ResourcePart::Value, pc)
+    }
     fn resource(&mut self, _index: u32, _part: ResourcePart, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
@@ -519,7 +529,7 @@ pub trait Scope {
     fn command(&mut self, _name: StrId, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// Only an action scope can call a component binding (LLP 1243.002 D1).
+    /// Only an action scope can run another action in the same turn (LLP 1243.002).
     fn call_action_prop(
         &mut self,
         _prop: ActionsId,
@@ -555,6 +565,8 @@ pub enum Demand {
     Retry,
     MoreOrRetry,
     Refresh,
+    /// Forget the answers of a keyed resource and ask for every member again.
+    Restart,
     /// Close the resource and show its first value, whatever its gate says.
     Close,
 }
@@ -562,6 +574,7 @@ pub enum Demand {
 impl Demand {
     pub fn merge(self, other: Self) -> Self {
         match (self, other) {
+            (Self::Restart, _) | (_, Self::Restart) => Self::Restart,
             (Self::Refresh, _) | (_, Self::Refresh) => Self::Refresh,
             (Self::Observe, d) | (d, Self::Observe) => d,
             (a, b) if a == b => a,
@@ -647,13 +660,19 @@ impl Step {
     }
 }
 
+#[derive(Default)]
+struct Evaluation {
+    callbacks: Vec<callback::Callback>,
+    fuel: Fuel,
+}
+
 pub struct Frame<'a> {
     steps: &'a [Step],
     pub plan: &'a Plan,
     pub scope: &'a mut dyn Scope,
-    stack: Vec<Value>,
-    locals: Vec<Value>,
-    callbacks: Vec<callback::Callback>,
+    stack: &'a mut Vec<Value>,
+    locals: &'a mut Vec<Value>,
+    callbacks: &'a mut Vec<callback::Callback>,
     fuel: &'a mut Fuel,
     next: usize,
     callback_end: usize,
@@ -670,16 +689,17 @@ impl<'a> Frame<'a> {
         steps: &'a [Step],
         plan: &'a Plan,
         scope: &'a mut dyn Scope,
-        fuel: &'a mut Fuel,
+        scratch: &'a mut Scratch,
+        eval: &'a mut Evaluation,
     ) -> Self {
         Self {
             steps,
             plan,
             scope,
-            stack: Vec::new(),
-            locals: Vec::new(),
-            callbacks: Vec::new(),
-            fuel,
+            stack: &mut scratch.stack,
+            locals: &mut scratch.locals,
+            callbacks: &mut eval.callbacks,
+            fuel: &mut eval.fuel,
             next: 0,
             callback_end: usize::MAX,
             stack_base: 0,
@@ -696,12 +716,13 @@ impl<'a> Frame<'a> {
             |s| s.pc as u32,
         )
     }
+    // An eager Trap can run its recursive drop code on every successful operand read.
     /// A table operand of a plan that may not be the one the body came from.
     #[inline]
     fn index(&self, s: &Step, len: usize) -> Result<u32, Trap> {
         (s.operand < len as u64)
             .then_some(s.operand as u32)
-            .ok_or(Trap::Malformed { pc: s.pc })
+            .ok_or_else(|| Trap::Malformed { pc: s.pc })
     }
     #[inline]
     fn arguments(&self, count: usize) -> Option<usize> {
@@ -725,13 +746,13 @@ impl<'a> Frame<'a> {
         if self.stack.len() == self.stack_base {
             return Err(Trap::StackUnderflow { pc });
         }
-        self.stack.pop().ok_or(Trap::StackUnderflow { pc })
+        self.stack.pop().ok_or_else(|| Trap::StackUnderflow { pc })
     }
     #[inline]
     fn top_mut(&mut self, pc: usize) -> Result<&mut Value, Trap> {
         self.stack[self.stack_base..]
             .last_mut()
-            .ok_or(Trap::StackUnderflow { pc })
+            .ok_or_else(|| Trap::StackUnderflow { pc })
     }
     fn active_callback(&self) -> Option<&callback::Callback> {
         self.callbacks[self.callback_base..].last()
@@ -739,9 +760,11 @@ impl<'a> Frame<'a> {
 }
 
 /// Temporary storage for a group of independent bindings. Share only
-/// the space left after a successful return, never values or fuel.
+/// stack capacity and one immutable collection's size after a successful
+/// return. Each binding starts with fresh budgets and reads.
 #[derive(Default)]
 pub struct Scratch {
+    sizes: bounds::Sizes,
     stack: Vec<Value>,
     locals: Vec<Value>,
 }
@@ -753,18 +776,26 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let mut fuel = Fuel::default();
-        let mut frame = Frame {
-            stack: core::mem::take(&mut self.stack),
-            locals: core::mem::take(&mut self.locals),
-            ..Frame::new(steps, plan, scope, &mut fuel)
-        };
-        let result = execute(&mut frame)?;
-        frame.stack.clear();
-        frame.locals.clear();
-        self.stack = frame.stack;
-        self.locals = frame.locals;
-        Ok(result)
+        let mut eval = Evaluation::default();
+        eval.fuel.sizes = core::mem::take(&mut self.sizes);
+        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        self.stack.clear();
+        self.locals.clear();
+        if result.is_ok() {
+            self.sizes = eval.fuel.sizes;
+        }
+        result
+    }
+
+    /// A computed region subject, normalized before retention (LLP 1190 C10).
+    pub fn run_retained(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<Value, Trap> {
+        let result = self.run(steps, plan, scope)?;
+        Ok(normalize(result, self.sizes.clean()))
     }
 }
 
@@ -785,12 +816,14 @@ pub fn run_at_depth(
     scope: &mut dyn Scope,
     depth: usize,
 ) -> Result<Value, Trap> {
-    let mut fuel = Fuel::default();
-    let mut f = Frame {
+    let mut scratch = Scratch {
+        sizes: bounds::Sizes::default(),
         stack: Vec::with_capacity(steps.len().min(16)),
-        depth,
-        ..Frame::new(steps, plan, scope, &mut fuel)
+        locals: Vec::new(),
     };
+    let mut eval = Evaluation::default();
+    let mut f = Frame::new(steps, plan, scope, &mut scratch, &mut eval);
+    f.depth = depth;
     execute(&mut f)
 }
 
@@ -801,12 +834,13 @@ pub fn run_with_locals(
     scope: &mut dyn Scope,
     locals: &[Value],
 ) -> Result<Value, Trap> {
-    let mut fuel = Fuel::default();
-    let mut f = Frame {
+    let mut scratch = Scratch {
+        sizes: bounds::Sizes::default(),
+        stack: Vec::new(),
         locals: locals.to_vec(),
-        ..Frame::new(steps, plan, scope, &mut fuel)
     };
-    execute(&mut f)
+    let mut eval = Evaluation::default();
+    execute(&mut Frame::new(steps, plan, scope, &mut scratch, &mut eval))
 }
 
 /// Run `steps` while observing marked bytecode offsets (`markers`, ascending) in the outer frame.
@@ -823,13 +857,13 @@ pub fn run_marked<F>(
 where
     F: FnMut(usize, &mut dyn Scope, &[Value], bool) -> Result<Option<Value>, Trap>,
 {
-    let mut fuel = Fuel::default();
-    let mut f = Frame::new(steps, plan, scope, &mut fuel);
+    let (mut scratch, mut eval) = <(Scratch, Evaluation)>::default();
+    let mut f = Frame::new(steps, plan, scope, &mut scratch, &mut eval);
     execute_with(&mut f, |f, step| {
         if f.callbacks.is_empty() {
             if let Ok(index) = markers.binary_search(&(step.pc as u32)) {
                 let binds_id = code.get(step.pc + 1) == Some(&(Opcode::BindLocal as u8));
-                let made = at(index, f.scope, &f.locals, binds_id)?;
+                let made = at(index, f.scope, f.locals, binds_id)?;
                 if binds_id {
                     let key = made.ok_or(Trap::Malformed { pc: step.pc })?;
                     f.stack.push(key);
@@ -843,6 +877,7 @@ where
 
 #[derive(Default)]
 struct Fuel {
+    sizes: bounds::Sizes,
     lists: usize,
     calls: usize,
     /// The deepest derive call since the innermost shared body began.
@@ -899,8 +934,9 @@ pub mod op {
     }
     pub fn string(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let text = f.plan.strings.get(s.operand as usize);
-        f.stack
-            .push(Value::str(text.ok_or(Trap::Malformed { pc: s.pc })?));
+        f.stack.push(Value::str(
+            text.ok_or_else(|| Trap::Malformed { pc: s.pc })?,
+        ));
         Ok(())
     }
     pub fn load_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -926,8 +962,11 @@ pub mod op {
         load::<true>(f, s)
     }
     fn load<const SHARE: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let derive = f.index(s, f.plan.derives.len())?;
-        let value = derive_value::<SHARE>(f, derive, s.pc)?;
+        let derive = s.operand as u32;
+        if derive as usize >= f.plan.derives.len() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let value = derive_value::<SHARE>(f, derive, s.operand >> 32, s.pc)?;
         f.stack.push(value);
         Ok(())
     }
@@ -939,18 +978,19 @@ pub mod op {
         id: u32,
         depth: usize,
     ) -> Result<Value, Trap> {
-        let mut fuel = Fuel::default();
+        let (mut scratch, mut eval) = <(Scratch, Evaluation)>::default();
         if id as usize >= plan.derives.len() {
             return Err(Trap::Malformed { pc: 0 });
         }
-        let mut frame = Frame::new(&[], plan, scope, &mut fuel);
+        let mut frame = Frame::new(&[], plan, scope, &mut scratch, &mut eval);
         frame.depth = depth;
-        derive_value::<false>(&mut frame, id, 0)
+        derive_value::<false>(&mut frame, id, 0, 0)
     }
 
     fn derive_value<const SHARE: bool>(
         f: &mut Frame<'_>,
         derive: u32,
+        field: u64,
         pc: usize,
     ) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
@@ -967,12 +1007,14 @@ pub mod op {
                 .scope
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
-                .ok_or(Trap::BadScope { pc, depth: 0 })?;
+                .ok_or_else(|| Trap::BadScope { pc, depth: 0 })?;
             #[cfg(exact_shared_derives)]
             if SHARE {
                 return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
             }
             derive_body(f, derive, cut, pc)
+        } else if field != 0 && f.next < f.callback_end {
+            f.scope.projected_derive(derive, (field - 1) as u16, pc)
         } else {
             f.scope.derive(derive, pc)
         }
@@ -989,26 +1031,32 @@ pub mod op {
         {
             f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
         }
-        let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
+        let body = f
+            .scope
+            .executable(derive)
+            .ok_or_else(|| Trap::Malformed { pc })?;
         // A derive starts above the caller's values and suspended callbacks.
-        // A trap discards the entire evaluation, including the borrowed storage.
+        // Whoever began the evaluation clears the storage, after a trap too.
         let mut child = Frame {
             stack_base: f.stack.len(),
             locals_base: f.locals.len(),
             callback_base: f.callbacks.len(),
-            stack: core::mem::take(&mut f.stack),
-            locals: core::mem::take(&mut f.locals),
-            callbacks: core::mem::take(&mut f.callbacks),
+            stack: f.stack,
+            locals: f.locals,
+            callbacks: f.callbacks,
+            steps: &body,
+            plan: f.plan,
+            scope: f.scope,
+            fuel: f.fuel,
+            next: 0,
+            done: false,
+            callback_end: usize::MAX,
             depth: f.depth + 1,
             cut,
-            ..Frame::new(&body, f.plan, f.scope, f.fuel)
         };
         let result = execute(&mut child)?;
         child.stack.truncate(child.stack_base);
         child.locals.truncate(child.locals_base);
-        f.stack = child.stack;
-        f.locals = child.locals;
-        f.callbacks = child.callbacks;
         Ok(result)
     }
     // Keep one independently linkable step for each part a product reads or requests.
@@ -1022,7 +1070,6 @@ pub mod op {
         };
     }
     data_steps! {
-        load_resource => resource(ResourcePart::Value),
         pending_resource => resource(ResourcePart::Pending),
         failed_resource => resource(ResourcePart::Failed),
         current_resource => resource(ResourcePart::Current),
@@ -1080,6 +1127,22 @@ pub mod op {
         }
         Err(malformed())
     }
+    pub fn load_resource(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let id = s.operand as u32;
+        if id as usize >= f.plan.resources.len() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        // A callback returns its last value before the enclosing expression resumes.
+        let field = s.operand >> 32;
+        let value = if field != 0 && f.next < f.callback_end {
+            f.scope.projected_resource(id, (field - 1) as u16, s.pc)?
+        } else {
+            f.scope.resource(id, ResourcePart::Value, s.pc)?
+        };
+        f.stack.push(value);
+        Ok(())
+    }
+
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);
@@ -1133,7 +1196,7 @@ pub mod op {
     }
     pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let prop = ActionsId((s.operand >> 16) as u32);
-        if f.plan.component_action_prop(prop).is_none() {
+        if (prop.0 as usize) >= f.plan.actions.len() {
             return Err(Trap::Malformed { pc: s.pc });
         }
         let args = f.intent_args(s)?;
@@ -1280,7 +1343,7 @@ handlers! {
 /// (`NaN === NaN` is `false`, `-0.0 === 0.0` is `true`), structural lists/records/options,
 /// and exact UTF-16/UTF-8 strings. Returns `None` on mismatched value kinds.
 pub fn equal(a: &Value, b: &Value) -> Option<bool> {
-    expressions::compare(a, b, false)
+    expressions::compare::<false>(a, b)
 }
 
 /// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
@@ -1302,7 +1365,16 @@ pub fn same(a: &Value, b: &Value) -> bool {
 
 /// Substitution preserves the sign of zero, including within records and lists.
 pub fn equivalent(a: &Value, b: &Value) -> bool {
-    expressions::compare(a, b, true) == Some(true)
+    expressions::compare::<true>(a, b) == Some(true)
+}
+
+fn any_number(value: &Value, test: impl Fn(f64) -> bool + Copy) -> bool {
+    match value {
+        Value::Number(n) => test(*n),
+        Value::List(items) | Value::Record(items) => items.iter().any(|v| any_number(v, test)),
+        Value::Option(Some(inner)) => any_number(inner, test),
+        _ => false,
+    }
 }
 
 /// A value as the core retains it: every NaN in it is the one NaN (LLP 1190 C10). A
@@ -1312,17 +1384,24 @@ pub fn equivalent(a: &Value, b: &Value) -> bool {
 /// allocation it was, so an item of a list is the kept item still when another item of
 /// the list holds a NaN.
 pub fn one_nan(value: Value) -> Value {
-    fn other(value: &Value) -> bool {
+    normalize(value, None)
+}
+
+fn normalize(value: Value, clean: Option<&exact_plan::Items>) -> Value {
+    fn other(value: &Value, clean: Option<&exact_plan::Items>) -> bool {
         match value {
             Value::Number(n) => n.is_nan() && n.to_bits() != ONE_NAN,
-            Value::List(items) | Value::Record(items) => items.iter().any(other),
-            Value::Option(Some(inner)) => other(inner),
+            Value::List(items) | Value::Record(items) => {
+                !clean.is_some_and(|known| exact_plan::Items::ptr_eq(known, items))
+                    && items.iter().any(|v| other(v, clean))
+            }
+            Value::Option(Some(inner)) => other(inner, clean),
             _ => false,
         }
     }
     /// `value`, which holds another NaN, with each made the one NaN.
     fn held(value: &Value) -> Value {
-        let beside = |item: &Value| match other(item) {
+        let beside = |item: &Value| match other(item, None) {
             true => held(item),
             false => item.clone(),
         };
@@ -1334,7 +1413,7 @@ pub fn one_nan(value: Value) -> Value {
             other => other.clone(),
         }
     }
-    if other(&value) {
+    if other(&value, clean) {
         held(&value)
     } else {
         value

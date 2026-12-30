@@ -1,4 +1,4 @@
-check = "cargo test --release -p exact-core-layout --test fresh of_the_day -- --ignored --nocapture"
+check = "cargo test --release -p exact-core-layout --test all fresh::everything_published_is_a_fresh_layout_for_the_sequences_of_the_day -- --ignored --nocapture"
 gate = false
 package = "exact-core-layout"
 paths = ["layout", "engine/core-layout", "engine/core/src"]

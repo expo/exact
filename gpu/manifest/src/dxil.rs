@@ -1,4 +1,5 @@
-//! The Direct3D 12 shader record (LLP 1187 D3): one signed DXIL container per reflected entry.
+//! The Direct3D shader record (LLP 1187 D3): one signed container per reflected entry, which holds DXIL of
+//! shader model 6.0 for Direct3D 12, or bytecode of shader model 5.0 for Direct3D 11.
 use crate::{sha256, vulkan::StageInterface};
 use exact_gpu_device::{ShaderEntryReflection, ShaderReflection, Stages};
 
@@ -9,6 +10,26 @@ use exact_gpu_device::{ShaderEntryReflection, ShaderReflection, Stages};
 /// three root constants at `b0` in [`SPECIAL_CONSTANTS_SPACE`]. The translator's per-group
 /// sampler index buffers are rewritten to direct sampler registers before compiling.
 pub const DXIL_SHADER_ABI: &str = "d3d12/shader-model-6.0/one-entry-point-containers/naga-30.0.2/hlsl-2018/dxc-1.8.2502.11/signed/space-group-register-binding/direct-samplers/special-constants-b0-space255/restrict-indexing/typed-vertex-inputs";
+
+/// Direct3D 11 has one register space, so everything a shader binds is in group 0, with the registers that
+/// `DXIL_SHADER_ABI` names. It has no root constants: a draw starts at the first vertex and instance.
+pub const DXBC_SHADER_ABI: &str = "d3d11/shader-model-5.0/one-entry-point-containers/naga-30.0.2/fxc-47/signed/group-0-register-binding/direct-samplers/restrict-indexing/typed-vertex-inputs";
+
+/// What the containers of a record hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderModel {
+    V5_0,
+    V6_0,
+}
+
+impl ShaderModel {
+    pub fn abi(self) -> &'static str {
+        match self {
+            Self::V5_0 => DXBC_SHADER_ABI,
+            Self::V6_0 => DXIL_SHADER_ABI,
+        }
+    }
+}
 
 /// The register space of the root constants that carry a draw's first vertex and instance.
 pub const SPECIAL_CONSTANTS_SPACE: u32 = 255;
@@ -124,9 +145,9 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
 }
 
 /// Checks a container before any driver sees it: its header, that every part lies inside it,
-/// that it holds a DXIL program for shader model 6.0 of the entry's stage, and that it is
-/// signed, its digest being the checksum of its bytes.
-pub fn check_container(bytes: &[u8], entry: &ShaderEntryReflection) -> Result<(), String> {
+/// that it holds a program of the entry's stage, and that it is signed, its digest being the
+/// checksum of its bytes. Gives the program's shader model.
+pub fn check_container(bytes: &[u8], entry: &ShaderEntryReflection) -> Result<ShaderModel, String> {
     let malformed = |what: &str| {
         Err(format!(
             "malformed DXIL container: {what}; fix: run the DXIL bake"
@@ -155,11 +176,16 @@ pub fn check_container(bytes: &[u8], entry: &ShaderEntryReflection) -> Result<()
         {
             return malformed("part size");
         }
-        if name == b"DXIL" {
-            program = word(bytes, body);
+        let model = match name {
+            b"DXIL" => (ShaderModel::V6_0, 0x60),
+            b"SHEX" => (ShaderModel::V5_0, 0x50),
+            _ => continue,
+        };
+        if program.replace((model, word(bytes, body))).is_some() {
+            return malformed("two programs");
         }
     }
-    // The program version: shader kind in the high half (pixel 0, vertex 1), model 6.0 below.
+    // The program version: shader kind in the high half (pixel 0, vertex 1), the model below.
     // Direct3D 12 compute stays deferred (rules/DEFERRED.md).
     let kind = match entry.stage {
         Stages::Vertex => 1,
@@ -168,7 +194,10 @@ pub fn check_container(bytes: &[u8], entry: &ShaderEntryReflection) -> Result<()
             return malformed("unsupported or deferred DXIL stage");
         }
     };
-    if program != Some((kind << 16) | 0x60) {
+    let Some(((model, version), Some(program))) = program else {
+        return malformed("no program");
+    };
+    if program != (kind << 16) | version {
         return malformed("program kind or shader model");
     }
     if bytes[4..20] == [0; 16] {
@@ -179,14 +208,28 @@ pub fn check_container(bytes: &[u8], entry: &ShaderEntryReflection) -> Result<()
     if bytes[4..20] != container_checksum(bytes) {
         return malformed("digest");
     }
-    Ok(())
+    Ok(model)
 }
 
 impl BakedDxilShader {
+    /// The shader model of the containers, which is one.
+    pub fn model(&self) -> Result<ShaderModel, String> {
+        let mut models = vec![];
+        for (container, entry) in self.containers.iter().zip(&self.reflection.entries) {
+            models.push(check_container(container, entry)?);
+        }
+        models.dedup();
+        match models[..] {
+            [model] => Ok(model),
+            _ => Err("no or several shader models in one record; fix: rebake".into()),
+        }
+    }
+
     pub fn digest(&self) -> [u8; 32] {
+        let model = self.model().unwrap_or(ShaderModel::V6_0);
         crate::file::shader_digest(
             b"exact-dxil-shader-v2\0",
-            DXIL_SHADER_ABI,
+            model.abi(),
             &self.reflection,
             self.containers.iter().map(|container| sha256(container)),
             &self.vertex_layouts,
@@ -205,19 +248,22 @@ impl BakedDxilShader {
         {
             return Err("unordered or empty DXIL vertex layouts; fix: rebake".into());
         }
-        for (container, entry) in self.containers.iter().zip(&self.reflection.entries) {
+        let groups = match self.model()? {
+            ShaderModel::V5_0 => 1,
+            ShaderModel::V6_0 => SPECIAL_CONSTANTS_SPACE,
+        };
+        for entry in &self.reflection.entries {
             let slot = |b: &exact_gpu_device::ShaderBindingReflection| (b.group, b.binding);
             if entry.name.is_empty()
                 || matches!(entry.stage, Stages::VertexFragment | Stages::Compute)
                 || entry
                     .bindings
                     .iter()
-                    .any(|b| b.visibility != entry.stage || b.group >= SPECIAL_CONSTANTS_SPACE)
+                    .any(|b| b.visibility != entry.stage || b.group >= groups)
                 || !entry.bindings.windows(2).all(|w| slot(&w[0]) < slot(&w[1]))
             {
                 return Err("invalid DXIL stage map; fix: rebake".into());
             }
-            check_container(container, entry)?;
         }
         if self.manifest_sha256 != self.digest() {
             return Err("DXIL manifest SHA-256 mismatch; fix: load the matching bake".into());

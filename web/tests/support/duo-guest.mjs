@@ -7,7 +7,7 @@ export async function duoGuest(build, visit, dev) {
   const duo = join(import.meta.dir, '../../../apps/duo-lab');
   const {app, name, packages, data, hatches} = JSON.parse(readFileSync(join(duo, 'app.json'), 'utf8'));
   const inputs = {'app.json':JSON.stringify({app, name, packages, data, hatches, web_routes:{client_shell:true}})};
-  for (const path of ['native-views.contract', 'safe-areas.contract',
+  for (const path of ['native-views.contract', 'safe-areas.contract', 'surface.contract', 'detent-root.contract',
     'modules/guide-list/module.contract', 'modules/guide-list/web/index.mjs']) {
     inputs[path] = readFileSync(join(duo, path));
   }

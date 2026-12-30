@@ -66,8 +66,8 @@ internal fun SceneState.snappedTo(node: SceneNode, across: Boolean): SceneNode? 
     if (length <= 0f) return null
     val maximum = if (across) node.maxScrollX else node.maxScrollY
     val offset = when {
+        LIST_PLACEMENT && across == node.placesAcross -> placements.shown(this, node, if (across) node.scrollX else node.scrollY)
         across -> node.scrollX
-        LIST_PLACEMENT -> placements.shownScrollY(this, node, node.scrollY)
         else -> node.scrollY
     }
     val forward = if (across && node.leftward) -1f else 1f

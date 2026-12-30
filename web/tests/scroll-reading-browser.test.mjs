@@ -103,6 +103,29 @@ component Picker(listId: string, active: number):
     expect(await box()).toBe(kept);
   });
 
+// The rows are shorter than their estimate, so the end of the list moves up as they are measured.
+published('focus on a kept last row ends with the row in the port', 'kept-end', `component App:
+  state kept = ""
+  action jump:
+    kept = "row-1000"
+    focus("row-1000")
+  view:
+    column:
+      button "Jump" press=jump
+      list id="rows" testId="rows" virtualized=true height=320 estimated-item-height=40 keep-mounted=[kept]:
+        for n in range(1000) key=\`row-\${n + 1}\`:
+          row id=\`row-\${n + 1}\` testId=\`row-\${n + 1}\` tabindex=-1 height=26:
+            text \`Row \${n + 1}\`
+`, '/', async page => {
+  await press(page, 'Jump');
+  await page.waitForFunction(() => {
+    const list = document.querySelector('#rows'), row = document.querySelector('#row-1000');
+    return row && document.activeElement === row && list.scrollTop > 0
+      && Math.abs(list.scrollTop + list.clientHeight - list.scrollHeight) < 1
+      && Math.abs(row.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom) < 1;
+  });
+});
+
 published('an app whose only command moves the page keeps the move beside a new page', 'scroll-by', `routes nav:
   feed "/" render=build
   about "/about" render=build
@@ -420,3 +443,34 @@ component App:
     }
   }
 }, 120000);
+
+published('a geometry reading follows its condition', 'geometry-condition', `type Size = { width: number, height: number }
+type Box = { size: Size? }
+type Edges = { top: number }
+type Controller = { insets: Edges? }
+type Chain = { entries: Controller[]? }
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  state open = false
+  resource box = exactGeometry("card") as shape Box when open
+  resource chain = exactNativeChain("card") as shape Chain when open
+  resource seen = exactGeometry("rows", threshold=0.5) as shape Seen when open
+  action toggle:
+    open = !open
+  view:
+    column id="card":
+      text \`\${current(box)} \${current(chain)} \${current(seen)}\` testId="current"
+      button "Toggle" press=toggle
+      list id="rows" virtualized=true height=80 estimated-item-height=40:
+        for i in range(9) key=i:
+          row height=40:
+            text i.toString()
+`, '/', async page => {
+  const shows = text => page.getByTestId('current').getByText(text, {exact: true}).waitFor();
+  await shows('false false false');
+  for (const text of ['true true true', 'false false false', 'true true true']) {
+    await press(page, 'Toggle');
+    await shows(text);
+  }
+});

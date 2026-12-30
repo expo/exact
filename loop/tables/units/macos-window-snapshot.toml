@@ -1,0 +1,7 @@
+check = "cargo test -p exact-macos --test appkit_hardware -- --ignored --exact control::window_snapshot_includes_toolbar_search_and_first_row --nocapture"
+gate = false
+platform = "macos"
+package = "exact-macos"
+requires = ["""if ioreg -n Root -d1 | grep -q '\"CGSSessionScreenIsLocked\"=Yes'; then echo 'Unlock the Mac to capture the window'; exit 1; fi"""]
+paths = ["host/macos", "apple", "engine", "scene"]
+reason = "Check the window buttons, toolbar search and first row together on an unlocked Mac."

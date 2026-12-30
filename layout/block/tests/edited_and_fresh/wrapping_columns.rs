@@ -181,11 +181,14 @@ pub struct Uneven(&'static [i32]);
 pub const UNEVEN: [i32; 2] = [998, 999];
 /// As wide as each other on one line. The first cannot break.
 pub const UNBROKEN: [i32; 2] = [996, 997];
+/// One word of 10px, which is higher than it is wide.
+pub const NARROW: i32 = 993;
 /// One word of 160, 40 and 120px.
 pub const ONE_WORD: [i32; 3] = [994, 995, 996];
 impl Uneven {
     pub fn of(n: i32) -> Option<Self> {
-        let words: [&[i32]; 6] = [
+        let words: [&[i32]; 7] = [
+            &[10],
             &[160],
             &[40],
             &[120],
@@ -193,7 +196,7 @@ impl Uneven {
             &[60, 40, 40, 40],
             &[60, 60, 60],
         ];
-        let at = usize::try_from(n - ONE_WORD[0]).ok()?;
+        let at = usize::try_from(n - NARROW).ok()?;
         words.get(at).copied().map(Self)
     }
 }
@@ -385,7 +388,7 @@ fn a_grid_of_as_many_rows_as_fit_follows_the_height_of_a_stretched_row() {
 
 /// Checks the widths of a box after the first layout and each edit, and that each is a fresh one.
 #[track_caller]
-fn assert_widths(root: &Node, edits: &[Edit], at: usize, expected: &[f32]) {
+pub fn assert_widths(root: &Node, edits: &[Edit], at: usize, expected: &[f32]) {
     assert_fresh(root.clone(), edits);
     let space = ConstraintSpace::root(
         [Available::Definite(units(320)), Available::MaxContent],
@@ -719,4 +722,192 @@ fn a_percentage_height_breaks_a_column_at_its_content_height() {
         let edits = [px(30.), LengthValue::Percent(0.5)].map(|h| Edit::Style(5, second(h)));
         assert_widths(&page, &edits, 3, &[60., 50., 60.]);
     }
+}
+
+/// A row lays out a wrapping column before the column has a width. An item that takes its width from
+/// its height by a ratio has that width only once the column has one. The widths of both browsers.
+#[test]
+fn an_item_of_a_wrapping_column_takes_its_width_from_its_height_after_an_edit() {
+    let auto = || LengthValue::Auto;
+    let item = |flex_grow, basis: f32, height| BoxStyle {
+        flex_basis: px(basis),
+        flex_grow,
+        ..sized(auto(), height)
+    };
+    let ratio = |ratio, s| {
+        let aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        Node(BoxStyle { aspect_ratio, ..s }, 0, vec![])
+    };
+    let image = |mut s: BoxStyle| {
+        let ratio_from_host = true;
+        s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
+        Node(s, images::loaded(4, 2), vec![])
+    };
+    // At its own height narrower than the box beside it, which then gives the column its width.
+    let narrow = |image: Node| Node(image.0, images::loaded(2, 4), vec![]);
+    let start = |mut node: Node| {
+        node.0.align_self = AlignSelf::FlexStart;
+        node
+    };
+    let half = LengthValue::Percent(0.5);
+    let flex = || style(Display::Flex);
+    let grown = BoxStyle {
+        flex_grow: 1.,
+        ..sized(auto(), px(40.))
+    };
+    for (item, width) in [
+        (start(ratio(2., item(0., 20., auto()))), 40.),
+        (ratio(2., item(1., 0., auto())), 140.),
+        (ratio(0.5, item(0., 0., half)), 44.),
+        (start(ratio(0.5, item(0., 0., px(40.)))), 0.),
+        (image(item(0., 30., auto())), 60.),
+        (start(image(item(1., 0., auto()))), 140.),
+        (start(narrow(image(item(1., 30., px(40.))))), 35.),
+        (start(narrow(image(grown))), 35.),
+    ] {
+        let wide = BoxStyle {
+            size: [px(40.), item.0.size[1].clone()],
+            ..item.0.clone()
+        };
+        let own = item.0.clone();
+        let wraps = BoxStyle {
+            size: [auto(), px(80.)],
+            ..as_wide_as_its_content(FlexWrap::Wrap)
+        };
+        for rows in [1, 2] {
+            let around = |inside, _| node(flex(), vec![inside]);
+            let page = |item: Node| {
+                let column = node(wraps.clone(), vec![rigid(44., 10.), item]);
+                node(
+                    sized(px(300.), auto()),
+                    vec![(0..rows).fold(column, around)],
+                )
+            };
+            let at = 3 + rows;
+            let edits = [&wide, &own, &wide, &own].map(|s| Edit::Style(at, s.clone()));
+            let widths = [width, 40., width, 40., width];
+            assert_widths(&page(item.clone()), &edits, at, &widths);
+            // The fast path can lay out the column of the first page, before it has a width.
+            let given = Node(wide.clone(), item.1, vec![]);
+            assert_widths(&page(given), &edits[1..], at, &widths[1..]);
+        }
+    }
+}
+
+/// A drawing with a ratio and no size takes its height from its width. A wrapping column that looks
+/// for its own width breaks its lines with that height (CSS Flexbox 1 §9.9.2), whether or not the
+/// box around the drawing has an inset. The widths are Chromium's. Firefox has 25 for each.
+#[test]
+fn a_wrapping_column_is_as_wide_as_its_lines_with_the_height_of_a_drawing() {
+    let auto = || LengthValue::Auto;
+    let drawing = |shape| {
+        let mut s = style(Display::Block);
+        let ratio_from_host = true;
+        s.leaf_sizing = LeafSizing::Replaced { ratio_from_host };
+        Node(s, shape, vec![])
+    };
+    let around = [
+        as_wide_as_its_content(FlexWrap::Wrap),
+        column(),
+        style(Display::Flex),
+        style(Display::Block),
+        style(Display::Grid),
+    ];
+    for around in around {
+        let wide = BoxStyle {
+            min_size: [px(25.), auto()],
+            padding: [px(0.), px(0.), px(6.), px(0.)],
+            position: Position::Relative,
+            ..around
+        };
+        let moved = |inset| BoxStyle {
+            inset: [auto(), inset, auto(), auto()],
+            ..wide.clone()
+        };
+        let wraps = BoxStyle {
+            gap: [px(5.); 2],
+            size: [auto(), px(60.)],
+            ..as_wide_as_its_content(FlexWrap::Wrap)
+        };
+        let holder = node(wide.clone(), vec![drawing(images::drawing(1, 1))]);
+        let lines = node(wraps, vec![holder, node(sized(auto(), px(30.)), vec![])]);
+        let page = node(style(Display::Flex), vec![lines]);
+        let edits = [
+            Edit::Style(2, moved(LengthValue::Percent(0.1))),
+            Edit::Style(2, moved(px(3.))),
+            Edit::Text(3, images::drawing(1, 2)),
+            Edit::Style(2, wide.clone()),
+        ];
+        assert_widths(&page, &edits, 1, &[30.; 5]);
+    }
+}
+
+/// Beside a box with a ratio, an edit still ends in a wrapping column that had its width when it was
+/// asked, and in a column that cannot wrap: it costs the same beside no box and beside six.
+#[test]
+fn an_edit_ends_in_a_column_that_had_its_width_or_cannot_wrap() {
+    let auto = LengthValue::Auto;
+    let squared = |s: BoxStyle, words| {
+        let ratio = BoxStyle {
+            aspect_ratio: Some(AspectRatio::new(2., 1.)),
+            ..s
+        };
+        text(ratio, words)
+    };
+    let beside = |column: &Node, boxes: usize| {
+        let mut all = vec![column.clone()];
+        all.extend((0..boxes).map(|_| rigid(20., 20.)));
+        all
+    };
+    let costs_the_same = |page: &dyn Fn(usize) -> Node, edits: &[Edit]| {
+        let [alone, among] = [0, 6].map(|boxes| assert_fresh(page(boxes), edits));
+        assert_eq!(alone[0][1..], among[0][1..]);
+    };
+
+    let wraps = BoxStyle {
+        min_size: [px(120.), auto],
+        ..as_wide_as_its_content(FlexWrap::Wrap)
+    };
+    let inside = squared(style(Display::Block), UNBROKEN[1]);
+    let column = node(wraps, vec![inside]);
+    costs_the_same(
+        &|boxes| node(sized(px(60.), auto), beside(&column, boxes)),
+        &[Edit::Text(2, UNEVEN[0]), Edit::Text(2, UNBROKEN[0])],
+    );
+
+    let padded = |s| BoxStyle {
+        padding: [px(3.); 4],
+        ..s
+    };
+    let high = BoxStyle {
+        flex_basis: px(0.),
+        margin: [px(0.), px(4.), px(0.), px(0.)],
+        ..sized(auto, px(40.))
+    };
+    let wide = BoxStyle {
+        flex_basis: px(20.),
+        min_size: [px(120.), auto],
+        max_size: [px(100.), auto],
+        ..sized(LengthValue::Percent(1.), auto)
+    };
+    let centered = BoxStyle {
+        size: [px(100.), auto],
+        align_self: AlignSelf::Center,
+        ..super::column()
+    };
+    let inside = vec![squared(padded(high), 3), squared(padded(wide), UNBROKEN[0])];
+    let column = node(centered, inside);
+    let grid = BoxStyle {
+        size: [auto, px(40.)],
+        ..style(Display::Grid)
+    };
+    costs_the_same(
+        &|boxes| {
+            node(
+                sized(px(260.), auto),
+                vec![node(grid.clone(), beside(&column, boxes))],
+            )
+        },
+        &[Edit::Text(3, 1), Edit::Text(3, UNEVEN[0])],
+    );
 }

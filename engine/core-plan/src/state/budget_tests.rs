@@ -567,3 +567,63 @@ fn a_window_row_crossing_the_limit_refuses_before_its_child_traps() {
         unchanged(&mut s, epoch);
     }
 }
+
+/// Paged code costs a settled turn no more than flat code: the program cache answers
+/// without the body, which lies across two pages.
+#[test]
+fn a_cached_program_does_not_read_its_code_pages_again() {
+    use crate::vocab::{NodeType, PropId};
+    use exact_plan::{
+        asm::Asm, builder::PlanBuilder, table_id, BindingKind, BindingsRow, Stdlib, TypeKind,
+    };
+    let blank = contract::compile("component App\n  view\n    view\n").unwrap();
+    let mut b = PlanBuilder::from_plan(blank);
+    let number = b.primitive(TypeKind::Number);
+    let zero = b.constant(&Value::Number(0.0));
+    let slot = b.slot("n", number, zero);
+    let mut sum = |terms: usize, store: bool| {
+        let mut asm = Asm::new();
+        asm.load_slot(slot);
+        for _ in 0..terms {
+            asm.number(1.0).simple(Opcode::Add);
+        }
+        if store {
+            asm.store_slot(slot);
+        }
+        b.code(asm)
+    };
+    let (add, unused, body) = (sum(1, true), sum(1_600, false), sum(100, false));
+    assert_ne!(body.offset / 16_384, (body.offset + body.len) / 16_384);
+    b.action("add", &[], &[slot], add);
+    b.derive("unused", number, unused);
+    let total = b.derive("total", number, body);
+    let mut text = Asm::new();
+    text.load_derive(total).call(Stdlib::ToString);
+    let row = BindingsRow {
+        kind: BindingKind::Prop,
+        id: PropId::Text as u16,
+        expr: b.code(text),
+        written: true,
+    };
+    let root = Some(NodesId(0));
+    b.node(NodeType::Text as u8, root, None, 0, &[row], &[], None);
+    let mut plan = b.finish().unwrap();
+    // Code of 64 KiB is paged.
+    plan.code_mut().resize(64 * 1024, 0);
+    let bytes = plan.encode();
+    let work = [false, true].map(|paged| {
+        let mut plan = Plan::decode_admitted::<{ table_id::ALL_MASK }>(&bytes).unwrap();
+        if !paged {
+            plan.code_mut();
+        }
+        assert_eq!(plan.is_code_paged(), paged);
+        let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+        s.action(ActionsId(0), &[]).unwrap();
+        let work = super::work_tests::allocation_work(|| {
+            s.action(ActionsId(0), &[]).unwrap();
+        });
+        assert_eq!(s.derive(total), Some(&Value::Number(102.0)));
+        work
+    });
+    assert_eq!(work[0], work[1], "flat and paged allocations");
+}

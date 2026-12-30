@@ -7,8 +7,16 @@ style Timed:
   transition="translate 10s linear"
 style Plain:
   width=70
+style Moved:
+  width=70
+  translate="100px 10px"
+  scale=2
+  opacity=0.5
 
 component App:
+  state ends = ""
+  action ended(key: string, scale: number, x: number, y: number):
+    ends = `${ends}${key}${round(scale * 100)}`
   state step = 0
   state width = 0
   action measure(cw: number, ch: number, pw: number, ph: number):
@@ -20,6 +28,8 @@ component App:
   view:
     column padding-top=100 gap=12:
       button "Move" testId="move" press=move height=42
+      box testId="pan" gesture="pan" class=(step == 0 ? Moved : Plain):
+        box height=20
       box testId="card" height=70 gesture="pan" class=(step == 0 ? Timed : Plain) translate=(step == 1 ? "150px 0px" : "50px 0px")
       column width=320 height=70 overflow="hidden" padding=0 border-width=0:
         column id="photo" testId="photo" width="100%" height="100%" box-sizing="border-box" padding=0 border-width=0 translate=(step == 1 ? "150px 0px" : "50px 0px") opacity=(step == 1 ? 0.2 : 1) transition=(step == 2 ? "none" : "translate 10s linear, opacity 10s linear"):
@@ -33,3 +43,16 @@ component App:
           box testId="handle" width=200 height=30 transformDragFor="image" transformgeometry=measure transformrelease=place touch-action="none":
             text "Handle" testId="second" animation="fade 1s linear both" animation-timeline="--image" animation-range="0px 64px"
           box testId="grip" width=200 height=30 transformDragFor="image" transformgeometry=measure transformrelease=place touch-action="none":
+      column width=200 height=30 overflow="hidden":
+        box id="untimed" testId="untimed" width=200 height=30 translate="100px 0px":
+          box testId="drag-untimed" width=200 height=30 transformDragFor="untimed" transformgeometry=measure transformrelease=place touch-action="none"
+      column width=200 height=30 overflow="hidden":
+        box id="opacity" testId="opacity" width=200 height=30 translate="100px 0px" transition="opacity 1s linear":
+          box testId="drag-opacity" width=200 height=30 transformDragFor="opacity" transformgeometry=measure transformrelease=place touch-action="none"
+      column width=200 height=30 overflow="hidden":
+        box id="height" testId="height" width=200 height=30 translate="100px 0px" transition="height 1s linear":
+          box testId="drag-height" width=200 height=30 transformDragFor="height" transformgeometry=measure transformrelease=place touch-action="none"
+      box testId="grid" class=(step == 0 ? Moved : Plain) height=24 gesture="pinch" pinchrelease=ended("a")
+      box testId="chart" width=100 height=24 gesture="pinch" pinchrelease=ended("b")
+      box testId="mixed" width=100 height=24 gesture="pan(x, scroll=block); pinch" pinchrelease=ended("c")
+      text ends testId="ends"

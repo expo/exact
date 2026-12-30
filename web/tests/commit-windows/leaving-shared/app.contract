@@ -1,0 +1,28 @@
+component App:
+  state count = 0
+  state open = true
+  state size = 4
+  action leave:
+    count = count + 1
+    open = false
+    size = 2
+  action enter:
+    open = true
+    size = 4
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      button "Enter" press=enter testId="enter"
+      if open:
+        Note(name="first")
+        Note(name="second")
+      list virtualized=true listStyle="none" estimated-item-height=40 display="block" height=200 overflow-y="auto":
+        for i in range(size) key=i:
+          column height=40:
+            Note(name=`row-${i}`)
+      text `${count}` testId="count"
+
+component Note(name: string):
+  view:
+    column:
+      input aria-label=name testId=name

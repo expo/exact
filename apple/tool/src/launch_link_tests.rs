@@ -467,17 +467,46 @@ component App:
 fn only_a_handler_that_takes_the_token_of_auth_reads_the_login() {
     let manifest = contract::Manifest {
         json: json!({"auth": {"secret": "auth.access_token"},
-            "share_target": {"handle": "submit", "params": {"text": "text"}}}),
+            "share_target": {"action": "/share", "handle": "submit", "params": {"text": "text"}}}),
         ..Default::default()
     };
-    let session = |secrets: &[&str], account| {
+    let session = |secrets: &[&str], account: bool| {
         let code = share_target::ShareCode {
             bytecode: vec![],
             origins: vec!["https://a.example:443".into()],
             secrets: secrets.iter().map(|name| name.to_string()).collect(),
         };
         let mut info = json!({});
-        share_target::handled(&mut info, &manifest, "com.example.club", &code, account);
+        share_target::handled(
+            &mut info,
+            &manifest,
+            "com.example.club",
+            &code,
+            account.then_some("provider"),
+        );
+        let mut registry = if account {
+            "AccountOriginStartup.self".to_owned()
+        } else {
+            String::new()
+        };
+        let mut sources = Vec::new();
+        share_target::link(
+            &manifest.json,
+            "com.example.club",
+            Some(&code),
+            &mut registry,
+            &mut sources,
+        );
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("RefreshTime.swift")),
+            info.get("ExactShareSession").is_some()
+        );
+        assert_eq!(
+            info.get("ExactShareAccount").is_some(),
+            info.get("ExactShareSession").is_some()
+        );
         assert_eq!(info.get("ExactShareSecrets").is_some(), !secrets.is_empty());
         info.get("ExactShareSession").cloned()
     };
@@ -511,7 +540,13 @@ fn only_an_account_app_with_a_share_target_takes_the_scene_that_opens_shares() {
         ),
     ] {
         let (mut registry, mut sources) = (start.to_owned(), Vec::new());
-        share_target::link(&manifest, "com.example.club", &mut registry, &mut sources);
+        share_target::link(
+            &manifest,
+            "com.example.club",
+            None,
+            &mut registry,
+            &mut sources,
+        );
         assert!(registry.contains(scene_after), "{registry}");
         let found = sources
             .iter()
@@ -562,6 +597,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let id = "org.example.receiver";
     let mut manifest = contract::Manifest::default();
     manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}},
+        "watch":{"source":"watch.contract","component":"Workout","bundleIdSuffix":"watch"},
         "host":{"ios":{"keychainGroups":["org.example.signin"],"appGroups":["group.org.example.shared"]}}});
     let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     app.enable_push(true);
@@ -612,7 +648,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
             manifest["share_target"]["claim"] = json!("acknowledged");
         }
         let (mut registry, mut sources) = (String::new(), Vec::new());
-        share_target::link(&manifest, id, &mut registry, &mut sources);
+        share_target::link(&manifest, id, None, &mut registry, &mut sources);
         let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
             .map(|name| name.to_str().unwrap().to_owned())
             .collect();
@@ -684,7 +720,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let watch = app.watch_app(&manifest);
     assert_eq!(
         watch.application_identifier,
-        format!("$(AppIdentifierPrefix){id}.watchkitapp")
+        format!("$(AppIdentifierPrefix){id}.watch")
     );
     assert!(watch.keychain_access_groups.is_empty() && watch.application_groups.is_empty());
     assert_eq!(
@@ -1405,5 +1441,47 @@ fn a_linked_app_starts_in_the_appearance_its_manifest_fixes() {
     }
     for style in ["automatic".into(), serde_json::Value::Null] {
         assert!(!plist(style).contains("UIUserInterfaceStyle"));
+    }
+}
+
+#[test]
+fn unsigned_compiled_extensions_get_only_their_own_groups() {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = temp.path().join("Editor.app");
+    let name = "PlugIns/Keyboard.appex";
+    let id = "org.example.editor.keyboard";
+    let group = "group.example.editor";
+    let manifest = contract::Manifest {
+        json: json!({"host":{"ios":{
+            "extensions":[{"device":"ios/Keyboard.appex","simulator":"sim/Keys.appex"}],
+            "appGroups":["group.other",{"id":group,"module":"local/preferences","extensions":[id]}],
+            "keychainGroups":["org.example.signin"]
+        }}}),
+        ..Default::default()
+    };
+    fs::create_dir_all(bundle.join(name)).unwrap();
+    let path = bundle.join(name).join("Info.plist");
+    ::plist::to_file_binary(path, &json!({"CFBundleIdentifier":id})).unwrap();
+    for development in [true, false] {
+        let app = Entitlements::new(
+            &manifest,
+            "org.example.editor",
+            SdkTarget::Device,
+            development,
+            true,
+            false,
+        );
+        let inputs = publication::signing_inputs(&bundle, &app, &manifest, false).unwrap();
+        let mut expected = Entitlements::new(
+            &Default::default(),
+            id,
+            SdkTarget::Device,
+            development,
+            false,
+            false,
+        );
+        expected.application_groups.push(group.into());
+        assert_eq!(inputs.get(Path::new(name)), Some(&expected));
     }
 }

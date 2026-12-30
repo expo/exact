@@ -35,16 +35,24 @@ impl SourceMap {
         col: u32,
         lines: &mut LineStarts,
     ) -> Result<Value, String> {
+        let span = self.declaration_span(source, line, col, lines)?;
+        self.selection_range(span, lines)
+    }
+
+    pub(super) fn declaration_span(
+        &self,
+        source: usize,
+        line: u32,
+        col: u32,
+        lines: &mut LineStarts,
+    ) -> Result<Span, String> {
         let first = Span::at(line, 1, 1, source as u32);
         let [at, _] = self.source_range(first, first, lines)?;
         let text = self.sources.texts[source][at as usize..]
             .lines()
             .next()
             .ok_or("missing declaration line")?;
-        self.selection_range(
-            Span::at(line, col, text.len() as u32 + 1, source as u32),
-            lines,
-        )
+        Ok(Span::at(line, col, text.len() as u32 + 1, source as u32))
     }
 
     pub(super) fn selection_range(
@@ -72,7 +80,7 @@ impl SourceMap {
             json!({"file":path,"start":start,"end":stop,"line":span.line,"col":span.col,"end_line":end.line,"end_col":end.end_col}),
         )
     }
-    pub(super) fn selection_sites(&self, bytes: &[u8]) -> Result<Value, String> {
+    fn selection_sites(&self, bytes: &[u8]) -> Result<Value, String> {
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
         let mut lines = LineStarts::new();
         let tokens = self.token_selections(&plan, &mut lines)?;
@@ -210,31 +218,28 @@ impl SourceMap {
         lines: &mut LineStarts,
     ) -> Result<Value, String> {
         let mut tokens = serde_json::Map::new();
-        for (source, text) in self.sources.texts.iter().enumerate() {
-            if !self
-                .sources
-                .home(source)
-                .is_some_and(|p| p.ends_with(".forma"))
-            {
-                continue;
-            }
-            let design = exact_forma::parse(text).map_err(|e| format!("{e:?}"))?;
-            if !design.tokens.iter().any(|t| !t.whens.is_empty()) {
-                continue;
-            }
-            let folded = exact_forma::traced(|| {
-                exact_forma::check_design(design.clone(), &contract_lower::forma_vocab())
-            })
-            .map_err(|e| format!("{e:?}"))?;
-            let mut range = |line, col| self.declaration_range(source, line, col, lines);
+        if let Some(design) = self
+            .sites
+            .design
+            .as_ref()
+            .filter(|d| d.folded.design.tokens.iter().any(|t| !t.whens.is_empty()))
+        {
+            let folded = &design.folded;
+            let mut range = |line, col| {
+                let (source, line) = design.location(line)?;
+                self.declaration_range(source, line, col, lines)
+            };
             for (id, p) in plan.theme.iter().enumerate() {
                 let name = plan.str(p.name);
-                let Some(index) = folded.tokens.iter().position(|t| t.name == name) else {
+                let Some(index) = folded
+                    .design
+                    .tokens
+                    .iter()
+                    .position(|t| t.name.value == name && design.authored(t.name.line))
+                else {
                     continue;
                 };
-                let Some(token) = design.tokens.iter().find(|t| t.name.value == name) else {
-                    continue;
-                };
+                let token = &folded.design.tokens[index];
                 let mut candidates = vec![range(token.name.line, token.name.col)?];
                 for w in &token.whens {
                     candidates.push(range(w.line, w.col)?)
@@ -260,14 +265,9 @@ impl SourceMap {
                             }
                             seen.push(index);
                             let checked = &folded.tokens[index];
-                            let t = folded
-                                .design
-                                .tokens
-                                .iter()
-                                .find(|t| t.name.value == checked.name)
-                                .ok_or("selected token has no declaration")?;
-                            let which = checked.by_tuple.selected[tuple][side];
-                            let (line, col, value) = match which {
+                            let t = &folded.design.tokens[index];
+                            let trace = &checked.by_tuple;
+                            let (line, col, value) = match trace.selected[tuple][side] {
                                 Some(i) => {
                                     let w = &t.whens[i];
                                     (w.line, w.col, &w.value.value)
@@ -275,11 +275,30 @@ impl SourceMap {
                                 None => (t.name.line, t.name.col, &t.value.value),
                             };
                             links.push(range(line, col)?);
-                            for word in
-                                value.split(|c: char| !c.is_alphanumeric() && !"._-".contains(c))
-                            {
-                                if let Some(i) = folded.tokens.iter().position(|t| t.name == word) {
-                                    walk(i, tuple, side, folded, range, seen, links)?
+                            // The tuple records both schemes. Follow only names in this side's winner.
+                            let names = |name: &str| {
+                                value
+                                    .split(|c: char| !c.is_alphanumeric() && !"._-".contains(c))
+                                    .any(|word| word == name)
+                            };
+                            if let Some(&at) = trace.at.get(tuple) {
+                                for &i in &trace.reads[at as usize].0 {
+                                    let i = i as usize;
+                                    if trace.selected[tuple][0] == trace.selected[tuple][1]
+                                        || names(&folded.tokens[i].name)
+                                        || names(&folded.design.tokens[i].name.value)
+                                    {
+                                        walk(i, tuple, side, folded, range, seen, links)?
+                                    }
+                                }
+                            }
+                            for dial in &folded.design.dials {
+                                let name = &dial.name;
+                                if checked.reads.contains(&name.value) && names(&name.value) {
+                                    let link = range(name.line, name.col)?;
+                                    if !links.contains(&link) {
+                                        links.push(link);
+                                    }
                                 }
                             }
                             Ok(())
@@ -288,7 +307,7 @@ impl SourceMap {
                             index,
                             tuple,
                             side,
-                            &folded,
+                            folded,
                             &mut range,
                             &mut vec![],
                             &mut links,

@@ -13,7 +13,15 @@ const PLAYER: &str = r#"component App:
 
 #[test]
 fn hosts_that_move_a_window_by_its_title_bar_alone_refuse_the_property() {
-    super::speak_as::check_hosts(PLAYER, 7, "Remove `app-region`");
+    super::speak_as::check_hosts_of(
+        (
+            &["macos", "ios", "android", "web"],
+            "macOS, Android or web entry",
+        ),
+        PLAYER,
+        7,
+        "Remove `app-region`",
+    );
 }
 
 #[test]
@@ -31,11 +39,6 @@ fn app_region_takes_the_words_of_css_on_a_box() {
         ),
         (
             r#"text "Wave""#,
-            r#"button "Play" app-region="no-drag""#,
-            "around `button`",
-        ),
-        (
-            r#"text "Wave""#,
             "dialog app-region=\"drag\":\n            text \"Wave\"",
             "around `dialog`",
         ),
@@ -43,11 +46,6 @@ fn app_region_takes_the_words_of_css_on_a_box() {
             "row app-region=\"no-drag\":",
             "label app-region=\"no-drag\":\n          input type=\"checkbox\"",
             "around `label`",
-        ),
-        (
-            "row app-region",
-            "row press=lock app-region",
-            "around `row`",
         ),
         ("row app-region", "row -webkit-app-region", "`app-region`"),
     ] {

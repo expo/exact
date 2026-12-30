@@ -1,5 +1,5 @@
 //! `elementsFromPoint` in a real window (LLP 1172.002 E7).
-use super::super::layers::tests::{in_window, labelled, Hand};
+use super::super::layers::tests::{in_app, in_window, labelled, Hand};
 use super::*;
 
 const PAGE: &str = r#"component App:
@@ -133,5 +133,137 @@ fn a_point_finds_what_the_pointer_is_over_when_the_page_has_scrolled() {
         "scroll::point_tests::a_point_finds_what_the_pointer_is_over_when_the_page_has_scrolled",
         contract::compile(TALL).unwrap(),
         look_under_a_scrolled_page(),
+    );
+}
+
+const OVER: &str = r#"component App:
+  state seen = "Saw nothing"
+  action look(id: string, e: MouseEvent):
+    let at = frame(id)
+    let inside = e.clientX >= at.x && e.clientX < at.x + at.width && e.clientY >= at.y && e.clientY < at.y + at.height
+    seen = `Saw ${elementsFromPoint(e.clientX, e.clientY).join(" ")} ${inside ? "in" : "out"}`
+  action ask:
+    showModal("ask")
+  view:
+    column id="page" width="100%":
+      text seen
+      button "Low" id="low" press=look("low") width=80 height=40 margin-left=150 translate="100px 25%"
+      button "Turned" id="turned" press=look("turned") width=120 height=40 margin-left=100 rotate="90deg" margin-top=60 margin-bottom=60
+      button "Menu" popovertarget="menu" width=100 height=40
+      button "Ask" press=ask width=100 height=40
+      column id="menu" popover="auto" role="menu" position="absolute" width=160:
+        button "Copy" id="copy" role="menuitem" press=look("copy") height=40
+        button "Save" id="save" role="menuitem" press=look("save") height=40
+      for n in range(20) key=n:
+        button id=`row-${n}` press=look(`row-${n}`) width=200 height=60:
+          text `Row ${n}`
+      dialog id="ask" aria-label="Ask" width=300 height=200:
+        button "First" id="first" press=look("first") height=40
+        button "Second" id="second" press=look("second") height=40 margin-top=40
+"#;
+
+/// Scroll, and wait until the window has laid out what moved.
+async fn scroll(axis: &gtk4::Adjustment, to: f64) {
+    axis.set_value(to);
+    glib::timeout_future(std::time::Duration::from_millis(100)).await;
+    assert_eq!(axis.value(), to);
+}
+
+async fn look_at_what_is_over_the_page() {
+    let hand = Hand::opened("Low").await;
+    let row = labelled(hand.0.upcast_ref(), "Low").unwrap();
+    let page = row.ancestor(ScrolledWindow::static_type()).unwrap();
+    let page = page.downcast::<ScrolledWindow>().unwrap().vadjustment();
+    // GTK draws and hits each of them where its transform puts it.
+    hand.click("1", "Low").await;
+    hand.shows("Saw low page in").await;
+    hand.click("1", "Turned").await;
+    hand.shows("Saw turned page in").await;
+    // A row is under the end of the menu.
+    for (id, found) in [("Copy", "copy menu page"), ("Save", "save menu row-0 page")] {
+        hand.click("1", "Menu").await;
+        hand.shows(id).await;
+        hand.click("1", id).await;
+        hand.shows(&format!("Saw {found} in")).await;
+        hand.key("Escape").await;
+    }
+    scroll(&page, 180.).await;
+    hand.click("1", "Row 1").await;
+    hand.shows("Saw row-1 page in").await;
+    hand.0.close();
+}
+
+async fn look_in_a_dialog() {
+    let hand = Hand::opened("Low").await;
+    hand.click("1", "Ask").await;
+    for id in ["First", "Second"] {
+        hand.shows(id).await;
+        hand.click("1", id).await;
+        let id = id.to_lowercase();
+        hand.shows(&format!("Saw {id} ask in")).await;
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_point_and_a_frame_agree_with_the_window_in_a_dialog() {
+    in_window(
+        "scroll::point_tests::a_point_and_a_frame_agree_with_the_window_in_a_dialog",
+        contract::compile(OVER).unwrap(),
+        look_in_a_dialog(),
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_point_and_a_frame_agree_with_the_window_in_menus_and_moved_boxes() {
+    in_app(
+        "scroll::point_tests::a_point_and_a_frame_agree_with_the_window_in_menus_and_moved_boxes",
+        contract::compile(OVER).unwrap(),
+        look_at_what_is_over_the_page(),
+        |app, plan| start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+    );
+}
+
+const QUIET: &str = r#"component App:
+  state seen = "Saw nothing"
+  action measure:
+    seen = `At ${round(frame("deep").y)}`
+  view:
+    column width="100%":
+      scroll width=200 height=300 flex-shrink=0:
+        column height=180 flex-shrink=0
+        button "Deep" id="deep" press=measure width=100 height=40 flex-shrink=0
+        column height=400 flex-shrink=0
+      text seen
+      text "End" margin-top=2000
+"#;
+
+async fn measure_after_quiet_scrolls() {
+    let hand = Hand::opened("Deep").await;
+    let [port, page] = ["Deep", "Saw nothing"].map(|text| {
+        let inside = labelled(hand.0.upcast_ref(), text).unwrap();
+        let port = inside.ancestor(ScrolledWindow::static_type()).unwrap();
+        port.downcast::<ScrolledWindow>().unwrap().vadjustment()
+    });
+    hand.click("1", "Deep").await;
+    hand.shows("At 180").await;
+    scroll(&port, 30.).await;
+    hand.click("1", "Deep").await;
+    hand.shows("At 150").await;
+    scroll(&page, 100.).await;
+    hand.click("1", "Deep").await;
+    hand.shows("At 50").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_frame_follows_scrolls_that_no_handler_hears() {
+    in_window(
+        "scroll::point_tests::a_frame_follows_scrolls_that_no_handler_hears",
+        contract::compile(QUIET).unwrap(),
+        measure_after_quiet_scrolls(),
     );
 }

@@ -1,0 +1,14 @@
+use Viewfinder as camera-preview, takePhoto from "@exact/media"
+use detectBarcodes, DetectedBarcodes from "@exact/vision"
+
+component App:
+  mutation shot as shape string then review
+  mutation codes as shape DetectedBarcodes
+  action capture:
+    send shot = takePhoto()
+  action review:
+    send codes = detectBarcodes(image=(shot ?? ""))
+  view:
+    column:
+      camera-preview(src=(shot ?? ""), width="100%", height=320)
+      button "Take photo" press=capture

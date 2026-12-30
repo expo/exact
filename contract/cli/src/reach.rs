@@ -20,6 +20,7 @@ pub(crate) fn from_manifest(
     plan: &mut Plan,
     manifest: &Manifest,
     sources: &crate::sources::Sources,
+    account_actor: bool,
 ) -> Result<(), Vec<CompileError>> {
     let refused = |id: &str, message: String| {
         vec![CompileError {
@@ -53,7 +54,7 @@ pub(crate) fn from_manifest(
             errors
         };
         manifest
-            .admit_data_actor(file.collections().is_empty(), true)
+            .admit_data_actor(file.collections().is_empty() || account_actor, true)
             .map_err(error)?;
         if plan
             .routes
@@ -76,6 +77,11 @@ pub(crate) fn from_manifest(
             if !exact_core_plan::app_source_names(plan).any(|s| s == name)
                 || !app_root.join("app.ts").is_file()
             {
+                if app_root.join("app.rs").is_file() && !app_root.join("app.ts").is_file() {
+                    return Err(error(
+                        "Remove dataActor from app.json, or move its sources to app.ts; a data actor cannot use app.rs.".into(),
+                    ));
+                }
                 return Err(error(format!(
                     "Declare `{name}` as an app source in Contract and export it from app.ts."
                 )));

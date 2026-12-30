@@ -1337,6 +1337,21 @@ fn an_edit_shows_in_a_text_as_wide_as_all_its_words() {
     }
 }
 
+/// A row shrinks such a text to its longest word.
+#[test]
+fn an_edit_shows_in_the_longest_word_of_a_text_as_wide_as_all_its_words() {
+    let [unbroken, broken] = wrapping_columns::UNBROKEN;
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        let mut s = style(display);
+        s.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
+        let narrow = sized(px(60.), LengthValue::Auto);
+        let tree = block(vec![node(narrow, vec![row(vec![text(s, unbroken)])])]);
+        let edits = [broken, unbroken, broken].map(|words| Edit::Text(3, words));
+        assert_fresh(tree.clone(), &edits);
+        assert_kept(&tree, &edits);
+    }
+}
+
 /// The last edit lays out a box twice in one turn. The text in it keeps no answer from before the
 /// edit.
 #[test]
@@ -1363,4 +1378,24 @@ fn an_edit_leaves_no_older_answer_in_a_record() {
         Edit::Text(4, 5),
     ];
     assert_kept(&root, &edits);
+}
+
+/// One turn gives the root another width and edits a box in it. The resize before it waits, and is
+/// recorded between the two. An answer at the earlier width is of the content before the edit.
+#[test]
+fn a_new_width_with_an_edit_leaves_no_answer_of_the_width_before() {
+    let root = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    // With few boxes the edit records all that waits, with many only what is around it.
+    for groups in [1, 8] {
+        let rows = || (0..8).map(|_| block(vec![text(style(Display::Block), 5)]));
+        let page = block((0..groups).map(|_| block(rows().collect())).collect());
+        let edits = [
+            root(120.),
+            Edit::AtOnce(vec![root(160.), Edit::Text(3, 1)]),
+            Edit::Text(3, 5),
+            root(120.),
+        ];
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
 }

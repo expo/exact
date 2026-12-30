@@ -53,7 +53,7 @@ pub fn session(choice: Option<&str>) -> String {
 const BUNDLED_SESSION: &str = r#"let soundSession: (playback: Bool, mixes: Bool) = {
   let name = Bundle.main.url(forResource: "audio_session", withExtension: nil)
     .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-  return (name.hasPrefix("playback"), name == "playback-mix")
+  return bundledSoundSession(name)
 }()
 "#;
 

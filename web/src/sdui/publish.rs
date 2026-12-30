@@ -16,7 +16,7 @@ use crate::sdui::{
     emit_module_js, CELL_GRAPH_MJS, CHART_MJS, DIAGRAM_MJS, HOST_CORE_MJS, MATH_MJS,
     SURFACE_HOST_MJS,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 fn surface(plan: &crate::plan::Plan, site: usize) -> Option<&'static str> {
     let tag =
@@ -261,12 +261,21 @@ fn inline_hashes<'a>(
     })
 }
 
-/// Attach SDUI modules, the integrity map and the document policy.
-pub(crate) fn attach(
-    document_files: &BTreeSet<String>,
+/// The first script element of `head`, whose attributes and text have no literal `<`.
+fn first_script(head: &str) -> Option<&str> {
+    let at = head.find("<script")?;
+    head[at..].split_inclusive("</script>").next()
+}
+
+/// Attach SDUI modules, the integrity map and the document policy. `heads` are the parts of the
+/// document heads that can hold a script, in document order.
+pub(crate) fn attach<'a>(
+    document_files: impl IntoIterator<Item = &'a String>,
+    heads: [&str; 2],
     files: &mut BTreeMap<String, Vec<u8>>,
     custom: bool,
-    local_workers: bool,
+    links_wasm: bool,
+    workers: crate::chunk_api::Workers,
 ) -> Result<(), String> {
     let mut modules = BTreeMap::new();
     let mut module_meta = serde_json::Map::new();
@@ -297,7 +306,7 @@ pub(crate) fn attach(
     files.insert("sdui/exact-stream.mjs".into(), stream.into_bytes());
 
     let mut policies = serde_json::Map::new();
-    let owned_worker = local_workers || crate::offline::links_worker(files);
+    let owned_worker = workers.own || crate::offline::links_worker(files);
     for doc_file in document_files {
         let Some(raw) = files.get_mut(doc_file) else {
             continue;
@@ -309,7 +318,10 @@ pub(crate) fn attach(
         let Some(head_close) = updated.find("</head>") else {
             continue;
         };
-        updated.insert_str(head_close, &scripts.html);
+        // The map precedes classic scripts too, because `import()` in one can load the library.
+        let mut head_scripts = heads.into_iter().filter_map(first_script);
+        let first = head_scripts.find_map(|script| updated[..head_close].find(script));
+        updated.insert_str(first.unwrap_or(head_close), &scripts.html);
 
         let style_hashes: Vec<_> = inline_hashes(&updated, "style", |_| true).collect();
         let mut script_hashes = vec![scripts.map_hash.clone()];
@@ -326,6 +338,10 @@ pub(crate) fn attach(
             inline_script_digests: &script_refs,
             inline_style_digests: &style_refs,
             allow_self_scripts: true,
+            caps: crate::chunk_api::ChunkCapabilities {
+                links_wasm: links_wasm || workers.verified,
+                links_verified_workers: workers.verified,
+            },
             ..Default::default()
         };
         let csp = sdui_policy(&policy, owned_worker)

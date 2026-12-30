@@ -1,6 +1,9 @@
 #![allow(dead_code)]
-use exact_game_3d::{Animate, AnimationState, ModelAssets, ModelLook, Shadows, Solids, Sun};
-use exact_game_asset::{Cells, Entry, Kind, Model, Place, Sampling, Shelf, START};
+use exact_game_3d::{
+    Animate, Animated, AnimationState, ModelAssets, ModelLook, Shadows, Solids, Sun,
+};
+use exact_game_asset::START;
+use exact_game_asset::{Cells, Entry, Kind, Model, Place, Sampling, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing};
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
@@ -184,17 +187,65 @@ pub fn renderer_for<const LAMPS: bool, const SOCKETS: bool>(
     Option<AnimationState>,
     Option<exact_game_asset::Missed>,
 ) {
+    let build = |solids: Solids, assets| {
+        let (mut solids, state) = if SOCKETS {
+            solids.socket_models(assets, capacity, rows)
+        } else {
+            solids.animated_models(assets, capacity, rows)
+        }
+        .unwrap();
+        if LAMPS && SOCKETS {
+            solids.socket_lamps();
+        }
+        let assets = state.assets().clone();
+        (solids, state, assets)
+    };
+    let lamps = LAMPS && !SOCKETS;
+    renderer_built(args, records, animate.then_some(build), lamps, cull)
+}
+
+/// `animate` builds the animated producer, its state and its catalogue.
+pub fn renderer_built<L>(
+    args: Args,
+    records: Vec<(u64, Vec<u8>)>,
+    animate: Option<
+        impl FnOnce(Solids, ModelAssets) -> (Solids<Animated>, AnimationState<L>, ModelAssets<Animated>),
+    >,
+    lamps: bool,
+    cull: bool,
+) -> (
+    Renderer,
+    Option<AnimationState<L>>,
+    Option<exact_game_asset::Missed>,
+) {
     let entries: Vec<_> = records
         .iter()
         .map(|(handle, bytes)| entry(*handle, bytes))
         .collect();
+    renderer_listed(args, (records, entries), animate, lamps, cull)
+}
+
+/// [`renderer_built`] with the records' catalogue rows given.
+pub fn renderer_listed<L>(
+    args: Args,
+    (records, entries): (Vec<(u64, Vec<u8>)>, Vec<Entry>),
+    animate: Option<
+        impl FnOnce(Solids, ModelAssets) -> (Solids<Animated>, AnimationState<L>, ModelAssets<Animated>),
+    >,
+    lamps: bool,
+    cull: bool,
+) -> (
+    Renderer,
+    Option<AnimationState<L>>,
+    Option<exact_game_asset::Missed>,
+) {
     let catalogue = exact_game_asset::catalogue::write(256, [0; 2], &entries, &[]);
     let assets = ModelAssets::new(Shelf::default(), &catalogue).unwrap();
     let mut solids = Solids::new();
     if cull {
         solids.cull();
     }
-    if LAMPS && !SOCKETS {
+    if lamps {
         solids.lamps();
     }
     if args.shadows {
@@ -208,19 +259,11 @@ pub fn renderer_for<const LAMPS: bool, const SOCKETS: bool>(
         solids.shadows(Shadows::new().size(64).cascades(1).distance(10.0));
     }
     let mut r = Renderer::new(Default::default(), 1, 1);
-    let (state, refusal) = if animate {
-        let (mut solids, state) = if SOCKETS {
-            solids.socket_models(assets, capacity, rows)
-        } else {
-            solids.animated_models(assets, capacity, rows)
-        }
-        .unwrap();
-        if LAMPS && SOCKETS {
-            solids.socket_lamps();
-        }
+    let (state, refusal) = if let Some(animate) = animate {
+        let (solids, state, assets) = animate(solids, assets);
         r.add(solids);
         r.add(Post::builtins().lit());
-        let mut arrival = state.assets().group("start", 65536).unwrap();
+        let mut arrival = assets.group("start", 65536).unwrap();
         let refusal = entries
             .iter()
             .zip(&records)

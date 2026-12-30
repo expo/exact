@@ -44,6 +44,21 @@ fn a_timer_wakes_the_session_when_its_deadline_is_due() {
 }
 
 #[test]
+fn frame_counts_stay_zero_after_refresh() {
+    let plan = contract::compile(include_str!("../api/tests/window-frames.contract")).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("api/tests");
+    let app = exact_linux_api::describe(&root, &plan, false).unwrap();
+    assert_eq!(app.provider(&plan), exact_linux_api::Provider::Commands);
+    let links = exact_linux_api::window_links(&plan);
+    let mut host: Host = Host::boot_product(plan, "/", (), (), support::SMALL, links).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "counts"), "0: 0 of 0");
+    host.press(host.find("read").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "counts"), "1: 0 of 0");
+}
+
+#[test]
 fn a_page_with_no_timer_arms_no_wake() {
     let mut host = boot("component App\n  view\n    text \"Page\"\n");
     host.lend_clock(Box::new(|| 0.0)).unwrap();
@@ -890,5 +905,43 @@ fn reversing_into_an_uneven_section_keeps_the_first_surviving_row() {
             assert_eq!(actual, y + (from - wanted as f32), "{key} from {from}");
         }
         assert!(sections.len() >= 2);
+    }
+}
+
+#[test]
+fn visible_keys_change_inside_a_mounted_window() {
+    let mut host = boot(
+        r#"type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("rows", threshold=0.5) as shape Seen
+  view:
+    column:
+      text (seen.scroll?.visibleKeys ?? []).join(",") testId="keys"
+      list id="rows" testId="list" virtualized=true listStyle="none" height=80 estimated-item-height=40:
+        for n in range(200) key=n:
+          text `Row ${n}` height=40
+"#,
+    );
+    let list = host.find("list").unwrap();
+    assert_eq!(text(&host, "keys"), "0,1");
+    for (offset, keys) in [
+        (19., "0,1"),
+        (20., "0,1,2"),
+        (21., "1,2"),
+        (20., "0,1,2"),
+        (19., "0,1"),
+        (1000., "25,26"),
+    ] {
+        host.report_scroll(
+            list,
+            ScrollPosition {
+                offset,
+                maximum: 7920.,
+            },
+        )
+        .unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "keys"), keys, "offset {offset}");
     }
 }

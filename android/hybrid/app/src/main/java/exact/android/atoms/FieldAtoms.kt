@@ -16,6 +16,9 @@ import android.text.Spanned
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
@@ -29,7 +32,7 @@ import org.json.JSONArray
 
 internal object AtomNative {
     /** Rows of the start, the end, the look, the label and the name of each atom of a field's text. */
-    @JvmStatic external fun tokens(source: String, kinds: String, faces: String): String
+    @JvmStatic external fun tokens(source: String, kinds: String, faces: String, plain: Boolean): String
 }
 
 /** What a pill of a field covers: its characters, the index of what draws it, its label and its name. */
@@ -42,13 +45,16 @@ internal class Token(row: JSONArray) {
 
 /** What a field's atoms look like: a row for each kind, then for each face (LLP 1045.000). */
 internal class FieldAtoms(
-    wire: String, private val dark: Boolean, private val read: (String, String, String) -> String = AtomNative::tokens,
+    wire: String, private val dark: Boolean, private val read: (String, String, String, Boolean) -> String = AtomNative::tokens,
 ) {
     private val table = JSONArray(wire)
     private val rows: List<JSONArray> = table.getJSONArray(2).let { rows -> List(rows.length(), rows::getJSONArray) }
 
-    fun tokens(text: String): List<Token> {
-        val found = JSONArray(read(text, table.getString(0), table.getString(1)))
+    val hearsPress = rows.any { it.optJSONArray(14) != null }
+    val tables = table.getString(0) to table.getString(1)
+
+    fun tokens(text: String, plain: Boolean): List<Token> {
+        val found = JSONArray(read(text, tables.first, tables.second, plain))
         return List(found.length()) { Token(found.getJSONArray(it)) }
     }
 
@@ -66,7 +72,7 @@ internal class FieldAtoms(
 /** What a pill is drawn from. A pill that is still the same keeps its span, so its line is not laid out again. */
 private data class PillStyle(
     val atoms: FieldAtoms, val look: Int, val label: String, val name: String, val rtl: Boolean,
-    val size: Float, val font: Typeface?, val spacing: Float, val locales: LocaleList, val ink: Int, val limit: Int,
+    val size: Float, val font: Typeface?, val spacing: Float, val locales: LocaleList, val ink: Int, val limit: Int, val struck: Boolean,
 )
 
 /** Draws a pill over its source, which stays in the editor. The clipboard receives the source alone. */
@@ -82,12 +88,87 @@ private class PillSpan(val style: PillStyle, paint: TextPaint, density: Float, a
 private fun Spanned.pillAround(at: Int): IntRange? =
     pills(at, at).map(::rangeOf).firstOrNull { at > it.first && at <= it.last }
 
+/** Resolve the same source offsets for the toolbar history and the editable. */
+internal fun Spanned.pillEditRange(start: Int, end: Int): Pair<Int, Int>? {
+    val last = pillAround(end)
+    val first = if (start == end) last else pillAround(start)
+    if (first == null && last == null) return null
+    val right = last?.let { it.last + 1 } ?: end
+    val from = if (start == end) right else first?.first ?: start
+    return from to right
+}
+
 private fun Spanned.pills(start: Int, end: Int): Array<PillSpan> = getSpans(start, end, PillSpan::class.java)
 
 private fun Spanned.rangeOf(pill: PillSpan): IntRange = getSpanStart(pill) until getSpanEnd(pill)
 
 /** An editor that takes each pill as one unit (LLP 1045.000). */
 internal open class PillEditText(context: Context) : EditText(context) {
+    var sendPill: ((String) -> Boolean)? = null
+    private class Touch(val pill: PillSpan, val x: Float, val y: Float, val scroll: Int, var cancelled: Boolean = false)
+    private var down: Touch? = null
+
+    private fun targets(): List<PillSpan> {
+        val text = text ?: return emptyList()
+        if (!isEnabled || sendPill == null || BaseInputConnection.getComposingSpanStart(text) >= 0) return emptyList()
+        if (this is ExactFieldHost.ExactEditText && inImeBatchEdit) return emptyList()
+        // Reused spans keep their insertion order when a pill is added before them.
+        return text.pills(0, text.length).filter { it.atom!!.pressable }.sortedBy(text::getSpanStart)
+    }
+
+    private fun hit(event: MotionEvent): PillSpan? {
+        if (event.x < compoundPaddingLeft || event.x >= width - compoundPaddingRight ||
+            event.y < extendedPaddingTop || event.y >= height - extendedPaddingBottom) return null
+        val x = event.x + scrollX - compoundPaddingLeft
+        val y = event.y + scrollY - totalPaddingTop
+        return targets().firstOrNull { it.box.contains(x, y) }
+    }
+
+    private fun press(pill: PillSpan, meta: Int): Boolean {
+        val text = text ?: return false
+        val range = text.rangeOf(pill)
+        return sendPill?.invoke(pill.atom!!.event(meta, range.first, range.last + 1, text.substring(range))) == true
+    }
+
+    // The editor must never receive the Down of a pill press. It would focus and open the keyboard.
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            down = hit(event)?.let { Touch(it, event.x, event.y, scrollY) }
+        }
+        val touch = down ?: return super.dispatchTouchEvent(event)
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        if (event.pointerCount > 1 || kotlin.math.hypot(event.x - touch.x, event.y - touch.y) > slop) {
+            touch.cancelled = true
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> if (touch.cancelled && event.pointerCount == 1) {
+                val content = layout ?: return true
+                val bottom = content.height - height + totalPaddingTop + totalPaddingBottom
+                val y = touch.scroll + (touch.y - event.y).toInt()
+                scrollTo(scrollX, y.coerceIn(0, maxOf(0, bottom)))
+            }
+            MotionEvent.ACTION_CANCEL -> down = null
+            MotionEvent.ACTION_UP -> {
+                down = null
+                if (!touch.cancelled && hit(event) === touch.pill) press(touch.pill, event.metaState)
+            }
+        }
+        return true
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        targets().forEachIndexed { index, pill ->
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(AX_ATOM + index, pill.style.name))
+        }
+    }
+
+    fun pressNamedPill(action: Int): Boolean {
+        if (action < AX_ATOM) return false
+        val pill = targets().getOrNull(action - AX_ATOM) ?: return false
+        return press(pill, 0)
+    }
+
     /** Undo and Redo write back what was there, which can be part of a token that is a pill now. */
     private var restoring = false
     private var before: IntRange? = null
@@ -105,10 +186,8 @@ internal open class PillEditText(context: Context) : EditText(context) {
         override fun replace(start: Int, end: Int, tb: CharSequence, tbstart: Int, tbend: Int): SpannableStringBuilder {
             // The pills go with the text, also when the same text comes back.
             if (start == 0 && end == length) pillsFor = null
-            val last = if (restoring) null else pillAround(end)
-            val first = if (restoring || start == end) last else pillAround(start)
-            val from = if (start == end) last?.let { it.last + 1 } else first?.first
-            return super.replace(from ?: start, last?.let { it.last + 1 } ?: end, tb, tbstart, tbend)
+            val range = if (restoring) null else pillEditRange(start, end)
+            return super.replace(range?.first ?: start, range?.second ?: end, tb, tbstart, tbend)
         }
     }
 
@@ -245,26 +324,33 @@ internal open class PillEditText(context: Context) : EditText(context) {
         }
     }
 
-    internal fun setPills(atoms: FieldAtoms?, width: Int, size: Float, density: Float, icons: AtomIcons?) {
+    internal fun setPills(atoms: FieldAtoms?, plain: Boolean, width: Int, size: Float, density: Float, icons: AtomIcons?) {
         val text = text ?: return
         if (atoms == null && pillsFor == null || BaseInputConnection.getComposingSpanStart(text) >= 0) return
         val limit = (width - compoundPaddingLeft - compoundPaddingRight).coerceAtLeast(1)
         val source = text.toString()
-        val wanted = atoms?.let { listOf(source, it, size, typeface, letterSpacing, textLocales, currentTextColor, limit) }
+        val wanted = atoms?.let { listOf(source, it, plain, size, typeface, letterSpacing, textLocales, currentTextColor, limit) }
         if (wanted == pillsFor) return
+        val moved = pillsFor?.firstOrNull() != source
         pillsFor = wanted
         val old = text.pills(0, source.length).associateBy { text.rangeOf(it) }.toMutableMap()
         // The editor gives its colour to its own paint only when it draws.
         val ink = TextPaint(paint).also { it.color = currentTextColor }
-        val new = atoms?.tokens(source).orEmpty().mapNotNull { token ->
-            val atom = atoms!!.atom(token.look, size, token.name)
+        val new = atoms?.tokens(source, plain).orEmpty().mapNotNull { token ->
+            val pen = if (plain) ink else text.pillPaint(token.range, ink)
+            val fontSize = if (pen === ink) size else pen.textSize / density
+            val atom = atoms!!.atom(token.look, fontSize, token.name)
             val rtl = if (atom.direction == 0) source.isRtlAt(token.range.first) else atom.direction == 2
             val style = PillStyle(
                 atoms, token.look, token.label, token.name, rtl,
-                size, typeface, letterSpacing, textLocales, currentTextColor, limit,
+                fontSize, pen.typeface, letterSpacing, textLocales, pen.color, limit, pen.isStrikeThruText,
             )
-            if (old[token.range]?.style == style) old.remove(token.range).let { null }
-            else token.range to PillSpan(style, ink, density, atom, icons)
+            if (old[token.range]?.style == style) {
+                // A reused span can move before its new line is drawn.
+                val reused = old.remove(token.range)!!
+                if (moved) reused.box.setEmpty()
+                null
+            } else token.range to PillSpan(style, pen, density, atom, icons)
         }
         if (old.isEmpty() && new.isEmpty()) return
         old.values.forEach(text::removeSpan)
@@ -283,12 +369,26 @@ private fun String.isRtlAt(at: Int): Boolean {
     return TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(this, start, end - start)
 }
 
+internal val SceneNode.atomTables get() = fieldAtoms?.tables
+
 /** Find the pills of the text in the editor. A composition keeps those that it has. */
 internal fun ExactFieldHost.syncPills(binding: ExactFieldHost.FieldBinding) {
     val node = scene.nodes[binding.id]?.takeIf { it.generation == binding.generation } ?: return
     val density = binding.view.resources.displayMetrics.density
     val icons = canvasView?.let { AtomIcons(it.images, it.symbols) }
-    binding.view.setPills(node.fieldAtoms, (node.width * density).toInt(), node.fieldFontSize, density, icons)
+    if (node.fieldAtoms?.hearsPress != true) binding.view.sendPill = null
+    else if (binding.view.sendPill == null) binding.view.sendPill = { payload ->
+        val current = scene.nodes[binding.id]
+        val canvas = canvasView
+        if (canvas == null || current == null || current.generation != binding.generation ||
+            current.inert || current.isDisabled || current.fieldAtoms?.hearsPress != true) false
+        else {
+            canvas.commitGesture(binding.id, ATOM_PRESS, payload)
+            true
+        }
+    }
+    val plain = binding.fieldHints and MARKDOWN_BIT == 0
+    binding.view.setPills(node.fieldAtoms, plain, (node.width * density).toInt(), node.fieldFontSize, density, icons)
 }
 
 internal fun ExactFieldHost.redrawPills(urls: List<String>) = bindings.values.forEach { it.view.redrawPills(urls) }

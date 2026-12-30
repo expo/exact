@@ -688,6 +688,71 @@ fn dispatch_checks_aliases_after_eight_groups_and_buffers() {
     assert!(refusal.reason.starts_with("aliased storage buffer"));
 }
 
+/// A group can outlive its bindings. A dispatch that reads it is refused; setting it is not.
+#[test]
+fn dispatch_refuses_a_destroyed_binding() {
+    let destroyed = |kind, index, other: Option<BindingKind>| {
+        let mut frame = dispatch_alias_frame(other, false, false, false);
+        for command in &mut frame.commands {
+            if let Command::CreateBindGroup(_, _, entries) = command
+                && other == Some(BindingKind::Sampler)
+            {
+                entries[1].resource = BindingResource::Sampler(h(0));
+            }
+        }
+        let sampler = SamplerDesc {
+            address: AddressMode::ClampToEdge,
+            min: Filter::Nearest,
+            mag: Filter::Nearest,
+            mipmap: Filter::Nearest,
+            compare: None,
+        };
+        frame
+            .commands
+            .insert(0, Command::CreateSampler(h(0), sampler));
+        let begin = frame
+            .commands
+            .iter()
+            .position(|c| matches!(c, Command::BeginComputePass(_)))
+            .unwrap();
+        let pass = Frame {
+            commands: frame.commands.split_off(begin),
+            bytes: Vec::new(),
+        };
+        let mut table = ResourceTable::new(1, Capabilities::default());
+        let mut commit = |commands| {
+            let bytes = frame.bytes.clone();
+            let changes = validate(&Frame { commands, bytes }, &table).unwrap();
+            table.commit(changes);
+        };
+        commit(frame.commands);
+        commit(vec![Command::Destroy(kind, h(index))]);
+        let mut unused = pass.clone();
+        unused
+            .commands
+            .retain(|c| !matches!(c, Command::DispatchWorkgroups(..)));
+        validate(&unused, &table).expect("no dispatch reads the group");
+        let refusal = validate(&pass, &table).unwrap_err();
+        assert!(matches!(
+            pass.commands[refusal.command_index as usize],
+            Command::DispatchWorkgroups(..)
+        ));
+        refusal.reason
+    };
+    let read = Some(BindingKind::StorageRead);
+    for (kind, index, other) in [
+        (Kind::Buffer, 0, read),
+        (Kind::Buffer, 1, read),
+        (Kind::Sampler, 0, Some(BindingKind::Sampler)),
+    ] {
+        let reason = destroyed(kind, index, other);
+        assert!(
+            reason.starts_with(&format!("unknown {kind:?} handle {index};")),
+            "{reason}"
+        );
+    }
+}
+
 #[test]
 fn compute_volume_depth_shrinks_while_array_layers_stay_constant() {
     let table = ResourceTable::new(1, Capabilities::default());

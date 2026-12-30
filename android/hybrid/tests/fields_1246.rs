@@ -1381,7 +1381,10 @@ fn android_product_recovers_invalid_text_ink_only_at_mount() {
     let mut session =
         exact_core_plan::boot_selected(&plan, 1, Default::default(), "/", 0., PRODUCT).unwrap();
     assert_eq!(session.journal().len(), 1);
-    assert!(session.journal()[0].contains("using inherited ink"));
+    assert_eq!(
+        session.journal()[0],
+        "view 1: invalid text-color value; unset"
+    );
     session
         .action(ActionsId(0), &[Value::str("#123456")])
         .unwrap();

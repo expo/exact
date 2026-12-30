@@ -169,6 +169,13 @@ impl LaneState {
         }
     }
 
+    /// Whether the items stand the same once the container's stacking size is given as `inner`.
+    /// They align down to the end of that size, or without one to the end of the longest lane.
+    fn stands_in(&self, basis: Option<LayoutUnit>, inner: LayoutUnit, gap: LayoutUnit) -> bool {
+        let past_gap = |size: LayoutUnit| i64::from(size.raw()) + i64::from(gap.raw());
+        basis.map_or(self.end(), past_gap) == past_gap(inner)
+    }
+
     fn checkpoint(&self, item_idx: usize) -> Rc<LaneCheckpoint> {
         Rc::new(LaneCheckpoint {
             item_idx,
@@ -294,6 +301,11 @@ impl Lanes {
         }
     }
 
+    /// Whether nothing changes once the container's content height is given as `inner`.
+    pub fn stand_in_height(&self, basis: Option<LayoutUnit>, inner: LayoutUnit) -> bool {
+        self.grid_axis == 1 || self.state.stands_in(basis, inner, self.gap)
+    }
+
     /// The first and last lines of column lanes. Row lanes align by their items' rows.
     pub fn baselines(&self) -> Option<Baselines> {
         (self.grid_axis == 0).then_some(self.baselines)
@@ -318,7 +330,8 @@ impl GridFrame {
         let mut sizing = AxisSizing::stack(basis, geometry.limits[stack], geometry.align[stack]);
         sizing.fit.ratio_minimum = geometry.ratio_minimum[stack];
         if stack == 1 {
-            sizing.fit.intrinsic_bounds = intrinsic_row_bounds(style, &self.kind);
+            sizing.fit.intrinsic_bounds =
+                intrinsic_row_bounds(style, &self.kind, ctx.tree.calc_table());
         }
         self.axes[stack] = Some(sizing);
 

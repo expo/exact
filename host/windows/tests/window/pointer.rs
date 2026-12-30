@@ -208,3 +208,183 @@ fn seeded_drag_offer_needs_a_native_transfer_presenter() {
         assert!(open(invalid).err().unwrap().contains("drag and drop"));
     }
 }
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+fn overlay(source: &str) -> Display<impl exact_windows::Sources> {
+    struct Overlay;
+    impl exact_windows::Calls for Overlay {
+        fn call(&mut self, _: &str, _: &[exact_plan::Value], _: exact_windows::Answer) {
+            panic!("no calls")
+        }
+    }
+    impl exact_windows::Sources for Overlay {
+        const NAMES: &'static [&'static str] = &[];
+        const DATA: bool = true;
+    }
+
+    Display::with_calls(
+        contract::compile(source).unwrap(),
+        Overlay,
+        (160, 160),
+        96,
+        || {},
+    )
+    .unwrap()
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_follows_state_and_returns_to_an_arrow_on_the_toolbar() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+
+    let source = r#"component App:
+  state shape = "crosshair"
+  action start(e: PointerEvent):
+    shape = shape == "crosshair" ? "move" : "text"
+  view:
+    column:
+      box width=100 height=50 cursor=shape pointerdown=start:
+        box width=20 height=20 cursor="nwse-resize"
+        box width=20 height=20 pointerdown=start
+      box width=100 height=50 cursor="default":
+        link "Next" href="/item" width=30 height=30
+      row:
+        box width=30 height=30 cursor="ns-resize"
+        box width=30 height=30 cursor="ew-resize"
+        box width=30 height=30 cursor="nesw-resize"
+        box width=40 height=30 cursor="crosshair":
+          button "Go" width=40 height=30 cursor="default"
+"#;
+    let mut display = overlay(source);
+    let mut send = |event| {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+        display.host.cursor()
+    };
+    let moved = |x, y| MouseMove(x, y, Held::default(), Button::Up);
+    send(Expose);
+    assert_eq!(send(moved(40, 10)), Cursor::Crosshair);
+    assert_eq!(
+        [send(moved(10, 30)), send(moved(10, 60))],
+        [Cursor::Crosshair, Cursor::Link]
+    );
+    assert_eq!(send(moved(10, 10)), Cursor::NwseResize);
+    send(MouseDown(10, 10, Held::default()));
+    send(Up(10, 10));
+    assert_eq!(send(moved(40, 10)), Cursor::Move);
+    assert_eq!(send(MouseDown(40, 10, Held::default())), Cursor::Text);
+    send(Up(40, 10));
+    assert_eq!(send(moved(40, 60)), Cursor::Arrow);
+    assert_eq!(send(moved(10, 110)), Cursor::NsResize);
+    assert_eq!(send(moved(40, 110)), Cursor::EwResize);
+    assert_eq!(send(moved(70, 110)), Cursor::NeswResize);
+    assert_eq!(send(moved(105, 110)), Cursor::Arrow);
+    assert_eq!(send(moved(140, 110)), Cursor::Arrow);
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_only_changes_keep_the_drag_and_queued_release() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+    let source = r#"component App:
+  state shape = "auto"
+  action start(e: PointerEvent):
+    shape = "move"
+  action drag(e: PointerEvent):
+    shape = "text"
+  action finish(e: PointerEvent):
+    shape = "auto"
+  view:
+    column:
+      box width=100 height=50 pointerdown=start pointermove=drag pointerup=finish pointercancel=start:
+        box width=20 height=20 cursor="nwse-resize"
+      box width=100 height=50 cursor=shape scale=0.8
+      text shape testId="shape"
+"#;
+    let mut display = overlay(source);
+    let show = |frame, _| Ok(frame);
+    display.dispatch(Expose, show).unwrap();
+    let release = display.targets().capture(Up(10, 10));
+    display
+        .dispatch(MouseDown(10, 10, Held::default()), show)
+        .unwrap();
+    assert_eq!(display.host.text("shape").as_deref(), Some("move"));
+    display
+        .dispatch(MouseMove(15, 10, Held::default(), Button::Dragged), show)
+        .unwrap();
+    assert_eq!(display.host.text("shape").as_deref(), Some("text"));
+    display.deliver(release, show).unwrap();
+    assert_eq!(display.host.text("shape").as_deref(), Some("auto"));
+    display
+        .dispatch(MouseMove(10, 60, Held::default(), Button::Up), show)
+        .unwrap();
+    assert_eq!(display.host.cursor(), Cursor::Arrow);
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_clears_an_unknown_state_value() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+    let mut display = overlay(
+        r#"component App:
+  state shape = "move"
+  action clear(key: string, e: KeyboardEvent):
+    shape = `unknown${key}`
+  view:
+    box width=100 height=50 cursor=shape keydown=clear
+"#,
+    );
+    let show = |frame, _| Ok(frame);
+    display.dispatch(Expose, show).unwrap();
+    display
+        .dispatch(MouseMove(10, 10, Held::default(), Button::Up), show)
+        .unwrap();
+    assert_eq!(display.host.cursor(), Cursor::Move);
+    display
+        .dispatch(Stroke("Enter", Held::default(), false), show)
+        .unwrap();
+    assert_eq!(display.host.cursor(), Cursor::Arrow);
+}
+
+#[cfg(feature = "pointers")]
+#[test]
+fn cursor_stays_metadata_on_a_display_without_windows_links() {
+    let plan =
+        contract::compile("component App:\n  view:\n    box width=50 height=50 cursor=\"move\"\n")
+            .unwrap();
+    let mut window = Display::boot(plan.clone(), (100, 100), 96).unwrap();
+    window.dispatch(Expose, |frame, _| Ok(frame)).unwrap();
+    window.host.pointer_move(10., 10.).unwrap();
+    assert_eq!(window.host.cursor(), display::host::pointing::Cursor::Move);
+    let mut host: display::Host = display::Host::boot(plan, "/", (), (), (100, 100)).unwrap();
+    host.frame().unwrap();
+    host.pointer_move(10., 10.).unwrap();
+    assert_eq!(host.cursor(), display::host::pointing::Cursor::Arrow);
+}
+
+#[cfg(all(feature = "pointers", feature = "artwork"))]
+#[test]
+fn cursor_regions_follow_rows_after_scrolling() {
+    use display::host::pointing::Cursor;
+    use exact_windows::Button;
+    let mut display = overlay(
+        r#"component App:
+  view:
+    list listStyle="none" width=100 height=80:
+      for n in range(90) key=n:
+        box width=100 height=40 flex-shrink=0 cursor=(n == 0 ? "move" : "text")
+"#,
+    );
+    let mut send = |event| {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+        display.host.cursor()
+    };
+    send(Expose);
+    let at_top = MouseMove(10, 10, Held::default(), Button::Up);
+    assert_eq!(send(at_top), Cursor::Move);
+    send(Wheel(10, 10, 80.));
+    assert_eq!(send(at_top), Cursor::Text);
+    assert!(!display.host.presented().unwrap().has_only_readonly_rows());
+}

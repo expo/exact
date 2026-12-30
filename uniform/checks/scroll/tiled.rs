@@ -6,8 +6,11 @@ use crate::{
 };
 use exact_gpu_device::*;
 use exact_gpu_metal::MetalDevice;
-use exact_uniform::{Renderer, Tiles};
-use exact_uniform_apple::layers::Host;
+use exact_uniform::{PAGE_WGSL, vertex_layout};
+use exact_uniform_apple::{
+    display::DISPLAY_WGSL,
+    layers::{Gpu, Layers},
+};
 use objc2::{
     AllocAnyThread, define_class, msg_send,
     rc::Retained,
@@ -15,6 +18,8 @@ use objc2::{
     sel,
 };
 use objc2_app_kit::NSScreen;
+use objc2_core_foundation::CFRetained;
+use objc2_core_graphics::CGColorSpace;
 use objc2_foundation::{NSDefaultRunLoopMode, NSRunLoop};
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CALayer};
 use std::{cell::RefCell, time::Instant};
@@ -47,6 +52,7 @@ define_class!(
 pub struct Given {
     root: Retained<CALayer>,
     link: Retained<CADisplayLink>,
+    space: CFRetained<CGColorSpace>,
 }
 // SAFETY: Core Animation's layers may be changed on any thread inside a transaction, and only the
 // frame thread changes this one's sublayers. The link is only used on the frame thread.
@@ -63,23 +69,31 @@ impl Given {
             maximum: rate,
             preferred: rate,
         });
-        Self { root, link }
+        let space = screen.colorSpace().and_then(|space| space.CGColorSpace());
+        let space = space.expect("the colours of the screen");
+        let space = space.into();
+        Self { root, link, space }
     }
 }
 
 /// Scrolls the list for `seconds` on this thread, and reports.
 pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
-    let shader = baked(&std::env::current_exe().unwrap().with_extension("shader"));
-    let key = shader.reflection.key;
+    let shaders = vec![
+        baked("shader", PAGE_WGSL, &[vertex_layout()]),
+        baked("display", DISPLAY_WGSL, &[]),
+    ];
+    let used = [0, 1].map(|at: usize| shaders[at].reflection.key);
     let mut device = MetalDevice::new(Capabilities::default()).unwrap();
-    device.register_shaders(vec![shader]).unwrap();
+    device.register_shaders(shaders).unwrap();
     eprintln!("{}, {rate} frames a second, {scale}x", device.name());
     let [width, height] = WINDOW.map(|side| side * scale);
     given.root.setGeometryFlipped(true);
-    let mut host = Host::new(device, given.root);
-    host.fit(Size { width, height }, scale.into());
+    let mut gpu = Gpu::open(device, used, Capabilities::default());
+    let mut layers = Layers::new(given.root);
+    layers.fit(Size { width, height }, scale.into());
+    gpu.show_on(&given.space);
     let mut list = List::new(scale, rows);
-    let mut tiles = Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 16));
+    let mut tiles = gpu.tiles();
     let mut workers = Workers::start();
     let opened = Instant::now();
     let mut begun: Option<Instant> = None;
@@ -95,7 +109,7 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         let t = begun.map_or(0., |begun| begun.elapsed().as_secs_f64());
         if t >= seconds {
             println!("stop");
-            let held = host.device.current_allocated_size().unwrap() as f64 / 1e6;
+            let held = gpu.device.current_allocated_size().unwrap() as f64 / 1e6;
             println!("GPU memory {held:.0} MB, {late} refreshes with a tile missing");
             report(
                 std::mem::take(&mut refreshes),
@@ -112,7 +126,9 @@ pub fn frames(given: Given, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         let down = -(at * f64::from(scale)).round() as i32;
         let node = list.node;
         let scrolled = |of| [0, if of == node { down } else { 0 }];
-        let plan = host.refresh(&mut tiles, Some([255; 3]), scrolled, |_| None, &[]);
+        let ground = Some([255; 3]);
+        let plan = layers.refresh(&mut gpu, &mut tiles, ground, scrolled, |_| None, &[]);
+        gpu.flush();
         workers.serve(plan.wanted, |key, pixels| tiles.give(key, pixels));
         if begun.is_some() {
             late += usize::from(plan.late);

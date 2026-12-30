@@ -7,7 +7,7 @@ fn uikit_links(column: StyleColumn) -> exact_core_plan::Links {
 }
 
 #[test]
-fn file_listeners_and_switch_press_need_no_carried_properties() {
+fn file_listeners_and_toggle_presses_need_no_carried_properties() {
     let plan = contract::compile(
         r#"component App:
   state cancelled = false
@@ -21,6 +21,8 @@ fn file_listeners_and_switch_press_need_no_carried_properties() {
       input type="file" error=failed aria-label="Retry"
       input type="checkbox" switch press=stop aria-label="Stop"
       input type="checkbox" switch aria-label="Unbound"
+      input type="checkbox" press=stop aria-label="Stop"
+      input type="checkbox" aria-label="Unbound"
 "#,
     )
     .unwrap();
@@ -53,6 +55,8 @@ fn file_listeners_and_switch_press_need_no_carried_properties() {
             (Kind::File, Some(256)),
             (Kind::Switch, Some(128)),
             (Kind::Switch, None),
+            (Kind::Checkbox, Some(128)),
+            (Kind::Checkbox, None),
         ]
     );
 }
@@ -75,6 +79,8 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
   view:
     column:
       input type="file" multiple change=picked aria-label="Upload" testId="plain"
+      input type="file" webkitdirectory=true error=failed aria-label="Folder" testId="folder"
+      input type="file" accept=(replaced ? ".csv" : "image/*") aria-label="Photo" testId="photo"
       if replaced:
         input type="file" cancel=cancelled error=failed aria-label="New draft" testId="replacement"
       else:
@@ -109,6 +115,8 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     let flags = |id| scene.row::<exact_scene::FormControl>(id).unwrap().0.flags;
     assert_eq!(flags(find("plain")), 32);
     assert_eq!(flags(file), 32 | 64 | 256);
+    let folder = find("folder");
+    assert_eq!((flags(folder), flags(find("photo"))), (256 | 512, 1024));
     let target = Target::new(scene.header.revision, file, node.generation);
     let post = |engine: &mut CoreEngine, target: Target, kind, value: &str| {
         let event = Event::Native {
@@ -122,19 +130,36 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
             Verdict::Queued
         );
     };
-    let other = Target::new(
-        scene.header.revision,
-        log,
-        scene.item(log).unwrap().node.generation,
+    let at = |id| {
+        Target::new(
+            scene.header.revision,
+            id,
+            scene.item(id).unwrap().node.generation,
+        )
+    };
+    post(
+        &mut engine,
+        at(folder),
+        NativeEvent::FileError,
+        "too-many-files",
     );
-    post(&mut engine, other, NativeEvent::FileCancel, "");
+    assert_eq!(engine.run(), Verdict::Accepted);
+    post(&mut engine, at(log), NativeEvent::FileCancel, "");
     assert_eq!(engine.run(), Verdict::Dropped);
+    apply_next(&mut engine, &mut scene);
+    assert_eq!(
+        scene.row::<exact_scene::Text>(log).unwrap().1,
+        "too-many-files "
+    );
     post(&mut engine, target, NativeEvent::FileCancel, "unexpected");
     assert_eq!(engine.run(), Verdict::AppRefused);
     post(&mut engine, target, NativeEvent::FileCancel, "");
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut scene);
-    assert_eq!(scene.row::<exact_scene::Text>(log).unwrap().1, "cancel ");
+    assert_eq!(
+        scene.row::<exact_scene::Text>(log).unwrap().1,
+        "too-many-files cancel "
+    );
     post(&mut engine, target, NativeEvent::FileError, "private.txt");
     assert_eq!(engine.run(), Verdict::AppRefused);
     post(&mut engine, target, NativeEvent::FileError, "");
@@ -142,7 +167,7 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     apply_next(&mut engine, &mut scene);
     assert_eq!(
         scene.row::<exact_scene::Text>(log).unwrap().1,
-        "cancel copy-failed "
+        "too-many-files cancel copy-failed "
     );
     let wire = [
         "app:/tmp/picked/a/0",
@@ -169,6 +194,6 @@ fn file_picker_cancels_only_on_the_original_mount_and_preserves_selection_order(
     assert!(engine.take_revision().unwrap().is_none());
     assert_eq!(
         scene.row::<exact_scene::Text>(log).unwrap().1,
-        "cancel copy-failed one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
+        "too-many-files cancel copy-failed one.png,two.jpg app:/tmp/picked/a/0 image/png 15,app:/tmp/picked/a/1 image/jpeg 24"
     );
 }

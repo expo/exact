@@ -190,14 +190,14 @@ pub(super) fn template_selection(
 pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<bool> {
     // A literal prop comparison is also fixed for the cold session, but
     // only a router read (possibly through a derive) ties a guard to a route.
-    // Short-circuit and/or save an operand in a local.
+    // A conditional can skip a route read, even without a saved local.
     let router = u64::from(plan.router?.0);
     let mut reads_router = false;
     let mut short_circuit = false;
     for i in active::walk(plan, vec![code]) {
         match i.op {
             Opcode::LoadSlot if i.args[0] == router => reads_router = true,
-            Opcode::BindLocal => short_circuit = true,
+            Opcode::BindLocal | Opcode::JumpIfFalse => short_circuit = true,
             Opcode::Field if i.args[0] == 1 => {}
             Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
                 Some(Stdlib::Top | Stdlib::StartsWith | Stdlib::EndsWith) => {}
@@ -214,7 +214,6 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
             | Opcode::LoadLocal
             | Opcode::DropLocal
             | Opcode::Jump
-            | Opcode::JumpIfFalse
             | Opcode::Return => {}
             _ => return None,
         }

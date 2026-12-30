@@ -3,7 +3,7 @@
 use crate::test_driver::CompileMode;
 use crate::test_faults::Faults;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
-use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
+use exact_engine_carrier::{Answered, Asked, Carrier, Given, Heard, Nothing, SourceHost};
 use exact_session_host::HostWake;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -132,11 +132,18 @@ pub(crate) type ModuleNotice = Arc<dyn Fn(Heard) + Send + Sync>;
 enum Running {
     Process(Carrier),
     Module(ModuleAsk),
-    /// Answers on the session's thread.
-    Inline(ModuleWorker, ModuleNotice),
+    /// Answers on the session's thread, with the verifier's answers to direct package calls.
+    Inline(
+        ModuleWorker,
+        ModuleNotice,
+        Option<crate::test_driver::DirectAnswers>,
+    ),
     /// The functions of `app.ts`, whose requests the session answers.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Script(crate::scripts::Scripts),
+    /// Compiled app code (`app.rs`, `app.c`, `app.swift`), alone or beside `app.ts`.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Libraries(crate::libraries::HostlessLibraries),
 }
 
 /// Whether a reply will come.
@@ -145,7 +152,7 @@ fn post(running: &mut Running, issued: Issued, asked: Asked) -> bool {
     match running {
         Running::Process(process) => drop(process.ask(&asked)),
         Running::Module(ask) => ask(asked),
-        Running::Inline(worker, hear) => {
+        Running::Inline(worker, hear, _) => {
             let Asked { key, source, args } = asked;
             let Some(reply) = worker(issued, source, args) else {
                 return false;
@@ -154,6 +161,8 @@ fn post(running: &mut Running, issued: Issued, asked: Asked) -> bool {
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Running::Script(scripts) => scripts.ask(issued, asked),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Running::Libraries(libraries) => libraries.ask(issued, asked),
     }
     true
 }
@@ -168,6 +177,8 @@ pub(crate) struct Carried<C> {
     /// The call just asked, if its HTTP reply is withheld. It never gets an answer.
     withheld: Option<C>,
     write_failure: Option<String>,
+    /// What a query of the carrier may ask for.
+    host: Box<dyn SourceHost + Send>,
     inbox: Arc<Inbox>,
     #[cfg(test)]
     work: tests::Work,
@@ -207,6 +218,7 @@ impl<C> Carried<C> {
             sent: BTreeMap::new(),
             withheld: None,
             write_failure: None,
+            host: Box::new(Nothing),
             inbox: Arc::default(),
             #[cfg(test)]
             work: tests::Work::default(),
@@ -244,6 +256,14 @@ impl<C> Carried<C> {
         matches!(self.running, Some(Running::Module(_)))
     }
 
+    /// The verifier's answer to a package call that Contract makes itself.
+    fn direct(&self, source: &str, args: &[u8]) -> Option<Reply> {
+        match &self.running {
+            Some(Running::Inline(_, _, Some(answer))) => answer(source, args),
+            _ => None,
+        }
+    }
+
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn scripts(&mut self) -> Option<&mut crate::scripts::Scripts> {
         match &mut self.running {
@@ -252,17 +272,50 @@ impl<C> Carried<C> {
         }
     }
 
-    fn heard(&mut self, heard: Heard) -> Vec<Delivery<C>> {
-        let Some(running) = self.running.as_mut() else {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn libraries(&mut self) -> Option<&mut crate::libraries::HostlessLibraries> {
+        match &mut self.running {
+            Some(Running::Libraries(libraries)) => Some(libraries),
+            _ => None,
+        }
+    }
+
+    /// Whether a compiled library call is actively executing (or has an undelivered notice in the
+    /// inbox) so `settle` waits for it instead of returning before the call parks or answers.
+    pub fn library_busy(&self) -> bool {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(Running::Libraries(libraries)) = &self.running {
+            return libraries.busy() || !self.inbox.lock().notices.is_empty();
+        }
+        false
+    }
+
+    /// `awaits` says whether the session still waits for the call that asks its host for something.
+    fn heard(&mut self, heard: Heard, awaits: impl FnOnce(&C) -> bool) -> Vec<Delivery<C>> {
+        if self.running.is_none() {
             return vec![];
-        };
+        }
         match heard {
             Heard::Answered(a) => self
                 .remove(a.key)
                 .map_or_else(Vec::new, |(capability, _)| vec![(capability, a.reply)]),
+            Heard::Needs(key, need) => {
+                let given = match self.sent.get(&key).is_some_and(|(call, _)| awaits(call)) {
+                    true => self.host.give(need),
+                    false => {
+                        self.cancel(key);
+                        Given::Dropped
+                    }
+                };
+                if let Some(Running::Process(process)) = &mut self.running {
+                    drop(process.give(given));
+                }
+                vec![]
+            }
+            Heard::Woke => vec![],
             Heard::WriteFailed(why) => {
                 self.write_failure = Some(why);
-                if let Running::Process(process) = running {
+                if let Some(Running::Process(process)) = &mut self.running {
                     process.interrupt();
                 }
                 vec![]
@@ -272,6 +325,12 @@ impl<C> Carried<C> {
                 self.ended(why)
             }
         }
+    }
+
+    /// Serve what the queries of a carrier process ask for.
+    pub fn serving(mut self, host: impl SourceHost + Send + 'static) -> Self {
+        self.host = Box::new(host);
+        self
     }
 
     /// Forget a call and any queued answer to it.
@@ -350,13 +409,24 @@ impl<C> Carried<C> {
         }
     }
 
-    pub fn receive(&mut self, within: Duration) -> Vec<Delivery<C>> {
+    /// Whether the data source woke since the last take. It waits until no call is out, so
+    /// that a source which wakes faster than it answers still gets its answers shown.
+    pub fn take_woken(&self) -> bool {
+        let mut wake = self.inbox.lock();
+        wake.slots.is_empty() && std::mem::take(&mut wake.woken)
+    }
+
+    pub fn receive(
+        &mut self,
+        within: Duration,
+        mut awaits: impl FnMut(&C) -> bool,
+    ) -> Vec<Delivery<C>> {
         let started = (!within.is_zero()).then(Instant::now);
         while let Some(notice) = self
             .inbox
             .next(started.map_or(Duration::ZERO, |t| within.saturating_sub(t.elapsed())))
         {
-            let replies = self.heard(notice);
+            let replies = self.heard(notice, &mut awaits);
             if !replies.is_empty() || started.is_none_or(|t| t.elapsed() >= within) {
                 return replies;
             }
@@ -384,6 +454,8 @@ struct Wake {
     posted: bool,
     /// The app has released a call that the owner has not been asked to take.
     released: bool,
+    /// The data source asks to be read again.
+    woken: bool,
     #[cfg(test)]
     admit_unmatched: bool,
 }
@@ -399,13 +471,18 @@ impl Wake {
         self.generation = generation;
         self.serial = 0;
         self.ended = false;
+        self.woken = false;
         self.slots.clear();
         self.notices.clear();
         self.compact();
     }
 
     fn post(&mut self, ready: bool) -> Option<HostWake> {
-        if self.armed && !self.posted && (ready || self.released || !self.notices.is_empty()) {
+        let ready = ready
+            || self.released
+            || !self.notices.is_empty()
+            || self.woken && self.slots.is_empty();
+        if self.armed && !self.posted && ready {
             let tell = self.tell.clone()?;
             self.posted = true;
             return Some(tell);
@@ -426,7 +503,8 @@ impl Wake {
                 *slot = Some(self.serial);
             }
             Heard::Ended(_) => self.ended = true,
-            Heard::WriteFailed(_) => {}
+            Heard::WriteFailed(_) | Heard::Needs(..) => {}
+            Heard::Woke => self.woken = true,
         }
         true
     }
@@ -443,10 +521,12 @@ impl Inbox {
             if generation != wake.generation || wake.ended || !wake.admit(&heard) {
                 return;
             }
-            let serial = wake.serial;
-            wake.serial += 1;
-            wake.notices.insert(serial, heard);
-            self.available.notify_one();
+            if heard != Heard::Woke {
+                let serial = wake.serial;
+                wake.serial += 1;
+                wake.notices.insert(serial, heard);
+                self.available.notify_one();
+            }
             wake.post(false)
         };
         if let Some(tell) = tell {
@@ -559,6 +639,11 @@ impl CarrierChannel {
         )
     }
 
+    /// Whether the data source asks to be read again, and no call is out.
+    pub fn take_woken(&mut self) -> bool {
+        self.carried.take_woken()
+    }
+
     /// Forget a cancelled ticket and discard any queued answer for it.
     pub fn cancel(&mut self, ticket: Ticket) {
         self.carried.cancel(ticket);
@@ -572,7 +657,8 @@ impl CarrierChannel {
     /// Wait up to `within` for typed replies or the process's failures. Each notice
     /// examines only its own ticket, except process loss, which fails each pending ticket once.
     pub fn receive(&mut self, within: Duration) -> Vec<(CapabilityInfo, Reply)> {
-        self.carried.receive(within)
+        // The owner cancels each ticket that it stops waiting for.
+        self.carried.receive(within, |_| true)
     }
 
     /// Retire the carrier and discard pending work. The next start advances the generation.
@@ -653,40 +739,41 @@ pub(crate) fn arm_session(carrier: &Hostless, tell: std::sync::mpsc::Sender<crat
 #[derive(Clone)]
 pub(super) enum Module {
     Process,
+    Unimplemented,
     TypeScript(Vec<u8>),
-    Fixed(Arc<crate::cli::RustAnswers>),
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Compiled {
+        library: crate::libraries::BuiltLibrary,
+        script: Option<Vec<u8>>,
+    },
 }
 
 /// The code of a refusal by a computer without the TypeScript tools.
 const TOOLS_MISSING: &str = "[contract-ts-tools-missing]";
 
-fn compile_module(
+fn compile_ts_module(
     app: &Path,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     build: Option<crate::cli::AppBuilder>,
     keeps_secrets: bool,
-) -> Result<Module, String> {
+    exclude_sources: &[String],
+    direct: bool,
+) -> Result<Vec<u8>, String> {
     use exact_js_ibex_compile::{compile_app_entry, AppEntry};
 
-    if let Some(build) = build {
-        if let Some(answers) = (build.rust)(app, plan)? {
-            return Ok(Module::Fixed(Arc::new(answers)));
-        }
-    }
-    if !app.join("app.ts").is_file() || app.join("data/Cargo.toml").is_file() {
-        return Ok(Module::Process);
-    }
     let settings = map.app_settings()?;
     let actor = actor(map);
     let mut alone = None;
-    let reason = if !actor.is_empty() {
+    let reason = if direct {
+        " with exact:app or exact:table".into()
+    } else if !actor.is_empty() {
         " with dataActor".into()
     } else if settings.is_empty() {
         let source =
             std::fs::read_to_string(app.join("app.ts")).map_err(|e| format!("read app.ts: {e}"))?;
         match compile_app_entry(&source) {
-            Ok(AppEntry::Standalone(bytes)) => return Ok(Module::TypeScript(bytes)),
+            Ok(AppEntry::Standalone(bytes)) => return Ok(bytes),
             Ok(AppEntry::NeedsBundle(import)) => format!(" importing {import:?}"),
             Err(error) => {
                 alone = Some(format!("compile app.ts: {error}"));
@@ -706,10 +793,13 @@ fn compile_module(
         format!("compile app.ts{reason}: run exact test with the TypeScript build tools")
     })?;
     let declarations = map
-        .publication_declarations(plan, true, false)?
+        .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
-    let sources =
+    let mut sources =
         exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
+    if !exclude_sources.is_empty() {
+        sources.retain(|name| !exclude_sources.contains(name));
+    }
     let secrets = keeps_secrets
         .then(|| -> Result<_, String> {
             Ok(crate::cli::ReservedSecrets {
@@ -726,13 +816,68 @@ fn compile_module(
         api_bases: map.api_bases(),
         secrets,
         actor: &actor,
+        direct,
     })
     .map_err(|e| format!("compile app.ts{reason}: {e}"));
     match (bytes, alone) {
         (Err(why), Some(first)) if why.contains(TOOLS_MISSING) => Err(first),
         (Ok(_), Some(first)) => Err(first),
-        (bytes, _) => bytes.map(Module::TypeScript),
+        (bytes, _) => bytes,
     }
+}
+
+fn compile_module(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    build: Option<crate::cli::AppBuilder>,
+    keeps_secrets: bool,
+) -> Result<Module, String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some((lang, _)) = exact_library_build::detect(app)? {
+        lang.check_host(exact_library_build::Host::Hostless)?;
+        let plan_sources = exact_core_plan::app_sources(plan);
+        let own = exact_library_build::check_sources(app, lang, &plan_sources)?;
+        let uses_direct = exact_library_build::uses_direct(app);
+        let uses_source = plan_sources.iter().any(|name| own.contains(name));
+        if uses_source || uses_direct {
+            let remaining: Vec<String> = plan_sources
+                .iter()
+                .filter(|name| !own.contains(name))
+                .cloned()
+                .collect();
+            let has_ts = app.join("app.ts").is_file();
+            if !remaining.is_empty() && !has_ts {
+                return Err(format!(
+                    "No source exports {}; export them from {} or app.ts.",
+                    remaining.join(", "),
+                    lang.file_name()
+                ));
+            }
+            let library = crate::libraries::build_library(app, plan, lang, &own)?;
+            let script = if has_ts && (!remaining.is_empty() || uses_direct) {
+                Some(compile_ts_module(
+                    app,
+                    plan,
+                    map,
+                    build,
+                    keeps_secrets,
+                    &own,
+                    uses_direct,
+                )?)
+            } else {
+                None
+            };
+            return Ok(Module::Compiled { library, script });
+        }
+    }
+    if app.join("data/Cargo.toml").is_file() {
+        return Ok(Module::Process);
+    }
+    if !app.join("app.ts").is_file() {
+        return Ok(Module::Unimplemented);
+    }
+    compile_ts_module(app, plan, map, build, keeps_secrets, &[], false).map(Module::TypeScript)
 }
 
 /// The sources that `dataActor` names.
@@ -784,7 +929,9 @@ impl crate::startup::SuiteBuild {
                     CompileMode::Authored | CompileMode::AuthoredFor("web")
                 );
                 match self.bundle {
-                    Some(build) if on_web && (build.web)(app) => format!("{why}\n{BROWSER_RUN}"),
+                    Some(build) if on_web && (build.web)(app, plan, map) => {
+                        format!("{why}\n{BROWSER_RUN}")
+                    }
                     _ => why,
                 }
             })
@@ -808,7 +955,7 @@ impl crate::startup::SuiteBuild {
             (module, None) => answers(module, plan, None, mode),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             (Module::TypeScript(bytes), Some(provider)) => Ok(Some(
-                script(plan, bytes, None, Some(provider))?.withholding(),
+                script(plan, bytes, None, Some(provider), Vec::new())?.withholding(),
             )),
             _ => Err(
                 "a provider answers package calls from app.ts, and this app's calls run elsewhere"
@@ -829,21 +976,60 @@ impl crate::startup::SuiteBuild {
     ) -> Result<Option<Hostless>, String> {
         let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if let Module::TypeScript(bytes) = module {
-            let script = script(plan, bytes, faults, self.native.as_ref().map(|open| open()))?;
-            if !mode.is_verification() {
-                let actor = actor(map);
-                let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
-                return Ok(Some(inline_carrier(run, tell)));
+        match module {
+            Module::TypeScript(bytes) => {
+                let script = script(
+                    plan,
+                    bytes,
+                    faults,
+                    self.native.as_ref().map(|open| open()),
+                    Vec::new(),
+                )?;
+                if !mode.is_verification() {
+                    let actor = actor(map);
+                    let run =
+                        |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
+                    return Ok(Some(inline_carrier(run, tell)));
+                }
+                let worker = script.withholding();
+                return Ok(Some(inline_carrier(
+                    |hear| Running::Inline(worker, hear, self.direct.clone()),
+                    tell,
+                )));
             }
-            let worker = script.withholding();
-            return Ok(Some(inline_carrier(
-                |hear| Running::Inline(worker, hear),
-                tell,
-            )));
+            Module::Compiled {
+                library,
+                script: script_bytes,
+            } => {
+                let actor = actor(map);
+                let native = self.native.as_ref().map(|open| open());
+                let (mut carried, hear) = module_inbox();
+                let libs = crate::libraries::HostlessLibraries::open(
+                    &library,
+                    plan,
+                    script_bytes,
+                    actor,
+                    |bytes, direct| script(plan, bytes, faults, native, direct),
+                    hear,
+                    tell.clone(),
+                )?;
+                carried.running = Some(Running::Libraries(libs));
+                arm_session(&carried, tell);
+                return Ok(Some(carried));
+            }
+            other => {
+                let worker = answers(other, plan, faults, mode)?;
+                return Ok(worker.map(|worker| {
+                    inline_carrier(|hear| Running::Inline(worker, hear, None), tell)
+                }));
+            }
         }
-        let worker = answers(module, plan, faults, mode)?;
-        Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let worker = answers(module, plan, faults, mode)?;
+            Ok(worker
+                .map(|worker| inline_carrier(|hear| Running::Inline(worker, hear, None), tell)))
+        }
     }
 }
 
@@ -856,14 +1042,16 @@ fn answers(
 ) -> Result<Option<ModuleWorker>, String> {
     Ok(match module {
         Module::Process => None,
-        Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
-            let key = (source, args);
-            Some(match answers.get(&key) {
-                Some(bytes) => Reply::Called(Ok(bytes.clone())),
-                None => failed(&key.0, "Missing Rust answer for these arguments"),
-            })
+        Module::Unimplemented if !mode.is_authored() => None,
+        Module::Unimplemented => Some(Box::new(|_, source, _| {
+            Some(failed(
+                &source,
+                "no app source implementation found; export the app's sources from app.ts or compiled app code (app.rs, app.c, app.swift) beside app.contract",
+            ))
         })),
         Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Module::Compiled { .. } => None,
     })
 }
 
@@ -871,6 +1059,20 @@ fn answers(
 /// requests and keeps its secrets.
 fn keeps_secrets(faults: Option<&Faults>, mode: CompileMode) -> bool {
     faults.is_some() || mode.is_verification()
+}
+
+/// The carrier of an app's data crate. Without a test, its queries get no secrets or files.
+pub(crate) fn for_process(
+    app: &Path,
+    starts: Result<Starts, String>,
+    faults: Option<&Faults>,
+    mode: CompileMode,
+) -> Hostless {
+    let carried = Hostless::new(starts, CarrierStarts::default());
+    match keeps_secrets(faults, mode) {
+        true => carried.serving(crate::test_faults::served(app, faults)),
+        false => carried,
+    }
 }
 
 /// The verifier withholds each HTTP reply to a script, as it does for a Contract source.
@@ -882,7 +1084,7 @@ fn script_worker(
 ) -> Result<ModuleWorker, String> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if _mode.is_verification() {
-        return Ok(script(plan, bytes, _faults, None)?.withholding());
+        return Ok(script(plan, bytes, _faults, None, Vec::new())?.withholding());
     }
     let config = exact_js_api::EngineConfig::default();
     let worker =
@@ -899,6 +1101,7 @@ fn script(
     bytes: Vec<u8>,
     faults: Option<&Faults>,
     native: Option<crate::test_driver::NativeAnswers>,
+    direct: Vec<exact_library_session::Library>,
 ) -> Result<crate::scripts::Script, String> {
     let mut names = HashMap::new();
     for m in crate::test_faults::imported_modules(plan) {
@@ -934,7 +1137,7 @@ fn script(
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
     let zone = faults.and_then(|table| table.lock().time_zone.clone());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone)
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone, direct)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {
@@ -956,10 +1159,17 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
 ) {
     use crate::test_faults::Release;
     loop {
+        if let Some(faults) = faults {
+            state.follow_account(faults);
+        }
         let mut moved = faults.is_some_and(|f| state.serve_fetches(f));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            moved |= crate::scripts::run(state, carried, faults);
+            if carried.as_mut().and_then(Hostless::libraries).is_some() {
+                moved |= crate::libraries::run(state, carried, faults);
+            } else {
+                moved |= crate::scripts::run(state, carried, faults);
+            }
         }
         if let Some(faults) = faults {
             state.subscribe_asked(faults);
@@ -994,8 +1204,12 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                 // A host's own module answers packages too.
                 if !carried.as_ref().is_some_and(Carried::is_module) {
                     if let Some(why) = state.lacks_host(&asked.source) {
-                        // The verifier's walk leaves the call waiting, so its replay does too.
+                        // A replay answers the call only where the verifier's walk does.
                         if faults.is_none() && state.mode.is_verification() {
+                            let carried = carried.as_ref();
+                            if let Some(reply) = carried.and_then(|c| c.direct(&asked.source, &asked.args)) {
+                                return vec![(capability, reply)];
+                            }
                             state.withhold(asked.ticket);
                             return vec![];
                         }
@@ -1007,7 +1221,11 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
                     return vec![(capability, failed(&asked.source, why))];
                 };
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                if (carrier.scripts()).is_some_and(|scripts| scripts.shares(&asked.source)) {
+                if carrier.scripts().is_some_and(|scripts| scripts.shares(&asked.source))
+                    || carrier
+                        .libraries()
+                        .is_some_and(|libraries| libraries.shares_actor(&asked.source))
+                {
                     state.ask_actor(asked.ticket, &asked.source);
                 }
                 *key += 1;

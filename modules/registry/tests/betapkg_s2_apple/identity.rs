@@ -8,7 +8,7 @@ pub const PROBES: &[Probe] = &[
         swift: "oauth.swift",
         support: &["IdentitySupport.swift"],
         rust_core: None,
-        checks: 24,
+        checks: 25,
     },
     Probe {
         name: "sign-in-google",
@@ -112,8 +112,8 @@ pub const SEEDS: &[Seed] = &[
         dir: "local-auth",
         file: "ExactLocalAuth.swift",
         edits: &[(
-            "        } onCancel: {\n          contextBox.context.invalidate()\n        }\n",
-            "        } onCancel: {\n        }\n",
+            "onCancel: { contextBox.context.invalidate() }",
+            "onCancel: {}",
         )],
         message: "a cancelled prompt task outlived its cancellation",
     },

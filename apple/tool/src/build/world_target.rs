@@ -20,11 +20,7 @@ pub fn build_target_world_archive_with_options(
     debug_info: bool,
     snapshot_capture: bool,
 ) -> Result<Option<(PathBuf, BTreeMap<String, String>)>> {
-    let manifest_path = app_dir.join("app.json");
-    return_if!(!manifest_path.is_file() => Ok(None));
-    let text = fs::read_to_string(&manifest_path)?;
-    let val: serde_json::Value = serde_json::from_str(&text)?;
-    let worlds = super::publication::worlds(&val)?;
+    let worlds = world_rows(app_dir, given)?;
     return_if!(worlds.is_empty() => Ok(None));
     let archive = super::world::build_archive_with_options(
         &root(),
@@ -39,4 +35,17 @@ pub fn build_target_world_archive_with_options(
         },
     )?;
     Ok(Some((archive, worlds)))
+}
+
+pub(super) fn world_rows(
+    app_dir: &Path,
+    given: &super::surface::Given,
+) -> Result<BTreeMap<String, String>> {
+    let manifest_path = app_dir.join("app.json");
+    return_if!(!manifest_path.is_file() => Ok(BTreeMap::new()));
+    let text = fs::read_to_string(&manifest_path)?;
+    let val: serde_json::Value = serde_json::from_str(&text)?;
+    let mut worlds = super::publication::worlds(&val)?;
+    worlds.extend(given.shaders.rows());
+    Ok(worlds)
 }

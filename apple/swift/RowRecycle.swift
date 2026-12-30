@@ -60,6 +60,13 @@ extension SessionView {
     if view.layer.backgroundColor != nil { view.layer.backgroundColor = nil }
     cancelFoldViewAnimations(self, view)
   }
+  // A kept child can become the parent of this box before its own mount runs.
+  private func detachSceneChildren(_ view: UIView) {
+    for child in view.subviews where views[UInt32(clamping: child.tag)] === child {
+      child.removeFromSuperview()
+    }
+  }
+
   func poolRemovedView(_ id: UInt32, _ view: UIView) -> Bool {
     let vt = type(of: view)
     let k = ObjectIdentifier(vt)
@@ -71,6 +78,7 @@ extension SessionView {
     // Clearing the paint first could show the outgoing content without its fill.
     view.removeFromSuperview()
     resetRecycledCommon(id, view)
+    detachSceneChildren(view)
     (view as? UIControl)?.isEnabled = true
     (view.isHidden, view.alpha) = (false, 1)
     (view.layer.zPosition, view.layer.mask) = (0, nil)
@@ -175,6 +183,10 @@ extension SessionView {
         }
       }
       if keptView != nil || keptLayer != nil { detached.append((new, keptView, keptLayer)) }
+    }
+    // Only now are all paired children out of the index. Leave those subtrees intact.
+    for row in detached {
+      if let view = row.view { detachSceneChildren(view) }
     }
     return detached
   }

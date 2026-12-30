@@ -12,10 +12,6 @@ impl PaintOrder {
         u32::from(pinned) << 1 | levels << 2
     }
 
-    pub fn pinned(&self) -> bool {
-        self.policy & 2 != 0
-    }
-
     fn levels(&self) -> usize {
         (self.policy >> 2) as usize
     }

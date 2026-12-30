@@ -8,7 +8,6 @@ import android.net.http.UploadDataProvider
 import android.net.http.UploadDataSink
 import android.net.http.UrlRequest
 import android.net.http.UrlResponseInfo
-import java.io.ByteArrayOutputStream
 import java.net.URL
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
@@ -181,7 +180,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         val refusal = AtomicReference<String?>(null)
         val timedOut = AtomicBoolean(false)
         val reqRef = AtomicReference<UrlRequest?>(null)
-        val out = ByteArrayOutputStream(16 * 1024)
+        var out = ReplyBody(0)
         val readBuf = ByteBuffer.allocateDirect(16 * 1024)
 
         var timeoutGuard: RequestTimeoutGuard? = null
@@ -258,6 +257,8 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
 
             override fun onResponseStarted(request: UrlRequest, info: UrlResponseInfo) {
                 timeoutGuard.onActivity()
+                val length = info.headers.asList.find { it.key.equals("content-length", ignoreCase = true) }
+                out = ReplyBody(length?.value?.toIntOrNull() ?: 0)
                 readBuf.clear()
                 request.read(readBuf)
             }
@@ -270,19 +271,15 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 timeoutGuard.onActivity()
                 byteBuffer.flip()
                 val n = byteBuffer.remaining()
-                if (out.size() + n > maxBytes) {
+                if (out.size + n > maxBytes) {
                     refusal.compareAndSet(
                         null,
-                        "body-ceiling: ${out.size() + n} bytes exceeds bound $maxBytes",
+                        "body-ceiling: ${out.size + n} bytes exceeds bound $maxBytes",
                     )
                     request.cancel()
                     return
                 }
-                if (n > 0) {
-                    val tmp = ByteArray(n)
-                    byteBuffer.get(tmp)
-                    out.write(tmp)
-                }
+                out.add(byteBuffer)
                 byteBuffer.clear()
                 request.read(byteBuffer)
             }
@@ -294,7 +291,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
                 }
                 // The engine decides by it how many `live` reads the server holds (LLP 1016.004 D8).
                 respHeaders.add(":protocol" to info.negotiatedProtocol)
-                deliverOnce(HttpReply(info.httpStatusCode, respHeaders, out.toByteArray()))
+                deliverOnce(HttpReply(info.httpStatusCode, respHeaders, out.take()))
             }
 
             override fun onFailed(

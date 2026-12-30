@@ -66,7 +66,7 @@ pub fn record_field(value: &Value, index: u16, pc: usize) -> Result<Value, Trap>
     fields
         .get(index as usize)
         .cloned()
-        .ok_or(Trap::BadField { pc, index })
+        .ok_or_else(|| Trap::BadField { pc, index })
 }
 pub fn concat(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     let b = f.pop(s.pc)?;
@@ -152,35 +152,34 @@ pub fn equal(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
     } else {
         Opcode::Ne
     };
-    let same = compare(top, &b, false).ok_or_else(|| s.mismatch(op))?;
+    let same = compare::<false>(top, &b).ok_or_else(|| s.mismatch(op))?;
     *top = Value::Bool(same == same_requested);
     Ok(())
 }
-pub(crate) fn compare(a: &Value, b: &Value, bits: bool) -> Option<bool> {
+pub(crate) fn compare<const BITS: bool>(a: &Value, b: &Value) -> Option<bool> {
     Some(match (a, b) {
-        (Value::Number(a), Value::Number(b)) if bits => a.to_bits() == b.to_bits(),
+        (Value::Number(a), Value::Number(b)) if BITS => a.to_bits() == b.to_bits(),
         (Value::Number(a), Value::Number(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::InlineStr(a), Value::InlineStr(b)) => a == b,
         (exact_plan::str_value!(), exact_plan::str_value!()) => {
             a.text_len() == b.text_len() && (Value::same_str(a, b) || a == b)
         }
         (Value::Unit, Value::Unit) => true,
         (Value::Option(Some(a)), Value::Option(Some(b))) => {
-            bits && alloc::rc::Rc::ptr_eq(a, b) || compare(a, b, bits)?
+            BITS && alloc::rc::Rc::ptr_eq(a, b) || compare::<BITS>(a, b)?
         }
         (Value::Option(a), Value::Option(b)) => a.is_none() && b.is_none(),
-        // One allocation holds the same bits; equality must still read a NaN.
-        (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b))
-            if bits && exact_plan::Items::ptr_eq(a, b) =>
-        {
-            true
-        }
         (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
+            // A shared list or record differs from itself only if it contains NaN.
+            if exact_plan::Items::ptr_eq(a, b) {
+                return Some(BITS || !a.iter().any(|v| any_number(v, f64::is_nan)));
+            }
             if a.len() != b.len() {
                 return Some(false);
             }
             for (a, b) in a.iter().zip(b.iter()) {
-                if !compare(a, b, bits)? {
+                if !compare::<BITS>(a, b)? {
                     return Some(false);
                 }
             }
@@ -212,10 +211,9 @@ pub fn none(f: &mut Frame<'_>, _: &Step) -> Result<(), Trap> {
     Ok(())
 }
 pub fn some(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-    let top = f.top_mut(s.pc)?;
-    let v = Value::some(core::mem::take(top));
-    bounds::check(&v, s.pc)?;
-    *top = v;
+    let v = Value::some(f.pop(s.pc)?);
+    f.fuel.sizes.check(&v, s.pc)?;
+    f.stack.push(v);
     Ok(())
 }
 fn collect(
@@ -226,7 +224,7 @@ fn collect(
 ) -> Result<(), Trap> {
     let at = f.arguments(count).ok_or(Trap::StackUnderflow { pc })?;
     let value = build(f.stack.drain(at..).into());
-    bounds::check(&value, pc)?;
+    f.fuel.sizes.check(&value, pc)?;
     f.stack.push(value);
     Ok(())
 }

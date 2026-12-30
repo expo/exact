@@ -2,7 +2,7 @@ use super::diagnostics::App as TempApp;
 
 #[test]
 fn seeded_external_exact_respects_closed_pages_and_local_routes() {
-    let app = TempApp::new("exact-siblings");
+    let app = TempApp::new();
     let source = r#"routes nav:
   lookup "/de/whois-lookup" render=build
   domain "/domain-extensions/:tld" render=build pages=["com"]
@@ -99,7 +99,7 @@ component App:
 
 #[test]
 fn seeded_external_paths_refuse_the_path_a_redirect_serves() {
-    let app = TempApp::new("exact-served-redirects");
+    let app = TempApp::new();
     let mut failed = Vec::new();
     for (key, entry, redirect, refused) in [
         ("external_exact", "/de", "/old/../de", true),

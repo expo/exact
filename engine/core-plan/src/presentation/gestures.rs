@@ -99,30 +99,48 @@ fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::Ges
     exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
 }
 
-/// Whether a gesture contains swipe and standalone pan clauses, respectively.
-pub fn drag_clauses(spec: &str) -> (bool, bool) {
+/// The share of the initial distance a trackpad pinch must cross before it reports.
+pub fn pinch_threshold(spec: &str) -> Option<f64> {
+    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureSpec};
+    parse_gesture_dsl(spec)
+        .ok()?
+        .clauses
+        .into_iter()
+        .find_map(|clause| match clause {
+            GestureClause::Recognizer {
+                spec: GestureSpec::Pinch { min_scale_delta },
+                ..
+            } => Some(min_scale_delta),
+            _ => None,
+        })
+}
+
+/// The clauses AppKit tracks with the primary button, in order of swipe, pan and long press.
+pub fn appkit_clauses(spec: &str) -> (bool, bool, bool) {
     exact_motion::gesture::parse_gesture_dsl(spec)
-        .map(classify_drag)
+        .map(classify_pointer)
         .unwrap_or_default()
 }
 
 /// AppKit moves a box only for a swipe. A standalone pan reports its travel.
 #[cfg(not(exact_core_product))]
 pub fn may_swipe(plan: &Plan, node: &NodesRow) -> bool {
-    may_have_gesture(plan, node) && known_gesture(plan, node).is_none_or(|dsl| classify_drag(dsl).0)
+    may_have_gesture(plan, node)
+        && known_gesture(plan, node).is_none_or(|dsl| classify_pointer(dsl).0)
 }
 
 /// A computed gesture may gain a pan after launch.
 #[cfg(not(exact_core_product))]
 pub fn may_recognize_pan(plan: &Plan, node: &NodesRow) -> bool {
     super::has_gesture(plan, node)
-        && known_gesture(plan, node).is_none_or(|dsl| classify_drag(dsl).1)
+        && known_gesture(plan, node).is_none_or(|dsl| classify_pointer(dsl).1)
 }
 
-fn classify_drag(dsl: exact_motion::gesture::GestureDsl) -> (bool, bool) {
+fn classify_pointer(dsl: exact_motion::gesture::GestureDsl) -> (bool, bool, bool) {
     use exact_motion::gesture::{GestureClause, GestureProgram, GestureSpec, ReleaseRule};
     let mut swipe = false;
     let mut pan = false;
+    let mut hold = false;
     for clause in dsl.clauses {
         match clause {
             GestureClause::Program(GestureProgram::Single(p)) => {
@@ -132,10 +150,14 @@ fn classify_drag(dsl: exact_motion::gesture::GestureDsl) -> (bool, bool) {
                 spec: GestureSpec::Pan { .. },
                 ..
             } => pan = true,
+            GestureClause::Recognizer {
+                spec: GestureSpec::LongPress { .. },
+                ..
+            } => hold = true,
             _ => {}
         }
     }
-    (swipe, pan)
+    (swipe, pan, hold)
 }
 
 /// A computed gesture may acquire a cue after launch.
@@ -160,12 +182,14 @@ pub fn gesture_cues(plan: &Plan) -> bool {
     })
 }
 
-/// A fixed gesture needs no code to change its cues, even in a computed dataset.
+/// A state slot or an interpolation can draw the swipe text from elsewhere in the plan.
+/// A choice between literal gestures needs only the clauses in its own arms.
 #[cfg(not(exact_core_product))]
-pub fn changes_swipe_cues(plan: &Plan) -> bool {
-    use exact_motion::gesture::{
-        parse_gesture_dsl, CrossingDirection, GestureClause, GestureProgram, ReleaseRule,
-    };
+pub fn changes_swipes(plan: &Plan) -> bool {
+    let swipe = |text: &str| text.contains("swipe");
+    if !plan.strings.iter().any(swipe) {
+        return false;
+    }
     plan.bindings.iter().any(|b| {
         if !b.is_prop(PropId::Dataset)
             || crate::native_tables::literal_string(plan, b.expr).is_some()
@@ -173,57 +197,23 @@ pub fn changes_swipe_cues(plan: &Plan) -> bool {
         {
             return false;
         }
-        // Keys are unconditional. The next key follows the join of the gesture's arms.
         let mut join = 0;
-        let mut first: Option<Vec<_>> = None;
+        let mut literal = false;
         for i in gesture_code(plan, &b) {
-            if matches!(
-                i.op,
-                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
-            ) {
-                join = join.max(i.args[0] as usize);
+            // The next key or the end of the record follows the last arm.
+            if i.pc == join && matches!(i.op, Opcode::Str | Opcode::NativeProps) {
+                return !literal;
             }
-            if i.op != Opcode::Str {
-                continue;
+            match i.op {
+                Opcode::Jump if !literal => return true,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                    join = join.max(i.args[0] as usize);
+                }
+                Opcode::Str if swipe(plan.str(StrId(i.args[0] as u32))) => return true,
+                Opcode::NativeProps => return true,
+                _ => {}
             }
-            if join != 0 && i.pc >= join {
-                break;
-            }
-            let text = plan.str(StrId(i.args[0] as u32));
-            // An interpolation can supply the value immediately after haptic=.
-            if option_values(text, "haptic").any(str::is_empty) {
-                return true;
-            }
-            let Ok(dsl) = parse_gesture_dsl(text) else {
-                continue;
-            };
-            let cues: Vec<_> = dsl
-                .clauses
-                .iter()
-                .filter_map(|clause| {
-                    let GestureClause::Program(GestureProgram::Single(p)) = clause else {
-                        return None;
-                    };
-                    if !matches!(p.release, ReleaseRule::CommitThreshold { .. }) {
-                        return None;
-                    }
-                    // Both sides of one swipe share a policy. Outward depends on its side.
-                    Some(match p.haptics.first()?.direction {
-                        CrossingDirection::Falling => CrossingDirection::Rising,
-                        direction => direction,
-                    })
-                })
-                .collect();
-            if cues.is_empty() {
-                continue;
-            }
-            if first
-                .as_ref()
-                .is_some_and(|old| old.len() == cues.len() && *old != cues)
-            {
-                return true;
-            }
-            first = Some(cues);
+            literal = i.op == Opcode::Str;
         }
         false
     })

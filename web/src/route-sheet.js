@@ -1,8 +1,47 @@
 const sheetShown=new Set();
-function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
+function routeSheetSpec(visit/*compact{*/,asked/*}else{*//*}compact*/){
   const stack=[nav.stack,...(nav.tabs||[]).map(tab=>tab[1])].find(stack=>stack.some(e=>e[0]===visit?.[0]));
   const under=stack?.[stack.findIndex(e=>e[0]===visit[0])-1];
   const spec=under&&sheetShown.has(under[0])&&routeSheets['$'+visit[1]];
+  return /*compact{*/spec&&spec[3]&&!asked&&!routeCompact()?undefined:/*}else{*//*}compact*/spec;
+}
+/*under{*/function routeUnder(visit){
+  return nav.stack.at(-2)?.[0]===visit[0]&&!!routeSheetSpec(routeTop()/*asks{*/,$asksOnTop/*}else{*//*}asks*/);
+}
+/*}else{*//*}under*//*compact{*//*compact-split{*/function routeCompact(){return routeSplitWidth()<600;}
+/*}else{*/const routeCompactMedia=matchMedia('(width < 600px)');
+function routeCompact(){return routeCompactMedia.matches;}
+routeCompactMedia.addEventListener('change',routeCompactChanged);
+/*}compact-split*/function routeCompactChanged(){
+  if(nav.stack.some(visit=>routeSheets['$'+visit[1]]?.[3]))turn(()=>{});
+}
+function routeSheetWas(node,row){
+  return node&&node.localName!==row.tag&&(row.sheet||node.dataset.routeSheet)?node:null;
+}
+function routeSheetMove(was,node,cursor){
+  // If the patch throws later, the next one must not skip the rows above as unchanged.
+  for(let n=was.parentNode;n;n=n.parentNode)n._row=n._rows=null;
+  const move=(to,child,at)=>to.moveBefore?to.moveBefore(child,at):to.insertBefore(child,at);
+  let page=node,contents=[...was.childNodes];
+  /*submit{*/// A page that is one field is a form, which its dialog holds.
+  const form=contents.find(n=>n.localName==='form');
+  if(was.localName==='form'){
+    contents=[was];
+    for(const name in {...was.dataset})if(name!=='k')delete was.dataset[name];
+  }else if(form&&node.localName==='form'){
+    page=form;
+    contents=[];
+    move(was.parentNode,form,was);
+  }
+  /*}else{*//*}submit*/if(page===node)was.before(node);
+  if(cursor===was)cursor=page;
+  for(const child of contents)move(node,child,null);
+  if(!contents.includes(was))was.remove();
+  page._held=true;
+  return [page,cursor];
+}
+/*}else{*//*}compact*/function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
+  const spec=routeSheetSpec(visit/*compact{*/,row.attrs.navigationpresentation==='modal'/*}else{*//*}compact*/);
   if(!spec)return row;
   const [stops,width]=spec;
   /*submit{*/if(row.tag==='form'){
@@ -55,7 +94,7 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
     /*limit{*/// Contents have a height only once the page is in the document.
     if(stops.length&&node.isConnected&&!node.inert)routeLimit(node,stops,left);
     /*}else{*//*}limit*//*focus-claim{*/if(!node.isConnected||node.inert||node.open)return;
-    const held=r._claim&&r.getRootNode().activeElement;
+    const held=(/*compact{*/node._held||/*}else{*//*}compact*/r._claim)&&r.getRootNode().activeElement;
     node.showModal();
     if(held&&node.contains(held))held.focus({preventScroll:true});/*}else{*/if(node.isConnected&&!node.inert&&!node.open)node.showModal();/*}focus-claim*/
   });

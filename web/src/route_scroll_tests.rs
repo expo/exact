@@ -25,6 +25,39 @@ fn scroll_restoration_manual_opts_out_of_scroll_kinds() {
 }
 
 #[test]
+fn many_scroll_sites_share_one_selector_across_the_document_and_the_patch() {
+    let panes = "      scroll height=80\n".repeat(8);
+    let manual = "      scroll height=80 scroll-restoration=\"manual\"\n";
+    let routes = include_str!("../tests/workloads/routes.contract");
+    let page = crate::expr_tests::build(&format!("{routes}{panes}{manual}")).unwrap();
+    assert!(page.contains("[data-exact-scroll][data-k]"));
+    assert_eq!(page.matches(" data-exact-scroll").count(), 8);
+    assert_eq!(page.matches("'data-exact-scroll':''").count(), 8);
+}
+
+#[test]
+fn scroll_boxes_carry_no_mark_where_no_route_session_reads_it() {
+    let page = crate::expr_tests::build(&format!(
+        r#"routes nav:
+  tab home "/" render=build
+  tab other "/other" render=build
+component App
+  state count = 0
+  action add
+    count = count + 1
+  view
+    main
+      button press=add
+        text `${{count}}`
+{}"#,
+        "      scroll height=80\n".repeat(8)
+    ))
+    .unwrap();
+    assert!(!page.contains("function routeCapture"));
+    assert!(!page.contains("data-exact-scroll"));
+}
+
+#[test]
 fn scroll_restoration_takes_one_of_two_words() {
     for (word, admitted) in [
         ("\"auto\"", true),
@@ -315,5 +348,20 @@ component App:
         let session = session(calls, rows, 2);
         assert!(session.contains("movedPanes"), "{calls}");
         assert!(session.contains("index=saved&&new Map()"), "{calls}");
+    }
+}
+
+#[test]
+fn many_scroll_boxes_share_key_prefix_tests() {
+    let boxes = "      scroll height=80\n        text \"Options\"\n".repeat(80);
+    let source = format!("component App\n  view\n    column\n{boxes}");
+    let compiled = contract::compile(&source).unwrap();
+    let plan = plan::Plan::new(&compiled);
+    let sites = route_scroll::scroll_kinds(&plan);
+    let selector = route_scroll::scroll_selector(&plan, &sites, false);
+    assert!(selector.contains("[data-k^=n1]:is("));
+    for site in sites {
+        let term = route_scroll::scroll_selector(&plan, &[site], false);
+        assert!(selector.contains(&term), "{term}");
     }
 }

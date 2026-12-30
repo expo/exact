@@ -379,7 +379,7 @@ class KeySurfaceTest {
 
     @Test fun aCanvasTakesTheKeysAfterAFormatThatWaits() {
         fields.markdown = object : MarkdownEngine() {
-            override fun style(source: String) = IntArray(0)
+            override fun style(source: String, start: Int, end: Int) = IntArray(0)
             override fun format(source: String, start: Int, end: Int, words: String) = arrayOf("0 0 2 2", "****", "")
         }
         scene.nodes[4]!!.apply {

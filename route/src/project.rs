@@ -398,15 +398,11 @@ pub fn active_split_layout(
         panes[col as usize] = spec;
         top_split = spec.map(|_| item);
     }
-    let mut placeholder = None;
-    if let Some(top) = top_split.filter(|item| item.column < 2) {
-        let next_col = top.column + 1;
-        max_col = max_col.max(next_col);
-        if has_placeholder {
-            placeholder = Some((top.route, next_col));
-        }
-    }
-    let num_cols = (usize::from(max_col) + 1).min(3);
+    let placeholder = top_split
+        .filter(|item| has_placeholder && item.column < 2)
+        .map(|item| (item.route, item.column + 1));
+    let last_column = max_col.max(placeholder.map_or(0, |(_, col)| col));
+    let num_cols = usize::from(last_column) + 1;
     let hidden = num_cols > 1 && panes[0].is_some_and(|pane| geom.hides(splits.specs, pane.route));
     // Give a nested column its minimum before fitting either preference.
     let mut room = outlet_width;
@@ -806,6 +802,42 @@ mod tests {
                 assert!(entry.id >= before_next);
                 assert!(!old_ids.contains(&entry.id));
             }
+        }
+    }
+
+    #[test]
+    fn covered_replacement_targets_only_the_original_visit() {
+        let t = sample_table();
+        let (r, _) = Router::launch(&t, "/notes/1");
+        let original = crate::top(&r).unwrap().id;
+        let (r, _) = crate::back(&t, r);
+        let (r, _) = push(&t, r, "/notes/1");
+        let current = crate::top(&r).unwrap().id;
+        let (r, _) = push(&t, r, "/compose");
+        let (r, _) = push(&t, r, "/notes/1");
+        let stack = crate::stack(&r);
+        let replace = |visit, url| crate::replace_covered(&t, r.clone(), visit, url, &["edition"]);
+        for id in [original, stack[3].id] {
+            assert_eq!(replace(id, "/notes/2"), (r.clone(), None));
+        }
+        for (id, url) in [(stack[0].id, "/notes/2"), (current, "/missing")] {
+            let (unchanged, refusal) = replace(id, url);
+            assert!(refusal.is_some());
+            assert_eq!(unchanged, r);
+        }
+        for (url, expected) in [
+            ("/notes/1?q=a#text", current),
+            ("/notes/1?edition=2", r.next),
+        ] {
+            let (changed, refusal) = replace(current, url);
+            assert_eq!(refusal, None);
+            let after = crate::stack(&changed);
+            assert_eq!(after[0], stack[0]);
+            assert_eq!(after[2..], stack[2..]);
+            assert_eq!(after[1].id, expected);
+            assert_eq!(after[1].url, crate::canonical(url));
+            assert_eq!(after[1].fragment, crate::fragment_of(url));
+            crate::validate_restored(&t, &changed).unwrap();
         }
     }
 

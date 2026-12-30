@@ -27,7 +27,8 @@ pub(crate) enum Site {
 
 #[derive(Default)]
 pub(super) struct Numbers {
-    results: Vec<usize>,
+    /// Every operation that can produce a nonfinite number starts at this vertex.
+    origin: usize,
     checks: Vec<(Site, usize)>,
 }
 
@@ -85,16 +86,20 @@ impl Graph {
 
     /// The value that an instruction makes from its operands.
     pub(super) fn result(&mut self, op: &Instruction, args: &[usize], right: Option<f64>) -> usize {
-        if self.numbers.is_none() {
+        let Some(numbers) = &self.numbers else {
             return self.value(args.iter().copied());
-        }
-        let value = self.value(sources(op, args).iter().copied());
+        };
         let right = right.filter(|_| args.last() == Some(&self.clean));
-        let origin = crate::derive::arithmetic(op) && !stays_finite(op.op, right);
-        if let Some(numbers) = self.numbers.as_mut().filter(|_| origin) {
-            numbers.results.push(value);
+        if crate::derive::arithmetic(op) && !stays_finite(op.op, right) {
+            return numbers.origin;
         }
-        value
+        // Only a join needs a new vertex. A single source already carries this value.
+        match sources(op, args) {
+            [one] => *one,
+            [a, b] if *a == self.clean => *b,
+            [a, b] if *b == self.clean => *a,
+            inputs => self.value(inputs.iter().copied()),
+        }
     }
 
     /// End a value's way at the check of its site, which refuses what is not finite.
@@ -139,10 +144,13 @@ fn reached(plan: &Plan) -> Result<HashSet<Site>, String> {
     let arms = 0..plan.arms.len();
     graph.scopes = arms.clone().map(|arm| frame(&graph, arm, 0)).collect();
     graph.outer_arms = arms.map(|arm| frame(&graph, arm, 1)).collect();
-    graph.numbers = Some(Numbers::default());
+    graph.numbers = Some(Numbers {
+        origin: graph.value([]),
+        checks: Vec::new(),
+    });
     graph.walk(plan)?;
     let numbers = graph.numbers.take().unwrap_or_default();
-    let marked = graph.close(&numbers.results);
+    let marked = graph.close(&[numbers.origin]);
     let reached = numbers.checks.into_iter();
     Ok(reached
         .filter_map(|(site, value)| marked[value].then_some(site))
@@ -174,13 +182,25 @@ fn known(plan: &Plan, ty: TypesId, site: Site) -> bool {
     crate::active::numeric(plan, ty) && crate::resource::guarded(plan, code)
 }
 
+/// The places whose numbers can be non-finite, or `None` without the proof.
+fn sites<'a>(plan: &'a Plan) -> Option<&'a HashSet<Site>> {
+    let sites = plan.facts.finite_writes.get_or_init(|| reached(plan).ok());
+    sites.as_ref()
+}
+
+/// Read the plan for [`arrives`] now if this page can ask.
+pub(crate) fn prepare(plan: &Plan) {
+    if crate::resource::guarded(plan, None) {
+        sites(plan);
+    }
+}
+
 /// Only a page with arithmetic carries the checks and runs every action as a turn. Without the
 /// proof, as for code that the graph cannot read, it checks every value that holds a number.
 fn arrives(plan: &Plan, ty: TypesId, site: Site) -> bool {
-    crate::resource::guarded(plan, None) && holds_number(plan, ty) && {
-        let reached = plan.facts.finite_writes.get_or_init(|| reached(plan).ok());
-        (reached.as_ref()).is_none_or(|sites| sites.contains(&site))
-    }
+    crate::resource::guarded(plan, None)
+        && holds_number(plan, ty)
+        && sites(plan).is_none_or(|sites| sites.contains(&site))
 }
 
 /// The function that refuses a value of this type.
@@ -214,30 +234,40 @@ pub(crate) fn store_check(plan: &Plan, ty: TypesId, site: Site) -> Option<&'stat
     store_checked(plan, ty, site).then(|| function(plan, ty))
 }
 
+// A cached value has the same type as its inline expression. Check numbers at
+// the read, and containers only when arithmetic can reach a nested value.
+pub(crate) fn needs_derive_check(plan: &Plan, id: u32) -> bool {
+    let row = &plan.derives[id as usize];
+    !crate::expr::capture_thunk(plan, row)
+        && crate::resource::guarded(plan, None)
+        && (crate::active::numeric(plan, row.ty)
+            || !row.unsettled
+                && !plan.str(row.name).starts_with('@')
+                && arrives(plan, row.ty, Site::Derive(id)))
+}
+
+pub(crate) fn derive_check_fn(plan: &Plan, id: u32) -> Option<&'static str> {
+    needs_derive_check(plan, id).then(|| function(plan, plan.derives[id as usize].ty))
+}
+
 /// Check the result and count the evaluation whether the derive is inlined or cached.
-pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String, cached: bool) -> bool {
+pub(crate) fn finish_derive(plan: &Plan, id: u32, body: &mut String) -> bool {
     let row = &plan.derives[id as usize];
     let name = plan.str(row.name);
-    let guarded = !crate::expr::capture_thunk(plan, row) && crate::resource::guarded(plan, None);
-    // The runner checks a component value read on demand when an action receives or stores it.
-    let parts = guarded
-        && !row.unsettled
-        && !name.starts_with('@')
-        && arrives(plan, row.ty, Site::Derive(id));
-    let checked = guarded && (cached || crate::active::numeric(plan, row.ty) || parts);
-    if checked {
-        let check = if parts {
-            function(plan, row.ty)
-        } else {
-            plan.facts.expr_finite.set(true);
-            "finite"
-        };
+    let check = derive_check_fn(plan, id);
+    if let Some(check) = check {
         *body = format!("{check}({body},{})", crate::resource::quote(name));
     }
     if plan.facts.development {
-        *body = format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})");
+        // Count before the check so a refused evaluation still appears in the turn.
+        *body = if plan.derives.len() == 1 {
+            format!("($work.derives[{id}]=($work.derives[{id}]||0)+1,{body})")
+        } else {
+            crate::expr::Helper::DeriveWork.require(plan);
+            format!("($wd({id}),{body})")
+        };
     }
-    checked
+    check.is_some()
 }
 
 #[cfg(test)]
