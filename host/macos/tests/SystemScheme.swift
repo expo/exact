@@ -47,6 +47,7 @@ struct ExactWindowFrames {
 }
 
 @MainActor private func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
+@MainActor private func enableAppListPlacement(_: SessionView, _: UnsafeMutableRawPointer) {}
 
 extension SessionView {
   func resizeViewport(_ session: UnsafeMutableRawPointer) {

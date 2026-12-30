@@ -323,7 +323,9 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
-        if exact_core_plan::show_file_required(&plan) && draws_with_gpu(&manifest, &plan) {
+        if exact_core_plan::show_file_required(&plan)
+            && !standalone_drawing(&manifest.json, !app_worlds.is_empty())
+        {
             return Err(Failure::check(sharing::SHOW_FILE.1));
         }
         let mut commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
@@ -793,7 +795,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         let archives = (session_archive, canvas_config);
-        own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
+        if let Some(app) = origin.as_ref().filter(|app| app.account.is_some()) {
+            account_origin::link_wall_clock(app.archive, &mut header, &mut registry);
+        } else {
+            own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
+        }
         own.link_page(
             (&plan, &manifest),
             (worker_engine, is_resident),

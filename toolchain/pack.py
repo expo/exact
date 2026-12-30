@@ -367,6 +367,7 @@ def stage_module_guide(core, tracked):
         "modules/schema/src/local/install/microphone/clap-along.contract",
         "modules/schema/src/local/install/microphone/clap-along.ts",
         "modules/schema/src/local/install/midi/play-along.contract",
+        "modules/schema/src/local/install/reading-editor/readings.contract",
         "modules/schema/src/local/install/reading-text/sentence.contract",
         "modules/schema/src/local/install/speech/commands.contract",
         "toolchain/README.md", "toolchain/guides/store.md",

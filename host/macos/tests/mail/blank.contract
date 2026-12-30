@@ -2,6 +2,9 @@ routes nav:
   home "/":
     compose "/compose" modal
 component App:
+  state shown = false
+  action toggleHint:
+    shown = !shown
   state rows = range(80)
   state handing = true
   state aims = 0
@@ -18,6 +21,9 @@ component App:
         if e.name == "home":
           column navigationKey=`${e.id}` position="absolute" inset=0:
             Fields(place="main")
+            row height=30:
+              button "Show Hint" retainFocus=true press=toggleHint testId="hint" width=120 height=30
+              text (shown ? "仮名" : "") testId="reference"
             button press=compose testId="route" height=30:
               text "Compose"
             button commandfor="plain" command="show-modal" testId="ask" height=30:

@@ -330,10 +330,10 @@ impl Anchors {
                 "anchor-name" | "position-anchor" => {}
                 _ => continue,
             }
-            if let Some(platform) =
-                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux" | "android"))
-            {
-                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux and Android, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            let works =
+                |p: &str| matches!(p, "web" | "ios" | "macos" | "linux" | "android" | "windows");
+            if let Some(platform) = platform.filter(|p| !works(p)) {
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux, Android and Windows, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
             }
             if key == "position-anchor" && platform == Some("android") {
                 for a in attrs {
