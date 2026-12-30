@@ -649,6 +649,12 @@ impl Program {
                 Some(Control) if exact_core_plan::file_input(&plan, &node) => {
                     return Err("Enable the controls feature for input type=file on Windows".into());
                 }
+                Some(TextInput) if exact_core_plan::color_input(&plan, &node) => {
+                    #[cfg(not(feature = "controls"))]
+                    return Err(
+                        "Enable the controls feature for input type=color on Windows".into(),
+                    );
+                }
                 Some(View | Text | List | Pressable | Control) => (),
                 #[cfg(feature = "surfaces")]
                 Some(Canvas) if node.surface.is_some() => (),

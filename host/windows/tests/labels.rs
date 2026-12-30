@@ -150,6 +150,36 @@ mod native {
     }
 
     #[test]
+    fn seeded_text_transform_draws_as_text_written_in_that_case() {
+        let open = |transform: &str, [title, one, two]: [&str; 3]| {
+            let source = format!(
+                r##"component App:
+  view:
+    column align-items="flex-start" text-transform="{transform}":
+      text "{title}" testId="title"
+      text:
+        text "{one} "
+        strong "{two}"
+      button "{title}"
+"##
+            );
+            let program = compile(&source).with_directwrite();
+            let mut display = Display::open(&program, (300, 160), 96, || {}).unwrap();
+            let frame = show(&mut display, Expose).frame.clone();
+            (display.host.text("title"), frame)
+        };
+        for (transform, written) in [
+            ("uppercase", ["STRASSE AND A TITLE", "ONE", "TWO"]),
+            ("lowercase", ["straße and a title", "one", "two"]),
+            ("capitalize", ["Straße And A Title", "One", "TWo"]),
+        ] {
+            let shown = open(transform, ["Straße and a title", "one", "tWo"]);
+            assert_eq!(shown.0.as_deref(), Some(written[0]));
+            assert!(shown == open("none", written), "{transform}");
+        }
+    }
+
+    #[test]
     fn seeded_directwrite_marks_each_visual_segment_after_an_emoji() -> windows::core::Result<()> {
         use windows::Win32::Graphics::DirectWrite::*;
         let frame = render_at(super::SEGMENTS, (156, 320), 96);

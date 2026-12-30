@@ -212,8 +212,8 @@ slider = ["exact-core-engine/painted-range"]
 # One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
 # (LLP 1271.002 D9).
 focus-groups = ["pointing"]
-# Checkboxes and switches for a window that paints itself (LLP 1271.002).
-toggles = ["exact-core-engine/painted-range"]
+# Checkboxes, switches and colour inputs for a window that paints itself (LLP 1271.002).
+toggles = ["exact-core-engine/painted-range", "exact-core-engine/color-wells"]
 # The system's colours in place of the app's (LLP 1271.005 D4).
 contrast = []
 # What the page does not paint stays clear, for a window over the desktop (LLP 1271.005 D9).

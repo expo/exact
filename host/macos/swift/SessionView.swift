@@ -414,6 +414,7 @@ final class SessionView: SessionViewBase {
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
     session = raw
     attachRangeReader(self, raw)
+    enableAppListPlacement(self, raw)
     updateWindowTextScale()
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }

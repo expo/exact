@@ -48,6 +48,7 @@ plist = "1.11"
 exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
+exact-core = { path = "../../engine/core" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-stdlib = { path = "../../engine/stdlib" }
 exact-core-route = { path = "../../engine/core-route" }
@@ -77,7 +78,6 @@ rustix = { version = "1", features = ["fs"] }
 exact-toolchain = { path = "../../toolchain" }
 base64 = "0.23"
 sha1 = "0.10"
-exact-core = { path = "../../engine/core" }
 exact-trust = { path = "../../trust" }
 exact-js-api = { path = "../../js/api" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
