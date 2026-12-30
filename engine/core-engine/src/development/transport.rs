@@ -1,5 +1,6 @@
-//! A session with no device runs its sequence, publishes its position and, in an authored
-//! test, records each hit (LLP 1125 D5).
+//! A session with no device runs its sequence and publishes its position (LLP 1125 D5). In an
+//! authored test it records each sound that the app plays, with or without a sequence
+//! (LLP 1096 D10).
 use super::*;
 use crate::refusal::Reason;
 use crate::sounds::midi::{Midi, BATCH, PACKETS};
@@ -49,6 +50,7 @@ pub struct Hit {
     id: u64,
     pub src: String,
     pub at: f64,
+    /// The gain, rate and pan last set. A glide may still be on its way there.
     pub gain: f64,
     pub ends: f64,
     pub rate: f64,
@@ -81,8 +83,9 @@ impl Hit {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// The sounds of an authored test whose app declares a sequence, in the order issued.
-    pub fn sequence_hits(&self) -> Option<&[Hit]> {
+    /// The sounds of an authored test, in the order issued. None when the app declares neither a
+    /// sound nor a sequence.
+    pub fn sound_hits(&self) -> Option<&[Hit]> {
         Some(&self.inspect.dev.as_ref()?.transport.as_ref()?.history)
     }
 
@@ -212,13 +215,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         authored: bool,
         refusal: &mut Option<&'static str>,
     ) -> Result<bool, &'static str> {
+        let sequenced = !self.plan.sequences.is_empty();
         let session = self.session.as_mut().unwrap();
-        let asks = session.drain_named_commands("requestMIDIAccess");
-        let midi = recorder.voices.midi.as_mut();
-        let answered = midi.filter(|_| !asks.is_empty()).map(|midi| midi.request());
-        let refused = session.drain_matching_commands(|name| matches!(name, "share" | "sendMIDI"));
-        if !refused.is_empty() || !asks.is_empty() && answered.is_none() {
-            *refusal = Some("share, sendMIDI and requestMIDIAccess need a device; run them on one");
+        if sequenced {
+            let asks = session.drain_named_commands("requestMIDIAccess");
+            let midi = recorder.voices.midi.as_mut();
+            let answered = midi.filter(|_| !asks.is_empty()).map(|midi| midi.request());
+            let refused =
+                session.drain_matching_commands(|name| matches!(name, "share" | "sendMIDI"));
+            if !refused.is_empty() || !asks.is_empty() && answered.is_none() {
+                *refusal =
+                    Some("share, sendMIDI and requestMIDIAccess need a device; run them on one");
+            }
         }
         let now = session.now();
         let facts = self.host.facts.as_ref();
@@ -231,15 +239,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             match op {
                 // Nobody hears a preview, and one jump of its clock can pass issued sounds.
                 Op::Dropped(STALLED) if !authored => {}
+                // A player drops the sound too, and the app goes on.
+                Op::Dropped(_) if !sequenced => {}
                 Op::Dropped(reason) => {
                     refusal.get_or_insert(reason);
                 }
-                Op::Set { .. } => {
-                    refusal.get_or_insert(
-                        "setSounds needs a device; a silent session keeps no levels",
-                    );
-                }
-                Op::Play { .. } | Op::End { .. } if !authored => {}
+                Op::Play { .. } | Op::Set { .. } | Op::End { .. } if !authored => {}
                 Op::Play {
                     id,
                     src,
@@ -271,6 +276,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         by: "end",
                     });
                 }
+                Op::Set {
+                    id,
+                    gain,
+                    rate,
+                    pan,
+                    ramp: _,
+                } => {
+                    if let Some(hit) = recorder.history.iter_mut().rev().find(|h| h.id == id) {
+                        hit.gain = gain.unwrap_or(hit.gain);
+                        hit.pan = pan.unwrap_or(hit.pan);
+                        hit.rate = rate.unwrap_or(hit.rate);
+                        // A later command of this turn that ended the voice has its own `End`.
+                        if let Some((out, cut)) = recorder.voices.ends(id) {
+                            hit.ends = out.min(cut);
+                            hit.by = if out <= cut { "end" } else { "group" };
+                        }
+                    }
+                }
                 Op::End { id, at } => {
                     let notes = recorder.voices.notes.as_ref().unwrap();
                     if let Some(hit) = recorder.history.iter_mut().rev().find(|h| h.id == id) {
@@ -278,6 +301,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
+        }
+        if !sequenced {
+            return Ok(false);
         }
         let facts = self.host.facts.as_deref();
         let before = facts.and_then(|f| f.transport.as_deref());

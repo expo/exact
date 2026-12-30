@@ -11,7 +11,7 @@ platform = "macos"
 
 package = "exact-android-tool"
 builds = "Build a signed Android hybrid probe APK, verify it in-process, and check PackageManager rejection on an attached emulator."
-exclusive = ["build-directory"]
+exclusive = ["android-emulator", "build-directory"]
 
 paths = ["android/tool", "android/hybrid"]
 
