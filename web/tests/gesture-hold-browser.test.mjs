@@ -8,8 +8,11 @@ import {publishedPage} from './support/browser.mjs';
 setDefaultTimeout(60_000);
 const app = `component App:
   state said = ""
+  state mode = 0
   state tall = 60
   state shade = 1
+  action choose(n: number):
+    mode = n
   action note(word: string):
     said = said + word
   action grow:
@@ -34,6 +37,13 @@ const app = `component App:
       box testId="offset" width=180 height=60 translate="40px 0px" gesture="swipe(both, commit=110)"
       box testId="sheet" width=300 height=tall opacity=shade gesture="detents(height, 60, 80, 200)" heightrelease=settle
       box testId="eased" width=300 height=tall gesture="detents(height, 60, 80, 200)" heightrelease=settle transition="height 200ms linear"
+      box testId="retune" width=200 height=60 swiperight=note("R") swipeleft=note("L"):
+        gesture=(mode == 0 ? "swipe(both, knee=64, cancel-press=knee)" : mode == 1 ? "swipe(both, knee=40, cancel-press=knee)" : mode == 2 ? "swipe(left, knee=40)" : "swipe(both, knee=20%)")
+        button "Inside" width=200 height=60 press=note("p")
+      button "Shorter" testId="short" press=choose(1)
+      button "Percentage" testId="percent" press=choose(3)
+      button "Left only" testId="left" press=choose(2)
+      button "Reset" testId="reset" press=choose(0)
       box testId="photo" width=200 height=120 opacity=shade scale=1 translate="0px 0px" transition="scale 2s linear, translate 2s linear, opacity 2s linear" gesture="photo-transform(cx=100, cy=60)" transformrelease=drop
 `;
 
@@ -61,6 +71,29 @@ const said = page => page.getByTestId('said').textContent();
 const height = (page, id) => page.getByTestId(id).evaluate(el => parseFloat(getComputedStyle(el).height));
 // The browser's transitions of one element, by property.
 const transitions = locator => locator.evaluate(el => el.getAnimations().map(a => a.transitionProperty).filter(Boolean).sort());
+
+test('an unrelated update keeps the touch action of an idle sheet', () => withPage(async page => {
+  const sheet = page.getByTestId('sheet');
+  const press = () => page.getByRole('button', {name: 'Plain'}).click();
+  const look = () => sheet.evaluate(el => [getComputedStyle(el).opacity, el.style.touchAction]);
+  const touch = (await look())[1];
+  expect(touch).toBeTruthy();
+  await sheet.evaluate(el => {
+    window.writes = 0;
+    new MutationObserver(records => window.writes += records.length).observe(el, {attributeFilter: ['style']});
+  });
+  await press();
+  expect(await said(page)).toBe('p');
+  expect(await page.evaluate(() => window.writes)).toBe(0);
+  await page.getByTestId('fade').click();
+  expect(await look()).toEqual(['0.5', touch]);
+  await page.evaluate(() => window.writes = 0);
+  await press();
+  expect(await page.evaluate(() => window.writes)).toBe(0);
+  await sheet.evaluate(el => el.style.opacity = '0.25');
+  await press();
+  expect(await look()).toEqual(['0.5', touch]);
+}));
 
 for (const engine of ['chromium', 'firefox']) test(engine + ': a short move keeps the press of a button in a swipe or pan', () => withPage(async page => {
   let expected = '';
@@ -175,4 +208,40 @@ test('a new swipe on the same card keeps its authored place', () => withPage(asy
   expect(await offset()).toBe(40);
   await drag(100);
   expect(await offset()).toBe(160);
+}));
+
+test('a held swipe takes a new knee and returns when it loses its direction', () => withPage(async page => {
+  const card = page.getByTestId('retune');
+  const box = await card.boundingBox(), x = box.x + 100, y = box.y + 30;
+  const distance = async () => (await card.boundingBox()).x - box.x;
+  const change = async (name, clause) => {
+    await page.getByTestId(name).evaluate(button => button.click());
+    await page.waitForFunction(text => document.querySelector('[data-testid=retune]').$gestureDsl?.includes(text), clause);
+  };
+  const hold = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (const dx of [6, 54]) await page.mouse.move(x + dx, y);
+    expect(await distance()).toBe(48);
+  };
+  const rest = () => page.waitForFunction(home => document.querySelector('[data-testid=retune]').getBoundingClientRect().x === home, box.x);
+  await hold();
+  await change('short', 'knee=40');
+  expect(await distance()).toBe(48);
+  await page.mouse.up();
+  await rest();
+  expect(await said(page)).toBe('R');
+  await change('reset', 'knee=64');
+  await hold();
+  await change('percent', 'knee=20%');
+  expect(await distance()).toBe(48);
+  await page.mouse.move(x + 64, y);
+  expect(await distance()).toBeCloseTo(50);
+  await change('left', 'swipe(left');
+  expect(await card.evaluate(el => el.getAnimations().length)).toBe(1);
+  await rest();
+  await page.mouse.move(x - 90, y);
+  await page.mouse.up();
+  expect(await distance()).toBe(0);
+  expect(await said(page)).toBe('R');
 }));

@@ -25,6 +25,15 @@ enum Origin {
 }
 
 impl Provided {
+    /// Lets the components on a visit ask whether it is on screen.
+    pub(super) fn visit_visible(visit: &super::RouteVisit, span: crate::Span) -> Self {
+        Self {
+            name: visit_visible::VISIT_VISIBLE_INPUT.into(),
+            value: visit_visible::provided(visit, span),
+            origin: Origin::View,
+        }
+    }
+
     fn new(b: &Binding, subst: &mut Subst<'_, Expr>, origin: Origin) -> Self {
         Self {
             name: b.name.clone(),
@@ -211,7 +220,13 @@ pub(super) fn inline_use(
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
     };
-    let Some(prepared) = prepare_use(node, subst, ctx) else {
+    // A detached route borrows the provider's bindings. Only the provider's
+    // own view mounts its tasks, inside all the guards around that view.
+    let task_owner = group
+        .as_ref()
+        .and_then(|(conditions, _)| conditions.last())
+        .map(|&(tag, _)| Owner::Arm { tag, arm: 0 });
+    let Some(prepared) = prepare_use(node, subst, task_owner, ctx) else {
         return Ok(Vec::new());
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
@@ -299,6 +314,26 @@ fn finish_use(
                 }
             }
         }
+        if let (Some(root), Some(routes)) = (ctx.file.components.first(), &ctx.file.routes) {
+            if super::routes::keys_by_visit(ctx.file, &root.view, routes) {
+                super::routes::drop_keys(&mut body);
+            }
+        }
+        // Every visit stays mounted, so a key that names the open one is on all of them at once.
+        let open = Node::walk(&body)
+            .filter_map(|node| match node {
+                Node::Element { attrs, .. } => attrs.iter().find(|a| a.name == "navigationKey"),
+                _ => None,
+            })
+            .filter(|a| (a.value.walk()).any(|e| matches!(e, Expr::Call(f, ..) if f == "top")))
+            .map(|a| a.span);
+        for span in open.collect::<Vec<_>>() {
+            ctx.refuse(
+                "syntax-outlet-key",
+                "Remove `navigationKey` from this screen. `outlet` gives each screen the ID of its own visit. `top(nav).id` is the ID of the open screen, so every screen would claim to be open, and a tab could show another tab's screen. Write it on the root element alone.",
+                span,
+            );
+        }
     }
     body
 }
@@ -371,6 +406,7 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
 fn prepare_use<'a>(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
+    task_owner: Option<Owner>,
     ctx: &mut Ctx<'a>,
 ) -> Option<Prepared<'a>> {
     let Node::Use {
@@ -659,6 +695,7 @@ fn prepare_use<'a>(
                 .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
+    let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -975,17 +1012,16 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task = !c.tasks.is_empty()
-        && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
-        && !ctx
-            .gates
-            .iter()
-            .any(|g| matches!(g, Gate::Local | Gate::Panel))
-        && c.supports_frame_tasks(true);
+    let row_task =
+        !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
+    let visit_task = screen && !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    if (visit_task || row_task) && ctx.route_entry.is_some() {
+        ctx.page_task.get_or_insert(*span);
+    }
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
-    let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
+    let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !owned::keyed_mount(ctx);
     let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
     let state_owner = if lift_tasks || panel_work {
         Owner::Instance
@@ -1017,24 +1053,42 @@ fn prepare_use<'a>(
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx) else {
+        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, screen, ctx)
+        else {
             // The actions that these mutations call are not lifted either.
             ctx.extra_mutations.truncate(mutations);
             return None;
         };
         callbacks.extend(wrappers);
     } else {
+        let start = ctx.framed_tasks.len();
         for t in &c.tasks {
-            if t.gate.is_some() || t.key.is_some() {
+            if visit_task || t.gate.is_some() || t.key.is_some() {
                 let mut task = t.clone();
                 task.gate = t.gate.as_ref().map(|e| subst_expr(e, &mut child));
                 task.key = t.key.as_ref().map(|e| subst_expr(e, &mut child));
                 task.timer.0 = subst_expr(&t.timer.0, &mut child);
-                if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+                if visit_task {
+                    task.timer.1 = owned::callback(
+                        &t.timer.1,
+                        t.timer.2,
+                        child.map(),
+                        || lifted(&format!("@task:{}", t.name), n),
+                        &[],
+                        &mut callbacks,
+                    );
+                } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
                     task.timer.1.clone_from(action);
                 }
                 ctx.framed_tasks.push(task);
             }
+        }
+        if visit_task {
+            ctx.visit_tasks.push((
+                task_owner.unwrap_or(owner),
+                instance,
+                start..ctx.framed_tasks.len(),
+            ));
         }
     }
     ctx.extra_actions

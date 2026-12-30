@@ -628,3 +628,626 @@ test "Pacific":
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
 }
+
+/// `script` after the names that the build binds in an actor's bundle.
+fn with_globals(script: &str) -> String {
+    const NAMES: &str = include_str!("../../../js/ts-build/src/exact-actor.mjs");
+    let (names, _) = NAMES.rsplit_once("export {").unwrap();
+    format!(
+        "import {{ fetch }} from \"exact:http\";\n{names}
+const setTimeout = startTimeout, setInterval = startInterval, clearInterval = stop, WebSocket = Socket;
+{script}"
+    )
+}
+
+#[test]
+fn the_clock_of_the_test_runs_the_timers_of_the_actor() {
+    const APP: &str = r#"routes nav:
+  home "/" Home
+  notfound Home
+
+component App:
+  mutation started as shape string
+  mutation seen as shape string
+  mutation later as shape string
+  mutation plain as shape string
+  action start:
+    send started = start()
+  action look:
+    send seen = seen()
+  action wait:
+    send later = later()
+  action load:
+    send plain = plainly()
+  action signOut:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      button("Start", press=start, testId="start")
+      button("Look", press=look, testId="look")
+      button("Wait", press=wait, testId="wait")
+      button("Load", press=load, testId="load")
+      button("Sign out", press=signOut, testId="signOut")
+      outlet
+
+component Home:
+  view:
+    text "Home"
+"#;
+    const SCRIPT: &str = r#"
+let log = "", ticks = 0;
+function start() {
+  const id = setInterval(() => {
+    log += "t";
+    if (++ticks === 3) clearInterval(id);
+  }, 1000);
+  setTimeout(async () => {
+    const { status } = await fetch("https://api.example.test/retry", {});
+    log += status;
+  }, 2500);
+  return "started";
+}
+function seen() { return log; }
+async function later() {
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  return "later";
+}
+async function plainly() {
+  return "" + (await fetch("https://api.example.test/plain", {})).status;
+}
+export { start, seen, later, plainly };
+"#;
+    const TESTS: &str = r#"test "turns in order":
+  answer fetch "https://api.example.test/retry" with 200 "ok"
+  tap "start"
+  clock +999
+  tap "look"
+  expect state seen == ""
+  clock +1
+  tap "look"
+  expect state seen == "t"
+  expect fetch "https://api.example.test/retry" times == 0
+  clock +1500
+  expect fetch "https://api.example.test/retry" times == 1
+  clock +10000
+  tap "look"
+  expect state seen == "tt200t"
+test "a call waits":
+  tap "wait"
+  clock +4999
+  expect state later == none
+  clock +1
+  expect state later == "later"
+test "a reset ends them":
+  tap "start"
+  tap "signOut"
+  clock +10000
+  tap "look"
+  expect state seen == ""
+test "a function that waits keeps them waiting":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  defer fetch "https://api.example.test/plain"
+  tap "start"
+  tap "load"
+  clock +10000
+  expect fetch "https://api.example.test/retry" times == 0
+  release fetch "https://api.example.test/plain"
+  expect state plain == "200"
+  expect fetch "https://api.example.test/retry" times == 1
+"#;
+    let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
+  "dataActor":{"scope":"session-reset","sources":["start","seen","later"]}}"#;
+    let script = with_globals(SCRIPT);
+    let rows = reported_of(&[
+        ("app.json", manifest),
+        ("app.contract", APP),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        ("app.test.contract", TESTS),
+    ]);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+const SOCKET_APP: &str = r#"routes nav:
+  home "/" Home
+  notfound Home
+
+component App:
+  mutation joined as shape string
+  mutation said as shape string
+  mutation heard as shape string
+  mutation left as shape string
+  action join:
+    send joined = join()
+  action say:
+    send said = say("hi")
+  action look:
+    send heard = heard()
+  action leave:
+    send left = leave()
+  action signOut:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      button("Join", press=join, testId="join")
+      button("Say", press=say, testId="say")
+      button("Look", press=look, testId="look")
+      button("Leave", press=leave, testId="leave")
+      button("Sign out", press=signOut, testId="signOut")
+      outlet
+
+component Home:
+  view:
+    text "Home"
+"#;
+
+const SOCKET_SCRIPT: &str = r#"
+let log = "", socket, tries = 0;
+function join() {
+  socket = new WebSocket("wss://chat.example.test/live?room=1", "chat.v1");
+  socket.onopen = () => { log += "open " + socket.protocol + ";"; socket.send(JSON.stringify({ type: "hello", n: 1 })); };
+  socket.onmessage = ({ data }) => { log += data + ";"; };
+  socket.onclose = ({ code }) => {
+    log += code + ";";
+    if (code === 4000) {
+      if (tries++ < 1000) join();
+    } else if (code !== 1000) setTimeout(join, 1000 * 2 ** tries++);
+  };
+  return "joined";
+}
+function say(text) { socket.send(text); return "said"; }
+function heard() { return log; }
+function leave() { socket.close(); return "left"; }
+export { join, say, heard, leave };
+"#;
+
+fn socket_run(tests: &str) -> Vec<(String, usize, Vec<String>)> {
+    let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
+  "dataActor":{"scope":"session-reset","sources":["join","say","heard","leave"]}}"#;
+    reported_of(&[
+        ("app.json", manifest),
+        ("app.contract", SOCKET_APP),
+        ("app.ts", &with_globals(SOCKET_SCRIPT)),
+        (
+            "grants.txt",
+            "net.fetch https://chat.example.test\nnet.websocket wss://chat.example.test",
+        ),
+        ("app.test.contract", tests),
+    ])
+}
+
+#[test]
+fn a_test_plays_the_server_of_a_socket() {
+    let rows = socket_run(
+        r#"test "messages both ways":
+  answer socket "wss://chat.example.test/" with [at 0 "welcome", at 100 {"type": "tick"}]
+  tap "join"
+  expect sent "wss://chat.example.test/" == {"n": 1, "type": "hello"}
+  tap "look"
+  expect state heard == "open chat.v1;welcome;"
+  clock +100
+  tap "say"
+  expect sent "wss://chat.example.test/live" == "hi"
+  expect sent "wss://chat.example.test/live" times == 2
+  answer socket "wss://chat.example.test/" with [at 0 {"type": "echo"}]
+  tap "look"
+  expect state heard == "open chat.v1;welcome;{\"type\":\"tick\"};{\"type\":\"echo\"};"
+  tap "leave"
+  tap "look"
+  expect state heard == "open chat.v1;welcome;{\"type\":\"tick\"};{\"type\":\"echo\"};1000;"
+test "a growing delay":
+  answer socket "wss://chat.example.test/" with [] error at 10
+  tap "join"
+  clock +10
+  expect sent "wss://chat.example.test/" times == 1
+  clock +1000
+  expect sent "wss://chat.example.test/" times == 2
+  clock +1010
+  expect sent "wss://chat.example.test/" times == 2
+  answer socket "wss://chat.example.test/" with [] close 4001 at 500
+  clock +1000
+  expect sent "wss://chat.example.test/" times == 3
+  tap "look"
+  expect state heard == "open chat.v1;1006;open chat.v1;1006;open chat.v1;"
+  clock +500
+  tap "look"
+  expect state heard == "open chat.v1;1006;open chat.v1;1006;open chat.v1;4001;"
+test "a reset while a message waits":
+  answer socket "wss://chat.example.test/" with [at 100 "late"]
+  tap "join"
+  tap "signOut"
+  clock +5000
+  tap "look"
+  expect state heard == ""
+  expect sent "wss://chat.example.test/" times == 1
+"#,
+    );
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+#[test]
+fn a_socket_step_names_what_is_missing() {
+    let rows = socket_run(
+        r#"test "no server":
+  tap "join"
+test "another message":
+  answer socket "wss://chat.example.test/" with []
+  tap "join"
+  expect sent "wss://chat.example.test/" == {"type": "bye"}
+  expect sent "wss://chat.example.test/" times == 3
+test "a client that never waits":
+  answer socket "wss://chat.example.test/" with [] close 4000 at 0
+  tap "join"
+"#,
+    );
+    let failures: Vec<_> = rows.iter().map(|row| row.2.join("|")).collect();
+    assert!(
+        failures[0]
+            .contains("No server for wss://chat.example.test/live?room=1. Add `answer socket`."),
+        "{failures:?}"
+    );
+    let last = r#"but the last one was {"type":"hello","n":1}"#;
+    assert!(failures[1].contains(last), "{failures:?}");
+    assert!(failures[1].contains("expected 3 messages"), "{failures:?}");
+    assert!(
+        failures[2].contains("opened more than 1000 WebSockets without the clock moving"),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn an_actor_resource_follows_one_iterator_per_question() {
+    let app = r#"routes nav:
+  home "/" Home
+  away "/away" Home
+  notfound Home
+
+component App:
+  state channel = "a"
+  resource feed = notes(channel) when top(nav).name == "home" as shape string else empty()
+  mutation count as shape number
+  action next:
+    channel = "b"
+  action leave:
+    nav = push(nav, "/away")
+  action check:
+    send count = addNote()
+  action resetAll:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text feed testId="feed"
+      button("Next", press=next, testId="next")
+      button("Leave", press=leave, testId="leave")
+      button("Check", press=check, testId="check")
+      button("Reset", press=resetAll, testId="reset")
+      outlet
+component Home:
+  view:
+    text "Home"
+"#;
+    let source = with_globals(
+        r#"
+let closed = 0, starts = 0;
+function notes(channel) {
+  const id = ++starts;
+  let reads = 0;
+  return {
+    async next() {
+      const n = ++reads;
+      if (n > 1) await new Promise(resolve => setTimeout(resolve, 10));
+      return { value: channel + id + "/" + n, done: false };
+    },
+    async return() { closed++; return { done: true }; }
+  };
+}
+function addNote() { return closed; }
+export { notes, addNote };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes","addNote"]}}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", &source),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "pending reads":
+  expect state feed == "a1/1"
+  clock +10
+  expect state feed == "a1/2"
+  clock +5
+  tap "next"
+  tap "check"
+  expect state count == 1
+  clock +5
+  expect state feed == "b2/1"
+  clock +5
+  expect state feed == "b2/2"
+  tap "reset"
+  expect state feed == "b1/1"
+  tap "leave"
+  tap "check"
+  expect state count == 1
+  clock +10
+  tap "check"
+  expect state count == 1
+  expect no failures
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn an_actor_iterator_keeps_its_last_value_and_checks_every_result() {
+    let app = r#"
+component App:
+  resource last = notes("ok") as shape string else empty()
+  resource emptyRead = notes("empty") as shape string else empty()
+  resource refused = notes("error") as shape string else empty()
+  resource bad = notes("shape") as shape string else empty()
+  view:
+    text `${last} ${pending(last)} ${failed(emptyRead)} ${failed(refused)} ${failed(bad)}` testId="result"
+"#;
+    let script = with_globals(
+        r#"
+function notes(mode) {
+  let first = true;
+  return {
+    async next() {
+      if (mode === "empty") return { done: true };
+      if (first) { first = false; return { value: "last" }; }
+      if (mode === "error") throw Error("read failed");
+      if (mode === "shape") return { value: 5 };
+      return { done: true };
+    }
+  };
+}
+export { notes };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "last":
+  expect text "result" == "last false true true true"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn actor_reads_follow_resets_before_and_after_the_first_pull() {
+    let app = r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when allowed else redirect login
+  login "/login"
+component App:
+  state allowed = true
+  state show = false
+  resource single = once() when show as shape string else empty()
+  resource feed = notes() when show as shape string else empty()
+  mutation plain as shape number
+  action load:
+    send plain = plainly()
+  action start:
+    show = true
+  action refuse:
+    allowed = false
+  action again:
+    nav = reset(nav, path("home"))
+  action stop:
+    show = false
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      button("Load", press=load, testId="load")
+      button("Start", press=start, testId="start")
+      button("Reset", press=again, testId="reset")
+      button("Refuse", press=refuse, testId="refuse")
+      button("Hide", press=stop, testId="stop")
+      text `${feed}/${pending(feed)}/${failed(feed)}` testId="status"
+"#;
+    let script = with_globals(
+        r#"
+async function once() {
+  await new Promise(resolve => setTimeout(resolve, 10));
+  return "answer";
+}
+async function plainly() {
+  return (await fetch("https://api.example.test/plain", {})).status;
+}
+function notes() {
+  let n = 0;
+  return { async next() {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    return { value: "row" + ++n };
+  }};
+}
+export { once, plainly, notes };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes","once"]}}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "queued behind a function":
+  answer fetch "https://api.example.test/plain" with 200 "ok"
+  defer fetch "https://api.example.test/plain"
+  tap "load"
+  tap "start"
+  tap "reset"
+  release fetch "https://api.example.test/plain"
+  clock +10
+  expect text "status" == "row1/false/false"
+test "waiting for a single answer":
+  tap "start"
+  clock +5
+  tap "reset"
+  clock +10
+  expect state single == "answer"
+test "waiting for a first value":
+  tap "start"
+  clock +5
+  tap "reset"
+  clock +5
+  expect text "status" == "/true/false"
+  clock +5
+  expect text "status" == "row1/false/false"
+test "a tab guard resets navigation":
+  tap "start"
+  clock +20
+  expect state feed == "row2"
+  tap "refuse"
+  expect text "status" == "/true/false"
+  clock +10
+  expect text "status" == "row1/false/false"
+test "closing the gate on reset":
+  tap "start"
+  clock +10
+  expect state feed == "row1"
+  tap "stop"
+  expect text "status" == "/false/false"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 5);
+    assert!(rows.iter().all(|row| row.2.is_empty()), "{rows:?}");
+}
+
+#[test]
+fn an_iterator_value_can_reset_navigation_before_the_next_read() {
+    let script = with_globals(
+        r#"
+function notes() {
+  let n = 0;
+  return { async next() {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    return {value: "row" + ++n};
+  }};
+}
+export { notes };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#,
+        ),
+        (
+            "app.contract",
+            r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when feed != "row2" else redirect login
+  login "/login"
+component App:
+  resource feed = notes() as shape string else empty()
+  view:
+    text `${feed}/${pending(feed)}/${failed(feed)}/${top(nav).name}` testId="status"
+"#,
+        ),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "the second value refuses a tab":
+  clock +10
+  expect text "status" == "row1/false/false/home"
+  clock +10
+  expect text "status" == "/true/false/login"
+  clock +10
+  expect text "status" == "row1/false/false/login"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn a_reset_fails_actor_pages_and_members_without_replaying_them() {
+    let script = with_globals(
+        r#"
+async function batch(cursor) {
+  await new Promise(resolve => setTimeout(resolve, 10));
+  return {token: null};
+}
+async function item(key) {
+  await new Promise(resolve => setTimeout(resolve, 10));
+  return key;
+}
+export { batch, item };
+"#,
+    );
+    let rows = reported_of(&[
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["batch","item"]}}"#,
+        ),
+        (
+            "app.contract",
+            r#"type Page = { token: string? }
+routes nav:
+  home "/"
+component App:
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  resource parts = item(part) for part in ["a", "b"] key=part as shape string
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text `${feed.length}/${pending(feed)}/${failed(feed)}` testId="page"
+      text `${parts.join(",")}/${pending(parts)}/${failed(parts)}` testId="parts"
+      button "Reset" press=again testId="reset"
+"#,
+        ),
+        ("app.ts", &script),
+        ("grants.txt", "net.fetch https://api.example.test"),
+        (
+            "app.test.contract",
+            r#"test "one answer per page or member":
+  clock +5
+  expect text "page" == "0/true/false"
+  expect text "parts" == ",/true/false"
+  tap "reset"
+  clock +10
+  expect text "page" == "0/false/true"
+  expect text "parts" == ",/false/true"
+"#,
+        ),
+    ]);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
+}

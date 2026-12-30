@@ -1,6 +1,6 @@
 pub use crate::records::press;
 
-use crate::records::{findings, inspect_subject, replayed};
+use crate::records::{findings, inspect_subject, replayed_on};
 use exact_explore::{Exploration, Failure, Law, alphabet};
 use exact_explore_engine::{CannotTake, Harness, Subject};
 use exact_model::{
@@ -232,7 +232,7 @@ impl Corpus<'_> {
                 step,
             ));
         } else if subject.is_some() {
-            let replayed = replayed(self.harness, &schedule.commands);
+            let replayed = replayed_on(&|mode| self.harness.subject(mode), &schedule.commands);
             runs.outcomes
                 .push(Outcome::Matched(schedule.commands, last, replayed));
         }

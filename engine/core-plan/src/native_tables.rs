@@ -16,7 +16,7 @@ pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
 /// Inspect the whole plan, including inactive branches (LLP 1263.003).
 pub fn plan_uses_transfers(p: &Plan) -> bool {
     use EventKind::*;
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Prop && PropId::from_wire(b.id).is_some_and(transfer_property)
     }) || p.handlers.iter().any(|h| {
         matches!(
@@ -159,7 +159,7 @@ pub fn appkit_window_name(target: &str) -> bool {
 }
 
 pub fn plan_uses_return_default(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|binding| {
+    plan.bindings.unique_iter().any(|binding| {
         binding.is_prop(PropId::ReturnPresses)
             && literal_string(plan, binding.expr) == Some("default")
     })
@@ -222,7 +222,7 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
 }
 
 pub fn plan_uses_menu_placement(plan: &Plan, token: &str) -> bool {
-    let mut bindings = plan.bindings.iter();
+    let mut bindings = plan.bindings.unique_iter();
     bindings.any(|binding| binding_uses_menu_placement(plan, &binding, token))
 }
 
@@ -312,7 +312,7 @@ pub(crate) fn tracks_dimension(p: &Plan, b: &BindingsRow, at: crate::Mounted<'_>
 fn has_datasets(p: &Plan) -> bool {
     #[cfg(test)]
     DATASET_SCANS.with(|n| n.set(n.get() + 1));
-    p.bindings.iter().any(|b| b.is_prop(PropId::Dataset))
+    p.bindings.unique_iter().any(|b| b.is_prop(PropId::Dataset))
 }
 
 #[cfg(test)]
@@ -322,7 +322,7 @@ std::thread_local! {
 
 pub fn bound_vector_metrics(plan: &Plan) -> bool {
     use crate::paint_field::{field, PaintField};
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Style
             && exact_schema::StyleId::from_bit(b.id.into()).is_some_and(|id| {
                 matches!(field::<true>(id.name()), Some(PaintField::VectorMetric(_)))
@@ -375,7 +375,7 @@ pub fn invocation_scope(
 
 #[cfg(exact_invokers)]
 pub fn uses_invokers(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(PropId::Commandfor)
             || b.is_prop(PropId::Popovertarget)
             || b.is_prop(PropId::AccessibilityActions)
@@ -408,124 +408,6 @@ pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
 }
 
-/// Whether a popover stands beside a box that `position-anchor` names.
-pub fn popover_anchor(plan: &Plan) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_prop(PropId::PositionAnchor))
-}
-
-/// Only a panel can request a side. UIKit chooses the side of a menu.
-fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
-    plan.nodes.iter().any(|node| {
-        let bindings = || node_bindings(plan, &node);
-        bindings().any(|b| placed(&b))
-            && bindings().any(|b| b.is_prop(PropId::Popover))
-            && bindings().all(|b| {
-                !b.is_prop(PropId::AccessibilityRole)
-                    || crate::code::word_domain::<true>(plan, &b, uikit_panel_role)
-            })
-    })
-}
-
-pub fn uikit_popover_anchor(plan: &Plan) -> bool {
-    uikit_panel_has(plan, |b| b.is_prop(PropId::PositionAnchor))
-}
-
-/// The presenter of a named anchor is built on the one of a side.
-pub fn uikit_popover_side(plan: &Plan) -> bool {
-    let side = |b: &BindingsRow| b.is_style(exact_schema::StyleId::PositionArea);
-    uikit_popover_anchor(plan)
-        || uikit_panel_has(plan, side)
-        || plan.bindings.iter().any(|b| side(&b)) && button_opens_anchored(plan)
-}
-
-/// Whether a button can open a menu at a named box. Such an app links the code for sides, and the
-/// engine refuses a plan that writes a side which its links lack.
-fn button_opens_anchored(plan: &Plan) -> bool {
-    let word = |node: &NodesRow, prop| crate::literal_text(plan, node, prop);
-    let has = |node: &NodesRow, prop| node_bindings(plan, node).any(|b| b.is_prop(prop));
-    plan.nodes.iter().any(|menu| {
-        has(&menu, PropId::PositionAnchor)
-            && plan.nodes.iter().any(|button| {
-                has(&button, PropId::Popovertarget)
-                    && !word(&button, PropId::Popovertargetaction)
-                        .is_some_and(is_popover_hide_action)
-                    && word(&button, PropId::Popovertarget)
-                        .is_none_or(|target| word(&menu, PropId::Id) == Some(target))
-            })
-    })
-}
-
-pub fn uikit_panel_role(role: &str) -> bool {
-    matches!(role, "dialog" | "group" | "generic" | "alert" | "status")
-}
-
-pub fn uikit_panel_mode(mode: &str) -> bool {
-    matches!(mode, "auto" | "manual")
-}
-
-pub struct PanelCommand<'a> {
-    pub target: &'a str,
-    pub source: Option<&'a str>,
-    pub opens: bool,
-}
-
-/// Collect literal modal targets for source checks or panel calls for UIKit admission.
-/// A jump into an argument list means the last arm alone cannot prove its value.
-pub fn panel_commands(
-    plan: &Plan,
-    #[cfg(not(exact_core_product))] modals: bool,
-) -> Option<alloc::vec::Vec<PanelCommand<'_>>> {
-    let mut commands = alloc::vec::Vec::new();
-    let candidate = |name: &str| matches!(name, "showPopover" | "hidePopover");
-    #[cfg(not(exact_core_product))]
-    let candidate = |s: &str| (modals && s == "showModal") || (!modals && candidate(s));
-    if !plan.strings.iter().any(candidate) {
-        return Some(commands);
-    }
-    for row in plan.actions.iter() {
-        let mut joins = alloc::collections::BTreeSet::new();
-        let mut args = [None; 2];
-        for ins in exact_plan::bytecode::instructions_of(plan.code_at(row.body)) {
-            let ins = ins.ok()?;
-            if joins.remove(&ins.pc) {
-                args = [None; 2];
-            }
-            let word = || plan.str(StrId(ins.args[0] as u32));
-            match ins.op {
-                Opcode::Str | Opcode::None => {
-                    args = [args[1], (ins.op == Opcode::Str).then(word)];
-                    continue;
-                }
-                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
-                    joins.insert(ins.args[0] as usize);
-                }
-                Opcode::Command if candidate(word()) => {
-                    #[cfg(not(exact_core_product))]
-                    if modals && args[1].is_none() {
-                        continue;
-                    }
-                    let opens = word() == "showPopover";
-                    let (target, source) = match (opens, ins.args[1]) {
-                        (true, 2) => (args[0]?, args[1]),
-                        (false, 1) => (args[1]?, None),
-                        _ => return None,
-                    };
-                    commands.push(PanelCommand {
-                        target,
-                        source,
-                        opens,
-                    });
-                }
-                _ => {}
-            }
-            args = [None; 2];
-        }
-    }
-    Some(commands)
-}
-
 #[inline]
 pub fn uikit_refuses_popover_root(has_popover: bool, is_alertdialog: bool) -> bool {
     has_popover && !is_alertdialog
@@ -540,7 +422,7 @@ pub fn uikit_admits_popover_close(
     !has_commandfor && action_is_hide && target_is_alertdialog_popover
 }
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(exact_core_no_std)))]
 const FIELD: u8 = 1;
 #[cfg(exact_native)]
 const VIEWPORT: u8 = 2;
@@ -579,15 +461,28 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
+/// A reserved dataset key selects the field reader even on a plain textarea.
+#[cfg(not(exact_core_no_std))]
+pub fn editor_find(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "exact-find")
+        && plan.nodes.iter().any(|node| {
+            node.node_type == NodeType::TextInput as u8
+                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
+        })
+}
+
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::hears_pan(plan)
-        || (selection && crate::uses_selection_group(plan, false))
     {
-        return PRESENTATION;
+        let presentation = crate::presentation::hears_pan(plan)
+            || (selection && crate::uses_selection_group(plan, false));
+        (u8::from(presentation) * PRESENTATION) | (u8::from(editor_find(plan)) * FIELD)
     }
-    let _ = (plan, selection);
-    0
+    #[cfg(exact_core_no_std)]
+    {
+        let _ = (plan, selection);
+        0
+    }
 }
 
 /// A page's stops belong to the declaration that requested a sheet. Two
@@ -642,7 +537,8 @@ pub fn selection(plan: &Plan) -> u8 {
 /// with `exact_native` (and optionally `exact_scene_admission` when `scene_admission == true`),
 /// independent of whether the build tool itself was compiled with `--cfg exact_native`.
 pub fn selection_for_native(plan: &Plan, scene_admission: bool) -> u8 {
-    plan.bindings.iter().fold(handlers(plan, true), |mask, b| {
+    let bindings = plan.bindings.unique_iter();
+    bindings.fold(handlers(plan, true), |mask, b| {
         mask | binding_for(&b, |id| {
             crate::support::native_reader_for(id, scene_admission)
         })
@@ -699,7 +595,10 @@ macro_rules! native_readers {
             mask: u8,
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
+            /// The Windows display owns link and dialog defaults. Its form runner also owns editors.
+            pub(crate) windows_display: Option<bool>,
             pub(crate) preview: bool,
+            pub(crate) restart_session: bool,
             record_commands: bool,
             pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
@@ -728,7 +627,9 @@ macro_rules! native_readers {
                     mask: MASK,
                     sheet_headers: None,
                     style_snapshot: false,
+                    windows_display: None,
                     preview: false,
+                    restart_session: false,
                     record_commands: false,
                     unpainted: false,
                     vertical_text: false,
@@ -797,6 +698,21 @@ native_readers! {
 }
 
 impl NativeTables {
+    pub const fn with_windows_display(mut self, forms: bool) -> Self {
+        self.windows_display = Some(forms);
+        self
+    }
+
+    /// Standalone Apple windows can replace their session in place.
+    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart().with_vertical_text();
+    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW;
+
+    /// Select only when the window owner can install a fresh engine and provider graph.
+    pub const fn with_session_restart(mut self) -> Self {
+        self.restart_session = true;
+        self
+    }
+
     pub const DYNAMIC: Self = Self::select::<{ u8::MAX }>()
         .with_selection(true, true)
         .with_sheet_headers();
@@ -840,6 +756,9 @@ impl NativeTables {
         record_commands: true,
         ..Self::DYNAMIC
     };
+
+    /// A resident UIKit session observes commands but cannot replace its listener.
+    pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
 
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         if self.record_commands
@@ -1089,6 +1008,10 @@ pub(crate) fn check_dialog_bindings(
     if admission.used.contains_key("prop.navigationDetent")
         || admission.used.contains_key("prop.navigationGrabber")
     {
+        if !crate::DIALOG_ROWS {
+            admission.count_str("dialog.sheet-unlinked", 1, false);
+            return;
+        }
         for node in plan.nodes.iter() {
             for binding in node_bindings(plan, &node).filter(|b| b.kind == BindingKind::Prop) {
                 check_sheet(plan, &node, &binding, sheet_host, admission);
@@ -1130,7 +1053,7 @@ fn supports_sheets(host: crate::AdmissionHost) -> bool {
 fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
     use crate::sites::{dialog_block, literal_text};
     let prop = |key| literal_text(plan, node, key);
-    node.node_type == NodeType::View as u8
+    uikit_panel_box(node)
         && !dialog_block(plan, node)
         && prop(PropId::Id).is_some_and(|s| !s.is_empty())
         && prop(PropId::Popover).is_some_and(uikit_panel_mode)
@@ -1142,7 +1065,7 @@ fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
-/// Can the test of a visit's name take this arm? An unrelated condition can take either arm.
+/// Can the test of a visit's name take this arm? An unknown test can take either arm.
 #[cfg(not(exact_core_no_std))]
 fn allows_route(
     plan: &Plan,
@@ -1151,42 +1074,52 @@ fn allows_route(
     name: &str,
     yes: bool,
     budget: u8,
-) -> bool {
+) -> Option<bool> {
     use Opcode::{
-        BindLocal, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
+        BindLocal, Bool, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
     };
-    match ops {
+    Some(match ops {
         [(LoadItem, d, _), (Field, 1, _), (Str, id, _), (op @ (Eq | Ne), _, _)]
         | [(Str, id, _), (LoadItem, d, _), (Field, 1, _), (op @ (Eq | Ne), _, _)]
             if *d as usize == depth =>
         {
             (plan.str(StrId(*id as u32)) == name) == (yes == (*op == Eq))
         }
-        // Short-circuit && and || jump to the saved left operand when it decides the result.
-        [body @ .., (Jump, _, _), (LoadLocal, _, saved), (DropLocal, _, _)] if budget > 0 => {
-            let Some(at) = body
+        [.., (_, _, last)] if budget > 0 => {
+            // Only the outer choice jumps past the last instruction.
+            let end = ops
                 .iter()
-                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == *saved)
-            else {
-                return true;
+                .position(|&(op, target, _)| op == Jump && target as usize > *last)?;
+            let no = &ops[end + 1..];
+            let other = no.first()?.2;
+            let at = ops[..end]
+                .iter()
+                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == other)?;
+            let (left, and, right) = match (&ops[..at], &ops[at + 1..end], no) {
+                (left, right, [(Bool, 0, _)]) => (left, true, right),
+                (left, [(Bool, 1, _)], right) => (left, false, right),
+                // Earlier plans kept the deciding value in a local.
+                (left, [(DropLocal, ..), right @ ..], [(LoadLocal, ..), (DropLocal, ..)]) => {
+                    match left {
+                        [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true, right),
+                        [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => {
+                            (left, false, right)
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
             };
-            let (left, and) = match &body[..at] {
-                [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true),
-                [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => (left, false),
-                _ => return true,
-            };
-            let [(DropLocal, ..), right @ ..] = &body[at + 1..] else {
-                return true;
-            };
-            let allows = |part| allows_route(plan, part, depth, name, yes, budget - 1);
+            let allows =
+                |part| allows_route(plan, part, depth, name, yes, budget - 1).unwrap_or(true);
             if and == yes {
                 allows(left) && allows(right)
             } else {
                 allows(left) || allows(right)
             }
         }
-        _ => true,
-    }
+        _ => return None,
+    })
 }
 
 /// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
@@ -1233,7 +1166,9 @@ fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
             if let Some(depth) = around(region.arm).position(|(_, r)| r.kind == RegionKind::Each) {
                 let ops = operations(region.subject);
                 let yes = region.arms.iter().next() == Some(arm);
-                routes.retain(|r| allows_route(plan, &ops, depth, plan.str(r.name), yes, 32));
+                routes.retain(|r| {
+                    allows_route(plan, &ops, depth, plan.str(r.name), yes, 32).unwrap_or(true)
+                });
             }
         }
     }
@@ -1373,12 +1308,23 @@ impl CommandTargets {
 
 mod media;
 pub use media::*;
+mod panels;
+pub use panels::*;
 #[cfg(exact_native)]
 mod rows;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 mod workspace;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use workspace::*;
+
+/// The scroller's direction determines the start edge (CSS Scroll Snap 1 §6.1).
+#[cfg(exact_native)]
+pub(crate) fn physical_snap_align(align: u32, rtl: bool) -> u32 {
+    match align {
+        1 | 2 if rtl => 3 - align,
+        _ => align,
+    }
+}
 
 /// Resolve scroll spacing for both reveal and snap, in 1/64 points.
 /// Percentages use the settled scrollport, before native insets.

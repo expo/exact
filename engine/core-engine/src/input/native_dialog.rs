@@ -57,21 +57,41 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_mut().expect("displayed document");
         let has = !unheard && session.handler(id, event).is_some();
         // The host cannot see which record a selection action takes, so the range follows the mouse.
-        #[cfg(any(not(exact_core_product), exact_text_ranges))]
-        let (value, range) = match value.split_once(' ').filter(|_| event == EventKind::Press) {
+        #[cfg(any(not(exact_core_product), exact_text_ranges, exact_reader_selection))]
+        let (value, selection) = match value.split_once(' ').filter(|_| event == EventKind::Press) {
+            #[cfg(exact_reader_selection)]
+            Some(("selection", raw)) => {
+                let Some(sample) =
+                    exact_scene::selection_payload::SelectionPayload::document(raw, |rect| {
+                        exact_core_plan::geometry_record(Some(rect))
+                    })
+                else {
+                    return Verdict::AppRefused;
+                };
+                let [start, end] = sample.offsets.map(|n| Value::Number(n.into()));
+                let record = Value::record(vec![
+                    Value::str(sample.text),
+                    start,
+                    end,
+                    Value::list(sample.fragments),
+                ]);
+                ("", Some(record))
+            }
+            #[cfg(any(not(exact_core_product), exact_text_ranges))]
             Some(_) if !has => {
                 return self.dispatch(&mut Event::Press { node: target.node }, writes)
             }
+            #[cfg(any(not(exact_core_product), exact_text_ranges))]
             Some((mouse, range)) => {
                 let range = range_commits::parse(range);
                 (mouse, range.filter(|_| self.takes_text_range(id, event)))
             }
-            None => (value, None),
+            _ => (value, None),
         };
         let session = self.session.as_mut().expect("displayed document");
         let (payload, prior_commands, dialog_cmds_before) = match event {
-            #[cfg(any(not(exact_core_product), exact_text_ranges))]
-            EventKind::Press if range.is_some() => (range, None, 0),
+            #[cfg(any(not(exact_core_product), exact_text_ranges, exact_reader_selection))]
+            EventKind::Press if selection.is_some() => (selection, None, 0),
             EventKind::Press
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {

@@ -18,8 +18,6 @@ pub(crate) enum Seed {
     FlatTabs,
     /// Project coverage already known from the published or cached scene.
     RepeatedCoverage,
-    /// A scroll reads nothing of the rows a waiting change moves.
-    BlindCoverage,
     #[cfg(all(exact_native, debug_assertions))]
     RevisitComposition,
     /// A revision built from a delta's rows carries its removals, and a structural one its

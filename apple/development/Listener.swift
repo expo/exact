@@ -70,7 +70,9 @@ func withListenerAddress<T>(
 
 final class HostListener {
   let host: SessionView
-  let state = exact_host_create()!
+  /// A person opened this app with `exact dev`, and its listener also takes their saves.
+  let attached: Bool
+  let state: UnsafeMutableRawPointer
   private var recording: FrameSpan?
   private weak var dragView: UIScrollView?
   private var dragEnded = false
@@ -100,12 +102,14 @@ final class HostListener {
   #endif
   init(_ host: SessionView, _ path: String) throws {
     self.host = host
+    attached = argument("--host-socket") == nil
+    state = exact_host_create(attached)!
     if !host.hostStarted { try sizeOpeningScene(host) }
     server = socket(AF_UNIX, SOCK_STREAM, 0)
     guard server >= 0 else { throw NSError(domain: "create listener socket", code: Int(errno)) }
     var address = try listenerAddress(path)
     let bound = withListenerAddress(&address) { Darwin.bind(server, $0, $1) }
-    guard bound == 0, listen(server, 1) == 0 else {
+    guard bound == 0, listen(server, 8) == 0 else {
       throw NSError(domain: "bind listener socket", code: Int(errno))
     }
     accepting = DispatchSource.makeReadSource(fileDescriptor: server, queue: .main)
@@ -117,6 +121,8 @@ final class HostListener {
     recording?.invalidate()
     accepting?.cancel()
     reading?.cancel()
+    // A dispatch source must not be suspended when it is freed.
+    if attached, client >= 0 { accepting?.resume() }
     if client >= 0 { Darwin.close(client) }
     if server >= 0 { Darwin.close(server) }
     exact_host_free(state)
@@ -154,6 +160,8 @@ final class HostListener {
       return
     }
     client = accepted
+    // A save and a command can arrive together. The second waits in the socket's queue.
+    if attached { accepting?.suspend() }
     var noSignal: Int32 = 1
     setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
     reading = DispatchSource.makeReadSource(fileDescriptor: client, queue: .main)
@@ -168,7 +176,8 @@ final class HostListener {
       return
     }
     buffer.append(contentsOf: bytes.prefix(count))
-    if argument("--host-socket") == nil, argument("--edit-socket") != nil {
+    // A save starts with its length, below 16 MiB, so its first byte is zero. A record is JSON.
+    if attached, buffer.first == 0 {
       receiveEdit()
       return
     }
@@ -185,12 +194,17 @@ final class HostListener {
       act(record)
     }
   }
-  // The interactive socket accepts one length-prefixed plan per connection.
-  // It never dispatches the automation commands of a verification session.
+  // One connection carries one length-prefixed save. An empty one asks for the page that the app
+  // shows, where `exact dev` starts it again.
   private func receiveEdit() {
     guard buffer.count >= 4 else { return }
     let length = buffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
-    guard length > 0, length <= 2_097_152, buffer.count <= length + 4 else {
+    if length == 0, buffer.count == 4 {
+      let url = host.session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
+      send(["url": url])
+      return disconnect()
+    }
+    guard length > 0, buffer.count <= length + 4 else {
       disconnect()
       return
     }
@@ -200,20 +214,21 @@ final class HostListener {
     settled { [self] in
       guard connection == receivedOn else { return }
       let accepted = buffer.dropFirst(4).withUnsafeBytes { bytes in
-        exact_host_edit(host.session, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+        exact_host_edit(
+          state, host.session, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
       }
       guard accepted else {
-        send(["applied": false])
+        send(["applied": false, "reason": host.sessionError()])
         return disconnect()
       }
       let frame = OpenPresentation()
       host.takeOpening(frame)
       settled { [self] in
         guard connection == receivedOn else { return }
-        if case .presented? = frame.end {
-          send(["applied": true])
-        } else {
-          send(["applied": false])
+        switch frame.end {
+        case .presented?: send(["applied": true])
+        case .refused(let reason)?: send(["applied": false, "reason": reason])
+        case nil: send(["applied": false])
         }
         disconnect()
       }
@@ -227,6 +242,7 @@ final class HostListener {
     reading = nil
     Darwin.close(client)
     client = -1
+    if attached { accepting?.resume() }
     buffer.removeAll(keepingCapacity: true)
     connection += 1
   }
@@ -709,22 +725,23 @@ final class HostListener {
       } else if let target = action["inputTarget"] as? String, action.keys.contains("scroll") {
         // Move UIKit's scroll view and flush the offset captured by its delegate.
         guard let node = action["scroll"] as? NSNumber else {
-          rejectInput("scroll", target, "use the test id of a mounted scroll view", missing: true)
-          return
+          return rejectInput(
+            "scroll", target, "use the test id of a mounted scroll view", missing: true)
         }
         let drag = action["drag"] as? Double
         guard let scroll = host.views[node.uint32Value] as? UIScrollView,
           drag == nil || !(scroll is UITextView)
         else {
-          rejectWrongKind("scroll", target, "use the test id of a scroll view")
-          return
+          return rejectWrongKind("scroll", target, "use the test id of a scroll view")
         }
         guard scroll.isScrollEnabled, scroll.isUserInteractionEnabled, admitsPoint(scroll) else {
-          rejectInput("scroll", target, "enable and reveal the scroll view")
-          return
+          return rejectInput("scroll", target, "enable and reveal the scroll view")
         }
         let at = mainAxis(scroll)
         if let by = drag {
+          if let horizontal = action["horizontal"] as? Bool, horizontal != at.across {
+            return rejectInput("scroll", target, "drag along the scroll view's main axis")
+          }
           guard host.wake.live, let window = host.window, let centre = visibleCentre(scroll) else {
             return rejectInput("scroll", target, "open with --live and reveal the scroll view")
           }
@@ -761,14 +778,13 @@ final class HostListener {
           if let label = root as? UILabel { label.text = "platform text sentinel" }
         }
         #if ALERTS
-          if let labels = host.dialogues.texts(node.uint32Value) {
-            tree = labels
-          } else {
-            tree = try host.observedTexts(node.uint32Value, action["testId"] as? String)
-          }
+          let labels = host.dialogues.texts(node.uint32Value)
         #else
-          tree = try host.observedTexts(node.uint32Value, action["testId"] as? String)
+          let labels: [String]? = nil
         #endif
+        tree = try labels ?? host.observedTexts(node.uint32Value, action["testId"] as? String)
+        // A visible blank label has a value. A missing target returns no strings.
+        if tree.isEmpty, root is UILabel { tree = [""] }
         if seed == "scene-texts" {
           shown = host.snapshot!.subtree([node.uint32Value]).map { id in
             if let field = host.views[id] as? ObservedEditor, host.hidesCapturedText(field) {

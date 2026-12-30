@@ -74,10 +74,11 @@ pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxEr
         component: &c.name,
         indices: &indices,
         names: c.derives.iter().map(|d| d.name.as_str()).collect(),
-        bodies: &bodies,
         summaries: &summaries,
-        rank: &rank,
-        resolve: true,
+        source: Source::Derives {
+            bodies: &bodies,
+            rank: &rank,
+        },
     };
     let read = read_outside_derives(c, &indices);
     let mut reachable: Vec<bool> = c
@@ -168,22 +169,14 @@ pub(super) fn share_props(
         .enumerate()
         .map(|(i, name)| (name.as_str(), i))
         .collect();
-    let n = names.len();
-    let summaries = vec![Summary::new(n); n];
     let e = freshen(e, &mut 0);
-    let bodies: Vec<_> = names
-        .iter()
-        .map(|name| Expr::Ident(name.clone(), e.span()))
-        .collect();
-    let rank: Vec<_> = (0..n).collect();
     let cx = Cx {
         component,
         indices: &indices,
         names: names.iter().map(String::as_str).collect(),
-        bodies: &bodies,
-        summaries: &summaries,
-        rank: &rank,
-        resolve: false,
+        // Props have no dependencies. Only the reads themselves contribute.
+        summaries: &[],
+        source: Source::Props(e.span()),
     };
     cx.place(&e, &mut Vec::new(), true, 0, &mut 0)
 }
@@ -352,7 +345,7 @@ impl Summary {
 
 /// Summarize `e`, whose derive reads are summarized in `summaries`.
 fn summarize(e: &Expr, indices: &HashMap<&str, usize>, summaries: &[Summary]) -> Summary {
-    let mut out = Summary::new(summaries.len());
+    let mut out = Summary::new(indices.len());
     summarize_into(e, indices, summaries, &mut out);
     out
 }
@@ -367,7 +360,9 @@ fn summarize_into(
     match e {
         Expr::Ident(name, _) => {
             if let Some(&d) = indices.get(name.as_str()) {
-                out.add(&summaries[d]);
+                if let Some(dependencies) = summaries.get(d) {
+                    out.add(dependencies);
+                }
                 let slot = &mut out.as_mut_slice()[d];
                 let reads = ((*slot & READ_MASK) + 1).min(2);
                 *slot = reads | ALWAYS_BIT;
@@ -432,10 +427,16 @@ struct Cx<'a> {
     component: &'a str,
     indices: &'a HashMap<&'a str, usize>,
     names: Vec<&'a str>,
-    bodies: &'a [Expr],
     summaries: &'a [Summary],
-    rank: &'a [usize],
-    resolve: bool,
+    source: Source<'a>,
+}
+
+enum Source<'a> {
+    Props(crate::Span),
+    Derives {
+        bodies: &'a [Expr],
+        rank: &'a [usize],
+    },
 }
 
 impl<'a> Cx<'a> {
@@ -481,7 +482,7 @@ impl<'a> Cx<'a> {
         // native stack frames. The `let`s go where they would if each alias
         // were placed in turn: at the first part placed whole.
         let mut site = whole.then(|| e.span());
-        if self.resolve {
+        if let Source::Derives { bodies, .. } = self.source {
             while let Expr::Ident(name, _) = e {
                 let Some(&d) = self.indices.get(name.as_str()) else {
                     break;
@@ -489,7 +490,7 @@ impl<'a> Cx<'a> {
                 if bound.contains(&d) {
                     return self.counted(e, nodes);
                 }
-                e = &self.bodies[d];
+                e = &bodies[d];
                 whole = true;
                 site.get_or_insert(e.span());
             }
@@ -540,7 +541,9 @@ impl<'a> Cx<'a> {
                 ((v & READ_MASK) >= 2 && (v & ALWAYS_BIT) != 0 && !bound.contains(&d)).then_some(d)
             })
             .collect();
-        shared.sort_by_key(|&d| self.rank[d]);
+        if let Source::Derives { rank, .. } = self.source {
+            shared.sort_by_key(|&d| rank[d]);
+        }
         if depth + shared.len() > MAX_DERIVE_DEPTH {
             return Err(self.too_deep(e.span()));
         }
@@ -550,10 +553,11 @@ impl<'a> Cx<'a> {
         }
         let mut lets = Vec::with_capacity(shared.len());
         for (k, d) in shared.into_iter().enumerate() {
-            let value = if self.resolve {
-                self.place(&self.bodies[d], bound, true, depth + k + 1, nodes)?
-            } else {
-                self.bodies[d].clone()
+            let value = match self.source {
+                Source::Props(span) => Expr::Ident(self.names[d].to_owned(), span),
+                Source::Derives { bodies, .. } => {
+                    self.place(&bodies[d], bound, true, depth + k + 1, nodes)?
+                }
             };
             lets.push((d, value));
             bound.push(d);

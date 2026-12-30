@@ -94,7 +94,16 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             .collect();
     }
     if matches!(name, "showPopover" | "togglePopover") {
-        return vec![args.first(), named("source")];
+        // Keep the two ids next to the command so UIKit can prove both are
+        // literal even when the rectangle depends on an action argument.
+        let mut out = vec![args.first(), named("source")];
+        if let Some(rect) = named("sourceRect") {
+            out.insert(0, Some(rect));
+        }
+        if let Some(start) = named("selectionStart") {
+            out.splice(..0, [Some(start), named("selectionEnd")]);
+        }
+        return out;
     }
     // `saveFile(id, text=, suggestedName=)` lowers as `(id, none,
     // suggestedName, text)`: four, where the copy of a file is three.
@@ -106,13 +115,19 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     }
     // @ref LLP 1096 D2, LLP 1125 D10 — the sound first, then `at`, `gain`,
     // `group`, `playbackRate` and `pan`, `none` where the author left the
-    // default (now, 1, no group, 1, centred), and `loop` where it is written.
+    // default (now, 1, no group, 1, centred), then optional `loop` and `session`.
     if name == "playSound" {
         let src = args.iter().find(|a| !matches!(a, Expr::NamedArg(..)));
-        return std::iter::once(src)
+        let mut values: Vec<_> = std::iter::once(src)
             .chain(["at", "gain", "group", "playbackRate", "pan"].map(named))
-            .chain(named("loop").map(Some))
             .collect();
+        let session = named("session");
+        let repeat = named("loop");
+        if repeat.is_some() || session.is_some() {
+            values.push(repeat);
+        }
+        values.extend(session.map(Some));
+        return values;
     }
     // @ref LLP 1125 D7 — the output and the data, then `at` (`none` for now).
     if name == "sendMIDI" {
@@ -832,6 +847,14 @@ fn compile_call(
         return Ok(Ty::Option(Box::new(held)));
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
+        let result = &l.types.shapes.fns[name].1;
+        if !motion && matches!(result, Ty::Bool | Ty::Number | Ty::String) {
+            if let Some(value) =
+                contract_syntax::constant_call(name, args, span, |n| Some(l.fns.get(n)?.0))
+            {
+                return compile_value(l, asm, &value, scope, locals, motion);
+            }
+        }
         let share = !motion && l.fn_budget.shared.contains_key(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
@@ -1003,26 +1026,18 @@ fn compile_binary(
 ) -> Result<Ty, LowerError> {
     match op {
         BinOp::And | BinOp::Or => {
-            // Short-circuit: evaluate `a`; if it decides, keep it.
             compile(l, asm, a, scope, locals)?;
-            let end = asm.label();
             let other = asm.label();
-            // Stack: [a]. Duplicate by re-evaluating is wrong (effects are none, but cost);
-            // instead branch on a copy via BindLocal/LoadLocal.
-            asm.bind_local();
-            asm.load_local(*locals);
+            let end = asm.label();
+            // The deciding branch already knows the left operand's value.
+            asm.jump_if_false(other);
             if op == BinOp::And {
-                asm.jump_if_false(other);
+                compile(l, asm, b, scope, locals)?;
+                asm.jump(end).place(other).bool(false);
             } else {
-                asm.simple(Opcode::Not);
-                asm.jump_if_false(other);
+                asm.bool(true).jump(end).place(other);
+                compile(l, asm, b, scope, locals)?;
             }
-            asm.drop_local();
-            compile(l, asm, b, scope, locals)?;
-            asm.jump(end);
-            asm.place(other);
-            asm.load_local(*locals);
-            asm.drop_local();
             asm.place(end);
             Ok(Ty::Bool)
         }

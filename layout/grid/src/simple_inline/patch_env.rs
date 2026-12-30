@@ -41,6 +41,13 @@ pub(super) fn recover_extent(
     if space.orthogonal_flow {
         return None;
     }
+    // The space of a box at its greatest width does not tell how much wider the area is.
+    let held = tree.hints(node).held_width().filter(|_| axis == 0);
+    if held.is_some_and(|held| {
+        space.percent_basis[0] == Some(held) || space.available[0] == Available::Definite(held)
+    }) {
+        return None;
+    }
     if let Some(size) = space.percent_basis[axis] {
         return Some(size);
     }
@@ -76,6 +83,25 @@ pub(super) fn recover_extent(
         return None;
     }
     Some(fixed + before + after)
+}
+
+/// Where an item of this size stands in its area.
+pub(super) fn expected_offset(
+    parent: (&BoxGeometry, &BoxStyle),
+    (style, is_leaf): (&BoxStyle, bool),
+    area: [(i64, LayoutUnit); 2],
+    size: LayoutSize,
+    calc: &CalcTable,
+) -> Option<LayoutPoint> {
+    let geometry = ItemGeometry::new(parent, (style, is_leaf), area, false, calc).ok()?;
+    Some(positioned_item_offset(&geometry, style, size, calc)?.0)
+}
+
+/// Whether an item aligns to a baseline that others in its row can share. Its place in the row
+/// then depends on theirs.
+pub(super) fn aligns_to_baseline(grid: &BoxStyle, item: &BoxStyle) -> bool {
+    let align = item_alignment(grid, item, 1).0;
+    matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline)
 }
 
 /// A changed item with its final size and place. `in_slot` tells that the previous grid
@@ -134,18 +160,6 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         )
     }
 
-    pub(super) fn expected_offset(
-        &self,
-        cs: &BoxStyle,
-        is_leaf: bool,
-        area: [(i64, LayoutUnit); 2],
-        sz: LayoutSize,
-    ) -> Option<LayoutPoint> {
-        let fgeo =
-            ItemGeometry::new((self.geom, self.s), (cs, is_leaf), area, false, self.calc).ok()?;
-        Some(positioned_item_offset(&fgeo, cs, sz, self.calc)?.0)
-    }
-
     pub(super) fn recover_row_h(
         &self,
         ch: NodeKey,
@@ -187,7 +201,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             let (cid, crun, _) = cold.layout_child(
                 self.ctx,
                 (ch, cinfo),
-                mgeo.space,
+                &mgeo.space,
                 None,
                 Some(old_frag),
                 budget,
@@ -227,17 +241,19 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 return None;
             }
             let probe = prebuilt.take_if(|&mut (id, fixed_x, _)| {
-                let height = arena.with(id, |f| f.size.height);
+                let found = arena.with(id, |f| (f.size.height, f.proof));
                 can_reuse_prebuilt(
                     (self.ctx.tree, arena),
                     ch,
                     cinfo,
                     fixed_x,
                     &fgeo.space,
-                    height,
+                    found,
                 )
             });
             let (id, run, in_slot) = if let Some((id, _, run)) = probe {
+                #[cfg(debug_assertions)]
+                cold.assert_stands(self.ctx.tree, ch, &fgeo.space, id);
                 (id, run, false)
             } else {
                 if let Some((measured, _, run)) = prebuilt.filter(|_| cold.recording_obs()) {
@@ -245,7 +261,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                     cold.note_measured(measured, run);
                 }
                 let prev = Some(old_frag);
-                cold.layout_child(self.ctx, (ch, cinfo), fgeo.space, slot, prev, budget)?
+                cold.layout_child(self.ctx, (ch, cinfo), &fgeo.space, slot, prev, budget)?
             };
             (id, run, in_slot, arena.read_child(id, cs)?)
         } else {
@@ -282,6 +298,8 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 && self.geom.limits[1] == [LayoutUnit::ZERO, LayoutUnit::MAX]
     }
 
+    /// The height of the row that an unchanged item stands in and, where the item's own place
+    /// tells it, the row's start.
     pub(super) fn recover_cell_row(
         &self,
         jp: PlacedChild,
@@ -294,8 +312,10 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         let rh = self.recover_row_h(ch, &sp, cw)?;
         let info = self.ctx.tree.node_info(ch);
         let is_leaf = info.children.is_empty() && info.has_leaf;
-        let ry = self
-            .expected_offset(info.style, is_leaf, [(0, cw), (0, rh)], sz)
+        let parent = (self.geom, self.s);
+        let area = [(0, cw), (0, rh)];
+        let ry = expected_offset(parent, (info.style, is_leaf), area, sz, self.calc)
+            .filter(|_| !aligns_to_baseline(self.s, info.style))
             .map(|zero_off| i64::from(jp.offset.y.raw()) - i64::from(zero_off.y.raw()));
         Some((rh, ry))
     }

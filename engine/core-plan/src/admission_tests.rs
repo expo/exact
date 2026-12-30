@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "admission_tests/commands.rs"]
+mod commands;
 #[path = "admission_tests/scan.rs"]
 mod scan;
 use exact_plan::asm::Asm;
@@ -111,6 +113,8 @@ component App:
     for guard in [
         format!("{lookup} && editing"),
         format!("editing && {lookup}"),
+        format!(r#"{lookup} || (editing && {lookup})"#),
+        format!(r#"({either}) && {lookup}"#),
     ] {
         assert_eq!(ios(&guard, &whole), None);
         assert_eq!(ios(&guard, &choice("300", "120")), stops);
@@ -513,9 +517,7 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             let missing = missing(host, call);
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
-                "command.scrollBy.page"
-                | "stdlib.elementFromPoint"
-                | "stdlib.elementsFromPoint" => page,
+                "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => page,
                 "command.showPicker" => {
                     apple
                         || host == AdmissionHost::Gtk
@@ -525,6 +527,25 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             };
             assert_eq!(missing.contains_key(key), !reads, "{missing:?}");
         }
+    }
+}
+
+#[test]
+fn a_windows_display_moves_and_reads_a_scroller() {
+    use native_tables::NativeTables;
+    let plan = contract::compile(
+        "component App:\n  state read = false\n  action go:\n    scrollBy(\"feed\", 0, 200)\n    scrollBy(0, 200)\n    let m = scrollMetrics(\"feed\")\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n",
+    )
+    .unwrap();
+    for native in [
+        &const { NativeTables::DYNAMIC.with_windows_display(false) },
+        &const { NativeTables::DYNAMIC.with_windows_display(true) },
+    ] {
+        let links = Links {
+            native: Some(native),
+            ..DYNAMIC
+        };
+        assert_eq!(links.admit(&plan).unwrap().missing, Default::default());
     }
 }
 
@@ -1379,22 +1400,25 @@ fn only_none_turns_off_the_spring_of_a_gesture() {
     }
 }
 
-/// The canvas refuses the bit on every other element.
+/// The canvas refuses the bit of `manipulation` on every other element.
 #[test]
-fn only_a_scroll_that_zooms_keeps_manipulation() {
-    let touches = |zoom: &str| {
+fn a_scroll_that_zooms_keeps_manipulation_and_its_pinch() {
+    let touches = |zoom: &str, action: &str| {
         let source = format!(
             r#"component App:
   view:
-    scroll height=200 {zoom} touch-action="manipulation":
-      button "Next" touch-action="manipulation"
+    scroll height=200 {zoom} touch-action="{action}":
+      button "Next" touch-action="{action}"
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let rows = presentation::resolve(&plan);
+        let rows = presentation::resolve_for(&plan, None, AdmissionHost::AndroidCanvas);
         rows.iter().map(|(_, row)| row.touch).sum::<u32>()
     };
-    assert_eq!([touches("-exact-max-zoom=4"), touches("")], [32, 0]);
+    let both = |action| [touches("-exact-max-zoom=4", action), touches("", action)];
+    assert_eq!(both("manipulation"), [32, 0]);
+    assert_eq!(both("pinch-zoom"), [66, 66]);
+    assert_eq!(both("none"), [2, 2]);
 }
 
 #[test]
@@ -1469,5 +1493,36 @@ fn only_a_linux_markdown_field_reports_the_formats_of_its_selection() {
         AdmissionHost::Portable,
     ] {
         assert!(missing(host, markdown).contains_key("handlers.event.select"));
+    }
+}
+
+#[test]
+fn only_appkit_admits_the_pointer_on_native_hover() {
+    let plan = contract::compile(
+        r#"component App:
+  state x = 0
+  action over(tag: number, inside: bool, e: PointerEvent):
+    x = tag + e.clientX
+  view:
+    Pad(hear=over(3))
+component Pad(hear: action(bool, PointerEvent)):
+  view:
+    box width=50 height=50 hover=hear
+"#,
+    )
+    .unwrap();
+    for host in [
+        AdmissionHost::AppKit,
+        AdmissionHost::UIKit,
+        AdmissionHost::Gtk,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Portable,
+    ] {
+        let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("handlers.hover-pointer"),
+            host != AdmissionHost::AppKit,
+            "{missing:?}"
+        );
     }
 }

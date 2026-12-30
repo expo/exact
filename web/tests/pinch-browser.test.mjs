@@ -1,4 +1,9 @@
-import {expect} from 'bun:test';
+import {expect, test} from 'bun:test';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {staticPublication} from '../serve/static-publication.mjs';
+import {webPublisher} from './support/browser.mjs';
 import {publishedPages} from './support/published-pages.mjs';
 
 const {published} = publishedPages();
@@ -357,4 +362,20 @@ published('an element inside a pinch area keeps its own gestures', 'pinch-nested
     return captured;
   });
   expect(captured).toBe(true);
+});
+
+test('a page with gestures and a policy is served with leave to compile WebAssembly', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-pinch-policy-'));
+  try {
+    writeFileSync(join(app, 'app.contract'), grid);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({name: 'Pinch', app: {id: 'dev.exact.pinch', name: 'Pinch'},
+      host: {web: {csp: {'connect-src': ['https://api.example']}}}}));
+    const out = join(app, 'site');
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    expect((await staticPublication(out)('/')).found.policy).toContain(" 'wasm-unsafe-eval'; worker-src 'none';");
+  } finally {
+    rmSync(app, {recursive: true, force: true});
+  }
 });

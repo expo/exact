@@ -42,7 +42,8 @@ impl Streams {
         }
     }
 
-    /// Do what the shown engine asks of its connections. Call once the door has its requests.
+    /// Do what the shown engine asks of its connections. Call once the door has its requests
+    /// and the engine has handed out its cancelled work, which stops the streams it retires.
     pub fn run<B: LeasedBackend + 'static>(
         &mut self,
         door: &mut AccountDoor<'_, B>,
@@ -53,8 +54,6 @@ impl Streams {
         let Some(engine) = door.engine() else {
             return;
         };
-        // The engine stops a retired stream when it hands out the cancelled work.
-        let _ = engine.take_cancelled();
         let asked = engine.take_stream_commands();
         if asked.is_empty() && self.live.is_none() {
             return;
@@ -156,6 +155,7 @@ fn a_stop_cancels_a_start_waiting_for_the_store() {
     }
     .tell(door.engine().unwrap());
     assert!(door.take_outbound().requests.is_empty());
+    door.engine().unwrap().take_cancelled();
     streams.run(&mut door, &input);
     assert!(streams.live.as_ref().unwrap().waiting.is_empty());
     drop(held);

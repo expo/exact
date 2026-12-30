@@ -41,7 +41,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
 const MAX_HEADERS: usize = 64;
-const MAX_RETAINED_SCRIPT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_RETAINED_SCRIPT_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct RouteRow {
@@ -82,10 +82,13 @@ pub struct DevServer {
     run_id: String,
     run_root: PathBuf,
     bound: SocketAddr,
+    public_url: String,
     generation: u64,
     session: exact_static_web::DevSession,
     state: Arc<Publication>,
     warnings: Vec<String>,
+    /// The last `app.rs` compile error kept off screen while a working build stayed up.
+    last_app_code_error: Option<String>,
     /// The last build, if it matched the shown one. The next build links its assets from here.
     unshown: Option<PathBuf>,
     worker: Option<(Wake, JoinHandle<()>)>,
@@ -106,6 +109,16 @@ impl DevServer {
         let bound = listener
             .local_addr()
             .map_err(|e| format!("read bound address: {e}"))?;
+        let override_url = match std::env::var("EXACT_DEV_PUBLIC_URL") {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(
+                    "Set EXACT_DEV_PUBLIC_URL to a UTF-8 URL or unset it to use loopback.".into(),
+                );
+            }
+        };
+        let public_url = public_url_for(bound.port(), override_url.as_deref())?;
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("configure listener: {e}"))?;
@@ -132,20 +145,21 @@ impl DevServer {
             run_id,
             run_root,
             bound,
+            public_url,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
             state,
             warnings: Vec::new(),
+            last_app_code_error: None,
             unshown: None,
             worker: Some((wake, worker)),
         })
     }
 
-    pub fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/", self.bound.port())
+    pub fn url(&self) -> &str {
+        &self.public_url
     }
 
-    #[cfg(test)]
     pub fn port(&self) -> u16 {
         self.bound.port()
     }
@@ -177,12 +191,34 @@ impl DevServer {
             fragment: None,
         });
         let passed = envelope.verdict == Verdict::Pass;
+        let app_code_error = !passed
+            && !envelope.findings.is_empty()
+            && envelope.findings.iter().all(|f| f.id == "web.app-code");
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
         let compiler = envelope.result["layout_warnings"].as_array();
         let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
         warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
         let mut summary = envelope.text;
         let active = Arc::clone(&self.state.active.lock().unwrap());
+        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
+        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
+            let _ = fs::remove_dir_all(&out);
+            if !warnings.is_empty() {
+                summary = warnings.join("\n\n");
+                warnings.clear();
+            }
+            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
+            self.last_app_code_error = Some(summary.clone());
+            return BuildOutcome {
+                source_paths,
+                passed: false,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated,
+            };
+        }
+        self.last_app_code_error = None;
         let mut next = ActiveState {
             revision: revision.clone(),
             retained: active.retained.clone(),
@@ -955,6 +991,21 @@ fn inject_reload(
     stream.write_all(&tail[..at])?;
     stream.write_all(script.as_bytes())?;
     stream.write_all(&tail[at..])
+}
+
+fn public_url_for(port: u16, override_url: Option<&str>) -> Result<String, String> {
+    let Some(value) = override_url.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(format!("http://127.0.0.1:{port}/"));
+    };
+    url::Url::parse(value)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https") && !value.chars().any(char::is_control)
+        })
+        .map(String::from)
+        .ok_or_else(|| {
+            "Set EXACT_DEV_PUBLIC_URL to an HTTP or HTTPS URL, or unset it to use loopback.".into()
+        })
 }
 
 #[cfg(test)]

@@ -146,6 +146,16 @@ fn every_actor_source_reaches_the_worker() {
         .iter()
         .find_map(|arg| arg.strip_prefix("env.EXACT_DATA_ACTOR.value="));
     assert_eq!(names, Some(r#""save\nread""#));
+    let socket = |args: &[String]| args.iter().any(|arg| arg.contains("exact_app_socket"));
+    assert!(!socket(&args));
+    let module = exact_js_ibex_compile::compile_module("app.ts", "export function read() {}");
+    let module = module
+        .unwrap()
+        .with_fetch_grants(&["net.websocket wss://a.example.test".into()]);
+    // The host of an app without `dataActor` has no worker to give the transport to.
+    assert!(!app_socket(Some(&module.bytes), &[]));
+    selected.config.app_socket = app_socket(Some(&module.bytes), &selected.config.data_actor);
+    assert!(socket(&recipe(&selected)));
 }
 
 #[test]
@@ -287,7 +297,8 @@ fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
 #[test]
 fn described_controls_select_the_hint_publisher() {
     for (element, enabled) in [
-        (r#"button "Share" title="Send""#, false),
+        (r#"button "Share""#, false),
+        (r#"button "Share" title="Send""#, true),
         (r#"button "Share" aria-description="Send""#, true),
         (
             r#"input aria-label="Name" aria-description="Full name""#,
@@ -318,14 +329,14 @@ fn described_controls_select_the_hint_publisher() {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::json!({}), true)
             .unwrap();
+        let titled = element.contains("title=");
         for catalogue in ["rust", "rust-native", "rust-admission"] {
             let archive = own.ios_plan(false, (catalogue, "aarch64-apple-ios", "inputs"), true);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_advisory")),
-                enabled,
-                "{element} in {catalogue}"
-            );
+            let has = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+            let case = format!("{element} in {catalogue}");
+            assert_eq!(has("exact_pointer_titles"), titled, "{case}");
+            assert_eq!(has("exact_advisory"), enabled, "{case}");
         }
     }
 }
@@ -591,12 +602,18 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
     for listener in [
         "",
         "cancel=reset",
+        "accept=kinds",
         "error=failed",
         "cancel=reset error=failed",
+        r#"accept="image/*""#,
+        r#"webkitdirectory=true accept=(count == 0 ? "video/*" : ".zip")"#,
+        r#"accept=(count == 0 ? "image/*" : ".zip")"#,
+        r#"accept=(count == 0 ? ".zip" : ".csv")"#,
     ] {
         let app = contract::compile(&format!(
             r#"component App:
   state count = 0
+  derive kinds = count == 0 ? "image/*" : ".zip"
   action reset:
     count = 0
   action failed(message: string):
@@ -612,13 +629,14 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
         .unwrap();
         for reload in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            let mut sources = Vec::new();
             let hooks = swift_link::select_opt_in_hosts(
                 &app,
                 dir.path(),
                 false,
                 reload,
                 false,
-                &mut Vec::new(),
+                &mut sources,
                 &own,
             )
             .unwrap();
@@ -628,6 +646,23 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            let photos = reload || listener.contains(r#"? "image/*""#);
+            let folders = reload || listener.contains("webkitdirectory");
+            for (flag, source, expected) in [
+                ("exact_file_photos", "FilePhotos.swift", photos),
+                ("exact_file_folders", "FileFolders.swift", folders),
+            ] {
+                assert_eq!(
+                    args.iter().any(|a| a.contains(flag)),
+                    expected,
+                    "{listener} {flag}"
+                );
+                assert_eq!(
+                    sources.iter().any(|p| p.ends_with(source)),
+                    expected,
+                    "{listener} {source}"
+                );
+            }
             for event in ["Cancel", "Error"] {
                 let name = event.to_lowercase();
                 let expected = reload || listener.contains(&name);
@@ -1201,6 +1236,7 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             stateful: false,
             drawing: false,
             supply: exact_engine_carrier::Supply::Sdk,
+            grants: String::new(),
         }));
         let args = core_archive_recipe("rust-core", &core, Some("links.rs")).unwrap();
         assert!(
@@ -1405,16 +1441,56 @@ fn the_subtitle_reader_and_layout_link_together_in_each_ios_archive() {
 
 #[test]
 fn resource_usage_links_for_its_field_or_reload() {
-    for field in ["prefersReducedResourceUsage", "prefersReducedMotion"] {
+    for (field, ty) in [
+        ("prefersReducedResourceUsage", "bool"),
+        ("prefersReducedMotion", "bool"),
+        ("orientationAngle", "number"),
+        ("orientationType", "string"),
+        ("width", "number"),
+    ] {
         let plan = contract::compile(&format!(
-            "type Media = {{ {field}: bool }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
+            "type Media = {{ {field}: {ty} }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
         )).unwrap();
+        let turn = field.starts_with("orientation");
+        if turn || field == "width" {
+            let embedded = crate::build::native_session::Host::default()
+                .viewport()
+                .fold_env()
+                .native_hints();
+            match embedded.emit(&plan) {
+                Ok(_) => assert!(!turn, "{field}"),
+                Err(error) => assert!(turn && error.to_string().contains(field), "{error}"),
+            }
+        }
         for resident in [false, true] {
             let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
             own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))
                 .unwrap();
             let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
             let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_screen_turn")),
+                resident || turn
+            );
+            assert_eq!(crate::selection::fold_env(&plan), field != "width");
+            let mut sources = Vec::new();
+            let mut registry = String::new();
+            own.link_screen_requests(
+                "exact_session_",
+                &mut String::new(),
+                &mut registry,
+                &mut sources,
+            )
+            .unwrap();
+            assert_eq!(
+                registry.contains(
+                    "func resampleScreen(_ view: SessionView) {\n  view.scheduleViewportUpdate()"
+                ),
+                resident || turn
+            );
+            for file in ["SceneGeometry.swift", "ScreenOrientation.swift"] {
+                assert_eq!(sources.iter().any(|p| p.ends_with(file)), resident || turn);
+            }
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_resource_usage")),
                 resident || field == "prefersReducedResourceUsage"

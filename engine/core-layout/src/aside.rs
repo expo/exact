@@ -19,6 +19,13 @@ pub(super) struct Aside {
 
 impl CoreLayoutDriver {
     pub(crate) fn apply_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        if !OUT_OF_FLOW {
+            return if aside {
+                Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver))
+            } else {
+                Ok(())
+            };
+        }
         if aside == self.asides.iter().any(|held| held.id == page) {
             return Ok(());
         }

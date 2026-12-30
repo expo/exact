@@ -26,6 +26,17 @@ fn page() -> Node {
     node(style(Display::Block), vec![around])
 }
 
+/// The style of a box of [`page`].
+fn style_at(root: &mut Node, at: usize) -> &mut BoxStyle {
+    match at {
+        PAGE => &mut root.0,
+        AROUND => &mut root.2[0].0,
+        INNER => &mut root.2[0].2[0].0,
+        TEXT => &mut root.2[0].2[0].2[0].0,
+        _ => unreachable!(),
+    }
+}
+
 fn changed(mut s: BoxStyle, edit: impl FnOnce(&mut BoxStyle)) -> BoxStyle {
     edit(&mut s);
     s
@@ -44,7 +55,14 @@ fn asked(root: &Node, edits: &[Edit]) -> [u32; 2] {
 /// only for the layout that reads it.
 #[track_caller]
 fn begins_to_read(root: Node, edit: Edit, back: Edit) {
-    assert_eq!(asked(&root, &[]), [0; 2], "read before the edit");
+    assert_eq!(asked(&root, &[])[1], 0, "read before the edit");
+    fast_path_begins_to_read(root, edit, back);
+}
+
+/// For a text of whose height the general solver asks once in any case.
+#[track_caller]
+fn fast_path_begins_to_read(root: Node, edit: Edit, back: Edit) {
+    assert_eq!(asked(&root, &[])[0], 0, "read before the edit");
     let read = asked(&root, core::slice::from_ref(&edit));
     assert!(read.iter().all(|&n| n > 0), "not read after the edit");
     let undone = Edit::Undone(vec![edit.clone()]);
@@ -179,12 +197,127 @@ fn a_clip_between_an_absolute_box_and_its_container_hides_nothing() {
     begins_to_read(root, edit, back);
 }
 
+/// The page with the text in a column that gives it all of its height.
+fn page_of_shares(share: impl FnOnce(&mut BoxStyle)) -> (Node, [BoxStyle; 2]) {
+    let mut root = page();
+    let inner = &mut root.2[0].2[0];
+    inner.0 = flex(FlexDirection::Column);
+    inner.0.size[1] = px(60.);
+    let text = &mut inner.2[0].0;
+    text.size[1] = LengthValue::Auto;
+    text.flex_basis = LengthValue::Percent(0.);
+    text.flex_grow = 1.;
+    text.min_size[1] = px(0.);
+    share(text);
+    let styles = [inner.0.clone(), text.clone()];
+    (root, styles)
+}
+
+#[test]
+fn a_text_no_longer_takes_a_share_of_a_column() {
+    let edits: [(usize, &dyn Fn(&mut BoxStyle)); 5] = [
+        (TEXT, &|s| s.flex_basis = LengthValue::Auto),
+        (TEXT, &|s| s.min_size[1] = LengthValue::Auto),
+        (INNER, &|s| s.flex_direction = FlexDirection::Row),
+        (INNER, &|s| s.display = Display::Block),
+        (INNER, &|s| s.overflow = [Overflow::Auto; 2]),
+    ];
+    for basis in [LengthValue::Percent(0.), px(0.), px(12.)] {
+        for (at, edit) in edits {
+            let (root, [column, text]) = page_of_shares(|s| s.flex_basis = basis);
+            let old = if at == TEXT { text } else { column };
+            let [edit, back] = both_ways(at, old, edit);
+            fast_path_begins_to_read(root, edit, back);
+        }
+    }
+    // A scroll container has no least height of its own.
+    let scrolls = |s: &mut BoxStyle| {
+        s.min_size[1] = LengthValue::Auto;
+        s.overflow = [Overflow::Auto; 2];
+    };
+    let (root, [_, text]) = page_of_shares(scrolls);
+    let [edit, back] = both_ways(TEXT, text, |s| s.overflow = [Overflow::Visible; 2]);
+    fast_path_begins_to_read(root, edit, back);
+}
+
+/// The host of the text at this index has told its baseline.
+#[track_caller]
+fn assert_knows_baseline(root: &Node, at: usize) {
+    for flex in FLEX_SOLVERS {
+        let (mut job, all) = job(root, flex);
+        let (boxes, _) = lay(&mut job, all[0], |_| ()).unwrap();
+        let is_text = |found: &&(NodeKey, Seen)| found.0 == all[at];
+        let (_, (.., [first, _])) = boxes.iter().find(is_text).unwrap();
+        assert_eq!(*first, Some(units(12)));
+    }
+}
+
+/// Its height depends on its lines, so its host tells its baseline at the same time.
+#[test]
+fn a_text_that_does_not_take_a_share_of_its_column_has_a_known_baseline() {
+    let own_heights: [&dyn Fn(&mut BoxStyle); 2] = [&|s| s.min_size[1] = LengthValue::Auto, &|s| {
+        s.position = Position::Absolute
+    }];
+    for own_height in own_heights {
+        let (root, _) = page_of_shares(own_height);
+        assert_knows_baseline(&root, TEXT);
+    }
+}
+
+/// Neither a box that contains absolute boxes nor one that clips the boxes in it contains a fixed one.
+#[test]
+fn a_fixed_text_is_read_by_no_box_that_does_not_contain_it() {
+    let around: [&dyn Fn(&mut BoxStyle); 2] = [&|s| s.position = Position::Relative, &|s| {
+        s.overflow = [Overflow::Clip; 2]
+    }];
+    for around in around {
+        let mut root = page();
+        root.2[0].2[0].2[0].0.position = Position::Fixed;
+        around(&mut root.2[0].0);
+        assert_eq!(asked(&root, &[]), [0; 2]);
+    }
+}
+
+/// The way up from the text is longer than what is kept without an allocation.
+#[test]
+fn a_box_far_around_a_text_begins_to_read_it() {
+    for depth in [14, 15, 16, 17, 40] {
+        let mut root = page();
+        for _ in 0..depth {
+            root = node(style(Display::Block), vec![root]);
+        }
+        let [edit, back] = both_ways(0, root.0.clone(), |s| s.overflow = [Overflow::Auto; 2]);
+        begins_to_read(root.clone(), edit, back);
+        // The box in it hides the lines from it.
+        root.2[0].0.overflow = [Overflow::Clip; 2];
+        root.0.overflow = [Overflow::Auto; 2];
+        assert_eq!(asked(&root, &[]), [0; 2]);
+    }
+}
+
 #[test]
 fn a_text_loses_its_height() {
     let mut low = page().2[0].2[0].2[0].0.clone();
     let given = low.clone();
     low.size[1] = LengthValue::Auto;
     begins_to_read(page(), Edit::Style(TEXT, low), Edit::Style(TEXT, given));
+}
+
+/// Such a height is `auto` where the box around the text is as high as its content, and where the text
+/// is a root in a space without a height.
+#[test]
+fn a_text_of_a_height_in_percent_without_a_basis_has_a_known_baseline() {
+    let mut root = page();
+    root.2[0].2[0].2[0].0.size[1] = LengthValue::Percent(0.25);
+    for position in [Position::Static, Position::Relative] {
+        root.2[0].2[0].2[0].0.position = position;
+        assert_knows_baseline(&root, TEXT);
+    }
+    for position in [Position::Absolute, Position::Fixed] {
+        let mut text = root.2[0].2[0].2[0].clone();
+        text.0.position = position;
+        assert_knows_baseline(&text, 0);
+    }
 }
 
 /// The text, and the box around it, move into a box that reads them.
@@ -246,15 +379,7 @@ fn lay_in(
     edit: impl FnOnce(&mut LayoutSession),
 ) -> Option<(Vec<(NodeKey, Seen)>, u32)> {
     let before = MEASURED.get();
-    job.begin_txn();
-    edit(job);
-    let solver = job.tree().style(root).display.child_solver();
-    let slices = LayoutCheckpoints::default();
-    let roots = [(root, in_width(width), solver)];
-    let mut task = job.txn_revalidate_roots(&roots, &slices);
-    let result = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
-    drop(task);
-    result.ok()?;
+    begin(width, job, root, edit)?;
     while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
     let asked = MEASURED.get() - before;
     let (mut found, mut placed) = (vec![], vec![]);
@@ -271,6 +396,24 @@ fn lay_in(
         })
         .collect();
     Some((seen, asked))
+}
+
+/// Begins a turn with the edit and lays `root` out in it. None if no solver lays such boxes out.
+fn begin(
+    width: i32,
+    job: &mut LayoutSession,
+    root: NodeKey,
+    edit: impl FnOnce(&mut LayoutSession),
+) -> Option<()> {
+    job.begin_txn();
+    edit(job);
+    let solver = job.tree().style(root).display.child_solver();
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, in_width(width), solver)];
+    let mut task = job.txn_revalidate_roots(&roots, &slices);
+    let result = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+    drop(task);
+    result.ok().map(|_| ())
 }
 
 /// The boxes of a first layout of `root`, and how often hosts were asked.
@@ -328,6 +471,120 @@ fn a_box_that_scrolls_reads_a_text_that_takes_the_place_of_a_control() {
             assert_eq!(is_unread, source == 1);
         }
     }
+}
+
+/// The turn that is rolled back puts a control in the place of the text, or a text in the place of a
+/// control. The edit or resize after it lays the box out again with the source it had.
+#[test]
+fn a_box_that_scrolls_reads_a_text_that_a_rollback_brings_back() {
+    let sources: [Rc<dyn MeasureLeaf>; 2] = [Rc::new(Words(-3)), Rc::new(Field(Words(-3)))];
+    let low = low_text(|s| s.size[0] = px(25.)).0;
+    for case in 0..12 {
+        let (scrolls, first, resized) =
+            ([PAGE, AROUND, INNER][case % 3], case / 3 % 2, case / 6 == 1);
+        let mut root = page();
+        style_at(&mut root, scrolls).overflow = [Overflow::Auto; 2];
+        for flex in FLEX_SOLVERS {
+            let set = |source: usize| {
+                let source = sources[source].clone();
+                move |job: &mut LayoutSession, text| job.txn_set_leaf(text, Some(source))
+            };
+            let after = |job: &mut LayoutSession, all: &[NodeKey]| {
+                let edit = |job: &mut LayoutSession| {
+                    if !resized {
+                        job.txn_set_style(all[TEXT], low.clone());
+                    }
+                };
+                let width = if resized { 200 } else { 320 };
+                lay_in(width, job, all[PAGE], edit).unwrap().0
+            };
+            let (mut edited, all) = job(&root, flex);
+            lay(&mut edited, all[PAGE], |job| set(first)(job, all[TEXT])).unwrap();
+            let other = |job: &mut LayoutSession| set(1 - first)(job, all[TEXT]);
+            begin(320, &mut edited, all[PAGE], other).unwrap();
+            while edited.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+            let (mut fresh, all) = job(&root, flex);
+            fresh.begin_txn();
+            set(first)(&mut fresh, all[TEXT]);
+            while !fresh.commit_txn(&mut Budget::new(u32::MAX)) {}
+            assert_eq!(after(&mut edited, &all), after(&mut fresh, &all));
+        }
+    }
+}
+
+/// Edits that change what reads a text, each rolled back, and then one that lays the text out again.
+#[test]
+fn a_rollback_brings_back_what_reads_a_text() {
+    let mut tried = 0;
+    for reader in [PAGE, AROUND, INNER, TEXT] {
+        let mut root = page();
+        root.2.push(node(style(Display::Block), vec![]));
+        let apart = OTHER + 1;
+        if reader != TEXT {
+            style_at(&mut root, reader).overflow = [Overflow::Auto; 2];
+        }
+        let mut undone = vec![
+            Edit::Add(INNER, sized(px(5.), px(5.))),
+            Edit::Remove(OTHER),
+            Edit::Remove(TEXT),
+            Edit::Move(TEXT, apart, 0),
+            Edit::Move(TEXT, AROUND, 1),
+            Edit::Move(INNER, apart, 0),
+            Edit::Move(AROUND, apart, 0),
+        ];
+        for at in [PAGE, AROUND, INNER] {
+            let old = style_at(&mut root, at).clone();
+            undone.extend([
+                Edit::Style(
+                    at,
+                    changed(old.clone(), |s| {
+                        s.overflow = if at == reader {
+                            [Overflow::Visible; 2]
+                        } else {
+                            [Overflow::Auto; 2]
+                        };
+                    }),
+                ),
+                Edit::Style(
+                    at,
+                    changed(old.clone(), |s| s.align_self = AlignSelf::Baseline),
+                ),
+                Edit::Style(at, changed(old, |s| s.display = Display::None)),
+            ]);
+        }
+        let row = style_at(&mut root, AROUND).clone();
+        undone.push(Edit::Style(
+            AROUND,
+            changed(row.clone(), |s| s.align_items = AlignItems::Baseline),
+        ));
+        let text = style_at(&mut root, TEXT).clone();
+        let clips = |s: &mut BoxStyle| s.overflow = [Overflow::Hidden; 2];
+        undone.extend([
+            Edit::Style(TEXT, changed(text.clone(), clips)),
+            Edit::Style(
+                TEXT,
+                changed(text.clone(), |s| s.size[1] = LengthValue::Auto),
+            ),
+            Edit::Style(
+                TEXT,
+                changed(text.clone(), |s| s.position = Position::Absolute),
+            ),
+        ]);
+        let after = [
+            Edit::Style(TEXT, changed(text, |s| s.size[0] = px(25.))),
+            Edit::Style(AROUND, changed(row, |s| s.size[0] = px(200.))),
+            Edit::Text(TEXT, -4),
+        ];
+        for (undone, after) in undone
+            .iter()
+            .flat_map(|u| after.iter().map(move |a| (u, a)))
+        {
+            let undone = Edit::Undone(vec![undone.clone()]);
+            assert_fresh(root.clone(), &[undone, after.clone()]);
+            tried += 1;
+        }
+    }
+    assert_eq!(tried, 4 * 20 * 3);
 }
 
 /// A text that is as high as its lines can keep the answer to an earlier question.
@@ -404,6 +661,31 @@ fn a_text_is_no_longer_read_once_its_reader_is_removed() {
         let fresh = laid_out(false);
         assert_eq!(fresh.1, 0);
         assert_eq!(laid_out(true).0, fresh.0);
+    }
+}
+
+/// The turn that removes the scrolling box lays out the box in it, which is a root then.
+#[test]
+fn a_rollback_brings_back_a_removed_box_that_reads_a_text() {
+    let mut root = page();
+    root.0.overflow = [Overflow::Auto; 2];
+    let low = low_text(|s| s.size[0] = px(25.)).0;
+    for flex in FLEX_SOLVERS {
+        let after = |rolled_back: bool| {
+            let (mut job, all) = job(&root, flex);
+            if rolled_back {
+                lay(&mut job, all[PAGE], |_| ()).unwrap();
+                let remove = |job: &mut LayoutSession| {
+                    job.txn_remove_begin(all[PAGE]);
+                    while !job.txn_remove_step() {}
+                };
+                begin(320, &mut job, all[AROUND], remove).unwrap();
+                while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+            }
+            let edit = |job: &mut LayoutSession| job.txn_set_style(all[TEXT], low.clone());
+            lay(&mut job, all[PAGE], edit).unwrap().0
+        };
+        assert_eq!(after(true), after(false));
     }
 }
 
@@ -559,6 +841,10 @@ fn kinds(display: Display) -> Vec<BoxStyle> {
             s.size[1] = height;
         });
     }
+    add(&|s| {
+        s.flex_basis = px(0.);
+        s.min_size[1] = px(0.);
+    });
     kinds
 }
 
@@ -623,4 +909,42 @@ fn no_keyword_makes_a_box_read_a_text_that_was_not_asked() {
         pages > 1_000 && left_out > pages / 10,
         "{left_out} of {pages}"
     );
+}
+
+/// A text far down a page is as far from the top as one that a reversed list has far above it.
+#[test]
+fn a_baseline_in_a_page_of_sixteen_million_points_is_known_or_not() {
+    let far = |n: i32| changed(style(Display::Block), |s| s.min_size[1] = px(n as f32));
+    for flex_solver in FLEX_SOLVERS {
+        for height in [1_000_000, 9_000_000, 16_000_000] {
+            let mut list = flex(FlexDirection::ColumnReverse);
+            list.size[1] = px(100.);
+            list.overflow = [Overflow::Auto; 2];
+            let known = changed(style(Display::Block), |s| s.flex_shrink = 0.);
+            let rest = changed(far(height), |s| s.flex_shrink = 0.);
+            let reversed = node(list, vec![node(rest, vec![]), text(known, -1)]);
+            let down = node(
+                style(Display::Block),
+                vec![node(far(height), vec![]), low_text(|_| {})],
+            );
+            let aligned = changed(flex(FlexDirection::Row), |s| {
+                s.align_items = AlignItems::Baseline
+            });
+            let row = node(aligned, vec![reversed, text(sized(px(30.), px(20.)), -1)]);
+            let root = node(style(Display::Block), vec![row, down]);
+            let (mut job, all) = job(&root, flex_solver);
+            let (boxes, _) = lay(&mut job, all[0], |_| ()).unwrap();
+            let of = |at: usize| boxes.iter().find(|found| found.0 == all[at]).unwrap().1;
+            // The box of a scroll container holds its baselines (CSS Align 3 §9.1), so the list has
+            // its top edge on the baseline of the text beside it.
+            let (at, _, _, baselines) = of(2);
+            assert_eq!(
+                (baselines[0], at.y),
+                (Some(units(0)), units(12)),
+                "{height}"
+            );
+            let not_asked = of(6).3[0];
+            assert_eq!(not_asked.map(Baselines::is_unread), Some(true), "{height}");
+        }
+    }
 }

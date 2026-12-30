@@ -73,7 +73,7 @@ extension FlippedDocumentView {
     switch selector {
     case #selector(selectAll(_:)): return selects
     case #selector(NSText.delete(_:)): return deletes
-    default: return super.responds(to: selector)
+    default: return offersListEdit(selector) ?? super.responds(to: selector)
     }
   }
 
@@ -129,6 +129,8 @@ extension FlippedDocumentView {
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: node.node, generation: node.generation)
     let kind = SceneNativeEvent.controlchange.rawValue
-    if postAppNativeEvent(session, target, kind, String(key), scene) { host.take() }
+    if postAppNativeEvent(session, target, kind, String(key), scene) || !macCoreOffMain {
+      host.take()
+    }
   }
 }

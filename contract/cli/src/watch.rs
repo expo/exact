@@ -17,7 +17,7 @@ pub use drawn::{compile_drawn, compile_with_providers, compile_with_queries};
 /// session adds (a scroller, a button, a text field).
 const TAGS: &[&str] = &[
     "view", "box", "row", "column", "text", "image", "link", "main", "section", "header", "footer",
-    "article", "aside", "hr", "time", "progress", "scroll", "button", "input",
+    "article", "aside", "hr", "time", "progress", "list", "scroll", "button", "input",
 ];
 
 /// The events the driver delivers: a tap, a field's text, and the
@@ -148,7 +148,7 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
                 }
                 // The driver paints with the snapshot driver's leaves, so their
                 // value limits are its own (one border for four sides, sRGB…).
-                crate::snapshot::values::attribute(a, errors, true);
+                crate::snapshot::values::attribute(a, errors, None);
             }
             _ => {}
         }

@@ -1475,3 +1475,14 @@ fn only_a_run_time_dial_limits_the_paints_kept_for_its_colours() {
         assert_eq!(has("text/DialPaints.kt"), !runtime.is_empty());
     }
 }
+
+#[test]
+fn windows_build_links_forget_only_when_used() {
+    for (action, expected) in [("forget units", true), ("units = 0", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state units = 0 persist\n  action clear:\n    {action}\n  view:\n    text units\n"
+        )).unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_forget"), expected);
+    }
+}

@@ -1,6 +1,113 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testStripReorder() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let snap = app.scrollViews["snap"]
+    XCTAssertTrue(snap.waitForExistence(timeout: 10), app.debugDescription)
+    let from = CGPoint(x: snap.frame.minX + 30, y: snap.frame.minY + 54)
+    let to = CGPoint(x: from.x + 84, y: from.y)
+    try touches([[(from, 0), (to, 0.35), (to, 0.55)]])
+    let landed = app.staticTexts["snap-landed"]
+    XCTAssertTrue(landed.wait(for: \.label, toEqual: "B:0", timeout: 5), landed.label)
+    for rtl in [false, true] {
+      let name = rtl ? "backward" : "forward"
+      let strip = app.scrollViews[name]
+      XCTAssertTrue(strip.waitForExistence(timeout: 10), app.debugDescription)
+      if rtl {
+        let position = app.staticTexts["backward-landed"]
+        func press(_ button: String, _ expected: String) {
+          app.buttons[button].tap()
+          XCTAssertTrue(position.wait(for: \.label, toEqual: expected, timeout: 5), position.label)
+        }
+        press("align", "B:0")
+        press("save", "A:0")
+        press("restore", "B:0")
+        press("part", "B:23")
+        press("save", "A:0")
+        press("restore", "B:23")
+        press("save", "A:0")
+      }
+      let port = strip.frame
+      func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+        CGPoint(x: rtl ? port.maxX - x : port.minX + x, y: port.minY + y)
+      }
+      let last = app.descendants(matching: .any)[name + "-grip-D"]
+      let result = app.staticTexts[name + "-drop"]
+      XCTAssertFalse(last.isHittable)
+      try touches([[(point(200, 54), 0), (point(12, 54), 0.3), (point(12, 54), 0.5)]])
+      XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+      try touches([[(point(12, 54), 0), (point(210, 54), 0.3), (point(210, 54), 0.5)]])
+      let first = app.descendants(matching: .any)[name + "-grip-A"]
+      XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertEqual(first.label, "Move A")
+      XCTAssertEqual(result.label, "Ready")
+      try touches([
+        [
+          (point(18, 15), 0), (point(210, 15), 0.3), (point(210, 15), 1.4),
+          (point(108, 15), 1.65), (point(108, 15), 1.8),
+        ]
+      ])
+      XCTAssertTrue(
+        result.wait(for: \.label, toEqual: "1 moved A before D", timeout: 5), app.debugDescription)
+      XCTAssertEqual(app.staticTexts[name + "-order"].label, "B C A D")
+      XCTAssertTrue(last.isHittable)
+    }
+  }
+
+  func testPinchGrid() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let grid = app.descendants(matching: .any)["grid"]
+    XCTAssertTrue(grid.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["3 columns, 0 releases"].exists)
+    let frame = grid.frame
+    try touches(
+      [-1.0, 1.0].map { side in
+        (0...10).map { i in
+          (CGPoint(x: frame.midX + side * (60 + CGFloat(i) * 3), y: frame.midY), Double(i) * 0.04)
+        }
+      })
+    XCTAssertTrue(
+      app.staticTexts["2 columns, 1 releases"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(app.buttons["Last"].isHittable)
+    grid.swipeUp()
+    XCTAssertTrue(app.buttons["Last"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+  }
+
+  func testDirections() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let row = app.staticTexts["Row"]
+    let feed = app.staticTexts["Feed"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+    let x = row.frame.minX
+    let start = CGPoint(x: 160, y: row.frame.midY)
+    let left = CGPoint(x: 70, y: start.y)
+    let right = CGPoint(x: 250, y: start.y)
+    try touches([[(start, 0), (left, 0.2), (right, 0.5)]])
+    XCTAssertTrue(app.staticTexts["Swipes 1"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(row.frame.minX, x, accuracy: 1)
+    try touches([[(start, 0), (right, 0.2), (right, 0.35)]])
+    XCTAssertGreaterThan(row.frame.minX, x + 40)
+    XCTAssertTrue(app.staticTexts["Swipes 1"].exists)
+    let y = feed.frame.minY
+    let low = CGPoint(x: 150, y: y)
+    let high = CGPoint(x: 150, y: y - 100)
+    try touches([[(low, 0), (high, 0.25), (high, 0.4)]])
+    XCTAssertTrue(app.staticTexts["Settled"].waitForExistence(timeout: 5), app.debugDescription)
+    let scrolled = feed.frame.minY
+    XCTAssertLessThan(scrolled, y - 40)
+    XCTAssertTrue(app.staticTexts["Free"].exists)
+    try touches([[(high, 0), (low, 0.25)]])
+    XCTAssertTrue(app.staticTexts["Kept"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertEqual(feed.frame.minY, scrolled, accuracy: 1)
+  }
+
   func testPointerPad() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -1018,6 +1125,55 @@ final class Observe: XCTestCase {
     done.tap()
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
     XCTAssertEqual(editor.value as? String, value)
+  }
+
+  func testListMenu() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    continueAfterFailure = false
+    let archive = app.buttons["Archive"].firstMatch
+    let b = app.staticTexts["B"]
+    XCTAssertTrue(b.waitForExistence(timeout: 5))
+    let closed = b.frame.minX
+    func swipe(_ target: XCUIElement) -> XCUICoordinate {
+      let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: app.frame.width - 62, dy: target.frame.midY))
+      start.press(
+        forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: -272, dy: 0)),
+        withVelocity: 860, thenHoldForDuration: 0)
+      return start
+    }
+    let tap = swipe(b)
+    XCTAssertTrue(app.staticTexts["Archived [-]"].exists)
+    XCTAssertLessThan(b.frame.minX, closed - 60)
+    // Only the symbol has the button tint on the trailing half of the row.
+    let shot = XCUIScreen.main.screenshot()
+    let y = b.frame.midY
+    let symbol = try stride(from: app.frame.midX, to: app.frame.maxX, by: 1).contains { x in
+      let rgb = try pixel(CGPoint(x: x, y: y), of: shot)
+      return Int(rgb[2]) - Int(rgb[0]) > 80
+    }
+    XCTAssertTrue(symbol, "The revealed Archive button lost its symbol")
+    tap.tap()
+    XCTAssertTrue(
+      app.staticTexts["Archived [B]"].waitForExistence(timeout: 4), app.debugDescription)
+    for (row, keys) in [("D", "D"), ("B", "A,B,C")] {
+      let target = app.descendants(matching: .any)[row].firstMatch
+      XCTAssertTrue(target.waitForExistence(timeout: 5))
+      target.press(forDuration: 1)
+      XCTAssertTrue(
+        archive.wait(for: \.isHittable, toEqual: true, timeout: 4), app.debugDescription)
+      archive.tap()
+      XCTAssertTrue(app.staticTexts["Archived [\(keys)]"].waitForExistence(timeout: 4))
+    }
+    app.buttons["Lock"].tap()
+    let d = app.staticTexts["D"]
+    _ = swipe(d)
+    XCTAssertEqual(d.frame.minX, closed, accuracy: 1)
+    d.press(forDuration: 1)
+    XCTAssertTrue(archive.waitForExistence(timeout: 4))
+    XCTAssertFalse(archive.isEnabled)
   }
 
   func testOneKey() {

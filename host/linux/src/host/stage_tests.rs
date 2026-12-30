@@ -496,3 +496,237 @@ component App
         assert_eq!(moves(behind), [0., 0.], "{behind}");
     }
 }
+
+#[test]
+fn covered_ancestors_hide_fixed_and_dialog_controls() {
+    let source = r#"component App:
+  action show:
+    showModal("card")
+  view:
+    column:
+      column testId="group":
+        button "Open" testId="open" press=show
+        button "Fixed" testId="pinned" position="fixed" right=0 bottom=0
+        dialog id="card" width=220:
+          button "Confirm" testId="confirm"
+"#;
+    let mut host = actions_host(contract::compile(source).unwrap());
+    let group = host.find("group").unwrap();
+    for target in ["pinned", "confirm"] {
+        let node = host.find(target).unwrap();
+        assert!(host.stage().controls.iter().any(|c| c.node == node));
+        host.navigation.hidden.insert(group);
+        assert!(host.stage().controls.is_empty(), "{target}");
+        host.navigation.hidden.remove(&group);
+        if target == "pinned" {
+            host.press(host.find("open").unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_native_key_cancels_only_its_own_default() {
+    let source = include_str!("../../tests/desktop/keys.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut host = actions_host(plan);
+    let field = host.find("draft").unwrap();
+    for (key, repeat, prevented, log) in [
+        ("j", false, true, "Keys j"),
+        ("PageDown", true, false, "Keys jrepeat P"),
+        ("x", false, false, "Keys jrepeat P"),
+    ] {
+        let held = Held {
+            control: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            host.dispatch_key(Some(field), key, held, repeat, 0),
+            Ok(prevented),
+            "{key}"
+        );
+        assert_eq!(host.text("log").as_deref(), Some(log));
+        host.frame().unwrap();
+    }
+}
+
+/// What changes while a frame waits for its paint is taken as soon as that frame shows. The
+/// window must hear first of the motion that the shown frame starts.
+#[cfg(feature = "desktop")]
+#[test]
+fn a_change_before_the_paint_does_not_hold_back_an_awaited_motion() {
+    let source = r#"component App
+  state away = false
+  state marks = 0
+  state ended = 0
+  action go
+    away = true
+    motion("card", then=count)
+  action undo
+    away = false
+  action mark
+    marks = marks + 1
+  action count
+    ended = ended + 1
+  view
+    column
+      button "Go" testId="go" press=go
+      button "Undo" testId="undo" press=undo
+      button "Mark" testId="mark" press=mark
+      text `${marks}`
+      text `${ended}` testId="ended"
+      column id="card" width=9 height=9 opacity=(away ? 0 : 1) transition="opacity 1s linear"
+"#;
+    for (between, ended) in [("mark", "1"), ("undo", "0")] {
+        let plan = contract::compile(source).unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (250, 200), links).unwrap();
+        host.frame().unwrap();
+        host.press(host.find("go").unwrap()).unwrap();
+        let frame = host.stage();
+        host.hold_presentation();
+        let shown = host.snapshot().header.revision;
+        host.press(host.find(between).unwrap()).unwrap();
+        assert!(host.engine.take_awaited_motions().is_empty());
+        host.present(frame).unwrap();
+        assert!(host.stale(), "the change is the next frame");
+        let motions = host.engine.take_awaited_motions();
+        let [(ticket, 1..)] = motions[..] else {
+            panic!("{between}: {motions:?}");
+        };
+        host.frame().unwrap();
+        assert!(host.engine.take_awaited_motions().is_empty());
+        host.engine.post(Event::MotionEnd {
+            revision: shown,
+            ticket,
+            finished: true,
+        });
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("ended").as_deref(), Some(ended), "{between}");
+    }
+}
+
+/// The desktop can end a motion early, as when its animations go off. The action then runs, unless
+/// a later update changed the element.
+#[cfg(feature = "desktop")]
+#[test]
+fn an_update_that_only_moves_a_box_is_no_later_change_of_its_own_motion() {
+    let source = r#"component App
+  state away = false
+  state marks = 0
+  state ended = 0
+  action go
+    away = true
+    motion("card", then=count)
+  action mark
+    marks = marks + 1
+  action undo
+    away = false
+  action count
+    ended = ended + 1
+  view
+    column
+      button "Go" testId="go" press=go
+      button "Mark" testId="mark" press=mark
+      button "Undo" testId="undo" press=undo
+      text `${marks}`
+      text `${ended}` testId="ended"
+      column id="card" width=9 height=9 STYLE
+"#;
+    for style in [
+        r#"opacity=(away ? 0 : 1) transition="opacity 1s linear""#,
+        r#"translate=(away ? "9px 0px" : "0px 0px") transition="translate 1s linear""#,
+    ] {
+        for (later, ended) in [("", "1"), ("mark", "1"), ("undo", "0")] {
+            let plan = contract::compile(&source.replace("STYLE", style)).unwrap();
+            let links = exact_linux_api::desktop_links();
+            let mut host: Host = Host::boot_product(plan, "/", (), (), (250, 200), links).unwrap();
+            host.frame().unwrap();
+            host.press(host.find("go").unwrap()).unwrap();
+            host.frame().unwrap();
+            let motions = host.engine.take_awaited_motions();
+            let [(ticket, 1..)] = motions[..] else {
+                panic!("{later} {style}: {motions:?}");
+            };
+            if !later.is_empty() {
+                host.press(host.find(later).unwrap()).unwrap();
+                host.frame().unwrap();
+            }
+            host.engine.post(Event::MotionEnd {
+                revision: host.snapshot().header.revision,
+                ticket,
+                finished: false,
+            });
+            host.settle().unwrap();
+            host.frame().unwrap();
+            assert_eq!(
+                host.text("ended").as_deref(),
+                Some(ended),
+                "{later} {style}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "list-seek")]
+#[test]
+fn a_keyed_reveal_keeps_scroll_padding_and_scroll_margin_clear() {
+    let none = || Value::Option(None);
+    // The place of a row in a list of 100 pixels. A list of this style draws the row 52 high.
+    for (padding, block, offset, wanted) in [
+        ("20px 0 10px", "start", none(), 20. + 5.),
+        ("20px 0 10px", "end", none(), 100. - 10. - 3. - 52.),
+        ("20px 0 10px", "center", none(), (25. + 35.) / 2.),
+        ("20px 0 10px", "nearest", none(), 35.),
+        // An offset counts from the row itself.
+        ("20px 0 10px", "end", Value::Number(7.), -7.),
+        // The row and its margin leave 40 pixels for 120 of padding.
+        ("90px 0 30px", "start", none(), 30. + 5.),
+    ] {
+        let source = format!(
+            r#"component App
+  view
+    list id="rows" virtualized=true listStyle="plain" width=200 height=100 scroll-padding="{padding}"
+      for g in range(2) key=`group-${{g}}`
+        section
+          for n in range(10) key=(g * 10 + n)
+            text `Row ${{n}}` id=`row-${{g * 10 + n}}` height=30 scroll-margin-top=5 scroll-margin-bottom=3
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (240, 240), links).unwrap();
+        // A window with a scroller of its own takes the requests.
+        host.take_native_aim();
+        host.frame().unwrap();
+        let args = [
+            Value::str("rows"),
+            Value::Number(13.),
+            Value::str(block),
+            none(),
+            none(),
+            none(),
+            offset,
+        ];
+        host.command("scrollIntoView", &args);
+        host.settle().unwrap();
+        host.frame().unwrap();
+        host.settle().unwrap();
+        let list = host.find("rows").unwrap();
+        let aims = host.take_native_aim();
+        let [(node, Aimed::ScrollWithin(span))] = aims[..] else {
+            panic!("no request: {}", aims.len());
+        };
+        assert_eq!(node, list);
+        let [least, greatest] = span.map(f64::from_bits);
+        let top = |node| f64::from(host.snapshot().window_frame(node).unwrap().1);
+        let place = top(host.find("row-13").unwrap()) - top(list) - 0f64.clamp(least, greatest);
+        let height = host
+            .snapshot()
+            .window_frame(host.find("row-13").unwrap())
+            .unwrap()
+            .3;
+        assert_eq!((place, height), (wanted, 52.), "{block} {padding}");
+    }
+}

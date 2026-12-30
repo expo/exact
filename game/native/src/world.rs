@@ -210,6 +210,11 @@ pub enum Shown {
 
 /// Where the world presents: a window, an offscreen target, or a test's double.
 pub trait Display {
+    /// GPU features granted before the game registers its producers.
+    fn capabilities(&self) -> exact_gpu_device::Capabilities {
+        exact_gpu_device::Capabilities::default()
+    }
+
     /// Picture format to select before registering a live world's producers.
     fn target_format(&self) -> exact_gpu_device::Format {
         exact_gpu_device::Format::Rgba8Unorm
@@ -489,6 +494,9 @@ impl World {
             if session.device_bindings().is_none() {
                 session.devices(bindings)?;
             }
+        }
+        if session.device_bindings().is_some() {
+            session.host_shake(false)?;
         }
         let summary = Summary {
             display: display.describe(),

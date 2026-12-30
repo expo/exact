@@ -157,3 +157,80 @@ component App:
         "Linux does not combine `headline` with `exactDelivery()` or `exactActivities()`. Leave one of them out on Linux."
     );
 }
+
+/// A value that a host can give is written once for all hosts. Windows draws no `:active` look, and
+/// says so.
+#[test]
+fn a_value_of_every_host_needs_no_branch() {
+    let app = |body: &str| {
+        format!(
+            r#"component App:
+  state on = false
+  state level = 3
+  state name = "a"
+  state size = "shrink"
+  action press:
+    on = !on
+  action slide(value: number):
+    level = value
+  view:
+    column:
+      {body}
+"#
+        )
+    };
+    let look = |scale: &str| {
+        format!("button appearance=\"none\" press=press:\n        :active:\n          scale={scale}\n        text \"Go\"")
+    };
+    let mut cases = vec![
+        (look("0.9"), 5),
+        (look("\"shrink\""), 5),
+        (look("(on ? \"shrink\" : \"rest\")"), 5),
+        (look("size"), 5),
+        ("text \"**Plain**\" markup=\"none\"".into(), 6),
+        (
+            "textarea bind=name markup=\"none\" aria-label=\"Name\"".into(),
+            6,
+        ),
+    ];
+    for control in [
+        "input type=\"range\" APPEARANCE min=0 max=9 value=level input=slide aria-label=\"Level\"",
+        "input type=\"checkbox\" APPEARANCE checked=on aria-label=\"On\"",
+        "progress APPEARANCE value=level max=9 aria-label=\"Level\"",
+        "select APPEARANCE bind=name aria-label=\"Name\":\n        option \"A\" value=\"a\"",
+    ] {
+        cases.push((control.replace("APPEARANCE ", ""), 6));
+        cases.push((control.replace("APPEARANCE", "appearance=\"auto\""), 6));
+    }
+    let design = b"forma tools\n\ntheme\n  rest = 1\n  shrink = 0.9\n";
+    for (body, hosts) in cases {
+        let app = app(&body);
+        let files: Files = &[
+            ("app.contract", app.as_bytes()),
+            ("app.forma", design),
+            ("app.json", MANIFEST),
+        ];
+        for (i, host) in ["ios", "macos", "android", "linux", "web", "windows"]
+            .into_iter()
+            .enumerate()
+        {
+            let (out, _) = run(&format!("exact check {host}"), files);
+            let admitted = i < hosts;
+            assert_eq!(
+                out.exit_code == 0,
+                admitted,
+                "{host}: {body}: {:?}",
+                out.findings
+            );
+        }
+    }
+    // Only a press takes a number of the design as its `scale`.
+    let app = app("text \"Go\" scale=size");
+    let files: Files = &[
+        ("app.contract", app.as_bytes()),
+        ("app.forma", design),
+        ("app.json", MANIFEST),
+    ];
+    let (out, _) = run("exact check web", files);
+    assert_ne!(out.exit_code, 0, "{:?}", out.findings);
+}

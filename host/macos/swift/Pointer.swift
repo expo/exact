@@ -19,7 +19,7 @@ struct MacPointerTarget {
 func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   exact_snapshot_row(snapshot.raw, SceneTable.pointertarget.rawValue, UInt64(id)) != nil
     || exact_snapshot_row(snapshot.raw, SceneTable.transform.rawValue, UInt64(id)) != nil
-    || macSwipes(snapshot, id)
+    || macSwipes(snapshot, id) || macPinches(snapshot, id)
 }
 
 @MainActor private let macPointerCursors: [String: NSCursor] = [
@@ -40,7 +40,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let row: ExactScenePointerTarget? = snapshot.row(id, .pointertarget)
   box.pointerTarget = MacPointerTarget(
     down: row?.down ?? 0 != 0, motion: row?.motion ?? 0 != 0, up: (row?.up ?? 0) & 1 != 0,
-    wheel: row?.wheel ?? 0 != 0 || row?.history ?? 0 != 0,
+    wheel: macPinches(snapshot, id) || row?.wheel ?? 0 != 0 || row?.history ?? 0 != 0,
     cursor: row.flatMap { _ in macPointerCursors[snapshot.sideText(id, .pointertarget)] },
     touch: (transform?.touch_action ?? 0) | (macSwipes(snapshot, id) ? 32 : 0),
     double: (row?.up ?? 0) & 2 != 0)
@@ -58,6 +58,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 }
 
 @MainActor /* $final */ class MacPointerInput {
+  let pinch = MacPinch()
   private let wheelInput = MacWheelInput()
 
   fileprivate class Listener {
@@ -99,13 +100,11 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       let p = event.locationInWindow
       guard canDrag else { return }
       if !dragged {
-        let dx = abs(p.x - delivered.x)
-        let dy = abs(p.y - delivered.y)
-        guard dx * dx + dy * dy > 16 else { return }
+        guard p.startsDrag(from: delivered) else { return }
         dragged = true
         guard event.type == .leftMouseDragged, touch & 4 != 0 else { return }
-        let axis = touch & 3
-        panning = axis < 2 || (axis == 2 ? dy > dx : dx > dy)
+        let delta = CGPoint(x: p.x - delivered.x, y: delivered.y - p.y)
+        panning = touch.panPolicy == 0 || touch.blocksScroll(delta)
       }
       guard panning else { return }
       let q = last.locationInWindow
@@ -139,7 +138,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   fileprivate func startsPan(_ box: SceneBoxView, _ event: NSEvent) -> Bool {
     let policy = box.pointerTarget.touch
     guard policy & 4 != 0 else { return false }
-    guard policy >> 8 != 0 else { return true }
+    guard policy.panStartLength > 0 else { return true }
     let p = event.locationInWindow
     let b = box.convert(box.bounds, to: nil)
     guard p.x >= b.minX, p.x <= b.maxX, p.y >= b.minY, p.y <= b.maxY else { return false }
@@ -150,7 +149,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     case 2: distance = b.maxY - p.y
     default: distance = p.y - b.minY
     }
-    return distance <= CGFloat(Float(bitPattern: (policy >> 8) << 7))
+    return distance <= policy.panStartLength
   }
 
   private func listeners(_ host: SessionView, _ hit: NSView?, up: Bool = false) -> [Listener] {
@@ -183,9 +182,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
           let t = $0.pointerTarget
           return t.down || t.motion || t.up
         }
-      guard let box,
-        macMovesWindow(hit, unless: box) != true, let node = snapshot.node(box.nodeId)
-      else { return nil }
+      guard let box, let node = snapshot.node(box.nodeId) else { return nil }
       let c = Contact(box, node, event)
       c.canDrag = drag != nil
       if !startsPan(box, event) { c.touch &= ~4 }
@@ -234,7 +231,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     _ host: SessionView, _ c: Listener, _ box: NSView, _ kind: SceneNativeEvent,
     _ event: NSEvent, _ movement: MacMovement
   ) {
-    let offset = box.convert(event.locationInWindow, from: nil)
+    guard let offset = listWindowPoint(box, event.locationInWindow) else { return }
     let point = host.pointerRoot.convert(event.locationInWindow, from: nil)
     let pressed = kind != .pointerup && kind != .pointercancel && event.type != .mouseMoved
     let pressure = pressed ? (event.pressure > 0 ? min(event.pressure, 1) : 0.5) : 0
@@ -254,7 +251,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   private func pan(
     _ host: SessionView, _ c: Contact, ending: Bool = false, interrupted: Bool = false
   ) {
-    guard c.panning, (live(c, host)?.pointerTarget.touch ?? 0) & 63 == c.touch & 63 else { return }
+    guard c.panning, live(c, host)?.pointerTarget.touch.panContact == c.touch.panContact else {
+      return
+    }
     let p = c.last.locationInWindow
     let scale = host.pointerRoot === host ? host.pageZoom.factor : 1
     if p != c.delivered {
@@ -262,7 +261,8 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       c.delivered = p
       send(host, c.target, .pan, "\((p.x - previous.x) / scale),\((previous.y - p.y) / scale)")
     }
-    guard ending, held === c, (live(c, host)?.pointerTarget.touch ?? 0) & 63 == c.touch & 63 else {
+    guard ending, held === c, live(c, host)?.pointerTarget.touch.panContact == c.touch.panContact
+    else {
       return
     }
     finishPan(
@@ -288,9 +288,9 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     guard let snapshot = host.snapshot, let session = host.session else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: key.0, generation: key.1)
-    guard postAppNativeEvent(session, target, kind.rawValue, value, snapshot) else { return false }
-    host.take()
-    return true
+    let delivered = postAppNativeEvent(session, target, kind.rawValue, value, snapshot)
+    if delivered || !macCoreOffMain { host.take() }
+    return delivered
   }
 
   fileprivate func schedule(_ host: SessionView, _ c: Contact? = nil) {
@@ -305,7 +305,12 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       }
       frame?.isPaused = false
     } else if c == nil {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.step() }
+      guard !pinch.timerPending else { return }
+      pinch.timerPending = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+        self?.pinch.timerPending = false
+        self?.step()
+      }
     } else {
       DispatchQueue.main.async { [weak self] in self?.step() }
     }
@@ -319,6 +324,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       if c.owner?.pointerTarget.motion == true { post(host, c, .pointermove, c.last, movement) }
       if held === c { pan(host, c) }
     }
+    pinch.flush(self)
     if animate() {
       if frame == nil, let host = sessionView { schedule(host) }
     } else if held != nil {
@@ -377,6 +383,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 
   func revalidate(_ host: SessionView) {
+    pinch.revalidate(self, host)
     guard let c = held ?? pending else { return }
     if let slider = c.slider {
       let (id, generation) = c.target
@@ -401,6 +408,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 
   func cancel() {
     if held?.slider != nil, let host = sessionView { end(host) }
+    pinch.cancel(self)
     wheelInput.cancel()
     frame?.invalidate()
     frame = nil
@@ -411,7 +419,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 
   @discardableResult func end(_ host: SessionView, release: NSEvent? = nil) -> Bool {
-    if release == nil { wheelInput.cancel() }
+    if release == nil {
+      pinch.cancel(self)
+      wheelInput.cancel()
+    }
     guard let c = held ?? pending, !c.ending else { return false }
     c.ending = true
     if let slider = c.slider {
@@ -467,6 +478,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       return host.activePointerRoot(in: window)?.window
     }
     switch event.type {
+    case .magnify: return pinch.route(self, host, event, activeWindow())
     case .scrollWheel: return wheelInput.route(host, event, sender ?? host.window)
     case .keyDown, .flagsChanged: return key(event, activeWindow)
     case .leftMouseDown:

@@ -26,6 +26,16 @@ internal fun installKeptSecrets(context: Context) {
     KeptSecretsNative.install(directory.absolutePath, KeptSecretsCipher(directory))
 }
 
+/** Lets a button of a push read a secret without the app's engine. `kept_secrets.rs` names the files. */
+object KeptSecret {
+    /** Returns null when none is kept. */
+    fun read(context: Context, name: String): String? {
+        val directory = File(context.noBackupFilesDir, "exact.secrets")
+        val sealed = File(directory, "k-$name").takeIf(File::isFile)?.readBytes() ?: return null
+        return KeptSecretsCipher(directory).seal(false, name, sealed)?.decodeToString()
+    }
+}
+
 /** Seals each value with AES-GCM under the app's Keystore key, bound to its name. */
 internal class KeptSecretsCipher(private val directory: File) {
     /** Only a lost key returns null. JNI reports other failures, including a bad tag, as I/O errors. */

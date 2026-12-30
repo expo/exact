@@ -215,8 +215,14 @@ fn solve_lanes_child(
         if fitted {
             return None;
         }
-        let (cid, run, _) =
-            cold.layout_child(ctx, (ch, &cinfo), item_geom.space, None, child_prev, budget)?;
+        let (cid, run, _) = cold.layout_child(
+            ctx,
+            (ch, &cinfo),
+            &item_geom.space,
+            None,
+            child_prev,
+            budget,
+        )?;
         (cid, run, ctx.arena.read_child(cid, cs)?)
     } else {
         let solved = solve_childless_item(tree, ch, cs, &mut item_geom, is_leaf, cold.leaf_memos)?;
@@ -420,7 +426,9 @@ impl LanesRun {
         } else {
             union(border_box(size), self.overflow, LayoutPoint::default())
         };
-        let proof = p.geom.height_proof(inner[1], false, self.proved, true);
+        let stands = p.grid_axis == 1
+            || (self.state).stands_in(p.geom.basis[1], inner[1], p.shape.stack_gap);
+        let proof = p.geom.height_proof(inner[1], false, self.proved && stands);
         let frag = Fragment {
             node: p.node,
             size,

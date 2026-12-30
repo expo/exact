@@ -5,6 +5,21 @@ pub(super) fn emit_media_and_vector_links(
     header: &mut String,
     swift: &mut String,
 ) {
+    if selected.selection_colours {
+        use std::fmt::Write;
+        for (index, role) in exact_schema::COLOR_ROLES.iter().enumerate() {
+            if role.window_selection() {
+                writeln!(
+                    swift,
+                    "private let mac{}: UInt32 = {}",
+                    role.name,
+                    (index + 1) << 8
+                )
+                .unwrap();
+            }
+        }
+        swift.push_str(include_str!("../../swift/SelectionColours.swift"));
+    }
     if selected.system_backgrounds || selected.vector_colours {
         use std::fmt::Write;
         swift.push_str("func systemColour(_ role: UInt32) -> NSColor? {\n  switch role {\n");
@@ -28,6 +43,11 @@ pub(super) fn emit_media_and_vector_links(
         swift,
     );
     let events = selected.image_events;
+    if events.any() {
+        let sizes = selected.archive_plan.load_sizes;
+        swift.push_str(exact_apple_tool::build::images::load_size_swift(sizes));
+        swift_sources!(swift; sizes => [include_str!("../../swift/ImageLoadSVG.swift")]);
+    }
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../../swift/ImageEvents.swift")]
         else r#"enum MacImageResults {
   @inline(__always) static func begin(_ host: SessionView) {}
@@ -59,6 +79,11 @@ pub(super) fn emit_media_and_vector_links(
 }"#];
     }
     if selected.archive_plan.images {
+        if selected.archive_plan.image_fade {
+            exact_apple_tool::build::images::emit_image_fade(false, header, swift);
+        } else {
+            *swift += "@inline(__always) func prepareImageArrival(_: SceneImageView, _: Snapshot, _: UInt32, _: String, _: UInt32) {}\n";
+        }
         swift.push_str(IMAGE_PIXELS);
         swift.push_str(&exact_apple_tool::build::images::image_readers(
             selected.image_data,
@@ -91,7 +116,7 @@ pub(super) fn emit_media_and_vector_links(
         ] {
             if enabled {
                 outcome += &format!(
-                    "if {condition}, let host, let imgView, let row {{ MacImageResults.notify(host, id: id, generation: gen, kind: row.kind, source: source, view: imgView, event: .{event}) }}\n"
+                    "if {condition}, let host, let imgView, let row {{ MacImageResults.notify(host, id: id, generation: gen, kind: row.kind, source: source, view: imgView, result: ImageLoadResult(.{event}, size)) }}\n"
                 );
             }
         }
@@ -138,11 +163,12 @@ pub(super) fn emit_media_and_vector_links(
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)
+  prepareImageArrival(imgView, snapshot, id, source, row?.kind ?? 0)
   imgView.configure(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    symbolValue: symbolValue(style), {replacement} hintSize: node.frame.size, scale: host.textScale,
+    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}

@@ -32,6 +32,9 @@ const FILTER: u8 = PATH_D + 1;
 /// CSS `transform`, after `filter`. A keyframe's value has the same code.
 pub(super) const TRANSFORM: u8 = FILTER + 1;
 
+/// CSS `visibility`, after `transform`. A keyframe's value has the same code.
+pub(super) const VISIBILITY: u8 = TRANSFORM + 1;
+
 /// Round `n` up to a multiple of 8.
 pub const fn align8(n: usize) -> usize {
     (n + 7) & !7
@@ -373,6 +376,7 @@ impl<'a> Reader<'a> {
                 PATH_D => TransitionProperty::Property(Property::D),
                 FILTER => TransitionProperty::Filter,
                 TRANSFORM => TransitionProperty::Transform,
+                VISIBILITY => TransitionProperty::Property(Property::Visibility),
                 p => TransitionProperty::Property(
                     Property::from_wire(p - 1)
                         .filter(|p| *p != Property::ShadowColor)
@@ -716,6 +720,7 @@ impl Writer {
         for transition in &t.0 {
             self.u8(match transition.property {
                 TransitionProperty::All => 0,
+                TransitionProperty::Property(Property::Visibility) => VISIBILITY,
                 TransitionProperty::Property(p) => p as u8 + 1,
                 TransitionProperty::BorderColor => BORDER_COLOR,
                 TransitionProperty::Filter => FILTER,
@@ -771,7 +776,7 @@ mod tests {
         // schema. The literal makes an accidental removal of that coupling a
         // test failure whenever the byte snapshot above is intentionally moved.
         // Recomputed when the schema changes; the digest test prints the value.
-        assert_eq!(SCHEMA_DIGEST, 0x5e064293b2c3afeb);
+        assert_eq!(SCHEMA_DIGEST, 0x861ae48c1012f171);
     }
 
     #[test]
@@ -791,6 +796,25 @@ mod tests {
                 assert!(decoded.matching(property).is_none(), "{property:?}");
             }
         }
+    }
+
+    #[test]
+    fn visibility_round_trips_in_a_transition_and_a_keyframe() {
+        let list = Transitions::parse("visibility 0s 500ms, opacity 250ms").unwrap();
+        let mut writer = Writer::new();
+        writer.transitions(&list);
+        let bytes = writer.into_vec();
+        assert_eq!(bytes[1], 32);
+        assert_eq!(Reader::new(&bytes).transitions().unwrap(), list);
+
+        let mut list = exact_motion::Animations::parse("k 1s").unwrap();
+        list.0[0].keyframes =
+            exact_motion::Keyframes::parse("0%{visibility:visible}100%{visibility:hidden}")
+                .unwrap();
+        let mut writer = Writer::new();
+        writer.animations(&list);
+        let bytes = writer.into_vec();
+        assert_eq!(Reader::new(&bytes).animations().unwrap(), list);
     }
 
     #[test]

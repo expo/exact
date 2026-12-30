@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::dynamic_colours;
 #[cfg(exact_native)]
 use crate::{fields::uses_insets, material};
-use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, MAX_SCENE_DEPTH};
+use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC};
 
 use bytes::{push_f32, push_floats, push_ids, push_records, push_row_str, push_u16};
 pub(crate) use bytes::{push_str, push_u32};
@@ -779,6 +779,15 @@ impl Session {
         #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
         self.encode_leaving(whole, &mut buf);
 
+        #[cfg(exact_motion_results)]
+        if !self.awaited.is_empty() {
+            push_u32(&mut buf, crate::AWAITED_MAGIC);
+            push_u32(&mut buf, self.awaited.len() as u32);
+            for &(ticket, node) in &self.awaited {
+                push_u32(&mut buf, ticket);
+                push_u32(&mut buf, node);
+            }
+        }
         push_ids(&mut buf, &self.roots);
         push_ids(&mut buf, removed);
         push_ids(&mut buf, renewed);

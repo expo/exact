@@ -11,6 +11,11 @@ pub(crate) fn normalize_package(raw: &str) -> Result<String> {
     Ok(folded)
 }
 
+/// The package that `exact build android` gives the app in this folder.
+pub fn app_package(app: &std::path::Path) -> Result<String> {
+    hybrid_package(&super::options::app_manifest(app)?.json)
+}
+
 pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
     if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
         Ok(id.to_owned())

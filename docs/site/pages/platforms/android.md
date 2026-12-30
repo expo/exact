@@ -1,6 +1,6 @@
 # Develop and build for Android
 
-Exact builds an Android app as an APK for 64-bit Arm phones and emulators. There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
+By default, Exact builds an Android app as an APK for 64-bit Arm phones and emulators. For a 32-bit Arm device, build from a source checkout on macOS or Linux with `host.android.abis` set to `["armeabi-v7a"]`. First [check the Rust target and app limits](../../../@main/contract/reference/APP-JSON.md#identity-and-install). There is no `exact dev android` yet: develop the views with `exact dev` on the web or iOS, check them with `exact check android`, then rebuild and reinstall the APK to try them on Android.
 
 ## Install the tools
 
@@ -18,7 +18,7 @@ sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.
 rustup target add aarch64-linux-android
 ```
 
-Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. If a tool is missing, setup tells you how to install or select it.
+Run `exact setup --check` to check the SDK platform, build tools, NDK, JDK, Kotlin, Python and `zip`. For a build from the clone, it also checks Cargo and the Android target for the pinned Rust version. In an app's folder, it also checks what that app's Android build needs, such as `spirv-val` for its `surfaces`. If a tool is missing, setup tells you how to install or select it.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`. `exact build android` names a missing one before it compiles anything.
 
@@ -50,16 +50,51 @@ An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret) build
 
 ## Test the app on a device
 
-Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app, such as `exact press`, work on the web and iOS only. On Android, use `adb`:
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app work on the web and iOS only, except `exact press`. For the rest, use `adb`. Both need a development build, which is what `exact build android` makes.
+
+### Press by testId
+
+Open the app on a device or an emulator, then run `exact press` in the app's folder:
 
 ```sh
-adb shell uiautomator dump /sdcard/page.xml
-adb shell cat /sdcard/page.xml
-adb exec-out screencap -p > page.png
+exact press android "save"
+exact press android "qty" --action "Reset quantity"
+```
+
+The first command presses the element with that `testId`. The second runs [an action that the element offers to TalkBack](../accessibility.md#offer-a-buttons-press-on-another-element), by the name that TalkBack speaks, and leaves the focus where it is. This includes the Delete of a row with `delete=`, and "Move up" and "Move down" on a reorder handle.
+
+- Both use the element's accessibility node, as TalkBack does, and send no touch. TalkBack itself does not run. To test a touch, use `adb shell input tap` as below.
+- An unknown name fails, and the message lists the names that the element offers. A disabled button, an element that TalkBack cannot reach and a press that the app refuses fail with the reason.
+- The app must be in front. If a popover and the page share a `testId`, the popover takes the press. With several devices connected, name one in `ANDROID_SERIAL`.
+- The command reports a refusal from the press itself. It does not wait for later work such as a network reply. If Android stops waiting for the app, the press may still run. Read the screen before trying again.
+- An APK from `--profile app-drop` or a release does not answer. One from `--host-pack` answers only if the pack was made from a development build.
+- `exact test` has no Android device to run on. It runs `tap "qty" action "Reset quantity"` without a device, also with `--target android`.
+
+### List the elements on the screen
+
+```sh
+adb shell dumpsys activity com.example.app | grep '^ *element '
 adb shell input tap 540 1200
 ```
 
-The dump lists the texts and controls with their bounds in pixels. A `testId` is the end of the `resource-id`. `uiautomator` waits for a second without a change on the page. While something keeps changing, such as a clock or a marked word, it gives up after ten seconds with `could not get idle state`. Dump the page before you start the motion or after you pause it, and in between take a screenshot and tap at the bounds that you know.
+The first command prints a line for each element that the page and its open sheets, dialogs and popovers show, also while something keeps changing:
+
+```
+  element [63,373][1017,499] testId="save" text="Save"
+```
+
+The numbers are the left, top, right and bottom edges in pixels of the screen. The text is the element's text or its `aria-label`, and it is empty for a password field. The page behind an open modal dialog is left out, as are the contents of a web view. This script taps the middle of the element with a `testId`:
+
+```sh
+tap() {
+  set -- $(adb shell dumpsys activity com.example.app |
+    sed -nE "s/^ *element \[(.*),(.*)\]\[(.*),(.*)\] testId=\"$1\" .*/\1 \2 \3 \4/p" | head -1)
+  [ $# = 4 ] && adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+tap save
+```
+
+`adb exec-out screencap -p > page.png` takes a screenshot. An APK from `--profile app-drop` or a release prints no elements. There, `adb shell uiautomator dump` lists them once the page has been still for a second.
 
 ## Diagnose a style refusal
 
@@ -67,7 +102,7 @@ For `animation` and `-exact-exit-animation`, check and build require a complete 
 
 For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
 
-Run `adb logcat -s Exact:W` with a development build. Each refusal below logs one warning naming `launch` or the action, the property and the fix.
+Run `adb logcat -s Exact:W` with a development build. Each refusal below logs a warning naming `launch` or the action, the property and the fix. Any refused action logs its reason after `session error`.
 
 - For `border-width`, write a number such as `border-width=0.5` or include the unit in the string, as in `border-width="0.5px"`. A nonzero width like `"0.5"` lacks a unit.
 - For `z-index`, write an integer such as `z-index=2` or use `z-index="auto"`. A fractional level such as `"0.5"` is invalid.
@@ -77,7 +112,7 @@ Check and build flag invalid width and stacking literals, including those in a c
 ## App settings
 
 - Set `host.android.applicationId` to use an existing package name. The default is `app.id` with each hyphen replaced by an underscore. `app.name` is the label under the icon.
-- Set `host.android.minSdkVersion` in `app.json` to an integer from 29 through 36 supported by your NDK. The default is Android 10 (API 29). Apps with a game under `worlds` or a canvas under `surfaces` default to API 33 and [require at least Android 11 (API 30)](../../../@main/game/GUIDE.md#android-below-api-33), ARM64 and Vulkan 1.1. The standalone `game.apk` still requires API 33. The target stays at API 36.
+- Set `host.android.minSdkVersion` in `app.json` to an integer from 29 through 36 supported by your NDK. The default is Android 10 (API 29). Apps with a game under `worlds` or a canvas under `surfaces` default to API 33 and [require at least Android 11 (API 30)](../../../@main/game/GUIDE.md#android-below-api-33) and Vulkan 1.1. A direct APK with an embedded game can include both Arm ABIs. The standalone `game.apk` requires ARM64 and API 33. The target stays at API 36.
 - To open links to your website in the app, list its hosts in `host.android.appLinks`. See [Web links on Android](../../../@main/contract/reference/APP-JSON.md#web-links-on-android).
 - Every app can use the network. Other permissions come from the packages the app uses, and `app.json` names them in two places. For a standard package such as `@exact/location`, write each permission with its usage text in the top-level `permissions`. For a module of the app's own, list the names in `android.permissions`, as [Ask for access](../../../@main/modules/AUTHORING.md#ask-for-access) describes.
 - A local build shows the largest PNG in `icons` of `app.json` as its app icon, taking one with the `maskable` purpose first. Without a PNG, Android shows its default icon, and `exact check android` warns when `icons` lists only other formats, such as SVG.
@@ -105,7 +140,7 @@ The canvas draws switches, checkboxes, sliders, progress bars and spinners in th
 
 ### Popovers and menus
 
-Android centers a popover in its own window and leaves the page undimmed. With a [`position-anchor`](../interactions.md#popovers) the popover opens beside the box you name and follows it as the page scrolls. A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
+Android opens a popover in its own window and leaves the page undimmed. With a [`position-area`](../contract-grammar.md#popover-position-area) the popover opens at its button, and with a [`position-anchor`](../interactions.md#popovers) beside the box you name. It follows either as the page scrolls. Without them it is in the middle of the screen. A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
 
 A `manual` popover stays open on an outside tap or Back. Give it a button with `popovertarget` and `popovertargetaction="hide"`. An explicit `closedby` overrides these defaults. Use `any` for both ways to dismiss, `closerequest` for Back alone or `none` for neither.
 

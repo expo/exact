@@ -1361,6 +1361,22 @@ fn accessory_environment_follows_only_the_measured_view() {
     );
 }
 
+#[test]
+fn tab_presentation_follows_only_the_measured_view() {
+    check_view_traits(
+        "tabBarPlacement: string?, isTabBarShowingSections: bool?",
+        r#"(t.tabBarPlacement ?? "-") + (match t.isTabBarShowingSections { case some(v) => (v ? " groups" : " flat"), case none => "" })"#,
+        "resource.exactGeometry.tabBarPlacement",
+        1024,
+        [
+            (0xD0, "sidebar groups"),
+            (0x50, "sidebar flat"),
+            (0x10, "top flat"),
+        ],
+        "-",
+    );
+}
+
 fn check_view_traits(
     fields: &str,
     label: &str,
@@ -1391,7 +1407,10 @@ component App
     use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Gtk};
     for target in [AndroidCanvas, AppKit, Gtk] {
         let admission = links.admit_on(target, &plan, |_, _| {}).unwrap();
-        assert!(admission.missing.contains_key(key));
+        assert_eq!(
+            admission.missing.contains_key(key),
+            target != AppKit || mask != 1024
+        );
     }
     links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
     let mut engine = CoreEngine::selected(&plan, 1, inputs, links).unwrap();
@@ -1405,6 +1424,14 @@ component App
     let asked: Vec<_> = std::iter::from_fn(|| engine.next_view_geometry(&mut cursor)).collect();
     assert_eq!(asked, [(left, mask), (right, mask)]);
     assert_eq!(node_text(&mut engine, &scene, "first"), absent);
+    if mask == 1024 {
+        let revision = scene.header.revision;
+        assert_eq!(
+            engine.update_view_geometry(revision, left, LayoutRegions::default(), None, None, 0x80),
+            Verdict::AppRefused,
+            "sections without a placement"
+        );
+    }
     for (id, state, expected) in [
         (right, states[0].0, absent),
         (left, states[1].0, states[1].1),

@@ -113,8 +113,7 @@ To check another host, replace `web` with `ios`, `android`, `macos`, `linux` or 
 
 Without a host name, `exact check` checks the hosts that `app.json` names under `host`, and tells you which ones it left out. Name each host that the app is for, as in `"host": {"web": {}, "android": {}}`, and one command finds what any of them refuses.
 
-- iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on every host. On iOS, and on macOS with an account, an app with a collection needs a language picker to change its language. Native apps and live standalone web pages support switching languages with `setLocale`.
+`exact check` accepts [translated text](#translated-text) with `t` on every host. Native apps and live standalone web pages support switching languages with `setLocale`.
 
 ## Files, indentation and literals
 
@@ -165,8 +164,8 @@ component App:
 
 An element is a tag, its content and its attributes. Contract accepts two spellings, and the formatter keeps the one you write:
 
-- With parentheses: `text("Hello", font-size=20)`. Inside the parentheses, a comma separates the items.
-- With spaces: `text "Hello" font-size=20`.
+- With parentheses: `text("Hello", font-weight=600)`. Inside the parentheses, a comma separates the items.
+- With spaces: `text "Hello" font-weight=600`.
 
 The first item without a name is the element's content: the text of a `text` or a `button`, or the source of an `image`. The other items are attributes, written `name=value`. A value can be any expression, such as `12`, `name`, `pending(items)` or `(dense ? 4 : 12)`. The parentheses are optional, but they show where a longer value ends.
 
@@ -217,11 +216,31 @@ component App:
 
 `use A, B from "./file.contract"` is the same import without braces. Import every name the file uses: a file that builds a `Station` without importing it is refused (`contract-use-missing`). `target/debug/contract fmt --uses app.contract` (on the `contract` binary) writes the missing names into the `use` line.
 
+To call several functions of one file, give the file an alias: after `use * as fares from "./fares.contract"`, write `fares.total(trip)`. This covers functions, record constructors such as `fares.Trip(zone=2)`, and the operations of a package, such as `clip.writeText(text="Hello")` after `use * as clip from "@exact/clipboard"`. Import components, styles and type names by name.
+
 Declare each [`source`](#resources-and-mutations) and `api` in `app.contract`. Every file calls them by name, as in `send done = shop.order(id)`, without a `use` line. A file cannot import from a file that imports it (`contract-use-cycle`), so put a type that `app.contract` and a component both use in a third file.
 
 ### Use another file on one platform
 
 For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). It keeps both sides of a condition that also needs a value of the running app, such as `page.platform == "ios" || busy`. [`exact why ios/platform`](../../@main/cli/REFERENCE.md#why) lists these conditions and names that value.
+
+To reuse a condition, put it in a function that takes the page. You can import the function from another file, and it can call other functions:
+
+```contract
+type Page = { platform: string }
+
+fn onApple(device: Page) -> bool = device.platform == "ios" || device.platform == "macos"
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if onApple(page):
+        text "On an Apple device"
+      text "Inbox"
+```
+
+A build for Android leaves out the first text. If the function also takes a value of the running app, the build keeps both sides, even when the function does not use that value.
 
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 
@@ -472,7 +491,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. On the web and Linux, [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:
@@ -557,6 +576,7 @@ For a scrolling list above a footer, set `display="grid" grid-template-rows="min
 - `for x in xs key=k` repeats its block for each item. The key names each item, so a row keeps its own state when the list changes order. An `empty:` block after the loop shows when the list has no items.
 - `let` in a view names a value for the lines after it in the same block.
 - `match` shows the block for one case.
+- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. A component with a `resource` of its own [needs a row instead](#start-a-component-again-for-each-record).
 
 ```contract
 type Task = {
@@ -589,8 +609,6 @@ component App:
       empty:
         text("No tasks yet")
 ```
-
-On iOS, `exact check ios` refuses a plain checkbox (`input(type="checkbox", ...)`); use a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)` when shipping to iOS.
 
 ### Events
 
@@ -814,13 +832,13 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
-- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`.
+- `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`).
 - `when signedIn else redirect login` under a route shows it, and the routes indented under it, [only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people).
-- Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. Neither an `if` nor an element with `inert` can hold the `outlet`, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
+- Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. An `if` around the `outlet` resets the screens, and an element with `inert` cannot hold it, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
 - To edit a draft on a second screen, indent its route under the editor. In the editor, [provide](#provide-and-inject) the draft and its edit action. In the second screen, inject them as `draft: string` and `change: action(string)`, then write `input value=draft input=change aria-label="Meaning"`. Open it with `nav = push(nav, path("meaning"))`. For a link, set `navigate=follow` on the navigation root and have `follow(url: string)` call `nav = push(nav, url)` to stay in the same session. Each edit reaches the editor immediately. Back keeps the draft until the editor itself closes.
 - The outlet uses the parent’s bindings when the child or a component inside it needs an input that has no default and no other provider. The parent must be able to open on its own. If a push or replacement opens the child without its parent immediately below it, the child gets a fresh draft. It uses the editor’s query defaults and cannot edit a card farther down the stack.
-- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep [tasks](#timers) and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
+- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep resources that read another resource in the root, and [tasks](#timers) there or [on the screen](#pause-while-a-page-is-covered) (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
 - `notfound render=build` shows a "Page not found" screen for a path that no route matches. `notfound render=build MyNotFound` shows your own component. The web needs `render=build` on this line. Without the line, the app opens no screen for such a path, and the web answers with a plain "Not found".
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
@@ -863,7 +881,7 @@ Other sites can add query parameters to a web address, such as `?utm_source=mail
 
 On the web, iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 minWidth=700 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
 
-Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the list leaves it unchanged. On iOS and macOS, `paneHidden(nav, "home")` tells whether the person has [hidden the list](navigation.md#hide-the-list), and an action changes that with `showPane("home")` and `hidePane("home")`. On iOS, run `exact dev ios` with a CLI built from an Exact checkout or build a standalone app so UIKit links the split presenter.
+Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the list leaves it unchanged. On iOS and macOS, `paneHidden(nav, "home")` tells whether the person has [hidden the list](navigation.md#hide-the-list), and an action changes that with `showPane("home")` and `hidePane("home")`. On iOS, `splitCollapsed` works in `exact dev ios` and stamped apps. To use `paneHidden`, `showPane` or `hidePane`, [link the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout).
 
 On the web, each document or embedded app measures its own split outlet. In this example, on a single display segment, the value becomes false when the outlet reaches 700 CSS pixels. If the published HTML shows one column, it keeps that layout until the script can update both panes together. A fragment has no split outlet.
 
@@ -971,7 +989,37 @@ A component can also ask with its own state in three places:
 
 A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
 
-A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. A route's screen cannot own one.
+#### Start a component again for each record
+
+A component that shows one record at a time keeps its `state` when the record changes, so a draft for the first note would still be there for the second. The call of a component that owns a `resource` cannot have a `key=`. Give it a keyed row of its own, outside any `if`. An empty list shows nothing.
+
+```contract
+type Note = { title: string }
+
+source loadNote(id: string) -> Note:
+  url "https://example.com/notes/{id}"
+
+component App:
+  state selected = ""
+  action select(id: string):
+    selected = id
+  view:
+    column(gap=8):
+      button("First", press=select("1"))
+      button("Second", press=select("2"))
+      for id in (selected == "" ? [] : [selected]) key=id:
+        NoteCard(id=id)
+
+component NoteCard(id: string):
+  resource note = loadNote(id)
+  state reply = ""
+  view:
+    column:
+      text(note.title)
+      input(bind=reply, aria-label="Reply")
+```
+
+A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. On native hosts it can also live [on a screen with local state](#pause-while-a-page-is-covered).
 
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
@@ -995,6 +1043,8 @@ Until the new answer arrives, `name` still reads the last one, which answered th
 Test `current(name)` before you use the answer for more than display: before an action or a task writes or sends it, in an editable field that shows it, and in the `when` of another resource that is asked with it. Otherwise one record's data can be saved under another's id. For a resource of a declared `source`, `exact check` warns about such a use (`lower-stale-answer`).
 
 Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. When the condition turns false, the request in flight is cancelled and the answer goes: `detail` reads as it did before the first answer, and `match` takes `Idle`. After a sign-out with `when token != ""`, the next person never reads the last one's answer. To keep an answer that a condition no longer asks for, copy it to a `state` first. The time and other built-in readings keep their last value. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
+
+To count late screen updates in a shipped app, declare [`resource frames = exactFrames() as shape Frames`](../../@main/modules/BUILTINS.md#count-late-screen-updates). Run `refresh frames` in an action to read the counts again.
 
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
@@ -1174,7 +1224,7 @@ component App:
 
 ### Show a picture that needs a header
 
-An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS and macOS. On Windows, Android and Linux, `exact check` refuses this source with `source-image-target`. Give `image` a signed address from your server there.
+An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux. A Linux window that signs in with an [account](sign-in.md) shows no pictures from the network yet.
 
 ```contract
 source thumb(id: string, token: string) -> Image:
@@ -1182,24 +1232,51 @@ source thumb(id: string, token: string) -> Image:
   header "Authorization" "Bearer {token}"
 
 component App:
+  state userId = "one"
   state token = "demo"
   state shown = ["a1", "a2", "a3"]
   resource pictures = thumb(id, token) for id in shown
+  action leave:
+    userId = ""
+    token = ""
+    shown = []
   view:
     column:
       for id, i in shown key=id:
         image (pictures.at(i)?.src ?? "") alt=id width=120 height=120
+      button "Sign out" press=leave
 ```
 
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
-- For a list, give the resource only the items on screen. Each one is one request, and a picture that comes back into the list is asked for again.
-- A reply that is no picture, or is an SVG, fails the resource with the code `error`, and one over 16 MiB with `refused`. `failed` and `refresh` work as for any resource.
+- For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
+- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder.
+- A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
+- On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the activity is signed in. Sign in again when the token expires.
+- On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
+
+**Reuse pictures after a restart or a token change.** In a Linux or Windows app with a single window and declared GET sources, add this to `app.json`. Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+
+```json
+{
+  "app": { "id": "org.example.photos", "name": "Photos" },
+  "host": {
+    "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
+    "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
+  }
+}
+```
+
+- Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
+- List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
+- Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
+- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
+- Build the Linux runner with `cargo install --locked --path host/linux --features reads,picture-cache --bin exact-linux-picture-cache`. Add `wall-clock` to its features if the app has [translations](#translated-text), `exactTime()` or a countdown, and `event-streams` or `socket-streams` if it [follows a declared stream](../../@main/web/DATA.md#follow-a-declared-stream). On Windows install [the picture cache runner](platforms/windows.md). Run `exact check linux` or `exact check windows` to check the window and sources.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 
@@ -1245,7 +1322,7 @@ component App:
 - A write does not restart a resource that is waiting after a failure or has stopped after a refusal, as described below, unless the mutation names it in `refreshes`.
 - A `send` to a module or to a function in `app.ts` does not make a live resource ask again. If the call changes the resource's answer, name the resource in the mutation's `refreshes`.
 - Two live resources that one change on the server alters get their new answers separately, in either order. Do not take the answer of one as a sign that the other is new. [Announce what other people change](accessibility.md#announce-what-other-people-change) shows what goes wrong and how to write it.
-- To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
+- To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above. For a value that a person switches, see [Show a change before the server has it](#show-a-change-before-the-server-has-it).
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
 - Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns.
@@ -1538,12 +1615,12 @@ The clauses of a mutation go under it in this order: `queue` or `parallel`, `ref
 
   A generated client can write the limit after a field, as in `title: string, // 1 to 120 bytes.`. `exact check` then names each field whose typed text can pass that limit (`lower-byte-bound`).
 - The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
-- By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`.
+- By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`. A `queue` keeps the sends that wait in memory only: they are lost when the app quits or its page closes. Keep a write that must not be lost in a [`persist`](data.md#save-a-small-value) state until the server has it, as [Send text as a person types](data.md#send-text-as-a-person-types) does.
 - When several rows send one `parallel` mutation, add a key to each send: `send archived = archive(id) key=id`. `pending(archived, id)` is then true only for the rows that are waiting, and `on failed(e, id):` receives the key of the send that failed. The key is not part of the request.
 - A `parallel` mutation shows only the latest send that ended, so a reply that another overtakes never reaches `saved`. Its `then` action receives every reply instead: with `mutation saved as shape Reply parallel then landed`, `action landed(reply, id):` runs once for each reply, in the order they arrive, with the key of its send. Without `key=` on the sends, write `action landed(reply):`. An action without the reply parameter is refused (`type-parallel-then`).
-- The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers.
+- The action in `then` cannot send its own mutation again (`analyze-then-self-send`). To send several writes in order, declare the mutation `queue` and send each write from the action that makes it. The next one goes out when the one before it answers. For the items of a list, see [Send a write for each item of a list](#send-a-write-for-each-item-of-a-list).
 - Setting the mutation, as in `saved = none`, cancels its default send that is in flight. If that send’s reply still arrives, Exact drops it: `saved` stays `none`, and neither `then` nor `on failed` runs. The server may already have taken that request, so the resources named by `refreshes` are asked again once no other send that refreshes them is pending. With `queue` or `parallel`, `saved = none` only clears the value. The sends continue, and the next reply sets `saved` again. A `change` or `after` task that waits for such a resource, as in `when !pending(items)`, and sets the mutation would then run again. The compiler refuses it (`analyze-change-cycle`) unless its gate also requires that no send is pending, or its action itself decides whether the task runs again. Gate or key it on the resource's value instead. In the mutation's `on failed` handler, `saved = none` only clears the failure.
-- `added is Pending` is true while the request is in flight, which stops a second press from sending again.
+- `added is Pending` is true while the request is in flight, which stops a second press from sending again. For a switch, which should answer every press at once, see [Show a change before the server has it](#show-a-change-before-the-server-has-it).
 - Give a write's source a [`timeout`](#limit-how-long-a-request-may-take), or on the web a write that never gets an answer stays pending.
 
 After a `timeout` or a lost connection, you don't know whether the server made the write. It may have, or may still be working on it.
@@ -1555,6 +1632,100 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
+
+#### Show a change before the server has it
+
+A switch that shows the server's value answers a press only when the server does, and a second press before that sends the same value again. Keep each pressed row in a state, show it in place of the server's row, and drop it when the write and the read after it have ended:
+
+```contract
+type Track = { id: string, name: string, muted: bool }
+type Saved = { ok: bool }
+api studio:
+  url "https://api.example.com"
+  source tracks() -> Track[8]:
+    get "/tracks"
+    live
+  source mute(id: string, muted: bool) -> Saved:
+    post "/mute"
+    body json
+
+component App:
+  state pressed: Track[8] = []
+  state problem = ""
+  resource tracks = studio.tracks()
+  mutation saved as shape Saved queue
+    refreshes tracks
+    on failed(e):
+      problem = "Could not save. Try again."
+  derive shown = tracks.map(t => pressed.find(p => p.id == t.id) ?? t)
+  task settle when pressed.length > 0 && !pending(saved) && !pending(tracks):
+    after(1, drop)
+  action toggle(track: Track):
+    let next = track with { muted: !track.muted }
+    problem = ""
+    pressed = pressed.filter(p => p.id != next.id).concat([next])
+    send saved = studio.mute(next.id, next.muted)
+  action drop:
+    pressed = []
+  view:
+    column:
+      for track in shown key=track.id:
+        button `Mute ${track.name}` aria-pressed=track.muted press=toggle(track)
+      if problem != "":
+        text(problem)
+```
+
+- `queue` sends every press, in order. Without it, a press on one row cancels the write of another.
+- Write `refreshes tracks` for a `live` read too. It makes `pending(tracks)` true until an answer that is newer than the write arrives. The repeated asks of a live read do not set it.
+- After a failure the row shows the server's value again.
+
+#### Send a write for each item of a list
+
+An action has no `for`, and one path sends a mutation once. If you can change the server, give it one request that takes the whole list, so that it can save every item or none.
+
+Otherwise keep the ids that wait in a state, and let a task send the next one when the last one has answered. After a failure this app stops and reads the list again:
+
+```contract
+type Dish = { id: string, name: string }
+type Saved = { ok: bool }
+api potluck:
+  url "https://api.example.com"
+  source dishes() -> Dish[100]:
+    get "/dishes"
+  source claim(id: string) -> Saved:
+    post "/claim"
+    body json
+
+component App:
+  state waiting: string[100] = []
+  state problem = ""
+  resource items = potluck.dishes()
+  mutation claimed as shape Saved
+    then landed
+    on failed(e):
+      waiting = []
+      problem = "Not every dish was saved. Check the list."
+      refresh items
+  task next when waiting.length > 0 && !pending(claimed):
+    after(1, claimNext)
+  action claimAll:
+    problem = ""
+    waiting = items.map(d => d.id)
+  action claimNext:
+    send claimed = potluck.claim(waiting.at(0) ?? "")
+  action landed:
+    let rest = waiting.slice(1)
+    waiting = rest
+    if rest.length == 0:
+      refresh items
+  view:
+    column:
+      button "Bring them all" press=claimAll disabled=(waiting.length > 0)
+      text `${waiting.length} left` role="status"
+      text problem role="alert"
+```
+
+A `change` task cannot do this, because its action would change its own key (`analyze-change-cycle`). A function in `app.ts` can [send the requests from a loop](typescript.md#what-a-function-can-use) instead, on the hosts that let it use `exact:http`. The app then gets one result for the whole list.
 
 #### Refresh a page from its sheet
 
@@ -1654,7 +1825,7 @@ A component in a tab panel can own a task when all of these are true:
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen and an optional `match` arm cannot own a task (`syntax-child-request-place`). The timer runs in the root, which cannot read the state of one screen in the stack.
+A route's screen or a component it shows can own a task if it declares a `state`. Use `after`, `every`, `every(frame)` or `change` without scheduling options. Each visit gets its own timer. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
@@ -1736,6 +1907,65 @@ component App:
 `performanceNow()` is the time in milliseconds since the app started, so a timer stores it in state, and a derive that reads that state updates on each tick. Run `contract vocab timers` for timer options, and `exact check` to see whether a host runs them.
 
 On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that the device sleeps. On iOS and Android, a timer that comes due during sleep runs once when the app returns to the front, and on macOS when the Mac wakes. On Linux and in most browsers, `performanceNow()` and the timers stand still during sleep. To measure across sleep on every host, for example to lock an app that was left for a minute, compare two readings of the [current time](#the-date).
+
+### Pause while a page is covered
+
+A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
+
+```contract
+routes nav:
+  library "/" Library:
+    reader "/reader" Reader:
+      note "/note" Note
+
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main(navigationKey=`${top(nav).id}`, navigate=follow, width="100%", height="100%"):
+      outlet
+
+component Library:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      link(href="/reader"):
+        text("Open the book")
+
+component Reader:
+  state seconds = 0
+  action count:
+    seconds = seconds + 1
+  task clock when visitVisible():
+    every(1000, count)
+  view:
+    column(position="absolute", inset=0, padding=16):
+      row(role="timer"):
+        text(`${seconds} s`)
+      link(href="/note"):
+        text("Open the note")
+
+component Note:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      text("Note")
+```
+
+`visitVisible()` is false while:
+
+- another page covers this one, including a `fullscreen` page
+- a narrow window or the person hides the page's pane of a [`split`](navigation.md)
+- another tab is selected
+
+A sheet leaves the page below it on screen, so the value stays true. In a browser, some sheets are drawn as whole pages and cover the page below: one that a person opens at its own address, every declared sheet of an [embedded app](../../@main/web/REFERENCE.md), and a `modal-on-compact` page in an app without a `split`. While a person swipes back, the page below still counts as covered. If they cancel the swipe, nothing changes.
+
+The visit goes on while the page is covered. Its state, scroll position and the tasks and requests without `visitVisible()` continue. When the page is back, an `every` task starts a new interval and does not make up for missed calls. A request asks when the page is first on screen, and asks again each time the page is back.
+
+- Write the call in a component that a route shows, or in one that such a component uses. Elsewhere it is refused (`type-visit-visible`, `syntax-visit-visible`). Both tasks and requests can live on the screen itself. Popping the visit stops its timers and discards its local state.
+- If a child component owns the task, put a place-dependent `role` such as `timer` or `status` on an element around the call.
+- `visitVisible()` does not tell whether the window is on screen. In a browser, it stays true while the person looks at another browser tab. To pause when the window is minimized or the browser tab is hidden, read [`exactPage()`](../../@main/modules/BUILTINS.md) in the root, `provide` it, and write `when visitVisible() && page.visibilityState == "visible"`.
+- Each window decides for its own pages.
+- Android refuses it in an app with a `split` (`route-split-target`). Move the task or request to the root component and compare `top(nav).name` in its `when`. That follows only the page on top, so a list beside an open detail pauses too.
+- On iOS, the prebuilt host of `exact dev ios` and stamped apps runs it beside a `split`, unless the app also draws a `canvas`. If an older host pack lacks the split presenter, the build stops with `build.stamp-refused`. [Update the pack](platforms/ios.md#build-the-app).
 
 ### The date
 
@@ -1821,9 +2051,9 @@ component App:
 
 If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings. On Linux, it is `LANGUAGE`, or the locale of `LC_ALL`, `LC_MESSAGES` or `LANG` when `LANGUAGE` is not set.
 
-A macOS app with an account [collection](data.md) does not read this list yet. It starts in the same language for everyone. For that app and for an iOS app with a collection, `exact check` warns about a second table unless an action calls `setLocale`. Both support a language picker.
+On iOS and macOS, apps with a [collection](data.md) follow the same list, both before and after sign-in.
 
-The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app.
+The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app. An Android build with two or more tables also declares their languages, so Android 13 and later can offer them in the app’s language setting.
 
 Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS and Android, an explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 

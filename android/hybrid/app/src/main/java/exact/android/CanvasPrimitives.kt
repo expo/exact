@@ -406,7 +406,7 @@ internal class CanvasPrimitives(
                 val y = if (placement == 3) topY + size + spacing else topY
                 val x = alignedX(textWidth)
                 val baseline = y - paint.ascent()
-                canvas.drawInkedLine(face, x, baseline, textWidth, paint) { canvas.drawText(label, x, baseline, paint) }
+                canvas.drawInkedLine(face, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val y = if (placement == 3) topY else topY + textHeight + spacing
@@ -430,7 +430,7 @@ internal class CanvasPrimitives(
             if (label.isNotEmpty()) {
                 val x = if (leading) left + size + spacing else left
                 val baseline = midY - (paint.ascent() + paint.descent()) / 2f
-                canvas.drawInkedLine(face, x, baseline, textWidth, paint) { canvas.drawText(label, x, baseline, paint) }
+                canvas.drawInkedLine(face, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val x = if (leading) left else left + textWidth + spacing
@@ -761,7 +761,7 @@ internal class CanvasPrimitives(
                 val left = lineLeft(node, wPx)
                 val baseline = leading(node, drawPaint) - drawPaint.ascent()
                 scene.drawInk(node, canvas, drawPaint, density) {
-                    canvas.drawInkedLine(node, left, baseline, node.singleLineWidthPx, drawPaint) {
+                    canvas.drawInkedLine(node, left, baseline, node.singleLineWidthPx, drawPaint, density) {
                         canvas.drawText(node.text, left, baseline, drawPaint)
                     }
                 }
@@ -825,7 +825,7 @@ internal class CanvasPrimitives(
         }
         val source = content()
         val plain = if (source is String) node.layoutText(source) else source
-        val text = node.inked(plain)
+        val text = node.inked(plain, density)
         if (INLINE_CONTROLS) drawPaint.density = density
         // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.cutsLine) {

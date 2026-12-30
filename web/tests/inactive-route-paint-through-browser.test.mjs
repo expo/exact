@@ -685,8 +685,9 @@ describe('web inactive-route paint-through refusal', () => {
             getComputedStyle(get('home'))) && !!get('home').closest('[inert]')`);
         }, {...frame, mutate});
         expect(await under(), `${name}/${mode}`).toBe(true);
+        // A declared modal also exempts the page marked as its base.
         const everywhere = html => html.replace(/:not\(:has\(\+\[data-route-top=true\][^)]*\)\)/g, '')
-          .replace(/,:has\(\+\[data-route-top=true\][^)]*\)/g, '');
+          .replace(/,(?:\[data-route-base\],)?:has\(\+\[data-route-top=true\][^)]*\)/g, '');
         expect(await under(everywhere), `${name}/${mode} seed`).toBe(false);
       }
   }, 60000);
@@ -704,6 +705,66 @@ describe('web inactive-route paint-through refusal', () => {
         expect(await alone(), `${name}/${mode}`).toBe(true);
         expect(await alone(html => html.replaceAll('position:fixed!important', '')), `${name}/${mode} seed`).toBe(false);
       }
+  }, 60000);
+
+  // `links` has no action, timer or guard. In a release, built pages run a session only for what
+  // the root reads.
+  test('a page covers the one below it in an app that moves only by links', async () => {
+    const links = ({root = 'main', render = 'client', declares = '', reads = '', home = '', more = ''}) => `type Port = { width: number }
+routes nav:
+  home "/" Home render=${render}:
+    far "/far" Far render=${render}
+component App:
+${declares}  view:
+    ${root}:
+${reads}      outlet
+component Home:
+  view:
+    column testId="home"${home}:
+      link "Go" href=path("far") testId="go"
+component Far:
+  view:
+    column testId="far":
+      text "Far"
+${more}`;
+    const byUrl = 'main navigationKey=top(nav).url';
+    const cases = {
+      'no key': {},
+      'a URL key': {root: byUrl},
+      'a URL key beside a keyed component': {
+        root: byUrl, more: 'component Card:\n  view:\n    column navigationKey="card":\n      text "Card"\n'},
+      'a URL key and a key on one screen': {root: byUrl, home: ' navigationKey="/"'},
+      'a key on one screen alone': {home: ' navigationKey="/"'},
+      'a derived key': {root: 'main navigationKey=key', declares: '  derive key = top(nav).url\n'},
+      'a literal key': {root: 'main navigationKey="rooms"'},
+      'built pages that read the URL': {render: 'build', reads: '      text top(nav).url\n'},
+      'built pages that read the window': {render: 'build', reads: '      text `${port.width}`\n',
+        declares: '  resource port = exactViewport() as shape Port\n'},
+    };
+    const look = `['home', 'far'].map(id => get(id) && [getComputedStyle(get(id)).visibility, !!get(id).closest('[inert]')].join())`;
+    const covered = ['hidden,true', 'visible,false'];
+    await Promise.all(Object.entries(cases).map(async ([name, options]) => {
+      for (const mode of modes) {
+        const product = await publish('links', mode, links(options));
+        await withPage(product, async ({evaluate}) => {
+          expect(await evaluate(look), `${name}/${mode}`).toEqual(['visible,false', null]);
+          await evaluate("get('go').click()");
+          await evaluate(frames);
+          expect(await evaluate(look), `${name}/${mode} link`).toEqual(covered);
+        }, frame);
+        const direct = {...product, html: readFileSync(join(product.out, 'far/index.html'), 'utf8')};
+        await withPage(direct, async ({evaluate}) =>
+          expect(await evaluate(look), `${name}/${mode} address`).toEqual(covered), {...frame, start: '/far'});
+      }
+    }));
+    // Static documents need no script: each holds its own page alone.
+    await Promise.all(['main', byUrl].map(async root => {
+      const {out, html} = await publish('links', 'release', links({root, render: 'build'}));
+      const far = readFileSync(join(out, 'far/index.html'), 'utf8');
+      expect(html + far, root).not.toContain('<script');
+      expect([html, far].map(text => ['home', 'far'].filter(id => text.includes(`data-testid="${id}"`))), root)
+        .toEqual([['home'], ['far']]);
+    }));
   }, 60000);
 
   test('a page stays in place under a modal and is covered in its latest size', async () => {

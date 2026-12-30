@@ -62,7 +62,7 @@ pub(crate) fn join_constant_launch(
         page.request_head.html.strip_suffix("</script>"),
         page.activation.strip_prefix("<script>"),
     ) {
-        page.activation = format!("{launch}{turn}");
+        page.activation = format!("{launch}{turn}").into();
         page.request_head.html.clear();
     }
 }
@@ -428,6 +428,15 @@ fn js_for_kind(t: &Term, kind: TypeKind) -> String {
         TypeKind::Number if !matches!(t, Term::Literal(Value::Number(_))) => {
             format!("Number({})", js(t))
         }
+        // Each arm of a choice is a boolean literal or a parameter's text.
+        TypeKind::Bool if let Term::If(c, a, b) = t => {
+            format!(
+                "({}?{}:{})",
+                js(c),
+                js_for_kind(a, kind),
+                js_for_kind(b, kind)
+            )
+        }
         TypeKind::Bool
             if !matches!(
                 t,
@@ -530,6 +539,8 @@ pub(crate) struct Transport<'a> {
     pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
+    /// A send can write the clipboard, and other copies wait for it.
+    pub copies: bool,
     pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
@@ -836,7 +847,7 @@ pub(crate) fn startup_activation(
     restore_controls: bool,
     cold_press: bool,
     forget: &str,
-    shared_media: bool,
+    data_module: bool,
     guards: &str,
     first: Option<&First>,
     replay_locals: bool,
@@ -880,8 +891,8 @@ pub(crate) fn startup_activation(
     js.push_str("function activate(){");
     // Run adoption and replay together, even when startup waits for a navigation.
     js.push_if(
-        shared_media,
-        "/*media.log{*/if(r._boot?.start)return r._boot.start(activate);/*}media.log*/",
+        data_module,
+        "/*split-start{*/if(r._boot?.start)return r._boot.start(activate);/*}split-start*/",
     );
     js.push_str("try{if(routeOpen())return;");
     js.push_str(guards);
@@ -908,7 +919,7 @@ pub(crate) fn startup_activation(
     js.push_str("cold=startupBoundary();");
     js.push_str(before);
     if let Some(first) = first {
-        if !first.begin(js, "routeAddress()!==shown||") {
+        if !first.begin(js, "routeAddress()!==shown||", controls) {
             let (_, cold) = crate::tx_opt::cold_values(first.guards);
             if let Some(adopt) = first.apart(js) {
                 let _ = write!(js, "{adopt}}}else coldPatch={cold};try{{");
@@ -1158,6 +1169,7 @@ pub(crate) fn wire_transport(
             "/*login.complete*/",
             pick(transport.account, "if (entry.request.gen === accountGen) "),
         )?;
+        crate::commands::place_sent_copies(&mut app, transport.copies)?;
         carrier.push_str(&app);
     }
     let (direct, deferred, retirement) = if transport.startup {

@@ -4,6 +4,31 @@ use std::collections::BTreeMap;
 
 pub const FILE: &str = "app.queries";
 
+/// Ends the protocol of a presenter that keeps secrets for live queries.
+pub const SECRETS: &str = "+secrets";
+
+pub const SECRETS_REPAIR: &str = "This presenter was built without kept secrets for Rust queries. Install it again with the `query-secrets` Cargo feature.";
+
+/// The grants of the app's data crate that its presenter serves, one a line.
+pub fn grants(app: &App) -> &str {
+    receipt(app).map_or("", |r| &r.grants)
+}
+
+pub fn keeps_secrets(app: &App) -> bool {
+    grants(app)
+        .lines()
+        .any(|line| line.starts_with("secret.keep "))
+}
+
+/// Ends the protocol of a presenter that keeps files for live queries.
+pub const FILES: &str = "+files";
+
+pub const FILES_REPAIR: &str = "This presenter was built without files for Rust queries. Install it again with the `query-files` Cargo feature.";
+
+pub fn keeps_files(app: &App) -> bool {
+    grants(app).lines().any(|line| line.starts_with("fs."))
+}
+
 pub fn receipt(app: &App) -> Option<&Receipt> {
     match &app.payload {
         Some(Payload::Queries(r)) => Some(r),
@@ -21,6 +46,8 @@ pub struct Receipt {
     /// The SHA-256 of the app's `Cargo.lock`. Absent when the SDK pins every crate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_lock: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    grants: String,
     #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) native: Option<Box<delivery::linked::Native>>,
@@ -37,10 +64,10 @@ pub struct Receipt {
     pub(super) page: Option<Box<page::Files>>,
 }
 
-/// Name the lock before the worker is sealed.
-pub fn pin(app: &mut App, lock: Option<String>) {
+/// Name the lock and the grants before the worker is sealed.
+pub fn pin(app: &mut App, lock: Option<String>, grants: String) {
     match &mut app.payload {
-        Some(Payload::Queries(r)) => r.app_lock = lock,
+        Some(Payload::Queries(r)) => (r.app_lock, r.grants) = (lock, grants),
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(_, r)) => r.app_lock = lock,
         _ => {}
@@ -116,7 +143,7 @@ pub(super) fn check_services(
             continue;
         }
         if exact_plan::host_owned_source(name)
-            && name != "exactViewport"
+            && !matches!(name, "exactViewport" | "exactGeometry" | exact_plan::FRAMES)
             && !(name == "exactSurface" && matches!(drawers, Drawers::Library))
             && !delivery::status(name, clock)
         {
@@ -124,6 +151,15 @@ pub(super) fn check_services(
         }
     }
     if let Drawers::Linked(providers) = drawers {
+        // A drawing observes only a focused editor's own keys.
+        if !providers.is_empty()
+            && p.nodes.iter().any(|node| {
+                node.node_type != NodeType::TextInput as u8
+                    && exact_core_plan::handles(p, &node, exact_plan::EventKind::Key)
+            })
+        {
+            return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
         let mut arities = BTreeMap::new();
         for (name, arity) in providers {
             if arities.insert(name.as_str(), *arity).is_some() {
@@ -211,6 +247,10 @@ fn fingerprint(
         hash.update(b"app-lock-v1");
         hash.update(Sha256::digest(lock));
     }
+    if !receipt.grants.is_empty() {
+        hash.update(b"grants-v1");
+        hash.update(Sha256::digest(&receipt.grants));
+    }
     if let Some(identity) = &receipt.installed {
         hash.update(Sha256::digest(
             serde_json::to_vec(identity).map_err(|e| e.to_string())?,
@@ -243,6 +283,7 @@ impl Receipt {
             package: package.to_owned(),
             digest: None,
             app_lock: None,
+            grants: String::new(),
             #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
             native: None,
             #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
@@ -299,7 +340,10 @@ impl Receipt {
         Ok((r, body))
     }
 
-    pub(super) fn parse(bytes: &[u8], presenter: Provider) -> Result<(Self, &[u8]), String> {
+    pub(super) fn parse(
+        bytes: &[u8],
+        #[cfg_attr(not(feature = "page-activities"), allow(unused_variables))] presenter: Provider,
+    ) -> Result<(Self, &[u8]), String> {
         let split = bytes
             .iter()
             .position(|&b| b == b'\n')

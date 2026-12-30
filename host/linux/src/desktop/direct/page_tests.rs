@@ -354,6 +354,46 @@ fn seeded_a_page_taller_than_its_window_scrolls_to_what_takes_the_focus() {
 }
 
 #[test]
+fn an_action_measures_an_element_where_the_scrolled_page_shows_it() {
+    let source = r##"component App
+  state tall = true
+  state seen = "Nothing"
+  action measure
+    seen = `At ${frame("measure").y}`
+  action shrink
+    tall = false
+  view
+    column width="100%"
+      view width="100%" height=(tall ? 300 : 0)
+      button id="measure" appearance="none" press=measure width=60 height=30
+        text "Measure"
+      button appearance="none" press=shrink width=60 height=30
+        text "Shrink"
+      text seen height=20 width="100%"
+"##;
+    let mut window = Window::open(source, ONE);
+    let says = |window: &Window, text: &str| {
+        let titles: Vec<_> = window
+            .host
+            .frame
+            .controls
+            .iter()
+            .map(|c| &c.title)
+            .collect();
+        assert!(titles.iter().any(|title| *title == text), "{titles:?}");
+    };
+    window.host.scroll_by(10., 100., Amount::Pixels(2000.));
+    window.paint();
+    let end = 380 - SIZE.1 as i32;
+    window.click(10., (310 - end) as f32);
+    says(&window, &format!("At {}", 300 - end));
+    // The page now fits its window, which shows it from its start.
+    window.click(10., (340 - end) as f32);
+    window.click(10., 10.);
+    says(&window, "At 0");
+}
+
+#[test]
 fn seeded_arrow_keys_choose_the_next_tab() {
     let mut window = Window::open(FORM, ONE);
     let stroke = |symbol| keyboard::Key {
@@ -843,4 +883,117 @@ fn scroll_by_ends_only_the_fling_of_its_own_scroller() {
         window.next();
         assert_eq!(window.host.fling.is_some(), coasts);
     }
+}
+
+#[test]
+fn a_keyed_reveal_moves_the_list_to_its_row() {
+    let source = r##"component App
+  action start
+    scrollIntoView("rows", 30, block="start", offset=7)
+  action near
+    scrollIntoView("rows", 10, block="nearest")
+  action enter
+    scrollIntoView("rows", 20, block="start", offset=7)
+    focus("row-20")
+  action past
+    scrollIntoView("rows", 40, block="start")
+    scrollBy("rows", 0, 5)
+  view
+    column width="100%" height="100%"
+      button appearance="none" press=start width="100%" height=40 background-color="#0000aa"
+        text "Start"
+      button appearance="none" press=near width="100%" height=40 background-color="#0000aa"
+        text "Near"
+      button appearance="none" press=enter width="100%" height=40 background-color="#0000aa"
+        text "Enter"
+      button appearance="none" press=past width="100%" height=40 background-color="#0000aa"
+        text "Past"
+      list id="rows" virtualized=true listStyle="none" width="100%" height=60 estimated-item-height=30
+        for n in range(60) key=n
+          button appearance="none" id=`row-${n}` press=start width="100%" height=30
+            text `Row ${n}`
+"##;
+    let mut window = Window::open(source, 1);
+    let top = |window: &Window| {
+        let mut controls = window.host.frame.controls.iter();
+        let list = controls.find(|c| c.port.is_some()).unwrap();
+        window.host.top(list.target)
+    };
+    assert_eq!(top(&window), 0);
+    window.click(10., 20.);
+    assert_eq!(top(&window), 30 * 30 + 7);
+    window.click(10., 60.);
+    assert_eq!(top(&window), 10 * 30);
+    // The asked place wins over the smaller move that shows the focused button whole.
+    window.click(10., 100.);
+    assert_eq!(top(&window), 20 * 30 + 7);
+    assert!(window.host.focused.is_some());
+    // A later command of the same action moves on from the row.
+    window.click(10., 140.);
+    assert_eq!(top(&window), 40 * 30 + 5);
+}
+
+#[test]
+fn group_recovery_on_wayland() {
+    let mut window = Window::open(recovery::EXAMPLE, 1);
+    window.host.window_focus(true);
+    let target = |host: &Model, title: &str| {
+        host.frame
+            .controls
+            .iter()
+            .find(|c| c.meta.test_id.as_deref() == Some(title))
+            .unwrap()
+            .target
+    };
+    for (from, to) in recovery::MOVES {
+        if from == "File 6" {
+            let files = target(&window.host, "files");
+            window.host.scroll_to(files, 1000.);
+            window.paint();
+            assert!(window.host.top(files) > 0);
+        }
+        let hit = Hit::Control(target(&window.host, from));
+        window.host.focus(Some(hit));
+        window.host.activate(hit);
+        window.next();
+        assert_eq!(
+            window.host.focused,
+            Some(Hit::Control(target(&window.host, to))),
+            "{from}"
+        );
+    }
+    assert_eq!(window.host.top(target(&window.host, "tools")), 0);
+
+    let bold = Hit::Control(target(&window.host, "bold"));
+    window.host.focus(Some(bold));
+    window.host.activate(bold);
+    window.host.window_focus(false);
+    window.next();
+    assert_eq!(window.host.focused, None);
+}
+
+#[test]
+fn a_hidden_control_outside_a_group_keeps_the_focus() {
+    let source = r#"component App:
+  state unread = false
+  action hide:
+    unread = true
+  view:
+    column:
+      button "Hide" testId="hide" aria-hidden=unread press=hide
+      button "Other"
+"#;
+    let mut window = Window::open(source, 1);
+    window.host.window_focus(true);
+    let controls = &window.host.frame.controls;
+    let hide = controls
+        .iter()
+        .find(|c| c.meta.test_id.as_deref() == Some("hide"))
+        .unwrap();
+    let hit = Hit::Control(hide.target);
+    window.host.focus(Some(hit));
+    window.host.activate(hit);
+    window.next();
+    assert!(window.host.frame.controls.iter().any(|c| c.hidden));
+    assert_eq!(window.host.focused, Some(hit));
 }

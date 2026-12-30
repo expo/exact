@@ -2,7 +2,7 @@
 //! one-based declaration number returned by Core for a live frame.
 use exact_apple_tool::build::reader::{Answers, Reader};
 use exact_apple_tool::swift_sources;
-use exact_pkg_webview::artifact_jail::IOS_WK_BLOCK_ALL_RULE_LIST_JSON;
+use exact_pkg_webview::artifact_jail::WEBKIT_DOCUMENT_RULES;
 use exact_plan::{EventKind, Plan};
 use std::{fmt::Write, path::Path};
 
@@ -36,13 +36,17 @@ pub(crate) fn emit(selected: &crate::build::SelectedPlan, header: &mut String, s
     let scripted = !messages.is_empty();
     let links = selected.archive_plan.reader_links;
     let place = selected.archive_plan.reader_place;
+    swift_sources!(swift; selected.archive_plan.reader_selection => [
+        include_str!("../../../apple/reader/ReaderSelection.swift"),
+        include_str!("../swift/ReaderMenu.swift")
+    ]);
     swift_sources!(swift; links => [include_str!("../../../apple/reader/ReaderLinkGate.swift")]);
     swift_sources!(swift; place => [include_str!("../../../apple/reader/ReaderPlace.swift")]);
     swift_sources!(swift; selected.prewarm_reader => [
         include_str!("../swift/ReaderPreparation.swift"),
         &format!(r#"
 @MainActor struct AppReaderPreparation {{
-  let next = ExactWebViewPreparation(scripts: {scripted}, rules: {IOS_WK_BLOCK_ALL_RULE_LIST_JSON:?})
+  let next = ExactWebViewPreparation(scripts: {scripted}, rules: {WEBKIT_DOCUMENT_RULES:?})
   func start() {{ next.start() }}
   func close() {{ next.close() }}
 }}
@@ -125,6 +129,7 @@ struct MacFrameCommands {
         format!("      if {sizes} {{\n        host.take()\n      }}\n      return true\n")
     };
     Reader {
+        illustrations: selected.illustrations.clone(),
         loads: selected.reader_loads.clone(),
         navigations: selected.reader_navigations.clone(),
         losses: selected.reader_losses.clone(),
@@ -138,8 +143,8 @@ struct MacFrameCommands {
         &Answers {
             live: "!host.retired, ",
             post: r"    let event = ExactSceneTarget(revision: shown.header.revision, node: id, generation: target.generation)
-    guard postAppNativeEventWithRequest(current, event, kind.rawValue, request, value, shown) else {
-      return !macCoreOffMain
+    guard postAppNativeEventWithRequest(current, event, kind.rawValue, request, value, shown) || !macCoreOffMain else {
+      return false
     }
     host.take()
     return true
@@ -149,4 +154,8 @@ struct MacFrameCommands {
         swift,
     );
     swift.push_str("  return true\n}\n");
+    swift_sources!(swift; selected.archive_plan.reader_fetch => [
+        include_str!("../../../modules/packages/webview/swift/reader/ReaderImages.swift"),
+        include_str!("../../../apple/reader/ReaderProvider.swift")
+    ]);
 }

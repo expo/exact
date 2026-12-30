@@ -11,7 +11,7 @@ use std::{
 impl SwiftHooks {
     pub(super) fn sidebar_lists(&self) -> bool {
         self.grouped_rows
-            && self.owner.inspector
+            && (self.owner.inspector || self.owner.split_sidebar)
             && self.window_host
             && self.route_split
             && self.chrome_badges
@@ -58,6 +58,19 @@ impl SwiftHooks {
         }
     }
 
+    pub(in super::super) fn select_system_actions(
+        &mut self,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
+    ) {
+        self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
+        self.page_turn = reloadable
+            || exact_core_plan::has_accessibility_action(
+                plan,
+                exact_schema::AccessibilityAction::PageNext,
+            );
+    }
+
     pub(in super::super) fn configure_window_hosts(
         &mut self,
         plan: &exact_plan::Plan,
@@ -70,6 +83,11 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.state_only_scene = !navigation
+            && !self.account_view
+            && !self.local_collection
+            && plan.has_restoration_state();
+        self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
             && exact_core_plan::native_tables::restoration_resources(plan)
@@ -82,6 +100,12 @@ impl SwiftHooks {
         self.route_zoom = navigation
             && (reloadable || selection::native_property(plan, &[PropId::NavigationSource]));
         self.shared_elements = navigation && (reloadable || exact_core_plan::shared_elements(plan));
+        self.route_motion = navigation
+            && super::super::prebuilt::route_motion(
+                self.canvas,
+                reloadable,
+                exact_core_plan::page_motion::has_page_motion(plan),
+            );
         self.moving_mounts = reloadable
             || navigation
             || selection::moving_mounts(plan)
@@ -99,7 +123,7 @@ impl SwiftHooks {
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
-        self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
+        self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -132,8 +156,15 @@ impl SwiftHooks {
         self.sheet_stops = self.live_routes()
             || sheets && exact_core_plan::native_tables::limits_sheet_stops(plan);
         self.route_sheet_sizes = plan.sheet_sizes().collect();
-        self.window_split_acceptance = navigation && development && self.route_split;
+        self.window_split_acceptance =
+            navigation && development && self.route_split && !self.account_view;
         self.menu_interactions |= dynamic_core;
+    }
+
+    // A template reads column frames from the engine. Its placeholder has no
+    // split routes and must not select the per-app divider or pane controls.
+    pub(crate) fn presents_splits(&self) -> bool {
+        self.live_routes() || (self.window_host && self.route_split)
     }
 
     pub(crate) fn resizable_split(&self) -> bool {
@@ -146,6 +177,14 @@ impl SwiftHooks {
 
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
+        sources.swift(
+            self.state_only_scene || (self.window_host && !self.account_view),
+            "restoration/SceneRecord",
+        );
+        sources.swift(
+            self.canvas && self.state_only_scene,
+            "restoration/CanvasLaunch",
+        );
         if self.window_host {
             sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
@@ -156,7 +195,7 @@ impl SwiftHooks {
                     &["RestorationInterval", "RestoringWindowHost"],
                 );
             }
-            sources.swift(self.route_split, "panes/SplitHost");
+            sources.swift(self.presents_splits(), "panes/SplitHost");
         }
         sources.swift(
             self.window_split_acceptance,
@@ -224,6 +263,9 @@ impl SwiftHooks {
     ) {
         self.select_chrome_extras(chrome, plan, reloadable, sources);
         config.header_default = self.header_default;
+        config.bar_priority = self.bar_priority;
+        config.bar_groups = self.bar_groups;
+        config.bar_placement = self.bar_placement;
         config.bar_axis = self.bar_axis;
         config.back_display = self.back_display;
         let menus = config.uikit.bar_menus && self.alerts;
@@ -232,6 +274,10 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
+        sources.swift(
+            menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan)),
+            "list-selection/ListMenu",
+        );
         let previews = menus
             && contexts
             && self.hrefs
@@ -301,7 +347,10 @@ impl SwiftHooks {
         sources.swift(focus, "accessibility/AccessFocus");
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
-            sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
+            sources.group(
+                "tool/tests/accessibility",
+                &["Checks", "Reading", "Reference", "Tree"],
+            );
         }
         Ok(())
     }
@@ -317,8 +366,9 @@ impl SwiftHooks {
         self.field_atom_checks = app == "field-atoms" && self.field_atoms;
         self.atom_press_checks = app == "press-atoms" && config.atom_press;
         self.run_checks = app == "inline-runs" && pads_runs;
+        self.tip_checks = app == "pointer-tips" && self.pointer_titles;
         self.fit_checks = app == "fitting-text";
-        self.leaving_checks = app == "leaving-field";
+        self.leaving_checks = matches!(app, "leaving-field" | "inline-keyboard");
         self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
@@ -327,6 +377,7 @@ impl SwiftHooks {
             (self.field_atom_checks, "FieldAtomChecks"),
             (self.atom_press_checks, "AtomPressChecks"),
             (self.run_checks, "RunChecks"),
+            (self.tip_checks, "TipChecks"),
             (self.fit_checks, "FitChecks"),
             (self.leaving_checks, "LeavingChecks"),
             (self.language_checks, "LanguageChecks"),
@@ -348,6 +399,7 @@ impl SwiftHooks {
         simulator_checks: bool,
     ) {
         let shared = own.links_every_reader(self.resident);
+        self.pointer_titles = shared || selection::pointer_titles(plan);
         self.alerts = shared || selection::alerts(plan);
         self.accessibility = own.config.list_selection
             || shared
@@ -369,7 +421,9 @@ impl SwiftHooks {
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
         self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
-        self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
+        self.hover = shared
+            || exact_core_plan::hover_looks(plan)
+            || selection::listens(plan, exact_plan::EventKind::Hover);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
         self.pointer_samples = shared || plan.names_samples();
         self.context_events = shared || selection::context_events(plan);
@@ -408,8 +462,13 @@ impl SwiftHooks {
                 | "tab-hints"
                 | "editor-hints"
                 | "disclosure-access"
+                | "sidebar-disclosure"
                 | "collection-items"
                 | "system-actions"
+                | "page-turn"
+                | "page-turn-manual"
+                | "page-turn-delay"
+                | "page-turn-routes"
                 | "a-rotor"
                 | "a-rotor-pages"
                 | "input-labels"

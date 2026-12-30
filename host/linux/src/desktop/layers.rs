@@ -44,6 +44,14 @@ pub(super) struct Stack {
 }
 
 impl Stack {
+    pub fn menu_open(&self) -> bool {
+        !self.bindings.is_empty()
+    }
+
+    pub fn hint_open(&self) -> bool {
+        self.hint.is_some()
+    }
+
     #[cfg(test)]
     pub fn shown(&self) -> (u64, u64) {
         (self.active, self.serial)
@@ -364,6 +372,44 @@ impl Display {
             tx,
             shown,
         }
+    }
+
+    /// Tell the worker where the window shows the dialog and the menus, after each frame that
+    /// moves, opens or closes one.
+    pub fn follow(&self, card: &Rc<native::DialogSlot>, tx: &Sender<Action>) {
+        let Some(clock) = self.root.frame_clock() else {
+            return;
+        };
+        let (root, card) = (self.root.downgrade(), Rc::downgrade(card));
+        let (menus, tx) = (Rc::downgrade(&self.shown), tx.clone());
+        let last = RefCell::new(Vec::new());
+        clock.connect_after_paint(move |_| {
+            let Some(((root, card), menus)) =
+                root.upgrade().zip(card.upgrade()).zip(menus.upgrade())
+            else {
+                return;
+            };
+            let layer = |node, generation, widget: &Widget| {
+                let corner = widget.compute_bounds(&root)?;
+                let at = [corner.x(), corner.y()];
+                Some(exact_core_engine::ShownLayer {
+                    node,
+                    generation,
+                    at,
+                })
+            };
+            let menus = menus.borrow();
+            let dialog = card.shown.get();
+            let dialog =
+                dialog.and_then(|t| layer(t.node, t.generation, card.popup().upcast_ref()));
+            let menus = menus.layers.iter().zip(&menus.stack.bindings);
+            let menus = menus.filter_map(|(l, b)| layer(b.root.node, b.root.generation, &l.root));
+            let layers: Vec<_> = dialog.into_iter().chain(menus).collect();
+            if *last.borrow() != layers {
+                let _ = tx.send(Action::Layers(layers.clone()));
+                last.replace(layers);
+            }
+        });
     }
 
     /// The first button with a hint sets up what a window needs to show one.

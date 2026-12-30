@@ -2,6 +2,45 @@ use super::*;
 use exact_engine_api::InsetViewport;
 
 #[test]
+fn window_turns_update_the_pair_even_at_a_fixed_size() {
+    let plan = compile(
+        r#"type Screen = { orientationType: string, orientationAngle: number, width: number }
+component App:
+  resource v = exactViewport() as shape Screen
+  view:
+    text `${v.orientationType} ${v.orientationAngle} ${v.width}` testId="screen"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(800., 600.).viewport())).unwrap();
+    let mut scene = Snapshot::default();
+    for (turn, width, expected) in [
+        (0, 800., "landscape-primary 0 800"),
+        (2, 800., "landscape-secondary 180 800"),
+        (1, 600., "portrait-secondary 90 600"),
+        (3, 600., "portrait-primary 270 600"),
+    ] {
+        let window = exact_engine_api::WindowInsets {
+            display: Some(exact_plan::orientation::screen(turn, true)),
+            ..Default::default()
+        };
+        let viewport = sample_at(width, 1400. - width).viewport();
+        assert_eq!(
+            engine.resize_with_window_insets(viewport, Default::default(), window),
+            Verdict::Accepted
+        );
+        if turn == 0 {
+            engine.open("/").unwrap();
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_text(&mut engine, &scene, "screen"), expected);
+        assert_eq!(
+            engine.resize_with_window_insets(viewport, Default::default(), window),
+            Verdict::Idle
+        );
+    }
+}
+
+#[test]
 fn viewport_edges_follow_the_plain_inset_report_at_a_fixed_size() {
     let plan = compile(
         r#"type Viewport = { safeAreaTop: number, safeAreaRight: number, safeAreaBottom: number, safeAreaLeft: number }
@@ -317,6 +356,8 @@ component App:
     }
 }
 
+// AppKit does not report this preference.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn prefetch_uses_the_current_resource_preference_at_a_fixed_size() {
     let plan = compile(

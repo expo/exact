@@ -182,8 +182,10 @@ row_hooks! {
     paste_outside: bool = false,
     paste_html: bool = false,
     drag_record: bool = false,
+    cancel_drag_entry: bool = false,
     drop_tokens: crate::events::drops::DropTokens = Default::default(),
     hover_record: bool = false,
+    hover_pointer: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
@@ -197,6 +199,8 @@ row_hooks! {
     pan_switch: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
+    /// The page can stand in a shadow tree.
+    hosted: bool = false,
     /// A styled editor has a `select`.
     formats: bool = false,
     /// A `select multiple` has a `change`.
@@ -213,6 +217,7 @@ row_hooks! {
     window_items: bool = false,
     window_reach: bool = false,
     window_across: bool = false,
+    window_snaps: bool = false,
     window_measured_reach: (bool, bool) = (false, false),
     window_scroll: bool = false,
     /// Hears the document for what the window scrolls, and which elements that is.

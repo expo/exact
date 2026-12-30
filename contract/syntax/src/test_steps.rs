@@ -22,6 +22,17 @@ pub enum StreamEvent {
     Error,
 }
 
+/// What to check on the messages that `app.ts` sent to a WebSocket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SocketCheck {
+    /// The count since the test began.
+    Times(u32),
+    /// The text of the last message.
+    Text(String),
+    /// The JSON value that the last message holds.
+    Json(String),
+}
+
 /// An assertion on HTTP releases since the first launch of a test.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FetchAssertion {
@@ -142,6 +153,7 @@ impl Step {
             Self::Burst { .. } => return Some(format!(
                 "{host} tests do not support `burst`. To hold replies between inputs, remove any `on` list and run `exact test` without a host."
             )),
+            Self::Drag { release: Some(_), .. } => "drag … release",
             Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
@@ -163,7 +175,9 @@ impl Step {
             | Step::FailFetch { prefix, .. }
             | Step::PassFetch { prefix, .. }
             | Step::DeferFetch { prefix, .. }
-            | Step::ReleaseFetch { prefix, .. } => Some(prefix),
+            | Step::ReleaseFetch { prefix, .. }
+            | Step::AnswerSocket { prefix, .. }
+            | Step::ExpectSocket { prefix, .. } => Some(prefix),
             Step::ExpectFetch { assertion, .. } => Some(&mut assertion.prefix),
             Step::ExpectRequest { url, .. } => Some(url),
             _ => None,
@@ -270,6 +284,8 @@ pub enum Step {
         to: Option<(String, Option<(f64, f64)>)>,
         /// Where it starts, an offset from the node's top left; its middle when `None`.
         from: Option<(f64, f64)>,
+        /// Offset from the same top left for pointerup. Defaults to the move endpoint.
+        release: Option<(f64, f64)>,
         /// The left button rather than a finger, where a carrier has both.
         mouse: bool,
         /// Extend the end below the viewport, above the screen's bottom safe area.
@@ -375,6 +391,18 @@ pub enum Step {
         resource: String,
         /// Milliseconds after opening, in delivery order.
         events: Vec<(u32, StreamEvent)>,
+        /// Where.
+        span: Span,
+    },
+    /// The server's side of each WebSocket that `app.ts` opens under this address. It accepts the
+    /// connection. A socket that is already open hears the new schedule from now on.
+    AnswerSocket {
+        /// Prefix of the WebSocket URL.
+        prefix: String,
+        /// The text of each message, in milliseconds after opening, and then the end.
+        events: Vec<(u32, StreamEvent)>,
+        /// The code that `Close` sends.
+        code: u16,
         /// Where.
         span: Span,
     },
@@ -777,6 +805,15 @@ pub enum Step {
         path: String,
         /// Expected count or argument literal.
         value: Expr,
+        /// Source extent.
+        span: Span,
+    },
+    /// Check the messages that `app.ts` sent to a WebSocket.
+    ExpectSocket {
+        /// Prefix of the WebSocket URL.
+        prefix: String,
+        /// Their count, or the last one.
+        check: SocketCheck,
         /// Source extent.
         span: Span,
     },

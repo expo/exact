@@ -29,8 +29,9 @@ void exact_uniform_fonts(void *view, void *context,
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);
 
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
-// what the platform moves apart from the page: a page of a navigation, a sheet. Null ends it.
-void exact_uniform_part(void *view, uint32_t top, void *layer);
+// what the platform moves apart from the page: a page of a navigation, a sheet. `moves` says that it
+// also turns or scales the layer. Null ends it.
+void exact_uniform_part(void *view, uint32_t top, void *layer, bool moves);
 
 // Gives the nodes that the platform moves or animates, the first `most` of them, and returns how many it
 // gave. Each is to be a part in the layer of its own view, or it is left out.
@@ -40,8 +41,9 @@ size_t exact_uniform_moving(void *view, uint32_t *nodes, size_t most);
 // where the scene has it.
 void exact_uniform_place(void *view, uint32_t top, float x, float y);
 
-// Says how far a scroller has scrolled, in points.
-void exact_uniform_scroll(void *view, uint32_t node, float x, float y);
+// Says how far a scroller has scrolled, in points. Returns whether the parts are to be shown again for
+// it. Where the platform moves what is drawn, they are only when other tiles come near.
+bool exact_uniform_scroll(void *view, uint32_t node, float x, float y);
 
 // Draws what a scroller holds in the CALayer of the platform's scrolling view, below what is there,
 // so that it moves with it. The view goes this many points farther to each side than the scene
@@ -51,6 +53,23 @@ void exact_uniform_carry(void *view, uint32_t node, void *layer, float left, flo
 
 // Shows a part, or the page for 0, as it is now, in a view of this many pixels, `scale` of them to
 // a point. `ground` is the opaque colour behind it, as 0xRRGGBBAA, or 0 where that is not one
-// colour. Returns whether to call it again for the next refresh, though nothing else changes.
-bool exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32_t height, float scale,
-                             bool dark, uint32_t ground);
+// colour. `display` is the CGColorSpace of the window, which its display shows as it is, or null for
+// sRGB. Returns when to call it again though nothing else changes: 0 for never, 1 for the next
+// refresh, and 2 for never, but exact_uniform_tidy a little later.
+uint32_t exact_uniform_refresh(void *view, uint32_t part, uint32_t width, uint32_t height, float scale,
+                             bool dark, uint32_t ground, const void *display);
+
+// Draws what the refreshes since the last call asked for. To be called once after those of all parts,
+// as each call takes memory of the GPU's driver for a moment.
+void exact_uniform_draw(void *view);
+
+// Lets the system have the memory that nothing on the screen needs. Returns whether to call it again
+// a little later.
+bool exact_uniform_tidy(void *view);
+// Says whether a node is under the pointer (`state` 0), has the keyboard's focus (1) or is pressed (2).
+// Whether that changes what the parts show, which then ask for a refresh.
+bool exact_uniform_state(void *view, uint32_t state, uint32_t node, bool on);
+
+// Lets the system have the memory of what shows too, while none of it is on a screen. Uses no GPU. The
+// next exact_uniform_refresh draws again what the system took.
+void exact_uniform_hide(void *view);

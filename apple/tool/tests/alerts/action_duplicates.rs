@@ -71,7 +71,7 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 }
 func takeDialogCommands(
   _ s: UnsafeMutableRawPointer, _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
-  _ ctx: UnsafeMutableRawPointer?, _ cb: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
+  _ ctx: UnsafeMutableRawPointer?, _ cb: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32, UnsafePointer<Double>?) -> Void
 ) -> Bool { true }
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(_ s: UnsafeMutableRawPointer, _ p: UnsafePointer<UInt32>?, _ n: Int) {}
@@ -516,13 +516,13 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
     assert!(exact_apple_tool::selection::alerts(&plan));
     assert!(exact_apple_tool::selection::test_identifiers(&plan));
 
-    let dialogs_path = root().join("apple/swift/Dialogs.swift");
     let update_path = root().join("apple/swift/AlertUpdate.swift");
     let update_src = fs::read_to_string(&update_path).map_err(|e| e.to_string())?;
     let _ = mutated_update_seed(&update_src);
 
     #[cfg(target_os = "macos")]
     {
+        let dialogs_path = root().join("apple/swift/Dialogs.swift");
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         let harness = dir.path().join("Harness.swift");
         fs::write(&harness, direct_app_harness()).map_err(|e| e.to_string())?;

@@ -8,15 +8,18 @@ mod double_click;
 mod exercise;
 mod file_drop;
 mod fonts;
+mod inspector;
 mod interrupted;
 mod kept;
 mod leaves;
+mod list_keys;
 mod live;
 mod load;
 mod network;
 mod placement;
 mod probe;
 mod retained;
+mod scroll_actions;
 mod selection;
 mod smoothing;
 mod store;
@@ -31,7 +34,10 @@ use exact_engine_api::Reply;
 use exact_plan::Value;
 pub(super) use exercise::exercise_list_fixture;
 use exercise::exercise_mail;
+use inspector::exercise_inspector;
+use list_keys::exercise_keys;
 pub(super) use live::{live_bridge, live_entry, window_input};
+use scroll_actions::exercise_scroll_actions;
 
 fn fetch(store: &mut store::Store, split: usize, start: usize) -> Vec<Value> {
     let args = Value::list(vec![
@@ -125,174 +131,6 @@ fn scroll_actions_on_main() {
     exercise_scroll_actions(false);
 }
 
-fn exercise_scroll_actions(worker: bool) {
-    let app = tempfile::tempdir().unwrap();
-    let dir = app.path();
-    fs::write(
-        dir.join("app.contract"),
-        r#"component App
-  state count = 80
-  state older = 0
-  state extra = 0
-  action resizeRows
-    extra = 18 - extra
-  state inset = 0
-  state landing = "-"
-  state starts = 0
-  state moves = 0
-  state position = "-"
-  state page = "-"
-  state pagerAt = 0
-  state pagerEnds = 0
-  state selected = 50
-  state stage = 0
-  action advance
-    stage = stage + 1
-  action step(keyName: string)
-    let next = selected + (keyName == "j" ? 1 : -1)
-    selected = next
-    scrollIntoView("inbox", `r${next}`, block="nearest", behavior="instant")
-  action started
-    starts = starts + 1
-    if older == 15
-      older = older + 15
-  action prepend
-    older = older + 15
-  action pad
-    inset = inset == 48 ? 0 : inset + 24
-  action more(batch: number)
-    count = count + batch
-  action moved(label: string, x: number, y: number, e: ScrollEvent)
-    moves = moves + 1
-    let here = `${label}:${x}:${y}:${e.firstVisibleKey ?? "-"}:${e.firstVisibleOffset}`
-    position = here
-    if older == 30 && landing == "-"
-      landing = here
-  action seek(rowId: string, place: number)
-    if place == 0
-      scrollIntoView("inbox", rowId, block="nearest", behavior="instant")
-    if place == 1
-      scrollIntoView("inbox", rowId, block="center")
-    if place == 2
-      scrollIntoView("inbox", rowId, block="end")
-    if place == 3
-      scrollIntoView("inbox", rowId, offset=9)
-    if place == 4
-      scrollIntoView("inbox", rowId, offset=-7)
-  action reveal
-    scrollIntoView("page-end", inline="end")
-  action nudge
-    scrollBy("strip", 200, 0)
-    scrollBy("inbox", 0, -16)
-    scrollBy("strip", -48, 0)
-  action pagerMoved(x: number, y: number, e: ScrollEvent)
-    pagerAt = x
-  action pagerEnded
-    pagerEnds = pagerEnds + 1
-  action paged(x: number, y: number, e: ScrollEvent)
-    page = `${x}:${y}:${e.scrollLeft}:${e.scrollWidth}:${e.clientWidth}`
-  view
-    column width="100%" height="100%" keydown=step background-color="blue"
-      text `${starts}:${count}:${moves}:${position}` testId="status"
-      list id="inbox" virtualized=true listStyle="none" width=320 height=200 flex-shrink=0 box-sizing="border-box" padding-top=inset padding-bottom=(inset == 0 ? 0 : 72 - inset) scroll-padding-top=12 scroll-padding-bottom=28 estimated-item-height=40 testId="rows" reach-margin="40px" reachstart=started reachend=more(10) scroll=moved("row")
-        for i in range(count + older) key=`r${i - older}`
-          row width="100%" height=(i - older == 49 || i - older == 52 ? 40 + extra : 40)
-            text `Row ${i - older}` testId=`item-${i - older}`
-      text `${selected}` testId="selection"
-      button "Earlier messages" press=prepend testId="prepend"
-      text `${older}` testId="older"
-      row
-        text landing testId="landing"
-        button "Resize rows" press=resizeRows testId="resize-rows"
-        button "Adjust padding" press=pad testId="pad"
-        text `${inset}` testId="inset"
-        text position testId="reading"
-      text page testId="page"
-      scroll id="strip" width=240 height=60 border-radius=12 overflow-x="auto" overflow-y="hidden" scroll=paged testId="strip" scroll-padding-right=20
-        background-color=(page == "-" ? "light-dark(#ff0000, #00ff00)" : "transparent")
-        row width=720 height=40 flex-shrink=0
-          text "Pages" width=540
-          column id="page-end" scroll-margin-right=8 width=40 height=40
-      row
-        button "End" press=seek("r65", 2) testId="end"
-        button "Center" press=seek("r33", 1) testId="center"
-        button "Visible" press=seek("r34", 0) testId="visible"
-        button "Before" press=seek("r12", 0) testId="before"
-        button "After" press=seek("r28", 0) testId="after"
-        button "Anchor" press=seek("r50", 3) testId="anchor"
-        button "Earlier" press=seek("r50", 4) testId="earlier"
-        button "Missing" press=seek("absent", 2) testId="missing"
-        button "Reveal" press=reveal testId="reveal"
-        button "Nudge" press=nudge testId="nudge"
-        scroll width=10 height=10 overscroll-behavior-y=(stage == 0 ? "contain" : stage == 1 ? "none" : "auto") testId="edge"
-      scroll width=240 height=40 flex-shrink=0 display="flex" overflow-x="auto" overflow-y="auto" flex-direction=(stage == 1 ? "column" : "row") scroll=paged testId="inset-strip"
-        background-color=(stage == 0 ? "rgba(255, 0, 0, 0.5)" : "transparent") border-radius=(stage == 0 ? 8 : 0)
-        -exact-scroll-content-inset="10px 84px 10px 16px"
-        column width=220 height=40 flex-shrink=0
-      button "Change targets" press=advance testId="advance"
-      text `${stage}` testId="stage"
-      scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type=(stage == 3 ? "x proximity" : "x mandatory") testId="pages"
-        row width=800 height=40 flex-shrink=0
-          column width=200 height=40 scroll-snap-align="start"
-          column width=200 height=40 scroll-snap-align=(stage == 0 ? "start" : "none")
-          if stage < 2
-            column width=200 height=40 scroll-snap-align="start"
-          else
-            column width=200 height=40
-          column width=200 height=40 scroll-snap-align="start"
-      column width=300 height=0 flex-shrink=0
-        scroll width=200 height=40 flex-shrink=0 display="flex" flex-direction="row" gap=12 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" testId="days"
-          for name in ["Monday", "Tuesday", "Wednesday"] key=name
-            column width="80%" height=40 flex-shrink=0 scroll-snap-align="center" scroll-snap-stop="always"
-              text name
-        scroll width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=pagerMoved scrollend=pagerEnded testId="pager"
-          row height=40
-            if stage == 2 || stage == 3
-              column width=(stage == 2 ? 0.5 : 40) height=40 flex-shrink=0
-            for page in range(4) key=page
-              column width=(stage == 0 ? 200 : 260) height=40 flex-shrink=0 scroll-snap-align="start"
-        text `${pagerAt}:${pagerEnds}` flex-shrink=0 testId="pager-reports"
-        scroll width=200 height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollLeft=(stage == 4 ? 100 : 0) testId="last-card"
-          row height=40
-            column width=(stage == 4 ? 300 : 400) height=40 flex-shrink=0
-            column width=150 height=40 flex-shrink=0 scroll-snap-align="start"
-            column width=(stage == 0 ? 0 : 200) height=40 flex-shrink=0
-      scroll width=200 height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll-padding-left=(stage == 0 ? 0 : 5) scroll-padding-right=8 testId="other-pages"
-        row width=800 height=40 flex-shrink=0
-          column width=(stage == 0 ? 180 : 190) height=40
-          column width=(stage == 3 ? 370 : 200) height=40 scroll-margin-left=3 scroll-margin-right=(stage == 2 ? 7 : 2) scroll-snap-align="start"
-      scroll width=40 height=60 flex-shrink=0 scroll-snap-type=(stage == 3 ? "y proximity" : "y mandatory") scroll-padding-top="10%" scroll-padding-bottom=2 testId="chapters"
-        -exact-scroll-content-inset="-6px 0px -2px"
-        -exact-scroll-indicator-adjustment="none"
-        column width=40 height=320 flex-shrink=0
-          column height=140
-          column height=20 scroll-margin-top=3 scroll-margin-bottom=-1 scroll-snap-align=(stage == 0 ? "start" : stage == 1 ? "center" : "end")
-"#,
-    ).unwrap();
-    fs::write(
-        dir.join("app.json"),
-        serde_json::json!({
-            "app":{"name":"ScrollActions","id":"org.example.scrollactions"},
-            "host":{"macos":{"workerEngine":worker}}
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let out = if worker {
-        "target/macos-scroll-actions"
-    } else {
-        "target/macos-scroll-actions-direct"
-    };
-    let fixture = include_str!("ScrollWindow.swift");
-    let _home = exercise_window(
-        dir,
-        &workspace_root().join(out),
-        "ScrollActions",
-        &format!("private let expectsWorker = {worker}\n{fixture}"),
-        false,
-    );
-}
-
 #[test]
 #[ignore = "exercises AppKit route changes, Back and toolbar insets on the worker"]
 fn list_navigation_on_appkit() {
@@ -308,23 +146,23 @@ fn list_navigation_on_main() {
 #[test]
 #[ignore = "exercises AppKit list windows and sibling wakeups on the worker"]
 fn list_windows_on_appkit() {
-    exercise_list_fixture(
-        true,
+    exercise_windows(true);
+}
+
+fn exercise_windows(worker: bool) {
+    let home = exercise_list_fixture(
+        worker,
         "Windows",
         include_str!("windows.contract"),
         include_str!("WindowsWindow.swift"),
     );
+    run_window(&home, "ListWindows", ["--exact-background", "--restored"]);
 }
 
 #[test]
 #[ignore = "checks list windows with the worker disabled"]
 fn list_windows_on_main() {
-    exercise_list_fixture(
-        false,
-        "Windows",
-        include_str!("windows.contract"),
-        include_str!("WindowsWindow.swift"),
-    );
+    exercise_windows(false);
 }
 
 #[test]
@@ -460,37 +298,6 @@ fn inspector_on_worker() {
     exercise_inspector(true);
 }
 
-fn exercise_inspector(worker: bool) {
-    // A hierarchy reader selects a different resize path from a plain window.
-    let source = include_str!("inspector.contract");
-    let plain = source
-        .lines()
-        .filter(|line| {
-            !line.contains("exactNativeChain(")
-                && !line.contains("exactGeometry(")
-                && !line.contains("firstTop(chain)")
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let padded = source.replace(
-        r#"list id="info-list" padding-bottom=(spacing == 2 ? 84 : 0)"#,
-        r#"list id="info-list" padding-bottom="min(20px, var(--exact-safe-area-inset-bottom, 0px))""#,
-    );
-    for (contract, chain, pays) in [
-        (source, true, false),
-        (plain.as_str(), false, false),
-        (padded.as_str(), true, true),
-    ] {
-        let window = include_str!("InspectorWindow.swift");
-        exercise_list_fixture(
-            worker,
-            "Inspector",
-            contract,
-            &format!("private let checksChain = {chain}\nprivate let padded = {pays}\n{window}"),
-        );
-    }
-}
-
 #[test]
 #[ignore = "compares nested sheets with the immediate presenter and document"]
 fn nested_sheet_chain() {
@@ -543,6 +350,19 @@ component App:
                 include_str!("ViewportEdges.swift"),
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "reads the measured keys in a live AppKit window"]
+fn visible_keys_follow_the_clip_and_collection() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "VisibleKeys",
+            include_str!("../../../../apps/apple-list/visible.contract"),
+            include_str!("VisibleKeys.swift"),
+        );
     }
 }
 
@@ -633,74 +453,6 @@ fn list_keys_on_main() {
     exercise_keys(false);
 }
 
-fn exercise_keys(worker: bool) {
-    exercise_list_fixture(
-        worker,
-        "Keys",
-        include_str!("keys.contract"),
-        include_str!("KeysWindow.swift"),
-    );
-    exercise_list_fixture(
-        worker,
-        "Tab",
-        include_str!("tab.contract"),
-        include_str!("TabWindow.swift"),
-    );
-    exercise_list_fixture(
-        worker,
-        "Release",
-        include_str!("release.contract"),
-        include_str!("ReleaseWindow.swift"),
-    );
-    exercise_list_fixture(
-        worker,
-        "Option",
-        include_str!("option.contract"),
-        include_str!("OptionWindow.swift"),
-    );
-    // A key handler can remove the focused editor without requesting focus or blur.
-    exercise_list_fixture(
-        worker,
-        "Dismiss",
-        r#"component App:
-  state rows = range(80)
-  state open = true
-  state query = ""
-  state keys = ""
-  state log = ""
-  state palette = false
-  action edit(k: string):
-    keys = keys + k
-    if k == "Escape":
-      open = false
-  action listKey(k: string):
-    if k == "p":
-      palette = true
-    else:
-      log = log + k
-  action paletteKey(k: string):
-    log = log + "P" + k
-    palette = false
-  view:
-    column:
-      if open:
-        input(bind=query, keydown=edit, testId="field", aria-label="Find", width=180, height=30)
-      if palette:
-        row keydown=paletteKey:
-          text "Choose"
-      column keydown=listKey:
-        text(log, testId="log")
-        text(query, testId="query")
-        text(keys, testId="keys")
-        list virtualized=true width=320 height=180:
-          for i in rows key=i:
-            row height=40:
-              text `Row ${i}`
-"#,
-        include_str!("DismissWindow.swift"),
-    );
-}
-
 #[test]
 #[ignore = "drag a narrow divider with a worker list open"]
 fn list_pointer_on_appkit() {
@@ -742,6 +494,28 @@ fn swipe_progress_and_a_new_knee_during_return() {
         "SwipeProgress",
         include_str!("swipe-progress.contract"),
         include_str!("SwipeProgress.swift"),
+    );
+}
+
+#[test]
+#[ignore = "changes the knee and direction in a background AppKit window"]
+fn held_swipe_retunes_with_cues() {
+    exercise_list_fixture(
+        false,
+        "SwipeCues",
+        &include_str!("swipe-retune.contract").replace("knee=40)", "knee=40, haptic=both)"),
+        include_str!("SwipeRetune.swift"),
+    );
+}
+
+#[test]
+#[ignore = "changes the knee and direction without trackpad feedback"]
+fn held_swipe_retunes_without_cues() {
+    exercise_list_fixture(
+        false,
+        "SwipeRetune",
+        include_str!("swipe-retune.contract"),
+        include_str!("SwipeRetune.swift"),
     );
 }
 
@@ -1136,7 +910,10 @@ fn exercise_collection_sides(worker: bool) {
         worker,
         "Collection",
         include_str!("collection.contract"),
-        include_str!("CollectionWindow.swift"),
+        concat!(
+            include_str!("CollectionWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
     );
 }
 
@@ -1471,6 +1248,34 @@ fn shared_label_on_appkit() {
 }
 
 #[test]
+#[ignore = "opens a photo, reverses and opens again in an AppKit window"]
+fn shared_picture_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "SharedPhoto",
+        r#"style Move:
+  -exact-layout-transition="1s linear"
+component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      view position="absolute" left=125 top=45 z-index=5 width=20 height=20 background-color="white" testId="shade"
+      if open:
+        button press=flip aria-label="Close" testId="toggle" padding=0 width=240 height=120 margin-left=120:
+          image "assets/photo.png" aria-label="Photo" width=240 height=120 object-fit="contain" sharedElement="photo" class=Move testId="large"
+      else:
+        scroll width=80 height=80:
+          button press=flip aria-label="Open" testId="toggle" padding=0 width=80 height=80 opacity=0.5:
+            image "assets/photo.png" aria-label="Photo" width=80 height=80 object-fit="cover" border-radius=16 sharedElement="photo" class=Move testId="thumb"
+      image "" aria-label="Loading" width=20 height=20 object-fit="scale-down" sharedElement="pending" class=Move testId="pending"
+"#,
+        include_str!("SharedPhotoWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "settles a shelf in an AppKit window with each engine owner"]
 fn snap_changes_on_appkit() {
     let shelf = include_str!("../../../../apple/tool/tests/list/shelf.contract");
@@ -1494,5 +1299,126 @@ fn motion_results() {
         "MotionResults",
         include_str!("motion-results.contract"),
         include_str!("MotionResultsWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "chooses a header select in an AppKit toolbar"]
+fn header_select_in_the_window_toolbar() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "HeaderSelect",
+            r#"routes nav:
+  home "/":
+    settings "/settings" modal
+component App:
+  state mode = "system"
+  state locked = false
+  state empty = false
+  state held = false
+  state renamed = false
+  action hold:
+    held = !held
+  action rename:
+    renamed = !renamed
+  action show:
+    nav = push(nav, "/settings")
+  action close:
+    nav = back(nav)
+  action clear:
+    empty = !empty
+  action pick(value: string):
+    if value != "stay":
+      mode = value
+  action reset:
+    if mode == "system":
+      locked = true
+    mode = "system"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "settings":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h2 "Settings"
+            button "Dark" press=pick("dark") testId="dark"
+            button "Done" press=close testId="done"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header inert=held:
+              select value=mode change=pick disabled=locked testId=(renamed ? "theme" : "appearance") aria-label=(renamed ? "Theme" : "Appearance"):
+                if !empty:
+                  option "System" value="system"
+                  option "Light" value="light" disabled=true
+                  option "Dark" value="dark"
+                  option "Keep" value="stay"
+              h2 "Style"
+            text mode testId="mode"
+            button "Reset" press=reset testId="reset"
+            button "Clear" press=clear testId="clear"
+            button "Hold" press=hold testId="hold"
+            button "Rename" press=rename testId="rename"
+            button "Settings" press=show testId="settings"
+            list virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40:
+              for i in range(20) key=i:
+                row height=40:
+                  text `Item ${i}`
+"#,
+            include_str!("HeaderSelectWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "holds a retired AppKit worker through a second window's restart"]
+fn restart_worker_window() {
+    exercise_list_fixture(
+        true,
+        "WorkerRestart",
+        r#"routes nav:
+  home "/"
+  login "/login"
+component App:
+  action another:
+    openWindow(path("home"), reuse=false)
+  action signOut:
+    restartSession(path("login"))
+  view:
+    column:
+      button "Another" press=another testId="another"
+      button "Sign out" commandfor="confirm" command="show-modal" testId="ask"
+      dialog id="confirm" role="dialog" aria-label="Sign out?":
+        button "Confirm" press=signOut testId="logout"
+      list virtualized=true height=120 estimated-item-height=40:
+        for n in range(20) key=n:
+          text n.toString()
+"#,
+        include_str!("RestartWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "checks transform lists on the layers of an offscreen AppKit window"]
+fn awning_lists_follow_the_box_and_its_clock() {
+    exercise_list_fixture(
+        false,
+        "Awning",
+        include_str!("awning.contract"),
+        concat!(
+            include_str!("AwningWindow.swift"),
+            include_str!("DrawKeyframes.swift")
+        ),
+    );
+}
+
+#[test]
+#[ignore = "drives magnification phases in an AppKit window"]
+fn pinch_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "Pinch",
+        include_str!("pinch.contract"),
+        include_str!("PinchWindow.swift"),
     );
 }

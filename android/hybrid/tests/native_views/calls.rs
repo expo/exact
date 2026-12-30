@@ -26,7 +26,9 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
         ("", "", ""),
         ("login", "exactSignIn", "reader"),
         ("logout", "exactSignOut", ""),
+        ("login", "exactSignIn", "another"),
     ] {
+        let press_time = tick + 1;
         let mut answer = |session: &mut Session, operation: &str, subject: &str| {
             let (ticket, activation) = super::wire::local_call(
                 &session.take_local_calls(),
@@ -67,12 +69,32 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
                 mirror.revision,
                 node,
                 mirror.nodes[&node].generation,
-                if press == "login" { 12 } else { 32 }
+                press_time
             ));
             answer(&mut session, operation, "");
         }
+        // The mutation's `then` action runs before the account resource refreshes.
+        let immediate = session.take_http_requests();
+        assert_eq!(immediate.len(), usize::from(press == "login"));
         answer(&mut session, "exactAccount", subject);
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let gated = session.take_http_requests();
+        assert_eq!(gated.len(), usize::from(!subject.is_empty()));
+        for request in immediate.into_iter().chain(gated) {
+            assert!(request.headers.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("Authorization") && v == "\0auth.access_token"
+            }));
+            assert!(session.complete_http(
+                request.id,
+                200,
+                vec![("Cache-Control".into(), "max-age=3600".into())],
+                br#"{"name":"reader"}"#.to_vec(),
+                tick
+            ));
+            if let Some(delta) = session.take_and_acknowledge_delta() {
+                mirror.apply(&delta);
+            }
+        }
         let state = mirror.by_test_id("state").unwrap();
         assert_eq!(
             mirror.nodes[&state].text,
@@ -85,54 +107,208 @@ fn android_account_refreshes_after_sign_in_and_sign_out() {
     }
 }
 
-/// The session does not know whose account it opens for, so a recreated activity gets back its page
-/// but no `restore` value.
 #[test]
-fn an_app_with_an_account_saves_no_restored_value() {
-    let source = r#"type Account = { state: string }
+fn overlapping_account_replies_each_renew_the_seal_before_their_actions() {
+    use exact_plan::Value;
+    let source = include_str!("../fixtures/account/app.contract")
+        .replace(
+            "ended as shape Outcome",
+            r#"ended as shape Outcome then fetchProfile
+  mutation prior as shape Profile
+  action read:
+    send prior = profile()"#,
+        )
+        .replace(
+            "    column:",
+            r#"    column:
+      button "Read" press=read testId="read""#,
+        );
+    let bytes = super::compile_module_app(include_str!("../fixtures/account/app.json"), &source);
+    let host = exact_android::window::AndroidApp::from_bytes(&bytes).unwrap();
+    for logout_first in [false, true] {
+        let mut app = AccountWindow::open(&host, None);
+        let ticket = |app: &mut AccountWindow, operation| {
+            super::wire::local_call(
+                &app.session.take_local_calls(),
+                "exact/account",
+                operation,
+                Value::list(vec![]),
+            )
+            .0
+        };
+        let signed_out = |app: &mut AccountWindow| {
+            let read = ticket(app, "exactAccount");
+            let state = Value::record(vec![Value::str(""), Value::str("signed-out")]);
+            assert!(app
+                .session
+                .complete_local_call(read, Some(state.to_bytes()), 12));
+            app.draw();
+        };
+        signed_out(&mut app);
+        app.press("login");
+        let login = ticket(&mut app, "exactSignIn");
+        app.press("logout");
+        let logout = ticket(&mut app, "exactSignOut");
+        let replies = if logout_first {
+            [(logout, "signed_out"), (login, "cancelled")]
+        } else {
+            [(login, "signed_in"), (logout, "signed_out")]
+        };
+        for (id, code) in replies {
+            // Leave a request under the previous seal waiting for dispatch.
+            app.press("read");
+            let result = Value::record(vec![Value::Bool(code != "cancelled"), Value::str(code)]);
+            assert!(app
+                .session
+                .complete_local_call(id, Some(result.to_bytes()), 12));
+            let requests = app.session.take_http_requests();
+            assert_eq!(requests.len(), 2, "{code}");
+            assert!(
+                requests[0].headers.iter().any(|(_, v)| v.contains('\u{1}')),
+                "earlier request still authorized after {code}"
+            );
+            assert!(
+                requests[1]
+                    .headers
+                    .iter()
+                    .any(|(_, v)| v == "\0auth.access_token"),
+                "action after {code}"
+            );
+            for request in requests {
+                assert!(app.session.fail_http(request.id, 12));
+            }
+            signed_out(&mut app);
+        }
+    }
+}
+
+/// A window of an app with an account, and what the activity saves for it.
+struct AccountWindow {
+    session: Session,
+    mirror: Mirror,
+}
+
+impl AccountWindow {
+    const SOURCE: &str = r#"type Account = { state: string }
 component App:
   resource account = exactAccount() as shape Account
   state selection = "" restore
   action choose:
     selection = "A"
+  action refresh:
+    refresh account
   view:
     column:
       text `selected ${selection}` testId="selected"
       button account.state testId="choose" press=choose
+      button "Refresh" testId="refresh" press=refresh
 "#;
+
+    fn open(app: &exact_android::window::AndroidApp, saved: Option<&[u8]>) -> Self {
+        let bars = SafeAreaInsets::default();
+        let (window, measure) = (viewport(), FixedMeasure);
+        let session = Session::new_in_app(
+            app,
+            1,
+            true,
+            false,
+            "/",
+            saved,
+            window,
+            bars,
+            measure,
+            || {},
+        );
+        let mut window = Self {
+            session: session.unwrap(),
+            mirror: Mirror::default(),
+        };
+        window.draw();
+        window
+    }
+
+    fn draw(&mut self) {
+        // A turn can change nothing on the screen.
+        if let Some(delta) = self.session.take_and_acknowledge_delta() {
+            self.mirror.apply(&delta);
+        }
+    }
+
+    fn press(&mut self, id: &str) {
+        let node = self.mirror.by_test_id(id).unwrap();
+        let generation = self.mirror.nodes[&node].generation;
+        assert!(self
+            .session
+            .press(self.mirror.revision, node, generation, 12));
+        self.draw();
+    }
+
+    /// Answer the waiting `exactAccount`, as the generated Kotlin does, and return the selection.
+    fn answer(&mut self, subject: &str) -> String {
+        use exact_plan::Value;
+        let calls = self.session.take_local_calls();
+        let none = Value::list(vec![]);
+        let (ticket, _) = super::wire::local_call(&calls, "exact/account", "exactAccount", none);
+        let state = ["signed-in", "signed-out"][usize::from(subject.is_empty())];
+        let mut bytes = Value::str(subject).to_bytes();
+        bytes.extend(Value::record(vec![Value::str(state)]).to_bytes());
+        assert!(self.session.complete_local_call(ticket, Some(bytes), 10));
+        self.draw();
+        self.selected()
+    }
+
+    /// The account changes while the window is open.
+    fn change(&mut self, subject: &str) -> String {
+        self.press("refresh");
+        self.answer(subject)
+    }
+
+    fn selected(&self) -> String {
+        let node = self.mirror.by_test_id("selected").unwrap();
+        self.mirror.nodes[&node].text.clone()
+    }
+}
+
+/// The host keeps a login for the life of the activity, so a recreated one starts signed out.
+#[test]
+fn a_restored_value_waits_for_the_account_that_chose_it() {
     for routes in ["", "routes nav:\n  home \"/\"\n"] {
-        let plan = contract::compile(&format!("{routes}{source}")).unwrap();
-        let app = exact_android::window::AndroidApp::from_bytes(&plan.encode()).unwrap();
-        let boot = |saved: Option<&[u8]>| {
-            let session = Session::new_in_app(
-                &app,
-                1,
-                true,
-                false,
-                "/",
-                saved,
-                viewport(),
-                SafeAreaInsets::default(),
-                FixedMeasure,
-                || {},
-            );
-            let mut session = session.unwrap();
-            let mut mirror = Mirror::default();
-            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-            (session, mirror)
+        let source = format!("{routes}{}", AccountWindow::SOURCE);
+        let plan = contract::compile(&source).unwrap().encode();
+        let app = exact_android::window::AndroidApp::from_bytes(&plan).unwrap();
+        let open = |saved: &[u8]| {
+            let mut window = AccountWindow::open(&app, Some(saved));
+            assert_eq!(window.session.last_error(), "");
+            assert_eq!(window.answer(""), "selected ");
+            window
         };
-        let shown = |mirror: &Mirror| {
-            let node = mirror.by_test_id("selected").unwrap();
-            mirror.nodes[&node].text.clone()
-        };
-        let (mut session, mut mirror) = boot(None);
-        let node = mirror.by_test_id("choose").unwrap();
-        assert!(session.press(mirror.revision, node, mirror.nodes[&node].generation, 12));
-        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-        assert_eq!(shown(&mirror), "selected A");
-        let saved = session.export_nav_snapshot();
-        assert_eq!(saved.is_some(), !routes.is_empty());
-        assert_eq!(shown(&boot(saved.as_deref()).1), "selected ");
+
+        let mut first = AccountWindow::open(&app, None);
+        first.answer("");
+        first.press("choose");
+        let nobody = first.session.export_nav_snapshot();
+        assert_eq!(nobody.is_some(), !routes.is_empty());
+        assert_eq!(first.change("ann"), "selected ", "chosen while signed out");
+        first.press("choose");
+        let saved = first.session.export_nav_snapshot().unwrap();
+        assert_eq!(first.change("bob"), "selected ");
+        let bobs = first.session.export_nav_snapshot().unwrap();
+        assert_eq!(open(&bobs).change("ann"), "selected ");
+
+        // The activity can go again before anyone signs in.
+        let saved = open(&saved).session.export_nav_snapshot().unwrap();
+        let mut again = open(&saved);
+        assert_eq!(again.change("ann"), "selected A");
+        assert_eq!(again.change(""), "selected ");
+        assert_eq!(
+            again.change("ann"),
+            "selected ",
+            "a sign-out ends the value"
+        );
+
+        let mut other = open(&saved);
+        assert_eq!(other.change("bob"), "selected ");
+        assert_eq!(other.change("ann"), "selected ", "bob's sign-in drops it");
     }
 }
 
@@ -290,6 +466,101 @@ fn local_presentation_activation_belongs_to_one_accepted_input() {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native-calls-demo/app.contract");
     presents(&source, &std::fs::read_to_string(&source).unwrap());
+}
+
+#[cfg(exact_dialogs)]
+#[test]
+fn a_page_or_alert_press_activates_only_its_own_call() {
+    use exact_plan::Value;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let source = r#"use read, openPicker from "local/counter"
+component App:
+  mutation choice as shape string
+  mutation reminder as shape string
+  mutation cancellation as shape string
+  mutation notice as shape string
+  task alarm mount:
+    after(50, remind)
+  action remind:
+    send reminder = read(label="timer")
+  action open:
+    send choice = openPicker()
+  action cancelled:
+    send cancellation = read(label="cancel")
+  action closed:
+    send notice = read(label="close")
+  view:
+    column:
+      button "Open" testId="open" press=open
+      button "Ask" testId="ask" commandfor="choice" command="show-modal"
+      dialog id="choice" role="alertdialog" aria-label="Choose a picture?" closedby="any" cancel=cancelled close=closed:
+        button "Open" press=open commandfor="choice" command="close"
+"#;
+    let plan = contract::compile_path_source(&path, source)
+        .unwrap()
+        .encode();
+    for case in ["alert", "page", "dismiss"] {
+        let mut session = Session::boot(
+            &plan,
+            76,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        session.set_test_clock_ms(0.);
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        if case != "page" {
+            let ask = mirror.by_test_id("ask").unwrap();
+            assert!(session.press(mirror.revision, ask, mirror.nodes[&ask].generation, 10));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert!(session.take_local_calls().is_empty());
+        }
+        let alert = &mirror.dialogs.as_ref().unwrap().dialogs[0];
+        let action = &alert.actions[0];
+        let tap = |s: &mut Session, generation, time| {
+            s.activate_dialog_action(mirror.revision, action.node, generation, time)
+        };
+        if case == "alert" {
+            assert!(action.enabled);
+            assert!(!tap(&mut session, action.generation + 1, 11));
+            assert!(session.take_local_calls().is_empty());
+        }
+        // The engine runs the timer just before it delivers this input.
+        session.set_test_clock_ms(51.);
+        if case == "page" {
+            let open = mirror.by_test_id("open").unwrap();
+            assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, 51));
+        } else if case == "alert" {
+            assert!(tap(&mut session, action.generation, 51));
+        } else {
+            assert!(session.dismiss_dialog(alert.node, alert.generation, true, 51));
+        }
+        let calls = session.take_local_calls();
+        let mut rest = calls.as_slice();
+        let mut next = |op, args| {
+            let len = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+            let (frame, tail) = rest.split_at(4 + len);
+            rest = tail;
+            super::wire::local_call(frame, "local/counter", op, args).1
+        };
+        let label = |s: &str| Value::list(vec![Value::record(vec![Value::str(s)])]);
+        assert_eq!(next("read", label("timer")), 0, "timer during {case}");
+        if case == "dismiss" {
+            assert_eq!(next("read", label("cancel")), 0);
+        } else {
+            assert_ne!(next("openPicker", Value::list(vec![])), 0, "{case} press");
+        }
+        if case != "page" {
+            assert_eq!(next("read", label("close")), 0, "close after {case}");
+        }
+        assert!(rest.is_empty());
+        assert!(!tap(&mut session, action.generation, 52));
+        assert!(!session.press(mirror.revision, action.node, action.generation, 53));
+        assert!(session.take_local_calls().is_empty());
+    }
 }
 
 /// A switch that asks for a permission needs the tap as much as a button.

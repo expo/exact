@@ -5,7 +5,7 @@ final class TransportOwner {
   let carrier = URLCarrier(queue: .main)
   var persistKept = false
   private var keptWriteSeq: UInt64 = 0
-  private let keptQueue = DispatchQueue(label: "exact.kept.io", qos: .utility)
+  fileprivate let keptQueue = DispatchQueue(label: "exact.kept.io", qos: .utility)
   #if DEVELOPMENT
     var launch: LaunchObservation?
   #endif
@@ -109,11 +109,11 @@ extension SessionView {
   }
 }
 
-@MainActor func prepareAppTransport(_ screen: ScreenController) {
+@MainActor func prepareAppTransport(_ screen: ScreenController, restartingAt path: String? = nil) {
   if screen.shouldAttachTransport() {
-    let count = CommandLine.arguments.contains("--two") ? 2 : 1
+    let count = path == nil && CommandLine.arguments.contains("--two") ? 2 : 1
     var owners: [TransportOwner] = []
-    if count == 1, screen.isPrimaryScene,
+    if path == nil, count == 1, screen.isPrimaryScene,
       let delegate = UIApplication.shared.delegate as? TransportAppDelegate,
       let early = delegate.takeEarlyTransport()
     {
@@ -127,11 +127,11 @@ extension SessionView {
       if count == 1, let owner = screen.launchTransports.first {
         if let planData = prepareScreenDeliveryPlan(screen) {
           screen.preloadedPlanData = planData
-          owner.carrier.preload(planData: planData, location: screen.location)
+          owner.carrier.preload(planData: planData, location: path ?? screen.location)
         } else {
           owner.carrier.preload(
             planURL: Bundle.main.url(forResource: "hello", withExtension: "plan"),
-            location: screen.location)
+            location: path ?? screen.location)
         }
       }
     #endif
@@ -151,6 +151,7 @@ func openAppSession(
   _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, launching: Bool
 ) -> Bool {
   if launching, let owner = view.transport, owner.persistKept,
+    !openedWithoutWindow(view),
     let kept = TransportOwner.readKeptData()
   {
     return owner.carrier.openKept(location: location, kept: kept)
@@ -160,6 +161,17 @@ func openAppSession(
     exact_session_open(session, $0.baseAddress, $0.count)
   }
 }
+@inline(__always) private func openedWithoutWindow<T>(_: T) -> Bool { false }
+
+func openWindowless(_ view: SessionView, _ raw: UnsafeMutableRawPointer) -> Bool {
+  guard let kept = TransportOwner.readKeptData() else {
+    return openAppSession(view, raw, "/", launching: false)
+  }
+  let owner = TransportOwner()
+  owner.carrier.attach(session: raw, changed: {})
+  return owner.carrier.openKept(location: "/", kept: kept)
+}
+
 func pumpAppTransport(_ view: SessionView) {
   #if DEVELOPMENT
     view.transport?.launch?.opened = sinceProcessStart()
@@ -172,3 +184,8 @@ func pumpAppTransport(_ view: SessionView) {
 private func prepareScreenDeliveryPlan<T: UIViewController>(_: T) -> Data? { nil }
 
 private func linkSourcePictures<T>(_ view: SessionView, _ transport: T) {}
+
+@MainActor func answerCache(_ view: SessionView) -> (DispatchQueue, URL)? {
+  guard let owner = view.transport, let url = TransportOwner.keptFileURL() else { return nil }
+  return (owner.keptQueue, url)
+}

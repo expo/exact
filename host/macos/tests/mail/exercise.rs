@@ -27,6 +27,25 @@ pub(in super::super) fn exercise_list_fixture(
         )
         .unwrap();
     }
+    if case == "SharedPhoto" {
+        fs::create_dir(dir.join("assets")).unwrap();
+        fs::write(
+            dir.join("assets/photo.png"),
+            include_bytes!("assets/photo.png"),
+        )
+        .unwrap();
+    }
+    if case == "Comment" {
+        fs::create_dir(dir.join("assets")).unwrap();
+        for face in ["Regular", "Italic", "BoldItalic"] {
+            let file = format!("Exeter-{face}.ttf");
+            fs::copy(
+                workspace_root().join("fonts/exeter").join(&file),
+                dir.join("assets").join(file),
+            )
+            .unwrap();
+        }
+    }
     if case == "Audio" {
         // A 500 Hz tone, sampled at 8 kHz. The player is muted.
         let size = 30 * 16_000_u32;
@@ -46,6 +65,13 @@ pub(in super::super) fn exercise_list_fixture(
             fs::write(dir.join("assets").join(name), include_bytes!("clip.mp4")).unwrap();
         }
         fs::write(dir.join("assets/broken.mp4"), "no film").unwrap();
+        if case == "VideoControls" {
+            fs::write(
+                dir.join("assets/cover.png"),
+                include_bytes!("assets/sender.png"),
+            )
+            .unwrap();
+        }
         if case == "VideoPart" {
             fs::write(
                 dir.join("assets/numbers.mp4"),
@@ -60,8 +86,14 @@ pub(in super::super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
     });
+    if case == "Share" {
+        manifest["grants"] = serde_json::json!(["fs.read app:/data"]);
+    }
     if matches!(case, "Tab" | "PressAtoms" | "GroupKeys") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
+    }
+    if case == "Region" {
+        manifest["host"]["macos"]["window"]["trafficLights"] = false.into();
     }
     if case == "Cancel" {
         manifest["host"]["macos"]["workspace"] = serde_json::json!({
@@ -88,7 +120,12 @@ pub(in super::super) fn exercise_list_fixture(
         // A background window draws its dialogs inside itself.
         matches!(
             case,
-            "Protocol" | "VideoPicture" | "DoubleClick" | "TitleSegments" | "Closing"
+            "Protocol"
+                | "VideoPicture"
+                | "DoubleClick"
+                | "TitleSegments"
+                | "Closing"
+                | "WorkerRestart"
         ),
     )
 }

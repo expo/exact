@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler IDs too. Those IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler and web build IDs too. The compiler's IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
 
 Choose a section by ID prefix.
 
@@ -1307,12 +1307,12 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Verification coverage is incomplete. finding, error; emitted by verify.
 
 ```text
-`exact verify` reports `incomplete` and exits non-zero whenever one or more
-in-scope facts or authored properties remain `unknown`.
-Each open claim names the obligation that would decide it — such as raising
-walk depth/state bounds or narrowing unbounded state iterations. Satisfy the
-named obligations and rerun `exact verify`. A claim that is `not proven` is
-a limit of the analysis that no edit removes, and is not counted here.
+`exact verify` exits nonzero for unknown claims. Raise the walk depth or bound
+a list as the claim suggests, then rerun it. A claim marked `not proven` is a
+limit of the analysis and does not count toward incomplete coverage.
+Plain `exact test` leaves `on ios` cases unknown. Run `exact test ios` on a Mac
+with Xcode. To read a label by hand, run `exact open ios /`, `exact show ios <id>`
+and `exact close ios`.
 
 Failing input:
   --- app.contract
@@ -2277,9 +2277,10 @@ Failing input:
   }
   $ exact build ios --sdk simulator
   $ exact dev ios --once
+  $ exact module test reader
   --- compiler-output
-  modules/reader/ios/Reader.swift:7:16: error: value of type 'String' has no member 'missingMethod'
-  --- modules/reader/ios/Reader.swift
+  modules/reader/apple/Reader.swift:7:16: error: value of type 'String' has no member 'missingMethod'
+  --- modules/reader/apple/Reader.swift
   import ExactAppModules
   
   import struct ExactModules.CallContext
@@ -2292,13 +2293,21 @@ Failing input:
   --- modules/reader/module.contract
   module:
     async normalize(value: string) -> string
+  --- modules/reader/tests/Reader.swift
+  import Testing
+  
+  @Test @MainActor func normalize() async throws {
+    try await withModule { call in
+      _ = try await call("normalize", #"{"value":"text"}"#)
+    }
+  }
 
 Its record:
   error[build.module-error] finding: An app module failed to compile
     [build.module-error] value of type 'String' has no member 'missingMethod'
-    at        modules/reader/ios/Reader.swift:7:16 (bytes 216..216)
+    at        modules/reader/apple/Reader.swift:7:16 (bytes 216..216)
     lost      The module did not compile.
-    fix       Correct the code at modules/reader/ios/Reader.swift:7 and try again: exact build ios --sdk simulator [a step to complete]
+    fix       Correct the code at modules/reader/apple/Reader.swift:7 and try again: exact build ios --sdk simulator [a step to complete]
     doc       diag/REFERENCE.md#build.module-error
 
 It has no machine-applicable fix: its fixes are steps to complete.

@@ -45,6 +45,8 @@ fn list(clip: [f32; 4], corners: Corners, over: &[Item]) -> Page {
         ],
         fades: vec![],
         apart: vec![],
+        lacks: vec![],
+        changes: vec![],
     }
 }
 

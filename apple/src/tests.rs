@@ -669,7 +669,7 @@ fn fixture_case(seed: bool) -> bool {
     true
 }
 
-fn pressed(session: &mut Session, test_id: &str) -> Verdict {
+pub(crate) fn pressed(session: &mut Session, test_id: &str) -> Verdict {
     let engine = session.engine().unwrap();
     let node = match engine.sync(Question::Find {
         test_id: test_id.into(),
@@ -682,12 +682,59 @@ fn pressed(session: &mut Session, test_id: &str) -> Verdict {
 }
 
 #[test]
+fn handoff_follows_each_windows_guarded_visit_and_back() {
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+  article "/articles/:id" window=reuse handoff=true
+  draft "/draft/:id" window=reuse handoff=false
+  restricted "/restricted" handoff=true
+    when visible else redirect home
+
+component App:
+  state visible = false
+  action edit:
+    nav = push(nav, "/draft/1")
+  view:
+    button press=edit testId="edit":
+      text "Edit"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let open = |id, url: &str| {
+        let mut s =
+            Session::boot_inputs::<true, false>(&plan, id, 390., 700., 17., Box::new(Measured))
+                .unwrap();
+        assert!(s.open(url), "{}", s.error);
+        s
+    };
+    let mut a = open(1, "/articles/1");
+    let mut b = open(2, "/articles/2");
+    let eligible =
+        |s: &mut Session| unsafe { exact_session_allows_handoff((s as *mut Session).cast()) };
+    assert!(eligible(&mut a) && eligible(&mut b));
+    assert_eq!(pressed(&mut a, "edit"), Verdict::Accepted);
+    assert_eq!(a.engine().unwrap().url(), "/draft/1");
+    assert!(!eligible(&mut a) && eligible(&mut b));
+    let engine = a.engine().unwrap();
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.url(), "/articles/1");
+    assert!(eligible(&mut a) && eligible(&mut b));
+    assert!(a.open("/restricted"));
+    assert_eq!(a.engine().unwrap().url(), "/");
+    assert!(!eligible(&mut a));
+}
+
+#[test]
 fn ordinary_session_delivers_window_intents_and_restores_the_route() {
     let plan = contract::compile(
         r#"
 routes nav:
   home "/"
-  note "/note" window=reuse
+  note "/note" window=reuse handoff=true
 
 component App:
   action popOut:
@@ -726,12 +773,14 @@ component App:
         assert!(!data.is_null() && len > 0);
         let snapshot = slice::from_raw_parts(data, len).to_vec();
         assert!(exact_session_open(raw, b"/".as_ptr(), 1));
+        assert!(!exact_session_allows_handoff(raw));
         assert!(exact_session_target_id(raw, &mut len).is_null());
         assert!(exact_session_restore_nav(
             raw,
             snapshot.as_ptr(),
             snapshot.len()
         ));
+        assert!(exact_session_allows_handoff(raw));
         let site = b"https://example.org";
         exact_session_set_webpage_origin(raw, site.as_ptr(), site.len());
         let id = exact_session_target_id(raw, &mut len);
@@ -1312,53 +1361,71 @@ fn app_intent_returns_the_count_it_presents_once() {
         r#"component App:
   state count = 0
   state last = ""
+  state sampled = 0
   tool addNote writes additive "Add a note by title." = addNote
     returns count
     fails when count == 2
   action addNote(title: string):
     count = count + 1
     last = title
+    sampled = performanceNow()
     haptic("success")
   view:
     main:
-      text `${count} ${last}`
+      text `${count} ${last} ${sampled}`
 "#,
     )
     .unwrap();
     let tool = plan.tools.pop().unwrap();
     let result = tool.returns.unwrap().0;
     let mut session =
-        Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
-    presented(&mut session);
+        Session::boot::<false>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
+
+    let loaded = session.engine().unwrap();
+    assert_eq!(
+        loaded.engine.live_clock(Box::new(|| 5000.)),
+        Verdict::Accepted
+    );
+    loaded.open("/").unwrap();
+
     let mut ignored = 0.;
     let mut failed = false;
-    assert!(!unsafe {
-        core_product::exact_session_tool(
-            &mut session,
-            tool.action.0,
-            u32::MAX,
-            u32::MAX,
-            ptr::null(),
-            0,
-            &mut ignored,
-            &mut failed,
-        )
-    });
-    assert!(!session.error.is_empty());
-    for (n, title) in [(1, "First"), (2, "Été"), (3, "Third")] {
-        let mut answer = 0.;
-        assert!(unsafe {
+    assert_eq!(
+        unsafe {
             core_product::exact_session_tool(
                 &mut session,
                 tool.action.0,
-                result,
-                tool.fails.unwrap().0,
-                title.as_ptr(),
-                title.len(),
-                &mut answer,
+                u32::MAX,
+                u32::MAX,
+                ptr::null(),
+                0,
+                &mut ignored,
                 &mut failed,
             )
-        });
+        },
+        core_product::ToolStatus::Invalid
+    );
+    assert!(!session.error.is_empty());
+    for (n, title) in [(1, "First"), (2, "Été"), (3, "Third")] {
+        let mut answer = 0.;
+        let mut input = vec![b's'];
+        input.extend_from_slice(&(title.len() as u64).to_le_bytes());
+        input.extend_from_slice(title.as_bytes());
+        assert_eq!(
+            unsafe {
+                core_product::exact_session_tool(
+                    &mut session,
+                    tool.action.0,
+                    result,
+                    tool.fails.unwrap().0,
+                    input.as_ptr(),
+                    input.len(),
+                    &mut answer,
+                    &mut failed,
+                )
+            },
+            core_product::ToolStatus::Accepted
+        );
         assert_eq!(failed, n == 2);
         assert!(session.error.is_empty());
         session
@@ -1367,7 +1434,13 @@ fn app_intent_returns_the_count_it_presents_once() {
             .engine
             .take_haptics(|_| panic!("tool played a haptic"));
         assert_eq!(answer, n as f64);
-        assert_eq!(drawn(&presented(&mut session)), format!("{n} {title}"));
+        // The first two calls precede the first window and its first acknowledgement.
+        if n == 2 {
+            assert!(session.open("exact3:///"));
+        }
+        if n >= 2 {
+            assert_eq!(drawn(&presented(&mut session)), format!("{n} {title} 5000"));
+        }
     }
 }
 

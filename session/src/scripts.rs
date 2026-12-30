@@ -3,6 +3,7 @@
 //! on a device: a function that waits in `fetch` keeps the calls after it waiting. The threads
 //! take turns, so a run never depends on timing.
 mod actor;
+pub(crate) mod sockets;
 
 use crate::carried::{failed, retired, Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
@@ -12,9 +13,11 @@ use actor::{Actor, Exchange, Input, Turn};
 use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
+use exact_js_ibex::actor::{ActorRead, ActorTicket};
 use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex::carrier::HostlessCarrier;
 use exact_js_ibex::upload;
+use sockets::Sockets;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -31,7 +34,8 @@ enum Command {
         source: String,
         args: Vec<u8>,
     },
-    Actor(Input),
+    /// An input of the actor at a time of the test.
+    Actor(f64, Input),
 }
 
 /// What the script did last.
@@ -169,9 +173,9 @@ impl Script {
                         source,
                         args,
                     } => Step::Replied(carrier.reply((&target, kind), &source, &args)),
-                    Command::Actor(input) => {
+                    Command::Actor(now_ms, input) => {
                         let actor = actor.get_or_insert_with(Actor::new);
-                        Step::Turned(actor.run(carrier.app(), input, local.as_deref()))
+                        Step::Turned(actor.run(carrier.app(), (now_ms, input), local.as_deref()))
                     }
                 });
             }
@@ -204,8 +208,8 @@ impl Script {
         self.steps.recv().unwrap_or_else(stopped)
     }
 
-    fn turn(&self, input: Input) -> Turn {
-        let _ = self.commands.send(Command::Actor(input));
+    fn turn(&self, now_ms: f64, input: Input) -> Turn {
+        let _ = self.commands.send(Command::Actor(now_ms, input));
         match self.next() {
             Step::Turned(turn) => turn,
             // The thread stopped.
@@ -280,8 +284,10 @@ impl Call {
 /// What the session decides for a script.
 pub(crate) trait Door {
     fn live(&self, ticket: Ticket) -> bool;
+    fn publish(&mut self, ticket: Ticket, read: ActorRead) -> bool;
     /// It grows with each reset of navigation, which ends the actor.
     fn epoch(&self) -> u64;
+    fn now_ms(&self) -> f64;
     /// The reply to a request, or `None` while the session holds it.
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
 }
@@ -314,7 +320,11 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     if let Some(scripts) = scripts {
         let parked = scripts.parked.as_ref().map(|(_, id, _)| *id);
         let requests = scripts.actor.fetches.keys().copied().chain(parked);
-        state.wait_for_scripts(scripts.unanswered().collect(), requests.collect());
+        // A function that waits in `fetch` keeps the timers and the sockets waiting too.
+        let actor = &scripts.actor;
+        let timer = actor.timer.into_iter().chain(actor.sockets.due());
+        let timer = timer.reduce(f64::min).filter(|_| scripts.parked.is_none());
+        state.wait_for_scripts(scripts.unanswered().collect(), requests.collect(), timer);
         let cancelled = std::mem::take(&mut scripts.cancelled);
         if let Some(carried) = carried {
             for key in cancelled {
@@ -357,9 +367,14 @@ struct Session {
     sources: Vec<String>,
     epoch: u64,
     /// The calls it has not answered, by key.
-    calls: BTreeMap<u64, Call>,
+    calls: BTreeMap<u64, (Call, Option<ActorTicket>)>,
     /// Its requests whose replies the session holds, by number.
     fetches: BTreeMap<u64, (Cause, SyncSender<Reply>, Exchange)>,
+    /// When its next timer is due.
+    timer: Option<f64>,
+    sockets: Sockets,
+    /// What the requests of a timer or a socket are reported under: the last call of this module.
+    caller: Option<Cause>,
 }
 
 /// The calls of one session. Its commands or test steps answer the requests.
@@ -401,7 +416,7 @@ impl Scripts {
     pub fn ask(&mut self, issued: Issued, Asked { key, source, args }: Asked) {
         let call = Call { key, issued };
         let job = if self.shares(&source) {
-            self.actor.calls.insert(key, call.clone());
+            self.actor.calls.insert(key, (call.clone(), None));
             let cause = Cause {
                 call,
                 refused: false,
@@ -421,6 +436,15 @@ impl Scripts {
             self.script.abandon();
             self.cancelled.push(call.key);
         }
+        self.actor.calls.retain(|&key, (call, reader)| {
+            if let Some(reader) = reader.take_if(|_| !live(call.ticket())) {
+                self.queue
+                    .push_front(Job::Actor(self.actor.caller.clone(), Input::Cancel(reader)));
+                self.cancelled.push(key);
+                return false;
+            }
+            true
+        });
         self.queue.retain(|job| {
             let Job::Function(call, ..) = job else {
                 return true;
@@ -435,14 +459,38 @@ impl Scripts {
 
     /// Run calls in order until one waits for a reply that the session holds.
     fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
+        let mut budget = exact_core_plan::TIMER_FIRE_LIMIT;
         while self.parked.is_none() {
             match self.queue.pop_front() {
                 Some(Job::Function(call, source, args)) => {
                     self.script.call(&call.issued, source, args);
                     self.follow(call, door, faults);
                 }
+                Some(Job::Actor(cause, Input::Read(key, reader))) => {
+                    if budget == 0 {
+                        let why = "The actor kept yielding values without waiting. Wait for an update before yielding another value.";
+                        if let Some(faults) = faults {
+                            faults.lock().error(why.into());
+                        }
+                        self.settle(key, failed("dataActor", why), faults);
+                        self.turn(cause, Input::Cancel(reader), door, faults);
+                    } else {
+                        budget -= 1;
+                        self.turn(cause, Input::Read(key, reader), door, faults);
+                    }
+                }
                 Some(Job::Actor(cause, input)) => self.turn(cause, input, door, faults),
-                None => break,
+                None => {
+                    let now = door.now_ms();
+                    let input = if let Some((id, event)) = self.actor.sockets.next(now, faults) {
+                        Input::Socket(id, event)
+                    } else if self.actor.timer.is_some_and(|due| due <= now) {
+                        Input::Timer
+                    } else {
+                        break;
+                    };
+                    self.turn(self.actor.caller.clone(), input, door, faults);
+                }
             }
         }
     }
@@ -464,6 +512,8 @@ impl Scripts {
     /// Drop the requests of the actor, and fail the calls it has not started.
     fn end_actor(&mut self, faults: Option<&Faults>) {
         self.actor.fetches.clear();
+        self.actor.timer = None;
+        self.actor.sockets = Sockets::default();
         let jobs = std::mem::take(&mut self.queue);
         for job in jobs {
             match job {
@@ -484,7 +534,11 @@ impl Scripts {
         faults: Option<&Faults>,
     ) {
         let reset = matches!(input, Input::Reset);
-        let turn = self.script.turn(input);
+        if let (Input::Call { .. }, Some(cause)) = (&input, &cause) {
+            self.actor.caller = Some(cause.clone());
+        }
+        let turn = self.script.turn(door.now_ms(), input);
+        self.actor.timer = turn.timer;
         // The call that sent these requests can throw for an earlier one of them, and so can the
         // calls that share its promise.
         let excused = cause.as_ref().and_then(|cause| {
@@ -497,11 +551,35 @@ impl Scripts {
         });
         let refused = cause.as_ref().is_some_and(|cause| cause.refused);
         for (key, reply) in turn.replies {
-            if let (Some(call), Some(faults)) = (self.actor.calls.get(&key), faults) {
+            if let (Some((call, _)), Some(faults)) = (self.actor.calls.get(&key), faults) {
                 let refused = refused || excused.is_some() && thrown(&reply) == excused.as_deref();
                 faults.lock().settled.insert(call.ticket(), refused);
             }
             self.settle(key, reply, faults);
+        }
+        for (key, reader, read) in turn.reads {
+            let Some((call, slot)) = self.actor.calls.get_mut(&key) else {
+                continue;
+            };
+            let ticket = call.ticket();
+            let end = matches!(read, ActorRead::End);
+            let accepted = door.live(ticket) && door.publish(ticket, read);
+            if accepted && !end && door.live(ticket) {
+                *slot = Some(reader.clone());
+                self.queue
+                    .push_back(Job::Actor(cause.clone(), Input::Read(key, reader)));
+            } else {
+                if !end {
+                    self.queue
+                        .push_front(Job::Actor(cause.clone(), Input::Cancel(reader)));
+                }
+                if !accepted && door.live(ticket) {
+                    self.settle(key, failed("dataActor", "Invalid iterator result"), faults);
+                } else {
+                    self.actor.calls.remove(&key);
+                    self.cancelled.push(key);
+                }
+            }
         }
         if let Some(faults) = faults {
             for why in turn.faults {
@@ -509,8 +587,20 @@ impl Scripts {
                 faults.lock().called("dataActor".into(), &Err(failure));
             }
         }
+        // A value can make a guard reset navigation. Retire this turn before taking
+        // the replacement calls that the reset released.
+        let epoch = door.epoch();
+        if epoch != self.actor.epoch {
+            self.follow_navigation(epoch, faults);
+            return;
+        }
         if turn.ended && !reset {
             self.end_actor(faults);
+        }
+        if !turn.ended {
+            for request in turn.sockets {
+                self.actor.sockets.request(request, door.now_ms(), faults);
+            }
         }
         let Some(cause) = cause else {
             return;
@@ -568,7 +658,7 @@ impl Scripts {
 
     /// Answer a call of the actor.
     fn settle(&mut self, key: u64, reply: Reply, faults: Option<&Faults>) {
-        if let Some(call) = self.actor.calls.remove(&key) {
+        if let Some((call, _)) = self.actor.calls.remove(&key) {
             self.finish(call, reply, faults);
         }
     }
@@ -618,7 +708,7 @@ impl Scripts {
             Job::Function(call, ..) => Some(call),
             Job::Actor(..) => None,
         });
-        let actor = self.actor.calls.values();
+        let actor = self.actor.calls.values().map(|(call, _)| call);
         parked.chain(queued).chain(actor).map(Call::ticket)
     }
 }

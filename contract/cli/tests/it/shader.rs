@@ -36,18 +36,18 @@ fn canvas(args: &str) -> String {
 }
 
 #[test]
-fn a_shader_canvas_is_named_by_its_id_and_drawn_on_the_web_and_android_only() {
+fn a_shader_canvas_is_named_by_its_id_and_needs_a_supported_host() {
     let app = App::new("shader-name");
     let plan = app
         .compile(&canvas(", renderScale=0.5, maxFps=30, playbackRate=rate"))
         .unwrap();
     assert_eq!(plan.str(plan.surfaces[0].name), "@exact/shader:fog");
     let file = app.0.join("app.plan");
-    for target in ["web", "android"] {
+    for target in ["web", "android", "ios", "macos"] {
         contract::check_plan_target(&plan, target, None, &file).unwrap();
         contract::preflight(&app.0, Some(target)).unwrap();
     }
-    for target in ["ios", "macos", "linux", "windows", "tvos"] {
+    for target in ["linux", "windows", "tvos"] {
         let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
         assert!(saved[0].message.contains("`shader`"), "{saved:?}");
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();

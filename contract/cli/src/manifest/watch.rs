@@ -31,17 +31,46 @@ impl WatchEntry {
 }
 
 impl Manifest {
+    /// The label below the phone's bundle ID, validated by `watch`.
+    pub fn watch_bundle_id_suffix(&self) -> &str {
+        self.json["watch"]["bundleIdSuffix"]
+            .as_str()
+            .unwrap_or("watchkitapp")
+    }
+
+    /// The simulator host's identifier can differ from the one in app.json.
+    pub fn watch_bundle_id(&self, phone: &str) -> String {
+        format!("{phone}.{}", self.watch_bundle_id_suffix())
+    }
+
     /// Read `watch`, whose kind is unique with every widget and activity.
     pub fn watch(&self) -> Result<Option<WatchEntry>, String> {
         let Some(value) = self.json.get("watch") else {
             return Ok(None);
         };
         let object = value.as_object().ok_or("watch must be an object")?;
-        if let Some(key) = object
-            .keys()
-            .find(|k| !["source", "component", "independent", "sync"].contains(&k.as_str()))
-        {
+        if let Some(key) = object.keys().find(|k| {
+            ![
+                "source",
+                "component",
+                "independent",
+                "sync",
+                "bundleIdSuffix",
+            ]
+            .contains(&k.as_str())
+        }) {
             return Err(format!("watch.{key} is unknown; remove it"));
+        }
+        if let Some(value) = object.get("bundleIdSuffix") {
+            let valid = value.as_str().is_some_and(|s| {
+                !s.is_empty()
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && !s.eq_ignore_ascii_case("share")
+                    && !s.eq_ignore_ascii_case("widgets")
+            });
+            if !valid {
+                return Err("Use ASCII letters, digits or hyphens for watch.bundleIdSuffix, without a leading dot. The names share and widgets are reserved.".into());
+            }
         }
         let independent = match object.get("independent") {
             Some(Value::Bool(value)) => *value,
@@ -171,6 +200,27 @@ mod tests {
 
     fn synced(sync: Value) -> Value {
         json!({"source": "watch.contract", "component": "AppWatch", "sync": sync})
+    }
+
+    #[test]
+    fn the_watch_suffix_keeps_the_companion_under_its_phone_id() {
+        let check = |suffix: Value| {
+            manifest(json!({"watch": {"source": "watch.contract", "component": "AppWatch", "bundleIdSuffix": suffix}})).watch()
+        };
+        assert!(check(json!("watch")).is_ok());
+        for invalid in [
+            json!(null),
+            json!(1),
+            json!(""),
+            json!(".watch"),
+            json!("a/b"),
+            json!("bad_id"),
+            json!("widgets"),
+            json!("Share"),
+        ] {
+            let error = check(invalid).unwrap_err();
+            assert!(error.contains("watch.bundleIdSuffix"), "{error}");
+        }
     }
 
     #[test]

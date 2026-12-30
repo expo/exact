@@ -455,6 +455,7 @@ export async function engine({
   };
   /*haptic{*/// How often a swipe that now stands at `x` crossed its knee, as `Paired` in the motion crate counts it.
   const crossings = (rule, x) => {
+    rule.position = x;
     const past = rule.sides.map(side => side * x - rule.knee);
     // 2 is past the knee and -2 short of it. 1 and -1 are the same for a drag that crossed
     // and has not gone `slack` on. A drag that began that near is at 0.
@@ -465,9 +466,10 @@ export async function engine({
     return rule.zones.filter((now, i) => now * before[i] < 0).length;
   };
   const vibrate = kind => globalThis.navigator?.vibrate?.(kind === 'commit' ? [12, 60, 12] : 12);
-  /*}else{*//*}haptic*//*}else{*//*}rules*/const gestureProgram = {
+  /*}else{*//*}haptic*//*}else{*//*}rules*/const programText = dsl => /*haptic{*/withoutCues(/*}else{*//*}haptic*/dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*/ ?? ''/*haptic{*/)/*}else{*//*}haptic*/;
+  const gestureProgram = {
     registerDsl(node, dsl) {
-      return w.m_gp_register_dsl?.(node, put(/*haptic{*/withoutCues(/*}else{*//*}haptic*/dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*/ ?? ''/*haptic{*/)/*}else{*//*}haptic*/)) ?? 0;
+      return w.m_gp_register_dsl?.(node, put(programText(dsl))) ?? 0;
     },
     registerSwipe(node, direction = 0, knee = 64, resistance = 0.2, committedTarget = null) {
       return w.m_gp_register_swipe?.(node, direction, knee, resistance, committedTarget != null ? 1 : 0, committedTarget ?? 0) ?? 0;
@@ -509,11 +511,16 @@ export async function engine({
       const id = handleBinding?.node ?? viewId(el);
       if (id == null) return () => {};
       const prevTouchAction = el.style?.touchAction ?? '';
-      if (!handleBinding && el.style) el.style.touchAction = gestureProgram.touchAction(id);
-      /*surface{*/
-      // Keep the browser's own spelling, or what it kept of a value that it refuses.
-      if (!handleBinding && el.style) el.$touchAction = el.style.touchAction;
-      /*}else{*//*}surface*/
+      if (!handleBinding && el.style) {
+        /*surface{*/const source = el.getAttribute?.('style');
+        /*}else{*//*}surface*/el.style.touchAction = gestureProgram.touchAction(id);
+        /*surface{*/
+        // Keep the browser's own spelling, or what it kept of a value that it refuses.
+        el.$touchAction = el.style.touchAction;
+        if (source) el.$touchStyle = [source, el.getAttribute('style')];
+        /*}else{*//*}surface*/
+      }
+
       const hitChainOf = (start) => {
         const chain = [];
         for (let cur = start; cur; cur = cur.parentElement) {
@@ -592,7 +599,9 @@ export async function engine({
           } else if (ev.type === 'commit') {
             if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 78 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
-              if (ev.wireKind === 9) targetEl.$swipe?.();
+              /*retune{*//*knee{*/// A smaller knee can commit on release without another move.
+              if ((ev.wireKind === 9 || ev.wireKind === 10) && sample?.isTrusted && targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
+              /*}else{*//*}knee*//*}else{*//*}retune*/if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
               else if (ev.wireKind === 11 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$detentrelease?.(v[0], v[1]);
               else if (ev.wireKind === 12 && Number.isFinite(v[0]) && Number.isFinite(v[1])) targetEl.$heightrelease?.(v[0], v[1]);
@@ -653,8 +662,10 @@ export async function engine({
         if (phase === 0) {
           /*percent{*/for (const key of hitChainOf(el)) {
             const box = views.get(key), dsl = box?.$gestureDsl;
-            if (!dsl?.includes('%') || box.$held()) continue;
-            const sized = withKnee(dsl, box.offsetWidth);
+            if (!dsl || box.$held()) continue;
+            /*retune{*/box.$swipeWidth = box.offsetWidth;
+            /*}else{*//*}retune*/if (!dsl.includes('%')) continue;
+            const sized = withKnee(dsl, box.$swipeWidth ?? box.offsetWidth);
             if (sized === box.$sized) continue;
             gestureProgram.cancelNode(key);
             /*rules{*/const first = /*}else{*//*}rules*/gestureProgram.registerDsl(key, box.$sized = sized);/*rules{*/
@@ -724,9 +735,12 @@ export async function engine({
         el.removeEventListener('pointerdown', onPointer);
         /*pinch{*/endPinches?.();
         /*}else{*//*}pinch*/if (contacts) stopTracking();
-        /*surface{*/if (!handleBinding) el.$touchAction = el.$live = undefined;
+        /*surface{*/if (!handleBinding) el.$touchAction = el.$touchStyle = el.$live = undefined;
         /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
-        if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
+        if (cancelNodeOnDetach) {
+          const batch = gestureProgram.cancelNode(id);
+          /*retune{*/if (batch.status & 4) dispatchBatch(batch);/*}else{*//*}retune*/
+        }
         else if (programId) gestureProgram.remove(programId);
         const set = gpDetachers.get(id);
         if (set) { set.delete(detach); if (!set.size) gpDetachers.delete(id); }
@@ -757,8 +771,11 @@ export async function engine({
       if (own === undefined) return;
       // The browser spells the attribute as `cssText` after each write of one property. The page's text
       // has no spaces, so it differs even when the page writes the very place where the finger is.
-      const written = el.getAttribute('style') !== style.cssText;
-      if (style.touchAction !== own) style.touchAction = own;
+      const source = el.getAttribute('style'), written = source !== style.cssText;
+      if (style.touchAction !== own) {
+        style.touchAction = own;
+        if (written && !live) el.$touchStyle = [source, el.getAttribute('style')];
+      }
       // During a drag the last authored height can differ from the one under the finger.
       const id = viewId(el);
       if (gpHeightNodes.has(id) && (live?.height
@@ -810,16 +827,27 @@ export async function engine({
       el.$gestureDetach = detach;
       return detach;
     },
-    /*haptic{*/// Whether `dsl` changes only what the swipes of `el` play. A held one goes on.
-    retune(el, dsl) {
-      const kept = [...rules.get(viewId(el))?.values() ?? []];
-      const rest = dsl => dsl && withoutCues(dsl).replace(/\s*([(),;=])\s*/g, '$1').trim();
-      if (!kept.length || !dsl || rest(el.$gestureDsl) !== rest(dsl)) return false;
-      for (const {haptic} of rulesOf(dsl, 0).values()) kept.shift().haptic = haptic;
-      el.$gestureDsl = dsl;
+    /*retune{*/retune(el, dsl) {
+      if (!dsl || !el.$gestureDsl) return false;
+      const id = viewId(el);
+      const old = el.$sized ?? el.$gestureDsl;
+      const next = /*liveKnee{*/withKnee(dsl, el.$swipeWidth) || /*}else{*//*}liveKnee*/dsl;
+      if (!w.m_gp_retune(id, put(programText(old) + '\0' + programText(next)))) return false;
+      /*rules{*/const updated = rulesOf(next, 0).values();
+      for (const [pid, rule] of rules.get(id)) {
+        const value = updated.next().value;
+        /*knee{*/if (el.$live?.translate?.[0] === pid) el.$began = !value.takesPress;
+        /*}else{*//*}knee*//*haptic{*/if (rule.knee !== value.knee || rule.haptic !== value.haptic || String(rule.sides) !== String(value.sides)) {
+          rule.zones = null;
+          if (rule.position != null) crossings(value, rule.position);
+        }
+        /*}else{*//*}haptic*/Object.assign(rule, value);
+      }
+      /*}else{*//*}rules*//*liveKnee{*/el.$sized = next;
+      /*}else{*//*}liveKnee*/el.$gestureDsl = dsl;
       return true;
     },
-    /*}else{*//*}haptic*/swipe(el) {
+    /*}else{*//*}retune*/swipe(el) {
       if (el.$swiping) return;
       el.$swiping = true;
       const id = viewId(el);
@@ -1026,8 +1054,8 @@ export async function mountMotion(root, options = {}) {
     /*photo{*/const name = el.getAttribute('data-transformdragfor');
     if (name) { updatePhoto(el, name, key, record); return; }
     /*}else{*//*}photo*/
-    /*haptic{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) record.dsl = dsl;
-    /*}else{*//*}haptic*/if (record && (!dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
+    /*retune{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) record.dsl = dsl;
+    /*}else{*//*}retune*/if (record && (!dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
       retire(el);
       record = undefined;
     }
@@ -1122,11 +1150,6 @@ export async function mountMotion(root, options = {}) {
     mo.flush();
     /*drag{*/resolveDrags();
     /*}else{*//*}drag*/  }
-  function collect(node, query, into) {
-    if (node.nodeType !== 1) return;
-    if (query === '*' || node.matches(query)) into.add(node);
-    for (const el of node.querySelectorAll(query)) into.add(el);
-  }
   function changed(mutations) {
     if (closed) return;
     const removed = new Set(), touched = new Set();
@@ -1142,14 +1165,23 @@ export async function mountMotion(root, options = {}) {
           for (const el of mutation.target.querySelectorAll('[data-transformdragfor]')) touched.add(el);
         }/*}else{*//*}photo*/
       } else {
-        for (const node of mutation.removedNodes) collect(node, '*', removed);
-        for (const node of mutation.addedNodes) collect(node, selector, touched);
+        for (const node of mutation.removedNodes) if (node.nodeType === 1) removed.add(node);
+        for (const node of mutation.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.matches(selector)) touched.add(node);
+          for (const el of node.querySelectorAll(selector)) touched.add(el);
+        }
       }
     }
-    for (const el of removed) if (records.has(el) && !root.contains(el)) retire(el);
+    // A registered element can lose its gesture attribute in the same batch that removes its parent.
+    if (removed.size) for (const el of records.keys()) if (!root.contains(el)) retire(el);
     for (const el of touched) if (root.contains(el)) update(el);
     if (touched.size) mo.flush();
-    /*drag{*/if (touched.size || [...removed].some(el => drags.has(el) || scopes.has(el))) resolveDrags();
+    /*drag{*/function moved(el) {
+      for (; el; el = el.parentElement) if (removed.has(el)) return true;
+      return false;
+    }
+    if (touched.size || removed.size && [...drags.keys(), ...scopes.keys()].some(moved)) resolveDrags();
     /*}else{*//*}drag*/}
   const observer = typeof MutationObserver === 'function' && root?.nodeType ? new MutationObserver(changed) : null;
   observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*surface{*/'style',/*}else{*//*}surface*//*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});

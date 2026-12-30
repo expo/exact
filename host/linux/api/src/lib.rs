@@ -20,6 +20,10 @@ mod motion;
 pub mod page;
 #[cfg(feature = "photos")]
 pub mod photos;
+#[cfg(feature = "picture-cache")]
+mod picture_cache;
+#[cfg(feature = "picture-cache")]
+pub use picture_cache::PictureCache;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
@@ -48,16 +52,16 @@ use format::{unpack, unpack_plan, validate_header};
 pub use frames::iframe;
 pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 #[cfg(feature = "photos")]
-pub use images::copied_png;
+pub use images::{copied_png, copied_raster};
 pub use images::{
     large_jpeg, open_window, origin as http_origin, own_dimensions, own_file, own_raster,
-    own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still, svg,
-    Images, Raster, Still, STILL_BYTES,
+    own_still, packaged_sources, png, png_pixels, raster, sources as image_sources, still,
+    still_size, svg, Images, Raster, Still, SOURCE_PICTURE, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 pub use remote::{
-    asks_by_post, invalid_socket_url, loopback_client, names_client, read_url, request_headers,
-    socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
+    asks_by_post, invalid_socket_url, loopback_client, names_client, picture_headers, read_url,
+    request_headers, socket_url, web_link, HEADERS_REPAIR, LOOPBACK_CLIENT_HEADER,
 };
 use remote::{network, window_sources};
 use serde::{Deserialize, Serialize};
@@ -179,6 +183,8 @@ pub enum Provider {
     MotionWindow(MotionWindow),
     Local,
     Reads,
+    #[cfg(feature = "picture-cache")]
+    CachedReads,
     Sends,
     LocalCommands,
     ReadsCommands,
@@ -191,6 +197,12 @@ pub fn reads_page(plan: &Plan) -> bool {
 
 pub fn before_unload(plan: &Plan) -> bool {
     exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
+}
+
+pub fn keydown(plan: &Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Key)
 }
 
 /// Whether a command only changes the colours of its window, so that a window without other
@@ -273,7 +285,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, module_commands, reads_formats,
     unsupported, DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
-    DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    DROP_REPAIR, HIDE_REPAIR, OPEN_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -359,6 +371,10 @@ fn describe_inner(
         payload,
         dev,
     };
+    #[cfg(feature = "picture-cache")]
+    {
+        app.images.cache = PictureCache::read(&json["host"]["linux"])?;
+    }
     let saves = app.provider(plan).submits() || plan.root_settings_required();
     if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
@@ -410,6 +426,7 @@ pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&WINDOW),
         styles: Some(&motion::STYLES),
+        columns: Some(exact_core_link::VISIBILITY_COLUMNS),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
@@ -420,13 +437,27 @@ pub fn status_item(plan: &Plan) -> bool {
 }
 
 /// A status item takes no room in the window, and can bring back a window that the app hides.
+/// The presenter of an `iframe` runs `openURL`.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = desktop_links();
+    #[cfg(feature = "reader")]
+    let links = match iframe(plan) {
+        true => exact_core_plan::Links {
+            native: Some(const { &WINDOW.with_web_links() }),
+            ..links
+        },
+        false => links,
+    };
     #[cfg(feature = "tray")]
     if status_item(plan) {
         const KEPT: &NativeTables = &WINDOW.with_kept_window();
+        #[cfg(feature = "reader")]
+        const OPENS: &NativeTables = &KEPT.with_web_links();
         return exact_core_plan::Links {
-            columns: Some(exact_core_link::STATUS_COLUMNS),
+            columns: Some(const { &exact_core_link::VISIBILITY_COLUMNS.with_status_items() }),
+            #[cfg(feature = "reader")]
+            native: Some(if iframe(plan) { OPENS } else { KEPT }),
+            #[cfg(not(feature = "reader"))]
             native: Some(KEPT),
             ..links
         };
@@ -454,6 +485,7 @@ use gestures::sheet_transitions;
 pub use gestures::*;
 
 fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), Refusals> {
+    presenter::check_geometry(p)?;
     if app.id.len() > 120
         || !app.id.contains('.')
         || app.id.split('.').any(|s| {
@@ -482,6 +514,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "photos")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
+    #[cfg(feature = "picture-cache")]
+    if let Some(cache) = &app.images.cache {
+        if app.id == "local.exact.app" {
+            return Err("Set a unique app.id in app.json for pictureCache.".into());
+        }
+        cache.check(p)?;
+        if presenter != Provider::CachedReads {
+            return Err("host.linux.pictureCache needs a single window with declared GET sources. Remove pictureCache for other presenters.".into());
+        }
+    }
     if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {
         let ordinary = presenter.before_unload();
         #[cfg(feature = "providers")]
@@ -534,7 +576,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "providers")]
     let collection = if let Some(row) = providers::WindowServices::for_app(app, p) {
         row.check(p, app.images.remote())?;
-        row.features.contains(&"origin")
+        row.collection()
     } else {
         collection
     };
@@ -584,6 +626,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        if keydown(p) {
+            return Err(presenter::KEYDOWN_REFUSAL.into());
+        }
+        if exact_core_plan::host_facts::reads_frames(p) {
+            return Err(
+                "A Linux game cannot read `exactFrames()`. Remove it from the game's Linux entry."
+                    .into(),
+            );
+        }
         let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
@@ -601,7 +652,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         world.descriptor().admit(p)?;
     }
     #[cfg(feature = "providers")]
-    let linked = matches!(app.payload, Some(Payload::Providers(_)));
+    let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
     if app.payload.is_some()
@@ -795,13 +846,23 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if has(PropId::NavigationKey) && !has(PropId::NavigationBack) {
             panes.extend(n.bindings.iter().map(|id| id.0));
         }
-        for prop in n
-            .bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .filter(|b| b.kind == BindingKind::Prop)
-        {
+        for id in n.bindings.iter() {
+            let prop = p.binding(id);
+            if prop.kind != BindingKind::Prop {
+                continue;
+            }
             match PropId::from_wire(prop.id) {
+                Some(PropId::TabIndex) => {
+                    if kind != NodeType::View
+                        || literal(PropId::SemanticTag, "dialog")
+                        || has(PropId::Popover)
+                        || exact_core_plan::binding_literal_value(p, &prop)
+                            != Some(exact_plan::Value::Number(0.))
+                    {
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view or remove `tabindex`.".into());
+                    }
+                    checked_bindings.insert(id.0);
+                }
                 Some(PropId::Type) if kind == NodeType::Control => {
                     control = exact_core_plan::direct(p.code(prop.expr), exact_plan::Opcode::Str)
                         .map(|id| p.str(exact_plan::StrId(id)));
@@ -1072,6 +1133,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Direction
                         | TextWrapStyle
                         | PointerEvents
+                        | TouchCallout
                         | ScrollPaddingTop
                         | ScrollPaddingRight
                         | ScrollPaddingBottom
@@ -1293,6 +1355,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Maxlength
                         | InputMode
                         | EnterKeyHint
+                        | HidesNavigationBar
                         | GroupedAction
                         | GroupedRowSeparator
                         | ListStyle

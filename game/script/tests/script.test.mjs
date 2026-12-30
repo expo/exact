@@ -1,11 +1,12 @@
 // The script game's runtime, check and drive, each held to a game that breaks its rule.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check, drive } from '../play.mjs';
 import { chance, gameOf, Play, unplain } from '../runtime.mjs';
-import { make, stageSources } from '../new.mjs';
+import { kit, make, STAGE, stageSources } from '../new.mjs';
+import { pageOf } from '../ship.mjs';
 import { told } from '../tool.mjs';
 import { facesOf } from '../touch.mjs';
 
@@ -87,7 +88,7 @@ test('update may ask where a place is through a camera it names', () => {
 
 test('dev serves a game that makes a path beside its export, and names the line of one that fails', async () => {
   const served = async parts => {
-    const [dir] = write(parts), child = Bun.spawn(['bun', join(import.meta.dir, '../tool.mjs'), 'dev', '0', '--dir', dir], { stdout: 'pipe' });
+    const [dir] = write(parts), child = Bun.spawn([process.execPath, join(import.meta.dir, '../tool.mjs'), 'dev', '0', '--dir', dir], { stdout: 'pipe' });
     try {
       const { value } = await child.stdout.getReader().read();
       return await (await fetch(/http\S+/.exec(new TextDecoder().decode(value))[0])).text();
@@ -214,3 +215,24 @@ test('a play file may play in the portrait size, and a game knows what the playe
   writeFileSync(join(dir, 'tall.js'), "export default player => { player.hold(); player.print(player.s.tall, player.s.using); player.again(1, { portrait: true }); player.print(player.s.tall); };");
   expect((await drive(dir, file, 'tall.js')).lines).toEqual(['tick 1  90 keys', 'tick 0  160']);
 });
+
+test('a control may name a shake, and only such a game reads the phone\'s motion', async () => {
+  const [dir, file] = write({ controls: "{ roll: ['Space', 'Shake'] }", update: "(s, g) => { s.x += g.move.x; if (g.pressed('roll')) s.x = 0; }" });
+  const said = await check(dir, file);
+  expect(said.shake).toBe(true);
+  expect(await pageOf(file, 'Game', said)).toContain('devicemotion');
+  expect(await pageOf(file, 'Game')).not.toContain('devicemotion');
+  const asked = await check(...write({ update: "(s, g) => { s.x += g.move.x; g.pressed('Shake'); }" })).catch(error => error);
+  expect(asked.problems?.join() ?? asked.message).toMatch(/asks for the control "Shake", which it does not declare/);
+}, 60_000);
+
+test('the kit of a made game builds the page of one with a shake', async () => {
+  const [dir] = write({ controls: "{ roll: ['Space', 'Shake'] }", update: "(s, g) => { s.x += g.move.x; if (g.pressed('roll')) s.x = 0; }" });
+  // The kit only copies the 3D stage, and this game has no scene.
+  const stage = join(dir, 'stage'); mkdirSync(stage);
+  for (const name of STAGE) writeFileSync(join(stage, name), '');
+  await kit(join(dir, '.engine'), stage);
+  const run = Bun.spawnSync([process.execPath, join(dir, '.engine/tool.mjs'), 'check', '--dir', dir]);
+  expect(`${run.stdout}${run.stderr}`).toContain('dist/index.html');
+  expect(readFileSync(join(dir, 'dist/index.html'), 'utf8')).toContain('devicemotion');
+}, 60_000);

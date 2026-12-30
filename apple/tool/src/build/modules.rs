@@ -16,9 +16,11 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
-    linux_library, repairs as surface_repairs, swift_hooks as surface_swift_hooks,
+    apple_shaders, canvas_refusals, capture_folders, capture_links, drawn_selector, draws_with_gpu,
+    given as given_to_surfaces, has_drawer, has_shader, hears_surfaces, linux_library,
+    repairs as surface_repairs, surface_args_header, swift_hooks as surface_swift_hooks,
     web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
+    CAPTURE_HEADER,
 };
 mod uniform;
 pub use uniform::uniform_archive;
@@ -62,6 +64,7 @@ pub use origin_product::{
     origin_session_links,
 };
 mod app_bytecode;
+pub mod app_code;
 pub use app_bytecode::admit_kept;
 
 pub mod actor;
@@ -71,11 +74,13 @@ pub use drag_files::emit_drag_files;
 pub use exact_apple_stamp::drag_files::{drag_reads, stage_file_reads};
 mod http_links;
 pub use http_links::{
-    app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
-    APP_HTTP_HEADER, APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+    app_download, app_http, app_socket, app_upload, http_reader_link, APP_DOWNLOAD_HEADER,
+    APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER, APP_SOCKET_STUB,
+    APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
 };
 
 pub(crate) mod activities;
+pub mod hover_look;
 pub mod measured;
 mod page;
 mod products;
@@ -102,6 +107,7 @@ mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub use widgets::tools::lower as lower_app_intents;
+mod push_answers;
 pub(crate) mod share_target;
 pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
@@ -117,7 +123,9 @@ pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
 pub(crate) use swift_hooks::bridge_events;
-pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
+pub use swift_hooks::window_hooks::{
+    emit_activity_hooks, emit_fitted_axis, emit_fold_hooks, SCROLL_EDGE_HOOKS,
+};
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, emit_slider_limits, frame_layer_hook,
     length_override, scene_catalogue, standalone_search_hooks, text_input_hints,

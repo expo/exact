@@ -30,11 +30,64 @@ fn fields(name: &str, props: &[FieldDecl], out: &mut String) {
     out.push_str("  }\n");
 }
 
-pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out: &mut String) {
+pub(super) fn emit(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    slots: bool,
+    out: &mut String,
+) {
+    // All sibling providers compile, including those that place children in
+    // other apps. Without a child in this plan the assignment is always empty.
+    if !slots && schema.views.iter().any(|v| v.slot) {
+        out.push_str(
+            r#"
+import SwiftUI
+public enum ExactSlotted: Identifiable {
+  public var id: UInt64 { switch self {} }
+  public var view: ExactSlotView { switch self {} }
+}
+@MainActor public final class ExactSlotView: ExactAppModules.ExactNativeView, ObservableObject {
+  #if os(macOS)
+    public func sizeThatFits(_ size: CGSize) -> CGSize { fittingSize }
+  #endif
+}
+#if os(macOS)
+  public struct ExactSlottedView: NSViewRepresentable {
+    private let child: ExactSlotted
+    public init(_ child: ExactSlotted) { self.child = child }
+    public func makeNSView(context: Context) -> ExactSlotView { child.view }
+    public func updateNSView(_ view: ExactSlotView, context: Context) {}
+  }
+#else
+  public struct ExactSlottedView: UIViewRepresentable {
+    private let child: ExactSlotted
+    public init(_ child: ExactSlotted) { self.child = child }
+    public func makeUIView(context: Context) -> ExactSlotView { child.view }
+    public func updateUIView(_ view: ExactSlotView, context: Context) {}
+  }
+#endif
+@MainActor open class ExactSlotInstance: ExactNativeInstance {
+  private var assigned = false
+  func assignEmptySlot() {
+    guard !assigned else { return }
+    assigned = true
+    slotChange([])
+  }
+  open func slotChange(_ assigned: [ExactSlotted]) {}
+}
+"#,
+        );
+    }
     for view in &schema.views {
         let class = swift_view(module, &view.name);
+        let base = if view.slot {
+            "ExactSlotInstance"
+        } else {
+            "ExactNativeInstance"
+        };
         writeln!(out,r#"
-@MainActor class {class}: ExactNativeInstance {{
+@MainActor class {class}: {base} {{
   static let tag = {:?}
   static func factory(_ make: @escaping ({provider_type}, ExactNativeEvents) -> {class}) -> ExactNativeFactory {{
     ExactNativeFactory(for: {provider_type}.self, firstFrame: true) {{ module, props, events in
@@ -58,12 +111,17 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out
             .collect::<Vec<_>>()
             .join(", ");
         let props = input(schema, &view.props);
+        let empty = if view.slot && !slots {
+            "\n    assignEmptySlot()"
+        } else {
+            ""
+        };
         writeln!(
             out,
             r#"  func update(_ props: Props) throws {{}}
   final override func setProps(_ raw: [String: String]) throws {{
     let bytes = try ExactNativeInstance.encodeProps(raw, structured: [{keys}])
-    try update(JSONDecoder().decode(Props.self, from: {props}))
+    try update(JSONDecoder().decode(Props.self, from: {props})){empty}
   }}"#
         )
         .unwrap();

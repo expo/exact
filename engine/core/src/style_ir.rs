@@ -7,8 +7,10 @@ const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
 const INHERITS_IMAGE_HEIGHT: u16 = 1 << 13;
 const DEFINITE_IMAGE_HEIGHT: u16 = 1 << 14;
 
+mod border;
 mod compute;
 use crate::SmallSort;
+pub use border::BorderPaint;
 pub use compute::BorderGrid;
 mod controls;
 mod face;
@@ -142,6 +144,7 @@ impl StylePropId {
     pub const MAX_TEXT_SIZE: Self = Self(109);
     pub const CONTENT_TRANSITION: Self = Self(111);
     pub const TEXT_DECORATION_COLOR: Self = Self(110);
+    pub const TEXT_UNDERLINE_OFFSET: Self = Self(112);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -155,10 +158,10 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_numerals) {
+    const LAST: Self = if cfg!(exact_decoration_ink) {
+        Self::TEXT_UNDERLINE_OFFSET
+    } else if cfg!(exact_numerals) {
         Self::CONTENT_TRANSITION
-    } else if cfg!(exact_decoration_ink) {
-        Self::TEXT_DECORATION_COLOR
     } else if cfg!(exact_text_limit) {
         Self::MAX_TEXT_SIZE
     } else if cfg!(exact_face_options) {
@@ -188,7 +191,9 @@ impl StylePropId {
             }
             Self::MAX_TEXT_SIZE => cfg!(exact_text_limit),
             Self::CONTENT_TRANSITION => cfg!(exact_numerals),
-            Self::TEXT_DECORATION_COLOR => cfg!(exact_decoration_ink),
+            Self::TEXT_DECORATION_COLOR | Self::TEXT_UNDERLINE_OFFSET => {
+                cfg!(exact_decoration_ink)
+            }
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
     }
@@ -224,7 +229,7 @@ impl StylePropId {
     }
 
     pub fn font_math(self) -> bool {
-        matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT)
+        matches!(self, Self::FONT_SIZE | Self::LINE_HEIGHT) || self.underline_offset()
     }
     pub fn scroll_spacing(self) -> bool {
         (Self::SCROLL_PADDING[0]..=Self::SCROLL_MARGIN[3]).contains(&self)
@@ -258,10 +263,6 @@ impl StylePropId {
     pub fn padding_side(self) -> Option<usize> {
         self.physical(Direction::Ltr).side(Self::PAD_TOP)
     }
-    pub fn admission_gap(self, value: StyleValue, control: bool) -> Option<&'static str> {
-        (control && self == Self::APPEARANCE && value == StyleValue::Keyword(1))
-            .then_some("layout.native-control-size")
-    }
     pub fn custom(token: u16) -> Result<Self, CoreFault> {
         if token >= 0x8000 {
             return Err(MalformedStyle);
@@ -286,9 +287,14 @@ impl StylePropId {
             || self.padding_side().is_some()
             || self.sizing()
     }
+    /// Whether this is the distance of an underline, in a product that links one.
+    pub fn underline_offset(self) -> bool {
+        cfg!(exact_decoration_ink) && self == Self::TEXT_UNDERLINE_OFFSET
+    }
     /// Properties whose computed length can depend on the box's resolved font.
     pub fn font_relative_length(self) -> bool {
         self.inset_length()
+            || self.underline_offset()
             || matches!(
                 self,
                 Self::ROW_GAP | Self::COLUMN_GAP | Self::LETTER_SPACING
@@ -298,7 +304,10 @@ impl StylePropId {
     pub fn accepts_font_relative(self, n: f32) -> bool {
         (self.font_relative_length() || self == Self::LINE_HEIGHT)
             && n.is_finite()
-            && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
+            && (n >= 0.
+                || self.signed_inset()
+                || self == Self::LETTER_SPACING
+                || self.underline_offset())
     }
     /// Whether a calculation on this property can hold the live number of a binding.
     pub fn accepts_math_input(self) -> bool {
@@ -406,8 +415,17 @@ impl StylePropId {
             Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
             #[cfg(exact_text_limit)]
             Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
+            #[cfg(all(exact_decoration_ink, exact_theme_modes))]
+            Self::TEXT_DECORATION_COLOR if matches!(v, ModeColor(1.., false)) => true,
             #[cfg(exact_decoration_ink)]
             Self::TEXT_DECORATION_COLOR => matches!(v, ColorPair(_)),
+            #[cfg(exact_decoration_ink)]
+            Self::TEXT_UNDERLINE_OFFSET => {
+                matches!(
+                    v,
+                    Auto | Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_)
+                )
+            }
             #[cfg(exact_text_fit)]
             Self::TEXT_FIT => {
                 matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
@@ -710,38 +728,6 @@ impl TokenWork {
     fn visit(&self) {
         #[cfg(debug_assertions)]
         self.0.set(self.0.get() + 1);
-    }
-}
-
-/// A border as a host paints it, a side at a time from the top.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BorderPaint {
-    /// Each side's painted width as bits, zero where it is not painted.
-    pub widths: [u32; 4],
-    /// Each painted side's light and dark colour.
-    pub colours: [(u32, u32); 4],
-    /// The painted sides whose colour is a role, which a scene row cannot carry.
-    pub roles: u8,
-}
-impl BorderPaint {
-    pub fn painted(&self) -> bool {
-        self.widths != [0; 4]
-    }
-    /// Each side's width in points and its light and dark colour, as a host paints them;
-    /// `None` where no side is painted. A painted side whose colour is a role is refused,
-    /// because a paint row cannot carry a role; a product host whose platform carries roles
-    /// publishes such a side as a colour role beside the paint instead.
-    pub fn sides(&self) -> Result<Option<[(f32, u32, u32); 4]>, &'static str> {
-        if !self.painted() {
-            return Ok(None);
-        }
-        if self.roles != 0 {
-            return Err("border needs a scene colour role");
-        }
-        Ok(Some(core::array::from_fn(|i| {
-            let (light, dark) = self.colours[i];
-            (f32::from_bits(self.widths[i]), light, dark)
-        })))
     }
 }
 
@@ -1389,7 +1375,7 @@ impl ComputedStyle {
             #[cfg(exact_numerals)]
             (P::CONTENT_TRANSITION, v) => self.set_extension(p, v)?,
             #[cfg(exact_decoration_ink)]
-            (P::TEXT_DECORATION_COLOR, v) => self.set_extension(p, v)?,
+            (P::TEXT_DECORATION_COLOR | P::TEXT_UNDERLINE_OFFSET, v) => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             #[cfg(exact_item_order)]

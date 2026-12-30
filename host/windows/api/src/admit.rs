@@ -4,23 +4,24 @@
 //! is therefore refused until a change adds it here with its behaviour.
 use crate::App;
 use exact_core_plan::{
-    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey,
+    native_tables::plan_uses_menu_placement, result_literals, AdmissionSite, BindingKey, Mounts,
     StyleColumn,
 };
-use exact_kernel_style::{style::theme::typeface, StyleValue};
-use exact_plan::{
-    BindingKind, BindingsRow, EventKind, FamiliesId, NodesId, NodesRow, Plan, StackMemberKind,
-    Value,
-};
+use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+
+mod family;
+use family::draws_family;
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Runner {
     Plain,
     Standard,
+    #[cfg(feature = "picture-cache")]
+    PictureCache,
     Script,
     /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
     Web,
@@ -31,7 +32,8 @@ pub enum Runner {
 }
 
 impl Runner {
-    pub const ALL: [Self; 6] = [
+    /// What `exact setup` asks for. `PictureCache` is installed only for the apps that name it.
+    pub const GENERAL: [Self; 6] = [
         Self::Plain,
         Self::Standard,
         Self::Script,
@@ -44,6 +46,8 @@ impl Runner {
         match self {
             Self::Plain => "plain",
             Self::Standard => "standard",
+            #[cfg(feature = "picture-cache")]
+            Self::PictureCache => "picture-cache",
             Self::Script => "script",
             Self::Web => "web",
             Self::Streams => "streams",
@@ -78,6 +82,7 @@ const ANY: &[StyleId] = {
     use StyleId::*;
     &[
         Mode,
+        TouchCallout,
         Width,
         Height,
         MinWidth,
@@ -130,6 +135,9 @@ const ANY: &[StyleId] = {
         ScrollSnapAlign,
         BackgroundColor,
         Opacity,
+        Scale,
+        // Each change shows at once, which `none` asks for.
+        Transition,
         BorderWidthTop,
         BorderWidthRight,
         BorderWidthBottom,
@@ -228,6 +236,7 @@ const VALUES: &[(StyleId, &[&str])] = {
         (OverflowWrap, &["break-word", "anywhere"]),
         // A grouped list asks for the platform's corners, which are round here.
         (CornerShape, &["round", "squircle"]),
+        (Transition, &["none"]),
     ]
 };
 
@@ -302,6 +311,7 @@ const FIELD: &[PropId] = {
         Placeholder,
         InputMode,
         EnterKeyHint,
+        HidesNavigationBar,
         Autocapitalize,
         Autocomplete,
         Autocorrect,
@@ -375,6 +385,7 @@ const EVENTS: &[EventKind] = {
         Press,
         Key,
         Navigate,
+        Reachstart,
         Reachend,
         Hover,
         Pointerdown,
@@ -409,7 +420,10 @@ const COMMANDS: &[(&str, u64)] = &[
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
     ("preventDefault", 0),
+    ("stopPropagation", 0),
     ("scrollIntoView", 4),
+    ("scrollBy", 2),
+    ("scrollBy", 3),
     ("showModal", 1),
     ("close", 0),
     ("close", 1),
@@ -420,10 +434,12 @@ const COMMANDS: &[(&str, u64)] = &[
     ("copyText", 1),
     ("openURL", 1),
     ("saveFile", 4),
+    ("showFile", 2),
     ("setScheme", 1),
     // The engine runs it, so no host sees the command.
     ("setMode", 2),
     ("setLocale", 1),
+    (exact_plan::FORGET, 1),
     // The third argument says that it goes to an `iframe`.
     ("postMessage", 3),
     ("reload", 2),
@@ -457,12 +473,16 @@ const STANDARD: &[&str] = &[
     "packed fonts",
     "the marks of a slider",
     "pictures downloaded by TypeScript",
-    "dialog backdrops",
+    "dialog backdrops with blur",
     "fitted frames",
     "links to the browser",
     "search tabs",
     "a client header to loopback",
     "a page that asks with POST",
+    "pictures that a source answers",
+    "what a scaled box holds",
+    "inputmode on a surface",
+    "scrollMetrics",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -481,6 +501,9 @@ struct Report<'a> {
     /// The page has a control that the plain program does not draw.
     controls: bool,
     head: bool,
+    /// Some box has a `scale`.
+    scales: bool,
+    uniform: bool,
     /// The menus that buttons in the notification area open.
     menus: BTreeSet<&'a str>,
     /// The ids that `interestfor` names, and the elements that have them.
@@ -576,6 +599,38 @@ impl Report<'_> {
         around.iter().any(presses).then_some(INNER_FOCUS)
     }
 
+    /// Whether an element that Windows cannot scale has a `scale` or stands in a box with one.
+    fn misplaced(&self, id: NodesId, kind: NodeType, node: &NodesRow) -> bool {
+        let dialog =
+            |node: &NodesRow| literal(self.plan, node, PropId::SemanticTag) == Some("dialog");
+        let leaves = |b: BindingsRow| {
+            let flows = |v: &Value| matches!(v.as_str(), Some("static" | "relative" | "absolute"));
+            let values = exact_core_plan::literal_values(self.plan, &b);
+            b.is_style(StyleId::PositionType) && !values.is_some_and(|all| all.iter().all(flows))
+        };
+        let unscaled = match kind {
+            // Windows places an editor, a web view or a surface over the frame.
+            NodeType::TextInput | NodeType::WebView | NodeType::Canvas => true,
+            NodeType::ScrollView | NodeType::List => true,
+            NodeType::Control => literal(self.plan, node, PropId::Type) == Some("range"),
+            _ => dialog(node) || exact_core_plan::node_bindings(self.plan, node).any(leaves),
+        };
+        if !unscaled {
+            return false;
+        }
+        // A dialog cuts off its own path. Other calls can still be in a scaled box.
+        let mut cache = Default::default();
+        let mounts: Mounts = Mounts::new(self.plan, &mut cache);
+        let stop = |id, _, _| dialog(&self.plan.node(id));
+        mounts
+            .ancestors_until(Some(id), None, None, stop)
+            .into_iter()
+            .any(|id| {
+                exact_core_plan::node_bindings(self.plan, &self.plan.node(id))
+                    .any(|b| b.is_style(StyleId::Scale))
+            })
+    }
+
     /// Whether a key can come to an element: it, or one inside it, can have the focus.
     fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
         let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
@@ -667,10 +722,28 @@ impl Report<'_> {
                 self.refuse(HINT.into(), Some(site));
             }
         }
+        if self.scales && self.misplaced(id, kind, node) {
+            self.refuse(SCALED.into(), Some(site));
+        }
         let tip = self.tips.contains(&id);
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if canvas && binding.is_prop(PropId::InputMode) {
+                // This hint opens a software keyboard on Android. The Windows drawer
+                // keeps receiving physical keys in either mode.
+                let modes = exact_core_plan::literal_values(self.plan, &binding);
+                let supported = |value: &Value| {
+                    value.as_str().is_some_and(|s| {
+                        s.eq_ignore_ascii_case("text") || s.eq_ignore_ascii_case("none")
+                    })
+                };
+                if !modes.is_some_and(|all| all.iter().all(supported)) {
+                    let why = "Use `text` or `none` for `inputmode` on a canvas.";
+                    self.refuse(why.into(), Some(site));
+                }
+                continue;
+            }
             if canvas && binding.is_style(StyleId::TouchAction) {
                 let value = exact_core_plan::literal_value(self.plan, &binding);
                 if !matches!(
@@ -684,7 +757,9 @@ impl Report<'_> {
                 continue;
             }
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
-                if !exact_core_plan::shrinks_one_line(self.plan, id, &binding, leaf) {
+                let mut cache = Default::default();
+                let mounts: Mounts = Mounts::new(self.plan, &mut cache);
+                if !exact_core_plan::shrinks_one_line(&mounts, id, &binding, leaf) {
                     self.refuse(FIT.into(), Some(site));
                 }
                 continue;
@@ -854,7 +929,15 @@ impl Report<'_> {
                 let message = format!("Windows does not draw `{name}` on this element.");
                 return self.refuse(message, Some(site));
             }
+            // Each button of a uniform app has one (LLP 1172.023.007 D7). It is not drawn yet.
+            None if self.uniform && style == StyleId::PressBackgroundColor => (),
             None if !ANY.contains(&style) => {
+                if style == StyleId::SymbolScale {
+                    return self.refuse(
+                        "Remove `-exact-symbol-scale` from the Windows entry. Only iOS and macOS draw a symbol at another scale of its font.".into(),
+                        Some(site),
+                    );
+                }
                 if style == StyleId::MaxTextSize {
                     return self.refuse(
                         "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),
@@ -866,6 +949,8 @@ impl Report<'_> {
                     message.push_str(" Remove `rotate` from the Windows entry.");
                 } else if style == StyleId::TextDecorationColor {
                     message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
+                } else if style == StyleId::TextUnderlineOffset {
+                    message.push_str(" Remove it from the Windows entry. The underline is where the font puts it.");
                 } else if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }
@@ -876,7 +961,10 @@ impl Report<'_> {
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.
             let values = result_literals(self.plan, b.expr);
-            if !values.is_some_and(|all| all.iter().all(|v| draws_family(self.plan, v))) {
+            // A uniform app has a font of its own for its headings and buttons.
+            let title = |v: &Value| self.uniform && v.as_str() == Some("-exact-title");
+            let drawn = |v: &Value| title(v) || draws_family(self.plan, v);
+            if !values.is_some_and(|all| all.iter().all(drawn)) {
                 self.refuse(FONT.into(), Some(site));
             }
         }
@@ -918,48 +1006,14 @@ fn css(style: StyleId) -> String {
     out
 }
 
-/// Whether a `font-family` value is drawn in the font it asks for. A literal is a stack of the
-/// plan (LLP 1019 D1). One read through a derive is still the text that was written.
-fn draws_family(plan: &Plan, value: &Value) -> bool {
-    use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
-    // The plan starts with one stack for each generic family. The painter draws a longer list
-    // in the system font, unless the app packs a font.
-    let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
-    let packed = |id: FamiliesId| plan.familie(id).faces.len != 0;
-    let drawn = |id: usize| {
-        let stack = plan.stacks.get(id);
-        let first = stack.and_then(|stack| stack.members.iter().next());
-        let first = first.map(|id| plan.stack_member(id));
-        id < 8 || first.is_some_and(|m| system(m.kind) || m.family.is_some_and(packed))
-    };
-    if let Value::Number(n) = value {
-        return drawn(*n as usize);
-    }
-    // No value and a CSS-wide word both leave the default font.
-    let Some(text) = value.as_str().map(str::trim) else {
-        return true;
-    };
-    // A design's token of kind 6 is a family. One of kind 5 is a `font` that can name one.
-    let mut theme = plan.theme.iter();
-    let token = theme.find(|row| matches!(row.kind, 5 | 6) && plan.str(row.name) == text);
-    let family = match token {
-        Some(row) if row.kind == 5 => typeface::parts(plan.str(row.value)).and_then(|p| p.family),
-        Some(row) => Some(plan.str(row.value)),
-        None => Some(text),
-    };
-    let word = |word: &&str| text.eq_ignore_ascii_case(word);
-    StyleValue::text_unsets(text, StyleId::FontFamily)
-        || ["initial", "revert", "revert-layer"].iter().any(word)
-        || family
-            .and_then(|family| exact_core_link::font_stack(plan, family.trim()))
-            .is_some_and(|id| drawn(id.into()))
-}
-
 const FONT: &str =
     "Windows draws the families that the app declares with `font`, and the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with a declared family, `system-ui` or `sans-serif`.";
 
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
+
+const SCALED: &str =
+    "Windows does not scale a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or a sticky or fixed box. Move `scale` to a box without these elements. A `dialog` cannot have `scale` and ignores it on an outer box.";
 
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
@@ -1026,6 +1080,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         refusals: Vec::new(),
         controls: false,
         head: false,
+        scales: plan.bindings.iter().any(|b| b.is_style(StyleId::Scale)),
+        uniform: app.uniform,
         menus: plan
             .nodes
             .iter()
@@ -1117,13 +1173,33 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         outside |= matches!(
             (name, arity),
             (
-                "blur" | "copyText" | "hideWindow" | "openURL" | "saveFile" | "setScheme",
+                "blur"
+                    | "copyText"
+                    | "hideWindow"
+                    | "openURL"
+                    | "saveFile"
+                    | "showFile"
+                    | "setScheme",
                 _
             ) | ("close" | "focus", 0)
         );
         if name == "hideWindow" && !app.window.keep_running && !status {
             report.refuse(
                 "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
+                None,
+            );
+        }
+        #[cfg(not(feature = "preview"))]
+        if name == "showFile" {
+            report.refuse(
+                "Use the standard Windows runner for `showFile`.".into(),
+                None,
+            );
+        }
+        #[cfg(feature = "preview")]
+        if name == "showFile" && app.preview_reads().next().is_none() {
+            report.refuse(
+                "`showFile` needs a read grant in app.json, such as `fs.read app:/data`.".into(),
                 None,
             );
         }
@@ -1195,18 +1271,26 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(format!("{message} {}.", repair.unwrap_or_default()), None);
         }
         if exact_plan::host_owned_source(name)
+            && !(plan.type_(resource.ty).fields.len == 1
+                && exact_core_plan::visible_rows(plan, &resource).is_some())
             && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
-            && !["exactTime", "exactPage", "exactViewport"].contains(&name)
+            && ![
+                "exactTime",
+                "exactPage",
+                "exactViewport",
+                exact_plan::FRAMES,
+            ]
+            .contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::geometry_tab_presentation(plan, &resource) {
+                message.push_str(" Only UIKit and AppKit report `tabBarPlacement` and `isTabBarShowingSections`. Omit these fields and always show the page shortcuts.");
+            }
             if exact_core_plan::geometry_tab_accessory(plan, &resource) {
                 message.push_str(" Only UIKit reports `tabAccessoryEnvironment`. Omit this field and use an accessory layout that fits both placements.");
             }
             if exact_core_plan::geometry_size_classes(plan, &resource) {
                 message.push_str(" Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Remove the geometry resource here or use the width and height of `exactViewport()` for window breakpoints.");
-            }
-            if exact_core_plan::visible_rows(plan, &resource).is_some() {
-                message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
             }
             if let Some(repair) = exact_core_plan::lists::repair_for(&format!("resource.{name}")) {
                 message.push_str(&format!(" {repair}."));
@@ -1274,19 +1358,26 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
+        // A compile for Windows accepts this address only for a request that Windows never makes.
+        if plan.str(request.origin) == Plan::SERVING_ORIGIN
+            && plan.page_platform() == Some("windows")
+        {
+            continue;
+        }
         if exact_linux_api::socket_message(&app.streams, plan, &request) {
             continue;
         }
         let headers = exact_linux_api::request_headers(plan, &request);
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => headers || exact_linux_api::sends_headers(&app.streams, plan, &request),
+            ("GET", "") => {
+                headers
+                    || exact_linux_api::picture_headers(plan, &request)
+                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
+            }
             ("POST" | "PATCH", "" | "json") => headers,
             _ => false,
         };
-        if !sent
-            || plan.str(request.origin) == Plan::SERVING_ORIGIN
-            || !exact_linux_api::declared_url(&app.streams, plan, &request)
-        {
+        if !sent || !exact_linux_api::declared_url(&app.streams, plan, &request) {
             if let Some(why) = exact_linux_api::invalid_socket_url(url) {
                 report.refuse(format!("Windows cannot open `{url}`. {why}"), None);
                 continue;
@@ -1296,6 +1387,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
+    }
+    #[cfg(feature = "picture-cache")]
+    if let Err(message) = app.check_picture_cache(plan, calls, frames) {
+        report.refuse(message, None);
     }
     if let Err(message) = app.check_id(plan) {
         report.refuse(message, None);
@@ -1315,11 +1410,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     // The engine's own checks cover expressions, sources and layout. Only the
     // standard program links data sources and the host's facts.
-    let links = exact_core_link::dynamic(StyleColumn::Neutral);
+    const PLAIN: exact_core_plan::Links = exact_core_link::dynamic(StyleColumn::Neutral);
     let bare = exact_core_plan::Links {
+        native: Some(&const { PLAIN.native.unwrap().with_windows_display(false) }),
         data: None,
         fetches: None,
-        ..links
+        ..PLAIN.with_windows_events()
     };
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))
@@ -1338,7 +1434,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || art
         || controls
         || frames
-        || fonts;
+        || fonts
+        || report.scales
+        || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
@@ -1346,15 +1444,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
-    let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
-        .with_windows_fields(true)
-        .with_clipboard_writer(true)
-        .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
+    const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+    let links = exact_core_plan::Links {
+        native: Some(&const { DESKTOP.native.unwrap().with_windows_display(true) }),
+        ..DESKTOP
+    }
+    .with_windows_events()
+    .with_clipboard_writer(true)
+    .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
     match supported(links.admit_selected::<true>(plan)) {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),
+        #[cfg(feature = "picture-cache")]
+        Ok(()) if app.picture_cache.is_some() => Ok(Runner::PictureCache),
         Ok(()) => Ok(Runner::Standard),
         Err(message) => {
             let mut found = Vec::new();

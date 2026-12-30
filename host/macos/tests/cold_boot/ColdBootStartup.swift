@@ -13,6 +13,7 @@ extension ExactMacAppDelegate {
   func watchMacActivation() { fatalError() }
   func updateMacActivation() { fatalError() }
 }
+let macosCanHideButtons = true
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true
 let macosUsesOrigin = false
@@ -20,6 +21,7 @@ let macosHasMultiWindow = CommandLine.arguments.contains("--fail-app")
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
+let readsOrientation = false
 let readsNativeChain = false
 let readsFullscreen = false
 let readsScreenReader = false
@@ -107,6 +109,7 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacListDelete(to menu: NSMenu) {}
 @MainActor func addMacPlainPaste(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
+@MainActor func finishMacStreams() {}
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
   -> NSApplication.TerminateReply
 {

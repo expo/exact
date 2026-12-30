@@ -35,7 +35,7 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 The beta waiver pending owner ratification covers standalone iOS and macOS
 development apps. In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming one or more Contract app sources exported by `app.ts`.
+`sources` array naming 1 to 32 distinct Contract app sources exported by `app.ts`.
 The worker selects by source name and runs all of them in one realm, so a
 read sees what a write left in module state. Every other export keeps the
 fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
@@ -52,12 +52,15 @@ Closing the session or replacing the worker on reload, update or rollback
 ends the instance. Queued calls cannot start in the replacement.
 
 The pump records the epoch of each outgoing actor ticket. It sends every
-completion through `Engine::deliver` with the original capability, replacing
-a retired actor's result with a source-named failure. Ordinary replies pass
-through unchanged. The engine decides whether the caller can still receive
-the answer. A provider operation belongs to the actor instance so that losing
-one caller does not strand others waiting on the same promise. The same
-ownership covers the actor's outstanding HTTP requests. A reset cancels
+completion through the engine with the original capability. A reset can
+overtake a resource call before the worker knows whether it returns an
+iterator. A resource that still awaits that call asks again on a fresh ticket
+(LLP 1209.001 D1). For a mutation, a page or an `each` member, the pump
+replaces the retired actor's result with a source-named failure. Replies
+from outside the actor pass through unchanged. The engine decides whether
+the caller can still receive the answer. A provider operation belongs to the
+actor instance so that losing one caller does not strand others waiting on
+the same promise. The actor also owns its outstanding HTTP requests. A reset cancels
 their tasks and retires their promises even if a network reply is in transit.
 
 `exact test` runs the actor too, on the one thread of the session's
@@ -66,8 +69,10 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-This slice uses request and reply only. The wider wire protocol below
-remains unmeasured. LLP 1209.001 D1 specifies the supported operations and
+On the web, in standalone iOS and macOS development apps and in `exact test`,
+a resource can read successive answers from an actor's async iterator
+(LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
+LLP 1209.001 D1 specifies the supported operations and
 the effect of a failure.
 
 #### Design
@@ -174,7 +179,7 @@ Apply the same rule to standalone test entries. A local binding
 named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 `typeof Intl.NumberFormat` evaluates `Intl` and requires it.
 
-The `timers` grant is for stateful actors (LLP 1209.001 D1). Native builds and `exact test` reject it on a stateless app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
+The timers of a stateful actor need no grant (LLP 1209.001 D1). Native builds and `exact test` reject the `timers` grant on an app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
 
 A `net.fetch` grant cannot enable a global `fetch`. Check and build warn at an unused `app.ts` grant and direct the author to a Contract `source` with a `url` (LLP 1162.001). Omit the warning when the grant covers a declared source's origin, a native operation in use requires it, or the entry or a relative dependency imports `exact:http` or `exact:fetch` as a value (LLP 1209.001 D1).
 

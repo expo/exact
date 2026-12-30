@@ -232,7 +232,7 @@ final class SessionView: UIView {
   var publication = initialPublication(SessionView.self)
   var acknowledgement: CFRunLoopObserver?
   #if DIALOG_COMMANDS
-    var heldDialogPresses: [() -> Void] = []
+    var heldDialogPresses: [(Bool) -> Void] = []
   #endif
   #if RESIDENT && (DIALOG_COMMANDS || BACK_GUARDS)
     var dialogFeatures = 0
@@ -261,7 +261,12 @@ final class SessionView: UIView {
     #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
       var changeDrafts: [UInt32: FieldChangeDraft] = [:]
     #endif
-    var composingFields: [UInt32: FieldComposition] = [:], postedRuns = 0
+    var composingFields: [UInt32: FieldComposition] = [:]
+  #endif
+  #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
+    var postedRuns = 0
+  #else
+    var postedRuns: Int { 0 }
   #endif
   var applyingRevision = false, joinsLayout = false
   #if FIELD_KEYS
@@ -571,6 +576,7 @@ final class SessionView: UIView {
             committed = true
             followActivities(self)
             attachRangeReader(self, raw)
+            resumeCanvasLaunch(self)
             #if !VIEWPORT
               take()
             #endif
@@ -666,6 +672,7 @@ final class SessionView: UIView {
   }
   override func layoutSubviews() {
     super.layoutSubviews()
+    installPointerTips(self)
     #if APPEARANCE
       if needsAppearanceRefresh {
         needsAppearanceRefresh = false
@@ -885,6 +892,8 @@ final class SessionView: UIView {
       fieldValues.removeAll()
       dirtyFields.removeAll()
       composingFields.removeAll()
+    #endif
+    #if FIELD || (CAPTURED_SHOWN && CAPTURED_CLOCK)
       postedRuns = 0
     #endif
     detachAllGestureBridges()
@@ -911,6 +920,7 @@ final class SessionView: UIView {
       disposeSplitHost()
       modals.dispose()
       routeDetents.removeAll()
+      disposeWindowHost()
       windowHost = nil
       navigation.values.forEach {
         $0.delegate = nil
@@ -1076,6 +1086,7 @@ private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
 
 /// `Moments.swift` has the functions of this kind for what an app links.
 private func closeLinkedHosts(_: some UIView) {}
+@inline(__always) private func installPointerTips(_: some UIView) {}
 
 private func closeAuthHost(_: some UIView) {}
 
@@ -1166,3 +1177,5 @@ private func moveIntersections(_: some UIView, _: UInt32?) {}
 
 @inline(__always) private func disposeStatusBarPorts(_: some UIView) {}
 @inline(__always) private func disposeSuggestions<T>(_: T) {}
+
+@MainActor private func resumeCanvasLaunch(_: some UIView) {}

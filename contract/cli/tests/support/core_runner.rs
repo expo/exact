@@ -47,6 +47,11 @@ pub use test_kernel::{
     first_scene, Frame, Kernel, Mono, NodeRef, Offer, SortedMap, TestKernel, TestNodeRef, ViewId,
 };
 
+const REGION_ROWS: u32 = exact_core_plan::UNREAD_ROWS
+    | exact_core_plan::GUARD_CALLS
+    | exact_core_plan::IMAGES
+    | exact_core_plan::CONTROLS;
+
 pub fn from_plan_viewport(
     plan: Plan,
     session: u64,
@@ -86,15 +91,9 @@ fn build_engine(
         | exact_core_plan::IMAGES
         | exact_core_plan::CONTROLS;
     links.regions = Some(exact_core_plan::delivering(
-        exact_core_plan::tab_regions_with::<
-            {
-                exact_core_plan::UNREAD_ROWS
-                    | exact_core_plan::GUARD_CALLS
-                    | exact_core_plan::IMAGES
-                    | exact_core_plan::CONTROLS
-            },
-        >()
-        .with_descriptions(),
+        exact_core_plan::tab_regions_with::<REGION_ROWS>()
+            .with_paragraphs::<{ REGION_ROWS | exact_core_plan::COMPONENTS }>()
+            .with_descriptions(),
         |program, p, region, scope, kept| {
             exact_core_plan::delivered_tabs(program, p, region, scope, kept, |p, region| {
                 exact_core_plan::delivered_regions(p)

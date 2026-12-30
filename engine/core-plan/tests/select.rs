@@ -174,3 +174,37 @@ fn every_host_takes_headings_and_second_lines() {
     let report = DYNAMIC.admit_on(Gtk, &fixed, |_, _| {}).unwrap();
     assert!(report.missing.is_empty(), "{:?}", report.missing);
 }
+
+#[test]
+fn saved_reminder_events_require_a_declared_provider() {
+    use exact_core_plan::AdmissionHost::Portable;
+    let entry =
+        std::path::Path::new("../../modules/packages/notifications/tests/shows/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let mut plan = Plan::decode(&plan.encode()).unwrap();
+    let row = plan.module_events[0].clone();
+    let name = plan.str(plan.action(row.action).name).to_owned();
+    assert!(exact_core_plan::host_facts::reads_window_visibility(&plan));
+    for host in [UIKit, AppKit, Portable] {
+        plan.module_events[0] = row.clone();
+        DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        plan.module_events[0].declared = plan.action(row.action).name;
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains(&name), "{error}");
+        plan.module_events[0] = row.clone();
+        plan.module_events[0].package = plan.action(row.action).name;
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains("notificationshow"), "{error}");
+    }
+    plan.module_events[0] = row;
+    for host in [Gtk, AndroidCanvas] {
+        let error = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap_err();
+        assert!(error.contains("notificationshow"), "{error}");
+    }
+    plan.module_events.clear();
+    assert!(!exact_core_plan::host_facts::reads_window_visibility(&plan));
+}

@@ -15,6 +15,12 @@ pub const fn measured_button_ordinal(style: u32) -> Option<u32> {
     }
 }
 
+/// Style zero is a form control. A date uses its language length (at most eleven)
+/// in the low byte. The other controls leave those values free.
+pub const CHECKBOX_FACE: u8 = 64;
+pub const SELECT_FACE: u8 = 128;
+pub const SELECT_RTL_FACE: u8 = 192;
+
 /// The size word shared by the receipt key and the platform callback. The low byte is
 /// the control size. A zero limit follows the reader, otherwise it indexes textStyleBodies.
 pub const fn measured_button_size(control: u8, limit: u8) -> u32 {
@@ -30,7 +36,7 @@ macro_rules! layout_kinds {
     ) => {
         /// Fixed default intrinsic size of a form control leaf in 1/64 px units.
         pub const fn form_control_size(kind: LayoutKind) -> Option<[i32; 2]> {
-            match kind {
+            match kind.control_kind() {
                 $(LayoutKind::$control => Some(named::CONTROL_SIZES[$size]),)*
                 _ => None,
             }
@@ -43,18 +49,45 @@ macro_rules! layout_kinds {
             $( $(#[$control_doc])* $control, )*
             /// Internal measurement wrapper. Only the authored row establishes a height.
             VirtualRow,
+            /// A popover that scrolls: a `Popover` for its place and size, a `Scroll` for its content.
+            ScrollPopover,
+            /// A wheel or a page of choices uses the ordinary select metrics beside a pop-up.
+            #[cfg(exact_button_metrics)]
+            SelectList,
         }
 
         impl LayoutKind {
             /// Every kind a plan or a wire can mount, in wire order.
-            pub const ALL: [Self; 38] = [$(Self::$kind,)* $(Self::$control,)* Self::VirtualRow];
+            pub const ALL: [Self; 40 + cfg!(exact_button_metrics) as usize] = [
+                $(Self::$kind,)* $(Self::$control,)* Self::VirtualRow, Self::ScrollPopover,
+                #[cfg(exact_button_metrics)]
+                Self::SelectList,
+            ];
+
+            pub const fn control_kind(self) -> Self {
+                #[cfg(exact_button_metrics)]
+                if let Self::SelectList = self {
+                    return Self::Select;
+                }
+                self
+            }
 
             pub fn is_form_control(self) -> bool {
-                matches!(self, $(Self::$control)|*)
+                matches!(self.control_kind(), $(Self::$control)|*)
+            }
+
+            pub fn is_select(self) -> bool {
+                self.control_kind() == Self::Select
             }
 
             pub fn is_top_layer(self) -> bool {
-                matches!(self, Self::Dialog | Self::Popover)
+                matches!(self, Self::Dialog | Self::Popover | Self::ScrollPopover)
+            }
+
+            /// Whether a host scrolls this box. A clipped box has scroll bounds too, but nothing
+            /// moves it.
+            pub fn is_scroll(self) -> bool {
+                matches!(self, Self::Scroll | Self::ScrollPopover)
             }
 
             pub fn is_text(self) -> bool {
@@ -96,7 +129,7 @@ macro_rules! layout_kinds {
             /// Whether this box holds children that layout ignores like captions: the options
             /// of a `Select`, or the files of a `Video`.
             pub fn holds_unlaid(self) -> bool {
-                matches!(self, Self::Select | Self::Video)
+                self.is_select() || self == Self::Video
             }
 
             /// Whether `self` can hold `child` in the layout tree: any non-leaf container,
@@ -105,6 +138,7 @@ macro_rules! layout_kinds {
             /// and an image where the paragraph keeps room for one.
             pub fn accepts_child(self, child: Self) -> bool {
                 !self.is_leaf()
+                    || (cfg!(exact_native_slots) && self == Self::NativeView)
                     || self.holds_unlaid()
                     || (matches!(self, Self::Text | Self::AbsentText)
                         && (matches!(child, Self::Text | Self::AbsentText)
@@ -171,5 +205,7 @@ layout_kinds! {
         DateTimeLocal => 7,
         Stepper => 8,
         Color => 9,
+        /// The calendar of a date input with `multiple`, where a host measures the button of one day.
+        Dates => 5,
     }
 }

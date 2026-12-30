@@ -126,6 +126,7 @@ struct State {
     derive_runs: core::cell::Cell<usize>,
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
+    project_fields: bool,
     order_members: bool,
     visit_inputs: Option<visits::Reader>,
     schedule: bool,
@@ -188,6 +189,12 @@ struct State {
     settings: Option<alloc::sync::Arc<dyn hooks::RootSettings>>,
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
+    #[cfg(all(
+        exact_restoration_state,
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_forget)
+    ))]
+    window_choices: Option<Box<BTreeSet<u32>>>,
     #[cfg(not(exact_core_no_std))]
     /// Held only once an action can measure: a page that measures nothing keeps a word.
     action_geometry: Option<Box<hooks::Geometry>>,
@@ -310,13 +317,15 @@ mod streams;
 pub use geometry::{
     geometry_auxiliary, geometry_bar, geometry_bar_guide, geometry_chrome, geometry_hierarchy,
     geometry_insets, geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking,
-    geometry_scroll_phase, geometry_size_classes, geometry_tab_accessory, geometry_view,
-    reads_resource, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, ReservedRegion,
-    ViewSample,
+    geometry_scroll_phase, geometry_size_classes, geometry_tab_accessory,
+    geometry_tab_presentation, geometry_view, reads_resource, GeometryInsets, NativeBand,
+    NativeReport, NativeSnapshot, ReservedRegion, ViewSample,
 };
 pub use splits::OwnerBlock;
 mod timers;
 mod turns;
+#[cfg(exact_visit_visible)]
+mod visible;
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn position(&self) -> Option<RegionPosition> {
@@ -598,14 +607,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
-        self.write_slot(slot, value, now, false)
+        self.write_slot(slot, value, now, ActionIntents::default())
     }
 
-    /// Only user navigation consults the editor. Reset and restoration use set_route.
+    /// Host and sibling resets retire the same reads as a reset written in Contract.
+    pub fn reset_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
+        let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(
+            slot,
+            value,
+            now,
+            ActionIntents {
+                did_reset: true,
+                ..ActionIntents::default()
+            },
+        )
+    }
+
+    /// Only user navigation consults the editor.
     #[cfg(exact_confirm_leave)]
     pub fn move_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
-        self.write_slot(slot, value, now, true)
+        self.write_slot(
+            slot,
+            value,
+            now,
+            ActionIntents {
+                user_move: true,
+                ..ActionIntents::default()
+            },
+        )
     }
 
     /// One turn that writes a slot for the host.
@@ -614,22 +645,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         slot: SlotsId,
         value: Value,
         now: Option<f64>,
-        _user_move: bool,
+        mut intents: ActionIntents,
     ) -> Result<(), ActionError> {
+        intents.writes = vec![(slot, value)];
         self.sampled(now, ActionError::MissingRouter, |s| {
-            s.settle(
-                &Context::default(),
-                |_, _| {
-                    Ok(ActionIntents {
-                        #[cfg(exact_confirm_leave)]
-                        user_move: _user_move,
-                        writes: vec![(slot, value)],
-                        ..ActionIntents::default()
-                    })
-                },
-                |_, _| Ok(()),
-            )
-            .map(drop)
+            s.settle_intents(intents).map(drop)
         })
     }
 }
@@ -882,7 +902,7 @@ struct ActionIntents {
     locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,
     /// The kept values that `forget` removes, with the initial value it stored for each.
-    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
     forgotten: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -1023,6 +1043,7 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     state: &'a State,
     siblings: Option<Box<Siblings<Value>>>,
     deriving: u32,
+    project_fields: bool,
     selecting: bool,
     questions: Option<&'a BTreeMap<usize, exact_core_data::Question>>,
     changes: &'a BTreeMap<usize, Value>,
@@ -1040,6 +1061,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             context: Default::default(),
             siblings: None,
             deriving: u32::MAX,
+            project_fields: false,
             selecting: false,
             questions: None,
             turn: Default::default(),
@@ -1056,7 +1078,7 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             .graph
             .read(cell, self.changes, &mut self.reads)
             .cloned()
-            .ok_or(Trap::Malformed { pc })
+            .ok_or_else(|| Trap::Malformed { pc })
     }
 }
 impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
@@ -1217,7 +1239,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
                 Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
             return Ok(());
         }
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
         if plan.str(name) == exact_plan::FORGET {
             let kept = args.first().and_then(Value::as_str);
             let written = self.turn.writes.iter().rev().find(|(id, _)| {
@@ -1315,7 +1337,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         }
         let value = self.read_cell(index, pc)?;
         #[cfg(not(exact_core_no_std))]
-        if !self.changes.contains_key(&index) {
+        if !self.state.pending_direct_slots.is_empty() && !self.changes.contains_key(&index) {
             if let Some((_, direct)) = self
                 .state
                 .pending_direct_slots
@@ -1344,12 +1366,9 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         region.is_none().then_some(&mut self.shared)
     }
     fn derive(&mut self, i: u32, pc: usize) -> Result<Value, Trap> {
-        let derived = self
-            .state
-            .derives
-            .get(i as usize)
-            .and_then(Option::as_ref)
-            .ok_or(Trap::Malformed { pc })?;
+        let Some(Some(derived)) = self.state.derives.get(i as usize) else {
+            return Err(Trap::Malformed { pc });
+        };
         if i > self.deriving && derived.alias.is_some() {
             // The graph reserves a source per derive. An alias uses its original
             // slot, leaving the last reserved source free to record this wait.
@@ -1368,6 +1387,9 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             }
         }
         self.slot(derived.slot, pc)
+    }
+    fn projected_resource(&mut self, id: u32, field: u16, pc: usize) -> Result<Value, Trap> {
+        self.read_projection(id, field, pc)
     }
     fn resource(
         &mut self,
@@ -1459,6 +1481,8 @@ mod component_work_tests;
 mod landed_tests;
 #[cfg(test)]
 mod local_write_tests;
+#[cfg(test)]
+mod omitted_record_tests;
 #[cfg(test)]
 mod remount_tests;
 #[cfg(test)]

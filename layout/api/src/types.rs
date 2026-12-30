@@ -158,12 +158,17 @@ pub struct Baselines {
 impl Baselines {
     /// Stands for the baseline of a text whose host was not asked for it. It is so far above every
     /// box that it stays recognizable in the coordinates of the boxes around the text.
+    ///
+    /// That holds up to 16.7 million points in either direction. Where such a text is farther down
+    /// in a box, the baseline of the box is published at its top edge, as far off as the text is
+    /// down. A known baseline farther above its box is published as not known, and a scroll
+    /// container does not hold it in its box: a row that aligns it places it as many points too low.
     pub const UNREAD: LayoutUnit = LayoutUnit::from_raw(i32::MIN);
 
-    /// Whether `baseline` is that of a text whose host was not asked. The baseline of a row far down
-    /// a long list is as far from its box, but below its top.
+    /// Whether `baseline` is that of a text whose host was not asked. The bound leaves as much room
+    /// for a text far down a page as for a known baseline far up a reversed list.
     pub fn is_unread(baseline: LayoutUnit) -> bool {
-        baseline.raw() < i32::MIN / 4
+        baseline.raw() < i32::MIN / 2
     }
 
     /// Inside a box `block` high.
@@ -560,34 +565,39 @@ pub struct SubtreeHints {
     pub unproven_natural_height: u32,
     /// Count of nodes in this subtree whose inline intrinsic size can depend on block constraints.
     pub intrinsic_depends_on_block: u32,
-    /// Purely node-local firewall flags (never summed across children in `replace`).
-    pub node_flags: u8,
+    /// Purely node-local firewall flags (never summed across children in `replace`), and in the
+    /// bits above them the `held_width` in layout units.
+    pub node_flags: u32,
 }
 const _: () = assert!(core::mem::size_of::<SubtreeDeps>() <= 32);
 const _: () = assert!(core::mem::size_of::<SubtreeHints>() <= 12);
 impl SubtreeHints {
-    pub const NODE_NO_OWN_INLINE_BASIS: u8 = 1 << 0;
-    pub const NODE_FIXED_PX_INLINE: u8 = 1 << 1;
+    pub const NODE_NO_OWN_INLINE_BASIS: u32 = 1 << 0;
+    /// A box of a width in px, or one with a `held_width`.
+    pub const NODE_PX_INLINE: u32 = 1 << 1;
     /// A flex container whose own box reads no percentage of a height. Its items' percentages
     /// refer to its own height, so the height given for percentages does not reach them.
-    pub const NODE_NO_OWN_BLOCK_BASIS: u8 = 1 << 2;
+    pub const NODE_NO_OWN_BLOCK_BASIS: u32 = 1 << 2;
 
     /// A box whose own width is the one percentage of a width it reads: none where its width
     /// is given.
-    pub const NODE_ONLY_WIDTH_READS_BASIS: u8 = 1 << 3;
+    pub const NODE_ONLY_WIDTH_READS_BASIS: u32 = 1 << 3;
     /// `BoxStyle::is_simple_flex` holds. Read by `NodeInfo::is_simple_flex`.
-    pub(crate) const NODE_SIMPLE_FLEX: u8 = 1 << 4;
+    pub(crate) const NODE_SIMPLE_FLEX: u32 = 1 << 4;
     /// `BoxStyle::is_plain_item` holds, for a measured leaf too. Read by
     /// `NodeInfo::is_plain_item`.
-    pub(crate) const NODE_PLAIN_ITEM: u8 = 1 << 5;
+    pub(crate) const NODE_PLAIN_ITEM: u32 = 1 << 5;
 
     /// A flex container. The height offered to it is no size of its own and reaches no box below:
     /// its items are offered its own height, or none. It reads the offer only as `MinContent`,
     /// or as the height to measure against (`ConstraintSpace::block_measurement_target`).
-    pub(crate) const NODE_NO_OWN_BLOCK_OFFER: u8 = 1 << 6;
+    pub(crate) const NODE_NO_OWN_BLOCK_OFFER: u32 = 1 << 6;
 
     /// `BoxStyle::is_wrapper` holds. Read by `NodeInfo::is_wrapper`.
-    pub(crate) const NODE_WRAPPER: u8 = 1 << 7;
+    pub(crate) const NODE_WRAPPER: u32 = 1 << 7;
+
+    /// How many bits of `node_flags` are flags.
+    const FLAGS: u32 = 8;
 
     /// Conservative default-deny summary for trees or synthetic nodes that do not track hints.
     pub const UNPROVEN: Self = Self {
@@ -595,6 +605,28 @@ impl SubtreeHints {
         intrinsic_depends_on_block: 1,
         node_flags: 0,
     };
+
+    /// The border box of a node at its greatest width, if that is in px and nothing else in its
+    /// own style makes a difference between two widths offered to it that are not under this one:
+    /// its layout is the same in both.
+    #[inline(always)]
+    pub fn held_width(&self) -> Option<LayoutUnit> {
+        let units = self.node_flags >> Self::FLAGS;
+        (units != 0).then_some(LayoutUnit::from_raw(units as i32))
+    }
+
+    /// The bits of `held_width`. None for a width that they do not hold.
+    pub(crate) fn hold(width: LayoutUnit) -> u32 {
+        let units = u32::try_from(width.raw()).unwrap_or(0);
+        let bits = units.checked_mul(1 << Self::FLAGS).unwrap_or(0);
+        bits | u32::from(bits != 0) * Self::NODE_PX_INLINE
+    }
+
+    /// Takes the `held_width` away, as for a question that leaves out the greatest width.
+    #[inline]
+    pub fn let_go(&mut self) {
+        self.node_flags &= (1 << Self::FLAGS) - 1 - Self::NODE_PX_INLINE;
+    }
 
     #[inline(always)]
     pub const fn node_no_own_inline_basis(&self) -> bool {
@@ -608,8 +640,13 @@ impl SubtreeHints {
     }
 
     #[inline(always)]
-    pub const fn node_fixed_px_inline(&self) -> bool {
-        (self.node_flags & Self::NODE_FIXED_PX_INLINE) != 0
+    pub(crate) const fn node_px_inline(&self) -> bool {
+        (self.node_flags & Self::NODE_PX_INLINE) != 0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn node_fixed_px_inline(&self) -> bool {
+        self.node_px_inline() && self.held_width().is_none()
     }
 
     #[inline(always)]

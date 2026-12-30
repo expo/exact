@@ -83,6 +83,12 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
+        // A local collection samples its own clock. The account door opens
+        // each engine with the session clock, which also reads the languages.
+        (
+            plan.piece == "account-origin" && plan.localized,
+            "exact_wall_clock",
+        ),
         (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
@@ -225,10 +231,13 @@ pub(super) fn account_archive<'a>(
         origin,
         update_script: hooks.checks_script(),
         button_hints: hooks.button_hints,
+        pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
+        focus_pairs: hooks.focus_pairs,
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
@@ -239,6 +248,8 @@ pub(super) fn account_archive<'a>(
         apple_backdrop: hooks.apple_backdrop,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
+        popover_rect: hooks.popover_rect,
+        box_transforms: hooks.box_transforms,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
         search_tokens: hooks.owner.search_tokens,
@@ -269,6 +280,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.route_motion
         || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
@@ -280,7 +292,7 @@ pub(super) fn command(
         || hooks.access_focus;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
-        && (!(selected.system_spacing || selected.text_language)
+        && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
             || flags.contains(&"exact_typography"));
     reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
         "The iOS collection host needs the shown or inputs archive, but this plan selects {catalogue}/{piece}.");
@@ -322,6 +334,12 @@ pub(super) fn command(
             "-popover-anchor",
             "exact_popover_anchor",
         ),
+        (hooks.popover_rect, "-popover-rect", "exact_popover_rect"),
+        (
+            hooks.box_transforms,
+            "-box-transforms",
+            "exact_box_transforms",
+        ),
         (
             hooks.background_layers,
             "-background-layers",
@@ -330,15 +348,22 @@ pub(super) fn command(
         (hooks.pointer_events, "-pointer", "exact_pointer_events"),
         (hooks.pointer_samples, "-samples", "exact_pointer_samples"),
         (hooks.context_events, "-context", "exact_context_events"),
-        (hooks.button_hints, "-advisory", "exact_advisory"),
+        (
+            hooks.button_hints || hooks.pointer_titles,
+            "-advisory",
+            "exact_advisory",
+        ),
+        (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.route_motion, "-route-motion", "exact_route_motion"),
         (
             hooks.accessibility_actions,
             "-access-actions",
             "exact_accessibility_actions",
         ),
         (hooks.access_focus, "-access-focus", "exact_access_focus"),
+        (hooks.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
         (
             hooks.access_disabled,
             "-access-disabled",
@@ -354,7 +379,10 @@ pub(super) fn command(
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
         (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
+        (selected.hover_look, "-hover-look", "exact_hover_look"),
         (selected.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
+        (selected.image_fade, "-image-fade", "exact_image_fade"),
+        (selected.text_line_ink, "-line-ink", "exact_text_line_ink"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
@@ -383,6 +411,11 @@ pub(super) fn command(
             "exact_shared_labels",
         ),
         (selected.list_pins, "-list-pins", "exact_list_pins"),
+        (
+            selected.update_refusals,
+            "-refusals",
+            "exact_update_refusals",
+        ),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,

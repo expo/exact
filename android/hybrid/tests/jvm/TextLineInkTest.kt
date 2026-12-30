@@ -61,15 +61,17 @@ object TextLineInkTest {
     )
 
     private fun decoded() {
-        fun read(alignment: Int, vararg inks: Int) = text(9, "", 0, LineInks(1, 1)).also {
+        fun read(alignment: Int, vararg inks: Int, offset: Float = Float.NaN) = text(9, "", 0, LineInks(1, 1)).also {
             it.textAlign = alignment
-            val bytes = ByteBuffer.allocate(inks.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            val bytes = ByteBuffer.allocate(inks.size * 4 + 4).order(ByteOrder.LITTLE_ENDIAN)
             for (ink in inks) bytes.putInt(ink)
-            bytes.flip()
+            bytes.putFloat(offset).flip()
             it.readLineInks(bytes)
         }
         val both = read(0x12, GREEN, RED)
         same(LineInks(GREEN, RED) to 2, both.lineInks to both.textAlign, "two colours")
+        val apart = read(0x12, 0, 0, offset = 4f).lineInks
+        same(LineInks(0, 0, 4f) to 2, apart to apart.plain, "a distance alone takes the underline from the letters")
         same(null, read(2).lineInks, "the colours leave with their declaration")
         same(listOf(3, 0, 2, 1), listOf(null, LineInks(1, 1), LineInks(1, 0), LineInks(0, 1)).map { it.plain }, "other lines")
     }
@@ -128,6 +130,21 @@ object TextLineInkTest {
         )
     }
 
+    /** An underline at a distance is in the colour of the letters, unless it has one of its own. */
+    private fun apart() {
+        val dense = CanvasPrimitives(
+            2f, measurer, unsafe.allocateInstance(ExactVectorRenderer::class.java) as ExactVectorRenderer, ExactThemeState(),
+        )
+        fun label(id: Int, words: String, width: Float, inks: LineInks) =
+            drawn { dense.drawTextFast(it, text(id, words, 0, inks), width, BLACK, scene) }
+        same(listOf("black 0..40 at 22", "black sale at 16"), label(20, "sale", 400f, LineInks(0, 0, 3f)), "one line")
+        same(listOf("green 0..40 at 10", "black sale at 16"), label(21, "sale", 400f, LineInks(GREEN, 0, -3f)), "above the baseline")
+        same(
+            listOf("black 0..70 at 22", "black 0..30 at 42", "black on sale at 16", "black now at 36"),
+            label(22, "on sale now", 80f, LineInks(0, 0, 3f)), "two lines",
+        )
+    }
+
     /** The shadow of a text falls from its coloured lines too. */
     private fun shadowed() {
         fun cast(node: SceneNode, blur: Float) {
@@ -162,6 +179,7 @@ object TextLineInkTest {
         highlighted()
         label()
         wrapped()
+        apart()
         shadowed()
         println("TextLineInkTest passed")
     }

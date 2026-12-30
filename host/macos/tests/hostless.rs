@@ -299,6 +299,35 @@ fn swift_sources_pass_swift_format_on_macos() {
 }
 
 #[test]
+fn seeded_macos_deployment_target_is_checked_before_compilation() {
+    let parse = |value: &str| {
+        MacosAppConfig::parse_json(
+            &format!(r#"{{"host":{{"macos":{{"minimumOS":{value}}}}}}}"#),
+            "shop",
+        )
+    };
+    for value in [
+        r#""11.0""#,
+        r#""13.6.9""#,
+        r#""14.x""#,
+        r#""+14""#,
+        r#""""#,
+        r#""14.0.0.1""#,
+        "14",
+    ] {
+        let error = parse(value).unwrap_err();
+        assert!(
+            error.contains("host.macos.minimumOS") && error.contains("14.0"),
+            "{error}"
+        );
+    }
+    for version in ["14", "14.0", "14.0.1", "15.2"] {
+        let config = parse(&format!(r#""{version}""#)).unwrap();
+        assert_eq!(config.minimum_os, version);
+    }
+}
+
+#[test]
 fn seeded_manifest_and_plist_validation_refuses_bad_bounds_and_escapes_xml() {
     let mut cfg = MacosAppConfig::parse_json(
         r#"{"name": "Alder & Spindle", "id": "com.example.shop", "host": {"macos": {"minimumOS": "14.2", "window": {"width": 800, "height": 600, "minWidth": 320, "minHeight": 240}}}}"#,
@@ -399,6 +428,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "macOS Core products must pass exact_no_scene_colours: {args_rel:?}"
     );
     let (_, links_hello) = emit_links(&sel_rel);
+    assert!(!sel_rel.shaders && !links_hello.contains("ShaderPicture"));
     assert!(links_hello.contains("exact_session_create("));
     assert!(!links_hello.contains("exact_session_create_styled("));
     for row in [
@@ -882,8 +912,22 @@ fn menus_project_only_authored_commands() {
     // A menu that takes no keys from a list links none of the code for it.
     assert!(!sel_menu.list_menus && !menu_links.contains("captureKeys"));
     let list_plan = contract::compile(include_str!("mail/list-menus.contract")).unwrap();
-    let sel_list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
-    assert!(sel_list.list_menus && emit_links(&sel_list).1.contains("captureKeys"));
+    let mut list = select_for_plan(&list_plan, &MacosAppConfig::defaults_for("list"), true);
+    assert!(list.archive_plan.list_selection && list.list_menus && list.shortcuts);
+    for (menus, shortcuts) in [(true, true), (true, false), (false, true), (false, false)] {
+        list.list_menus = menus;
+        list.shortcuts = shortcuts;
+        let (_, links) = emit_links(&list);
+        assert_eq!(links.contains("captureKeys"), menus);
+        assert_eq!(
+            links.contains(include_str!("../swift/ListClipboard.swift")),
+            menus && shortcuts
+        );
+        assert_eq!(
+            links.contains("@inline(__always) func offersListEdit("),
+            !(menus && shortcuts)
+        );
+    }
 
     let hello_plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let sel_hello = select_for_plan(&hello_plan, &MacosAppConfig::defaults_for("hello"), true);
@@ -893,6 +937,7 @@ fn menus_project_only_authored_commands() {
     assert!(!hello_links.contains("ExactSceneMenuCommand"));
     assert!(hello_links.contains("@inline(__always) func syncMacKeyListeners("));
     assert!(!hello_links.contains("MacProjectionIndex"));
+    assert!(!hello_links.contains("offersListEdit"));
 }
 
 #[test]
@@ -1168,13 +1213,17 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert_ne!(k1, k3, "Swift source change must invalidate .host-key");
 
     // An app without a manifest draws nothing in Rust; one with a declared world does.
-    assert!(!exact_macos::build::app_has_worlds(&tmp).unwrap());
+    let draws = || {
+        let manifest = contract::Manifest::read(&tmp).unwrap();
+        exact_apple_tool::build::draws_with_gpu(&manifest, &hello)
+    };
+    assert!(!draws());
     fs::write(
         tmp.join("app.json"),
         r#"{"app":{"id":"org.example.stage","name":"Stage"},"worlds":{"stage":"demo"}}"#,
     )
     .unwrap();
-    assert!(exact_macos::build::app_has_worlds(&tmp).unwrap());
+    assert!(draws());
     let _ = fs::remove_dir_all(&tmp);
 }
 

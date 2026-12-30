@@ -73,8 +73,8 @@ class GestureController(
         var still: Any? = null
     }
     internal val styles = HashMap<Int, StyleSlot>()
-    private val photos = HashMap<Int, Int>()
-    private val sheets = HashMap<Int, Int>()
+    @JvmField internal val photos = HashMap<Int, Int>()
+    @JvmField internal val sheets = HashMap<Int, Int>()
     internal val delivered = HashMap<Int, PhotoSize>()
     internal val pending = HashSet<Int>()
     internal val settlements = HashMap<Int, Runnable>()
@@ -356,9 +356,9 @@ class GestureController(
             val (id, registered) = it.next()
             val wanted = next[id]
             if (wanted != registered) {
-                // A swipe that only plays other cues keeps the finger it follows.
+                // The runtime checks whether the swipe still accepts the held direction.
                 val replacing = wanted != null && wanted.copy(spec = registered.spec) == registered
-                if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec)) {
+                if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec, registered.contactWidth.toDouble())) {
                     registered.spec = wanted.spec
                     continue
                 }
@@ -580,12 +580,12 @@ class GestureController(
             val p = scene.nodes[pid] ?: break
             if (rootOverride != 0 && pid == rootOverride) {
                 if (p.isScrollable) {
-                    x -= p.scrollX
+                    x -= scene.shownScrollX(p)
                     y -= scene.shownScrollY(p)
                 }
                 break
             }
-            x += p.x - if (p.isScrollable) p.scrollX else 0f
+            x += p.x - if (p.isScrollable) scene.shownScrollX(p) else 0f
             y += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
             pid = p.parentId
             steps++
@@ -751,6 +751,7 @@ class GestureController(
     fun performReorderAction(handleNode: Int, kind: Int, targetListNode: Long): Boolean {
         val h = handle
         if (h == 0L) return false
+        syncReorderToNative(h)
         val ok = Native.gestureReorderStepAction(h, handleNode.toLong(), kind, targetListNode, nowSeconds())
         if (ok) deliverGestures()
         return ok
@@ -788,9 +789,9 @@ class GestureController(
                     val id = hitGestureChain[it]
                     registrations[id]?.let { binding ->
                         binding.contactSequence++
-                        // A knee in percent follows the width that the element has now.
-                        if ('%' in binding.spec) {
-                            Native.gestureMeasure(h, id.toLong(), (scene.nodes[id]?.width ?: 0f).toDouble())
+                        if ("swipe" in binding.spec) {
+                            binding.contactWidth = scene.nodes[id]?.width ?: 0f
+                            if ('%' in binding.spec) Native.gestureMeasure(h, id.toLong(), binding.contactWidth.toDouble())
                         }
                     }
                     id.toLong()
@@ -932,8 +933,8 @@ class GestureController(
                     }
                 }
                 if (!hasHandle) return null
-                // A page can have scrolled since the scene last changed, and a grid moves with it.
-                if (TILE_REORDER && scene.reorderLists.any { it.tiles }) syncReorderToNative(h)
+                // A scroll moves the rows, and does not always change the scene.
+                syncReorderToNative(h)
                 val pid = event.getPointerId(0)
                 val chain = LongArray(hitGestureChain.size) { hitGestureChain[it].toLong() }
                 val bits = Native.gestureReorderStepPointer(
@@ -1023,6 +1024,24 @@ class GestureController(
         }
         val pid = handoffPointerId
         val index = event.findPointerIndex(pid)
+        // A second finger ends the scroll for an element that hears a pinch. A sheet that already moves
+        // keeps the touch.
+        if (PINCHES && index >= 0 && action == MotionEvent.ACTION_POINTER_DOWN && !gestureRecognized) {
+            val pinching = activeHitChain.filter { registrations[it.toInt()]?.spec?.contains("pinch") == true }
+            if (pinching.isNotEmpty()) {
+                val now = nowSeconds()
+                val (downX, downY) = touchX(event, index) to touchY(event, index)
+                // While the list scrolls, the finger has already left the recognizers.
+                if (handoffMode != HandoffMode.SCROLL) stepPointer(pid, PHASE_CANCEL, downX, downY, now, EMPTY_LONGS)
+                // One of the two fingers could cross the slop of the sheet before the pinch begins.
+                val sheet = handoffSheetId.toLong()
+                activeHitChain = activeHitChain.filter { it != sheet || it in pinching }.toLongArray()
+                stepPointer(pid, PHASE_DOWN, downX, downY, now, activeHitChain)
+                handoffMode = HandoffMode.NONE
+                handoffPointerId = -1
+                return onTouchEvent(event, SceneNode.EMPTY_INTS, 0)
+            }
+        }
         if (index >= 0 && (action == MotionEvent.ACTION_POINTER_DOWN ||
                 action == MotionEvent.ACTION_POINTER_UP && event.actionIndex != index)
         ) return TouchDecision.IGNORE_POINTER
@@ -1130,12 +1149,12 @@ class GestureController(
             val p = scene.nodes[pid] ?: break
             if (rootOverride != 0 && pid == rootOverride) {
                 if (p.isScrollable) {
-                    ax -= p.scrollX
+                    ax -= scene.shownScrollX(p)
                     ay -= scene.shownScrollY(p)
                 }
                 break
             }
-            ax += p.x - if (p.isScrollable) p.scrollX else 0f
+            ax += p.x - if (p.isScrollable) scene.shownScrollX(p) else 0f
             ay += p.y - if (p.isScrollable) scene.shownScrollY(p) else 0f
             pid = p.parentId
             steps++
@@ -1296,7 +1315,7 @@ class GestureController(
         handoffPointerId = -1
     }
 
-    private fun nowSeconds(): Double {
+    internal fun nowSeconds(): Double {
         val t = ((SystemClock.uptimeMillis() * 1_000_000L - startNs).coerceAtLeast(0L)) / 1_000_000_000.0
         if (t > lastNowS) lastNowS = t
         return lastNowS

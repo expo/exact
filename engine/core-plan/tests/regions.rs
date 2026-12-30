@@ -157,9 +157,10 @@ fn virtualized_list_distinguishes_a_sibling_of_the_loop_from_a_second_row_root()
       for i in range(3) key=i:
         view height=24:
           view height=12
+          view height=12
 "#,
     );
-    // Move the inner view in the wire plan. The compiler rejects both source forms.
+    // Move children in the wire plan. The compiler rejects both source forms.
     let port = window.regions.iter().next().unwrap().parent;
     window.nodes.to_mut().last_mut().unwrap().parent = None;
     assert!(admit(&window)
@@ -173,6 +174,13 @@ fn virtualized_list_distinguishes_a_sibling_of_the_loop_from_a_second_row_root()
         .unwrap()
         .missing
         .contains_key("list.window-content"));
+    // The sibling still decides the error if two roots precede it.
+    let nodes = window.nodes.to_mut();
+    let second = nodes.len() - 2;
+    nodes[second].parent = None;
+    let missing = admit(&window).unwrap().missing;
+    assert!(missing.contains_key("list.window-content"));
+    assert!(!missing.contains_key("list.row-root"));
 }
 
 #[test]
@@ -283,6 +291,36 @@ fn when_publishes_just_the_selected_arm() {
     let cold = compile(&WHEN.replace("state visible = false", "state visible = true"));
     let expected = boot(&cold, 2, Default::default(), Column::Web).unwrap();
     assert_eq!(visible(&s), visible(&expected));
+}
+
+#[test]
+fn appkit_windows_only_the_strip_with_a_drop_handler() {
+    let source = r#"component App:
+  state moved = ""
+  action drop(item: string, before: string?):
+    moved = item
+  view:
+    column:
+      list id="clips" virtualized=true height=72 display="flex" reorderdrop=drop:
+        for clip in ["A", "B"] key=clip:
+          box width=90 height=72 reorderFor="clips" touch-action="none"
+      list virtualized=true height=72 display="flex" estimated-item-width=90:
+        for i in range(2000) key=i:
+          text `${i}` width=90
+"#;
+    let plan = contract::compile(source).unwrap();
+    for (host, column, expected) in [
+        (Host::AppKit, Column::Mac, Some(1)),
+        (Host::UIKit, Column::Ios, None),
+    ] {
+        let gaps = exact_core_link::DYNAMIC
+            .in_column(column)
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
+        assert!(!gaps.contains_key("list.window-policy"));
+    }
 }
 
 #[test]

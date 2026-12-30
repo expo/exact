@@ -7,15 +7,17 @@ extension SessionView {
     scene.sideText(id, .imagesource)
   }
 
-  fileprivate func postImageResult(_ scene: Snapshot, _ id: UInt32, _ event: SceneNativeEvent)
+  fileprivate func postImageResult(
+    _ scene: Snapshot, _ id: UInt32, _ result: ImageLoadResult
+  )
     -> Bool
   {
     guard !retired, let session, let node = scene.node(id) else { return false }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: id, generation: node.generation)
-    guard postAppNativeEvent(session, target, event.rawValue, "", scene) else { return false }
-    take()
-    return true
+    let delivered = postAppNativeEvent(session, target, result.event.rawValue, result.value, scene)
+    if delivered || !macCoreOffMain { take() }
+    return delivered
   }
 }
 

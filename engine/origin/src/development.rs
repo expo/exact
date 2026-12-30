@@ -19,6 +19,24 @@ impl Collecting {
         self.turn(|engine| engine.test_clock(step))
     }
 
+    /// [`CoreEngine::restore_window_record`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn restore_window_record(&mut self, record: &str) -> Result<(), String> {
+        self.dispatch(|engine| engine.restore_window_record(record))
+    }
+
+    /// [`CoreEngine::set_window_account`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn set_window_account(&mut self, account: &str) {
+        self.dispatch(|engine| engine.set_window_account(account));
+    }
+
+    /// [`CoreEngine::settle_root_state`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn settle_root_state(&mut self, writes: Vec<(SlotsId, Value)>) -> Verdict {
+        self.dispatch(|engine| engine.settle_root_state(writes))
+    }
+
     forward_methods! { Collecting;
         /// Update a buffered list between frames without dispatching a scroll turn.
         #[cfg(feature = "intersections")]
@@ -34,17 +52,14 @@ impl Collecting {
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;
         pub fn take_window_close(&mut self) -> bool;
+        #[cfg(feature = "motion-results")]
+        pub fn take_awaited_motions(&mut self) -> Vec<(u32, u32)>;
         pub fn take_selection_clear(&mut self) -> bool;
         /// The texts of `postMessage` for the canvases of the app's own surfaces, oldest first.
         pub fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage>;
         /// The next window that the app asked for, on a host that opens one.
         pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
-        #[cfg(feature = "clipboard-order")]
-        pub fn take_ordered_clipboard_writes(
-            &mut self,
-            calls: &mut Vec<Call<Capability>>,
-        ) -> Vec<(Vec<Call<Capability>>, String)>;
         pub fn take_delivery_check(&mut self) -> bool;
         /// Drain committed feedback from the collection's current engine.
         pub fn take_haptics(&mut self, emit: impl FnMut(u8));
@@ -58,6 +73,11 @@ impl Collecting {
         pub fn native_decision(&self) -> exact_scene::NativeDecision;
         /// Install the compiler's site table for the plan with its collection window.
         pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String>;
+    }
+
+    #[cfg(feature = "clipboard-order")]
+    pub fn take_ordered_clipboard_writes(&mut self) -> Vec<exact_core_engine::ClipboardWrite> {
+        self.engine.take_ordered_clipboard_writes()
     }
 
     /// Show the value of a module's stream, as [`CoreEngine::publish_module_value`] does.
@@ -113,7 +133,12 @@ impl Collecting {
         }
     }
 
-    pub fn delivery_checked(&mut self, status: u8, seq: u64, staged: bool) -> Verdict {
+    pub fn delivery_checked(
+        &mut self,
+        status: exact_core_plan::host_facts::DeliveryStatus,
+        seq: u64,
+        staged: bool,
+    ) -> Verdict {
         self.dispatch(|engine| engine.delivery_checked(status, seq, staged))
     }
 
@@ -143,6 +168,19 @@ impl Collecting {
     #[cfg(feature = "development")]
     pub fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.dispatch(|engine| engine.test_preference(name, value))
+    }
+
+    /// Read the app's data source again as `CoreEngine::refresh_app_sources` does, then
+    /// publish what its turn left owed.
+    #[cfg(feature = "development")]
+    pub fn refresh_app_sources(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
+    /// [`CoreEngine::refresh_account`] for the collection's window.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn refresh_account(&mut self) -> bool {
+        self.dispatch(CoreEngine::refresh_account)
     }
 
     /// Dispatch a development carrier's text as `CoreEngine::type_from_host` does, then

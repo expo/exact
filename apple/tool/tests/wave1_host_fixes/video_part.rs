@@ -20,6 +20,7 @@ fn a_video_plays_one_part_of_its_file_and_then_the_next() {
         .replace("FAST_BYTES", &format!("{fast:?}"));
     check_simulator_sources(
         &[
+            include_str!("../../../video/VideoResolution.swift"),
             &format!("{policy}{view}"),
             include_str!("../../../video/VideoPart.swift"),
             include_str!("../../../video/VideoReports.swift"),

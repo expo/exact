@@ -147,6 +147,9 @@ pub(crate) fn bridges(
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
     let pointers = (plan.resources.iter()).any(|r| exact_core_plan::reads_pointers(plan, &r));
+    let layers = exact_core_plan::reads_points(plan)
+        && (exact_core_link::plan_uses_dialogs(plan)
+            || exact_core_link::plan_uses_route_sheets(plan));
     let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
@@ -220,6 +223,12 @@ pub(crate) fn bridges(
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
         (
+            "SlotNative",
+            exact_core_link::plan_uses_native_slots(plan),
+            &["offer"],
+        ),
+        ("NativeSlotsStubKt", false, &[]),
+        (
             "FrameCountNative",
             exact_core_plan::host_facts::reads_frames(plan),
             &["open", "add", "close", "refresh"],
@@ -236,6 +245,13 @@ pub(crate) fn bridges(
         ),
         ("CanvasCaptureStubKt", false, &[]),
         ("MotionTransactionStubKt", false, &[]),
+        // Without a player there is only a layout or an exit to follow.
+        (
+            "MotionResultsNative",
+            exact_core_plan::uses_motion_results(plan) && crate::needs_gestures(plan),
+            &["tracks"],
+        ),
+        ("MotionResultsStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
         ("VideoPartStubKt", false, &[]),
@@ -256,6 +272,8 @@ pub(crate) fn bridges(
         ("ScreenTurnStubKt", false, &[]),
         ("PointersNative", pointers, &["set"]),
         ("PointersStubKt", false, &[]),
+        ("LayerNative", layers, &["show"]),
+        ("LayerPlacesStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),
         (
             "HapticNative",

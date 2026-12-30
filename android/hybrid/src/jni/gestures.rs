@@ -52,9 +52,10 @@ session_jni!(Java_exact_android_Native_gestureRetune(
     node_id: JLong,
     from: JString,
     to: JString,
+    contact_width: JDouble,
 ) -> JBoolean, fallback(0) {
     let (from, to) = (read_jstring(env, from), read_jstring(env, to));
-    u8::from(session.retune(node_id as u64, &from, &to))
+    u8::from(session.retune(node_id as u64, &from, &to, contact_width))
 });
 
 #[no_mangle]
@@ -473,6 +474,19 @@ session_jni!(Java_exact_android_KeyframesNative_fill(
     resting: JInt,
 ) -> JInt, fallback(resting) {
     session.sample_fill(node as u64, resting as u32) as JInt
+});
+
+// `starting` is null, or the row of keyframes that the box has yet to start.
+#[cfg(exact_motion_tracks)]
+session_jni!(Java_exact_android_MotionResultsNative_tracks(
+    env, session: &mut HybridGestureSession,
+    node: JLong,
+    now: JDouble,
+    starting: JString,
+) -> JString, fallback(ptr::null_mut()) {
+    let starting = (!starting.is_null()).then(|| read_jstring(env, starting));
+    let tracks = session.tracks(node as u64, now, starting.as_deref());
+    super::new_jstring(env, &tracks)
 });
 
 #[test]

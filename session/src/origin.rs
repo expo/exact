@@ -411,17 +411,25 @@ fn collection<D: Door + 'static>(
             Some(inline) => Some(inline),
             None => {
                 let starts = (carriers.process)(app)?;
-                Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))
+                Some(carried::for_process(
+                    app,
+                    Ok(starts),
+                    faults,
+                    begun.compile_mode,
+                ))
             }
         }
     };
-    let engine = launch_prepared(
+    let mut engine = launch_prepared(
         begun.tell.clone(),
         app,
         prepared,
         || begun.prepare_dir(),
         door,
     )?;
+    if let Some(store) = &begun.test_window {
+        engine.keep_settings(store.clone());
+    }
     if let Some(carrier) = &carrier {
         carried::arm_session(carrier, begun.tell.clone());
     }
@@ -918,6 +926,30 @@ impl<D: Door> Carries for Collected<D> {
 
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         self.dispatch(|engine| engine.test_preference(name, value))
+    }
+
+    fn reread(&mut self) -> bool {
+        self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
+    fn keep_settings(&mut self, store: Arc<dyn exact_core_plan::RootSettings>) {
+        self.engine.set_root_settings(store);
+    }
+
+    fn reread_account(&mut self) -> bool {
+        self.dispatch(Collecting::refresh_account)
+    }
+
+    fn restore_window(&mut self, record: &str) {
+        let _ = self.dispatch(|engine| engine.restore_window_record(record));
+    }
+
+    fn settle_window(&mut self, writes: Vec<(exact_plan::SlotsId, exact_plan::Value)>) {
+        self.dispatch(|engine| engine.settle_root_state(writes));
+    }
+
+    fn name_window_account(&mut self, account: &str) {
+        self.dispatch(|engine| engine.set_window_account(account));
     }
 
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict {

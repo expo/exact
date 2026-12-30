@@ -245,7 +245,12 @@ fn render(
         config.transport_security.allows_arbitrary_loads,
     );
     if languages.is_empty() {
-        string_entry(&mut xml, "CFBundleDevelopmentRegion", &config.lang);
+        let region = config
+            .info_keys
+            .get(exact_module_schema::local::LOCALIZATIONS)
+            .and_then(|tags| tags.as_array()?.first()?.as_str())
+            .unwrap_or(&config.lang);
+        string_entry(&mut xml, "CFBundleDevelopmentRegion", region);
     }
     write_info_keys(&mut xml, &language_keys(languages));
     write_info_keys(&mut xml, &config.info_keys);
@@ -255,6 +260,9 @@ fn render(
     flag(&mut xml, "keepRunning", window.keep_running, "    ");
     flag(&mut xml, "compactToolbar", window.compact_toolbar, "    ");
     flag(&mut xml, "hiddenTitle", window.hidden_title, "    ");
+    if !window.traffic_lights {
+        xml.push_str("    <key>trafficLights</key><false/>\n");
+    }
     if let Some([light, dark]) = window.background {
         writeln!(xml, "    <key>background</key>\n    <array><integer>{light}</integer><integer>{dark}</integer></array>").unwrap();
     }
@@ -282,8 +290,36 @@ pub(crate) fn module_entitlements(
     development: bool,
     groups: &[&str],
 ) -> String {
+    let keychain = packages
+        .declared_widgets()
+        .is_some_and(|w| w.requires_secrets());
+    bundle_entitlements(packages, id, development, groups, keychain.then_some(id))
+}
+
+pub(crate) fn bundle_entitlements(
+    packages: &Packages,
+    id: &str,
+    development: bool,
+    groups: &[&str],
+    keychain: Option<&str>,
+) -> String {
     let mut xml =
         String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
+    if let Some(app) = keychain {
+        // The external signer substitutes the prefix authorized by both profiles.
+        let prefix = "$(AppIdentifierPrefix)";
+        string_entry(
+            &mut xml,
+            "com.apple.application-identifier",
+            &format!("{prefix}{id}"),
+        );
+        write!(
+            xml,
+            "<key>keychain-access-groups</key><array><string>{prefix}{}</string></array>",
+            xml_escape(app)
+        )
+        .unwrap();
+    }
     for name in &packages.entitlements {
         write!(xml, "<key>{name}</key><true/>").unwrap();
     }

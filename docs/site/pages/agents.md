@@ -88,9 +88,19 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its tools to the assistant of a browser that supports WebMCP. Before a `destroys` tool runs, the page asks the person to approve the call. You can also [export the descriptions](#export-the-tool-list).
 
-`exact check web` checks the declarations. For a standalone iOS app, set `"minimumOS": "17.0"` or later in `host.ios`, set `doors` to `["apple"]` and add `"apple": {"phrases": ["Add a note in ${applicationName}"]}` to the tool in `intents.tools`. The native build generates an App Intent for each tool and an App Shortcut for each one with phrases. Without an open window, the intent asks iOS to open the app. It runs the action once in the window and returns the number from `returns`.
+`exact check web` checks the declarations. For a standalone iOS app, set `"minimumOS": "17.0"` or later in `host.ios`, add an `apple` object (such as `"apple": {"phrases": ["Add a note in ${applicationName}"]}` or `{}`) to each tool in `intents.tools`, and include `"apple"` if you set `doors`. The native build generates an App Intent for each tool and an App Shortcut for each one with `apple.phrases`. The intent runs the action once and returns a number if you specify `returns`. It can answer before a window opens. Calls share the same session until the first window takes it over. The session reads kept answers at startup and saves changed widget values and rows after each call. If startup cannot open a session without a window, the intent asks iOS to continue in the foreground. Save anything you need across launches because iOS can end the process between calls.
 
-Use one window, one required string argument and a local action. Leave out entities, routes, modules, sources, recording controls, custom widget bundles, signed plan updates and the `destroys`, `available` and `fails` clauses. Run `exact check ios` before building.
+Use one window and a local action with one or more required arguments. The intent asks for unrestricted strings, finite numbers, safe integers or widget entities in action parameter order. Use `string` for free text. String enums are unsupported. For an entity, build the app with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` so it saves widget rows. The app checks the ID against the current widget rows before running the action.
+
+The action cannot navigate, show or hide a pane, send a mutation, refresh a resource or run an external command. Leave out recording controls, custom widget bundles, signed plan updates (`delivery.json`) and the `destroys` and `available when` clauses. Run `exact check ios` before building.
+
+If the tool's `fails when` condition is true after the action, the intent reports an error even if the tool has no `returns` clause.
+
+These settings in the tool's `intents.tools` entry are optional:
+
+- `parameters.<name>.prompt` is the question Siri asks when the value is missing.
+- `"openOnFailure": true` under `apple` offers to open the app when the `fails when` condition is true after the action. The tool must declare `fails when`.
+- `systemImage` under `apple` names the SF Symbol of the App Shortcut. It needs at least one phrase in `phrases`.
 
 `exact check` refuses tools for macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 

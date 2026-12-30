@@ -6,7 +6,7 @@ use exact_schema::PropId;
 
 /// `scrollMetrics` leaves out what a bar covers, which only the scroll view knows.
 pub fn geometry_scroll(plan: &Plan) -> bool {
-    reads_resource(plan, "exactGeometry", &["scroll"]) || exact_core_plan::uses_scroll_metrics(plan)
+    exact_core_plan::geometry_scroll(plan) || exact_core_plan::uses_scroll_metrics(plan)
 }
 
 pub fn viewport(plan: &Plan) -> bool {
@@ -97,9 +97,19 @@ pub fn viewport_preferences(plan: &Plan) -> bool {
     )
 }
 
+pub(crate) fn screen_turn(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| exact_core_plan::reads_orientation(plan, &row))
+}
+
 /// Opt-in foldable posture & layout-region sampling selection (LLP 1245.000 S1, P9).
 pub fn fold_env(plan: &Plan) -> bool {
-    if !plan.route_splits.is_empty() || keyboard_geometry(plan) || viewport_preferences(plan) {
+    if !plan.route_splits.is_empty()
+        || keyboard_geometry(plan)
+        || viewport_preferences(plan)
+        || screen_turn(plan)
+    {
         return true;
     }
     if reads_viewport(
@@ -115,8 +125,8 @@ pub fn fold_env(plan: &Plan) -> bool {
         return true;
     }
     style_reads(plan, |_, _, text| {
-        text.contains("viewport-segment-")
-            || text.contains("env(-exact-")
+        exact_core_plan::presentation::grouped_margin(text)
+            || text.contains("viewport-segment-")
             || reads_layout_region(text)
     })
 }

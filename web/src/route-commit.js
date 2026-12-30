@@ -13,8 +13,9 @@
 function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>1)return;/*}commit-blur*/
   /*saved-router{*/if(published&&nav.next<published.next){const next=published.next;nav=/*tabs{*/routeShape({tabs:nav.tabs,tab:nav.tab,next})/*}else{*/{...nav,next}/*}tabs*/;}/*}else{*//*}saved-router*/
   /*commit-blur{*/if(publishing>1)return;/*}else{*//*}commit-blur*/
+  /*split-editor{*/let field;/*}else{*//*}split-editor*/
   if(published&&/*field-blur{*/(/*}else{*//*}field-blur*/published.stack.at(-1)!==routeTop()&&(traversing===true||nav.stack.length<published.stack.length/*tabs{*/&&nav.tab===published.tab/*}else{*//*}tabs*/)/*route.blur*/
-    /*field-blur{*/)/*split-blur{*/||routeBlur.retry/*}else{*//*}split-blur*//*}else{*//*}field-blur*/)routeFocus();
+    /*field-blur{*/)/*split-blur{*/||routeBlur.retry/*}else{*//*}split-blur*//*}else{*//*}field-blur*/)/*split-editor{*/field=/*}else{*//*}split-editor*/routeFocus();
   /*field-blur{*/routePaint();/*}else{*//*}field-blur*/
   const old=published?.stack||[],now=nav.stack,top=now.at(-1),prev=old.at(-1),url=top[2]/*continuation{*//*}else{*//*route-scroll{*/,place=published||current()!==fresh/*}else{*//*}route-scroll*//*}continuation*/;
   const /*tabs{*/tabChanged=published?.tab!==nav.tab,/*}else{*//*}tabs*/moved=/*tabs{*/tabChanged||/*}else{*//*}tabs*/prev?.[0]!==top[0],changed=moved||prev[2]!==url/*stack-hash{*/||prev[5]!==top[5]/*}else{*//*}stack-hash*/;
@@ -25,7 +26,7 @@ function routeCommit(){publishing++;try{/*commit-blur{*//*}else{*/if(publishing>
     if(traversing==='install')traversing='stamp';
     /*}else{*//*}continuation*/stamp(
     (changed/*native-pop{*/||pending&&prev!==top/*}else{*//*}native-pop*//*continuation{*/||traversing===true/*}else{*//*}continuation*//*commit-blur{*/||routeBlur.arrival/*}else{*//*redirect-link{*/||traversing/*}else{*//*}redirect-link*//*}commit-blur*/)&&(published&&!traversing||routeAddress()!==url/*commit-blur{*//*stack-hash{*/||routeBlur.arrival?.redirected&&top[5]!==location.hash.slice(1)/*}else{*//*}stack-hash*//*}else{*//*}commit-blur*/)&&url,
-    published&&!traversing&&/*opened{*/(routeOpened.has(now)||/*}else{*//*}opened*//*tabs{*/(tabChanged||/*}else{*//*}tabs*//*stack-prefix{*/(now.length>old.length&&old.every((e,i)=>e[0]===now[i][0])/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}else{*/(old.length<now.length/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}stack-prefix*//*tabs{*/)/*}else{*//*}tabs*//*opened{*/)/*}else{*//*}opened*/);/*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*native-pop{*/pending=null;/*}else{*//*}native-pop*//*undrawn*/}
+    published&&!traversing&&/*opened{*/(routeOpened.has(now)||/*}else{*//*}opened*//*tabs{*/(tabChanged||/*}else{*//*}tabs*//*native-pop{*/(now.length>old.length&&old.every((e,i)=>e[0]===now[i][0])/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}else{*/(old.length<now.length/*split-push{*/||routeSplitPush/*}else{*//*}split-push*/)/*}native-pop*//*tabs{*/)/*}else{*//*}tabs*//*opened{*/)/*}else{*//*}opened*/);/*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*native-pop{*/pending=null;/*}else{*//*}native-pop*//*undrawn*/}
 /*continuation{*/if(traversing==='stamp'){
   traversing='install';
   /*document-scroll{*/routePagesLeft=new WeakSet(routePages());

@@ -141,6 +141,7 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::ForegroundBlur => true,
         F::ObjectFit
         | F::SymbolRendering
+        | F::SymbolScale
         | F::SymbolEffect
         | F::SymbolValue
         | F::ZIndex
@@ -169,6 +170,9 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::TimelineScope
         | F::ScrollTimelineName
         | F::ScrollTimelineAxis
+        | F::ViewTimelineName
+        | F::ViewTimelineAxis
+        | F::ViewTimelineInset
         | F::DragTimeline
         | F::Cursor
         | F::StrokeDasharray
@@ -198,6 +202,7 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
             | V::Rem(_)
             | V::Percent(_)
             | V::Concentric(_)
+            | V::Math(_)
             | V::Display(_) => {}
         },
         Declaration::PlaceholderColour(pair) => pair.iter_mut().for_each(visit),
@@ -222,7 +227,7 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
         Declaration::KeyframeAnims(_) => {}
         #[cfg(any(not(exact_core_product), exact_vectors))]
         Declaration::Dashes(_) => {}
-        #[cfg(not(exact_core_product))]
+        #[cfg(any(not(exact_core_product), exact_box_transforms))]
         Declaration::TransformList(_) => {}
         #[cfg(not(exact_core_no_std))]
         Declaration::Transition(_) => {}

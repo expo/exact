@@ -11,14 +11,17 @@ enum MacVectorInk {
     case rgba(UInt32)
     #if VECTOR_SYSTEM_COLOURS
       case role(UInt32)
+      case selection(CGColor)
     #endif
   }
 
-  fileprivate func visible(_ dark: Bool) -> Visible {
+  @MainActor fileprivate func visible(_ dark: Bool, in view: NSView) -> Visible {
     switch self {
     case .pair(let day, let night): return .rgba(dark ? night : day)
     #if VECTOR_SYSTEM_COLOURS
-      case .role(let role): return .role(role)
+      case .role(let role):
+        if let ink = macSelectionColour(view, role << 8, 0) { return .selection(ink) }
+        return .role(role)
     #endif
     }
   }
@@ -359,8 +362,8 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     guard !bounds.isEmpty else { return clearDisplay() }
     let appearance = macViewAppearance(self)
     let (dark, scale) = (macAppearanceIsDark(appearance), rasterScale)
-    let tint = current?.visible(dark)
-    let rows = rowColors.map { $0?.visible(dark) }
+    let tint = current?.visible(dark, in: self)
+    let rows = rowColors.map { $0?.visible(dark, in: self) }
     var key = VectorDrawing(
       site: site, size: bounds.size, scale: scale, dark: dark, tint: tint,
       system: tint == nil || rows.contains(nil) ? macLabelInk(appearance) : nil, rows: rows)
@@ -404,6 +407,8 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
         case .none: rgba = nil
         case .rgba(let value): rgba = value
         #if VECTOR_SYSTEM_COLOURS
+          case .selection(let colour):
+            return opacity < 1 ? colour.copy(alpha: colour.alpha * opacity) : colour
           case .role(let id):
             guard let colour = systemColour(id) else { return nil }
             return resolve(.system(colour), opacity: opacity)

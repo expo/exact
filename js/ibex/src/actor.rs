@@ -2,10 +2,15 @@
 //! Only StatefulActor retains the live module between turns.
 
 pub mod http;
+mod reads;
+pub mod sockets;
+mod timers;
+pub use reads::ActorRead;
+use reads::Reader;
 
 use crate::{
     carrier::local::Host, turn_host, wire::rows::Rows, ArgsInput, CachedBytes, IbexAppCarrier,
-    IbexEngine, LocalRequest, ModuleRef,
+    IbexEngine, JsValue, LocalRequest, ModuleRef,
 };
 use exact_engine_api::{CallFailure, Reply};
 use exact_grants::{origin_of, Origin};
@@ -15,27 +20,20 @@ use exact_js_api::{
 };
 use exact_js_value::Shape;
 use exact_plan::Value as PlanValue;
-use ibex_vm::{Vm, VmError};
+use ibex_vm::{HostRoot, Vm, VmError};
 use std::{
-    cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    cell::{Cell, OnceCell, RefCell},
+    collections::BTreeSet,
     rc::Rc,
     sync::Arc,
 };
+use timers::Timers;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ActorState {
     Running,
     ShuttingDown,
     Closed,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScheduledTimer {
-    pub id: u64,
-    pub fire_at_ms: i64,
-    pub repeat_ms: Option<i64>,
-    pub label: String,
 }
 
 /// Every call and reply carries the full key and a token renewed on retirement.
@@ -70,6 +68,11 @@ pub struct ActorOperation(ActorInstance, u64);
 enum Input<'a> {
     Start(&'a str, &'a [u8], &'a CallSignature),
     Module,
+    Read(usize),
+    Cancel(usize),
+    Close,
+    Timer(u64),
+    Socket(u64, sockets::Heard),
     Fetched(Box<dyn FnOnce(&mut Vm, &mut http::Exchanges)>),
 }
 
@@ -77,6 +80,7 @@ struct Pending {
     ticket: ActorTicket,
     source: String,
     result: Option<Shape>,
+    reader: Option<Reader>,
 }
 
 #[derive(Default)]
@@ -95,6 +99,8 @@ struct Realm {
     clock: bool,
     fixed: Rc<Cell<Option<i64>>>,
     local: Option<Rc<RefCell<Host>>>,
+    /// The guest function that runs a timer or takes an event of a socket.
+    run: Rc<OnceCell<HostRoot>>,
     _binding: Option<turn_host::BoundCall>,
     pending: Vec<Pending>,
     http: Option<Arc<std::sync::Mutex<http::Exchanges>>>,
@@ -110,11 +116,11 @@ pub struct IbexActorRuntime {
     last_ticket: u64,
     install_http: Option<http::Install>,
     replies: Vec<(ActorTicket, Reply)>,
+    reads: Vec<(ActorTicket, ActorRead)>,
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
-    now_ms: i64,
-    next_timer_id: u64,
-    timers: BTreeMap<u64, ScheduledTimer>,
+    timers: Rc<RefCell<Timers>>,
+    sockets: Rc<RefCell<sockets::Sockets>>,
 }
 
 impl IbexActorRuntime {
@@ -148,11 +154,11 @@ impl IbexActorRuntime {
             last_ticket: 0,
             install_http: None,
             replies: Vec::new(),
+            reads: Vec::new(),
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
-            now_ms: 0,
-            next_timer_id: 1,
-            timers: BTreeMap::new(),
+            timers: Rc::default(),
+            sockets: Rc::default(),
         })
     }
 
@@ -170,6 +176,13 @@ impl IbexActorRuntime {
 
     /// End this instance. Drain terminal replies even after shutdown.
     pub fn retire(&mut self) {
+        if self
+            .realm
+            .as_ref()
+            .is_some_and(|r| r.pending.iter().any(|p| p.reader.is_some()))
+        {
+            self.run_local(Input::Close);
+        }
         self.fail(&RuntimeFault::EngineRetired {
             prior_fault: "actor retired".into(),
         });
@@ -185,7 +198,12 @@ impl IbexActorRuntime {
             }
         }
         self.instance = ActorInstance(Arc::new(self.instance.identity()));
-        self.timers.clear();
+        self.discard_vm();
+    }
+
+    fn discard_vm(&mut self) {
+        self.timers.borrow_mut().clear();
+        self.sockets.borrow_mut().end();
         if let Some(engine) = &mut self.engine {
             engine.release_idle_vm();
             engine.replace_retired_runtime();
@@ -211,7 +229,9 @@ impl IbexActorRuntime {
             Self::resume(engine);
             return Ok(());
         }
-        crate::check_profile(&module.module().bytes, None)?;
+        let bytes = &module.module().bytes;
+        let actor = bytes.starts_with(CompiledModule::ACTOR_PROFILE);
+        crate::check_profile(bytes, actor.then_some(config))?;
         if *config != engine.config {
             let clock = engine.clock.clone();
             *engine = IbexEngine::new(config.clone())?;
@@ -228,6 +248,13 @@ impl IbexActorRuntime {
         let grants = engine.apply_grant_limit(verified.grants);
         let local = carrier.map(Host::open).transpose()?;
         engine.turn_host = local.as_ref().map(|_| turn_host::HostBinding::default());
+        let granted = self.sockets.borrow_mut().grant(&verified.sockets);
+        granted.map_err(|detail| RuntimeFault::InvalidBytecode { detail })?;
+        let calls = timers::Calls::new(self.timers.clone(), self.sockets.clone());
+        let run = calls.run.clone();
+        if let Some(host) = &local {
+            host.borrow_mut().actor = Some(Box::new(calls));
+        }
         let binding = engine
             .turn_host
             .as_ref()
@@ -256,6 +283,7 @@ impl IbexActorRuntime {
             clock: grants.clock,
             fixed,
             local,
+            run,
             _binding: binding,
             pending: Vec::new(),
             http,
@@ -315,6 +343,7 @@ impl IbexActorRuntime {
             ticket: ticket.clone(),
             source: source.into(),
             result: signature.result.clone(),
+            reader: None,
         });
         self.run_local(Input::Start(source, args, signature));
         Ok(ticket)
@@ -389,6 +418,10 @@ impl IbexActorRuntime {
         if let Err(fault) = &result {
             if fault.retires_vm() {
                 self.fail(fault);
+            } else if self.realm.is_none() {
+                // Discard the initializer's timers and sockets. Calls already
+                // queued for this instance can still start a fresh realm.
+                self.discard_vm();
             }
         }
         result
@@ -412,23 +445,60 @@ impl IbexActorRuntime {
             let base = realm.exports + 1;
             if let Input::Start(source, args, sig) = input {
                 let result = turn.invoke(realm.exports, source, ArgsInput::Bytes(args), Some(sig));
-                if let Err(fault) = result {
-                    let i = realm.pending.len() - 1;
+                let i = realm.pending.len() - 1;
+                let started = result.and_then(|root| {
+                    let reader = turn.iterator(root)?;
+                    if reader {
+                        realm.pending[i].reader = Some(Reader::default());
+                        a.reads
+                            .push((realm.pending[i].ticket.clone(), ActorRead::Open));
+                    }
+                    // The first root holds the answer or iterator. The second holds next().
+                    turn.vm.push_root(JsValue::UNDEFINED);
+                    Ok(())
+                });
+                if let Err(fault) = started {
+                    turn.vm.pop_roots(base + i * 2);
                     a.replies
                         .push(Pending::finish(&mut realm.pending, i, Err(fault))?);
                 }
-            } else {
-                let pumped = if let Input::Fetched(settle) = input {
-                    settle(turn.vm, &mut realm.http.as_ref().unwrap().lock().unwrap());
-                    Ok(crate::JsValue::UNDEFINED)
+            } else if let Input::Read(i) | Input::Cancel(i) = input {
+                let root = base + 2 * i;
+                if matches!(input, Input::Cancel(_)) {
+                    turn.close(root)?;
+                    realm.pending.swap_remove(i);
+                    turn.remove(root);
+                } else if let Err(fault) = turn.next(root) {
+                    turn.close_after(root, &fault)?;
+                    a.replies
+                        .push(Pending::finish(&mut realm.pending, i, Err(fault))?);
+                    turn.remove(root);
                 } else {
-                    Host::invoke(
+                    realm.pending[i].reader.as_mut().unwrap().waiting = true;
+                }
+            } else if matches!(input, Input::Close) {
+                for (i, pending) in realm.pending.iter().enumerate() {
+                    if pending.reader.is_some() {
+                        turn.close(base + i * 2)?;
+                    }
+                }
+                turn.park();
+                return Ok(());
+            } else {
+                let pumped = match input {
+                    Input::Fetched(settle) => {
+                        settle(turn.vm, &mut realm.http.as_ref().unwrap().lock().unwrap());
+                        Ok(JsValue::UNDEFINED)
+                    }
+                    Input::Timer(id) => turn.run(realm.run.get(), id, None),
+                    Input::Socket(id, heard) => turn.run(realm.run.get(), id, Some(heard)),
+                    _ => Host::invoke(
                         turn.vm,
                         turn.config,
                         realm.exports,
                         "__exactLocalPump",
                         0..0,
-                    )
+                    ),
                 };
                 if let Err(fault) = turn.drain(pumped) {
                     if fault.retires_vm() {
@@ -442,14 +512,23 @@ impl IbexActorRuntime {
                     ));
                 }
             }
-            // Slots after exports mirror pending. A getter can settle another
-            // promise, so scan again after encoding each reply.
-            while !realm.pending.is_empty() {
-                let ready = (0..realm.pending.len())
-                    .find(|i| !turn_host::promise_pending(turn.vm, turn.vm.root_at(base + i)));
+            // A getter can settle another promise, so scan again after each answer.
+            loop {
+                let ready = realm.pending.iter().enumerate().position(|(i, call)| {
+                    let mut root = base + 2 * i;
+                    if let Some(reader) = &call.reader {
+                        if !reader.waiting {
+                            return false;
+                        }
+                        root += 1;
+                    }
+                    !turn_host::promise_pending(turn.vm, turn.vm.root_at(root))
+                });
                 let i = match ready {
                     Some(i) => i,
                     None if !host.borrow().pending.is_empty()
+                        || a.timers.borrow().waiting()
+                        || a.sockets.borrow().waiting()
                         || realm
                             .http
                             .as_ref()
@@ -457,19 +536,45 @@ impl IbexActorRuntime {
                     {
                         break
                     }
-                    // No provider can make progress. Reject the unsettled roots.
-                    None => 0,
+                    // An iterator may wait for another call of the same actor.
+                    None => match realm.pending.iter().position(|p| p.reader.is_none()) {
+                        Some(i) => i,
+                        None => break,
+                    },
                 };
-                let call = &realm.pending[i];
-                let result = turn.encode(
-                    base + i,
-                    &call.source,
-                    call.result.as_ref(),
-                    &mut realm.rows,
-                );
+                let root = base + 2 * i;
+                let call = &mut realm.pending[i];
+                let result = if let Some(reader) = &mut call.reader {
+                    match turn.step(
+                        root,
+                        &call.source,
+                        call.result.as_ref(),
+                        &mut realm.rows,
+                        reader,
+                    ) {
+                        Ok(read) => {
+                            let end = matches!(read, ActorRead::End);
+                            a.reads.push((call.ticket.clone(), read));
+                            if end {
+                                realm.pending.swap_remove(i);
+                                turn.remove(root);
+                            }
+                            continue;
+                        }
+                        Err(fault) => {
+                            // A completed iterator needs no return(), even if it was empty.
+                            if reader.waiting {
+                                turn.close_after(root, &fault)?;
+                            }
+                            Err(fault)
+                        }
+                    }
+                } else {
+                    turn.encode(root, &call.source, call.result.as_ref(), &mut realm.rows)
+                };
                 a.replies
                     .push(Pending::finish(&mut realm.pending, i, result)?);
-                turn.vm.roots.handles.swap_remove(base + i);
+                turn.remove(root);
             }
             turn.park();
             Ok(())
@@ -560,86 +665,29 @@ impl IbexActorRuntime {
         Ok((instance.clone(), outcome))
     }
 
-    /// Deterministic actor timer scheduling for `StatefulActor` / `DrivenVerify`.
-    pub fn schedule_timer(
-        &mut self,
-        delay_ms: i64,
-        repeat_ms: Option<i64>,
-        label: impl Into<String>,
-    ) -> Result<u64, RuntimeFault> {
-        if self.state != ActorState::Running {
-            return Err(RuntimeFault::EngineRetired {
-                prior_fault: "actor is shutting down".into(),
-            });
-        }
-        if matches!(
-            self.mode,
-            ExecutionMode::StatelessCall | ExecutionMode::BuildBake
-        ) {
-            return Err(RuntimeFault::ForbiddenGlobal {
-                name: "setTimeout".into(),
-            });
-        }
-        let id = self.next_timer_id;
-        self.next_timer_id = self.next_timer_id.saturating_add(1);
-        let fire_at_ms = self.now_ms.saturating_add(delay_ms.max(0));
-        self.timers.insert(
-            id,
-            ScheduledTimer {
-                id,
-                fire_at_ms,
-                repeat_ms: repeat_ms.map(|r| r.max(1)),
-                label: label.into(),
-            },
-        );
-        Ok(id)
-    }
-
-    pub fn cancel_timer(&mut self, id: u64) -> bool {
-        self.timers.remove(&id).is_some()
-    }
-
-    /// Advances the seekable actor clock and returns due timers in deterministic `(fire_at_ms, id)` order.
-    pub fn advance_clock_ms(&mut self, delta_ms: i64) -> Vec<ScheduledTimer> {
-        self.now_ms = self.now_ms.saturating_add(delta_ms.max(0));
+    /// Move `Date`, `performance` and the timers of a fixed clock that starts at the epoch.
+    pub fn advance_clock_ms(&mut self, delta_ms: i64) {
+        let now = self.engine.as_ref().and_then(|e| e.clock.fixed());
+        let now = now.unwrap_or(0).saturating_add(delta_ms.max(0));
+        self.drive_timers(now as f64);
         if let Some(engine) = &mut self.engine {
-            let fixed = Some(self.now_ms);
             if let Some(realm) = &self.realm {
-                engine.clock = crate::clock::Clock::Fixed(self.now_ms);
-                realm.fixed.set(fixed);
+                engine.clock = crate::clock::Clock::Fixed(now);
+                realm.fixed.set(Some(now));
                 let vm = engine.pooled_vm.as_mut().unwrap();
                 crate::clock::bind(vm, realm.clock, &engine.clock, engine.counters.clone());
             } else {
-                engine.set_fixed_now_ms(fixed);
+                engine.set_fixed_now_ms(Some(now));
             }
         }
-        let mut due: Vec<ScheduledTimer> = self
-            .timers
-            .values()
-            .filter(|t| t.fire_at_ms <= self.now_ms)
-            .cloned()
-            .collect();
-        due.sort_by_key(|t| (t.fire_at_ms, t.id));
-        for timer in &due {
-            if let Some(period) = timer.repeat_ms {
-                if let Some(entry) = self.timers.get_mut(&timer.id) {
-                    entry.fire_at_ms = self.now_ms.saturating_add(period);
-                }
-            } else {
-                self.timers.remove(&timer.id);
-            }
-        }
-        due
     }
 
     /// Orderly `LLP 1192` D4 shutdown: refuses new turns, cancels pending timers, and drops the VM.
-    pub fn begin_shutdown(&mut self) -> usize {
+    pub fn begin_shutdown(&mut self) {
         self.state = ActorState::ShuttingDown;
-        let cancelled = self.timers.len();
         self.retire();
         self.engine = None;
         self.state = ActorState::Closed;
-        cancelled
     }
 }
 
@@ -685,6 +733,26 @@ impl Turn<'_> {
         self.vm.pop_roots(saved);
         let root = value.map(|v| self.vm.push_root(v));
         self.drain(root).inspect_err(|_| self.vm.pop_roots(saved))
+    }
+
+    fn run(
+        &mut self,
+        run: Option<&HostRoot>,
+        id: u64,
+        heard: Option<sockets::Heard>,
+    ) -> Result<JsValue, RuntimeFault> {
+        let saved = self.vm.push_root(JsValue::from_f64(id as f64));
+        let pushed = heard.map_or(Ok(()), |heard| heard.push(self.vm));
+        // The event's data can move what the heap holds, so read the function after it.
+        let run = run.and_then(|run| self.vm.read_host_root(run));
+        let run = run.expect("the guest set this timer or opened this socket");
+        let args = self.vm.roots.handles[saved..].to_vec();
+        let result = pushed.and_then(|()| {
+            let called = self.vm.call_value(run, JsValue::UNDEFINED, &args);
+            called.map_err(|error| crate::exc_fault(self.config, crate::exc_facts(self.vm, error)))
+        });
+        self.vm.pop_roots(saved);
+        result
     }
 
     fn encode(

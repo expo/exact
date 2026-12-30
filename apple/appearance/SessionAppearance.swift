@@ -1,5 +1,7 @@
 import UIKit
 
+@MainActor func shareLayer(_ host: SessionView, _ id: UInt32) -> CALayer? { host.layers[id] }
+
 extension SessionView {
   func refreshAppearance() {
     CATransaction.begin()

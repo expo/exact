@@ -499,10 +499,20 @@ mod tests {
     fn every_grouped_integration_suite_is_registered() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for package in [
+            "android/hybrid",
+            "cli",
             "contract/cli",
+            "contract/lower",
             "engine/core",
             "engine/core-engine",
+            "engine/core-link",
+            "engine/core-plan",
+            "host/linux",
+            "js/ibex",
             "painted",
+            "plan",
+            "session",
+            "web",
         ] {
             let dir = root.join(package);
             let tests = dir.join("tests");

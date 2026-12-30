@@ -108,6 +108,7 @@ impl Service for Meter {
         assert_eq!(operation, "read");
         assert_eq!(ctx.call.session_id, 1);
         assert!(!ctx.cancelled());
+        assert_eq!(ctx.app_data_dir()?, self.0);
         assert_eq!(ctx.data_dir()?, self.0.join("modules/meter"));
         assert!(!ctx.data_dir()?.exists());
         let name = args["value"].as_str().unwrap();
@@ -1109,4 +1110,113 @@ component App:
     let duplicate = mounts.register(&tag, "field");
     take(None, Some("targetGone"));
     drop(duplicate);
+}
+
+#[test]
+fn a_windows_image_copy_reaches_the_package_worker() {
+    struct Copy(mpsc::Sender<String>);
+    impl Service for Copy {
+        fn invoke(&mut self, _: &Context, name: &str, args: &Fields) -> Result<Json, String> {
+            assert_eq!(name, "writeImage");
+            self.0
+                .send(args["source"].as_str().unwrap().into())
+                .unwrap();
+            Ok(Json::Null)
+        }
+    }
+    let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&root.join("app.contract"), "windows").unwrap()
+    else {
+        panic!()
+    };
+    let id = local::provider_ids(&plan).next().unwrap();
+    let schema =
+        local::clipboard_provider(&plan, id, exact_pkg_clipboard::schema(), Target::Windows)
+            .unwrap();
+    let (send, received) = mpsc::channel();
+    let package = Package {
+        schema,
+        open: Box::new(move || Box::new(Copy(send))),
+    };
+    let mut grants = SessionGrants::default();
+    grants.allow_capability("clipboard.write");
+    let mut services =
+        Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();
+    services.foreground.set(true);
+    let source = services.gate.exports.keys().next().unwrap().clone();
+    let path = "assets/badge.png";
+    let args = Value::record(vec![Value::str(path)]);
+    services.call(
+        &source,
+        &[args],
+        Answer::to(1, Arc::new(Mailbox::default())),
+    );
+    assert_eq!(received.recv_timeout(LIMIT).unwrap(), path);
+}
+
+#[test]
+fn app_icon_answers_on_both_desktops_and_refuses_a_change() {
+    mod fixed {
+        use crate::providers as host;
+        include!("../../../../modules/packages/app-icon/src/desktop.rs");
+    }
+    let root = contract::root::checkout().join("modules/packages/app-icon/tests/settings");
+    for target in [Target::Linux, Target::Windows] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&root.join("app.contract"), target.as_str())
+                .unwrap()
+        else {
+            panic!()
+        };
+        let id = local::provider_ids(&plan).next().unwrap();
+        let schema = local::app_icon::desktop_provider(&plan, id).unwrap();
+        let package = fixed::package(&serde_json::to_vec(&schema).unwrap()).unwrap();
+        let mut calls =
+            Services::start(&plan, vec![package], Default::default(), None, target).unwrap();
+        calls.foreground.set(true);
+        let mail = Arc::new(Mailbox::default());
+        let (tx, rx) = mpsc::channel();
+        mail.wake_with(Box::new(move || {
+            let _ = tx.send(());
+        }));
+        let mut call = |key, operation, args: &[Value]| {
+            let mut answer = Answer::to(key, mail.clone());
+            answer.activated = key == 2;
+            let source = calls
+                .gate
+                .exports
+                .iter()
+                .find(|(_, e)| e.operation == operation)
+                .unwrap()
+                .0
+                .clone();
+            calls.call(&source, args, answer);
+            rx.recv_timeout(LIMIT).unwrap();
+            let Some(Mail::Called(_, result)) = mail.take(true).pop() else {
+                panic!()
+            };
+            result.map(|bytes| Value::from_bytes(&bytes).unwrap())
+        };
+        let read = call(1, "appIcon", &[]).unwrap();
+        assert_eq!(
+            read,
+            Value::record(vec![
+                Value::Bool(false),
+                Value::Option(None),
+                Value::list(vec![])
+            ])
+        );
+        let change = Value::record(vec![Value::Option(None)]);
+        assert_eq!(
+            call(3, "setAppIcon", std::slice::from_ref(&change))
+                .unwrap_err()
+                .message,
+            "Presentation needs a foreground user action"
+        );
+        assert!(call(2, "setAppIcon", &[change])
+            .unwrap_err()
+            .message
+            .contains("unavailable"));
+    }
 }

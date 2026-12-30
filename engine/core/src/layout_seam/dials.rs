@@ -40,18 +40,23 @@ impl Marks {
 #[derive(Default)]
 pub(crate) struct Readers {
     link: Option<DialPaint>,
-    /// The boxes whose paint can read a dial, and those whose text colour follows one.
+    /// The boxes whose paint can read a dial, and those whose text or line colour follows one.
     paints: Marks,
     inks: Marks,
 }
 
 impl LayoutSeam {
-    /// Mark the box for the dial that its text colour follows.
+    /// Mark the box for the dials that its text colour and the colour of its lines follow.
     pub(super) fn sync_dial(&mut self, id: SlotId, j: &mut TxnJournal) -> Result<(), CoreFault> {
         if self.modes.dialled.is_empty() {
             return Ok(());
         }
-        let reads = self.modes.dialled(self.row(id)?.style.get().ink);
+        let tokens = {
+            let style = self.row(id)?.style.get();
+            [style.ink, style.line_token()]
+        };
+        let [ink, line] = tokens.map(|token| self.modes.dialled(token));
+        let reads = ink | line;
         self.mark_dial(id.slot, false, reads, j)
     }
     fn mark_dial(
@@ -155,7 +160,11 @@ impl Turn<'_> {
             journal.before_modes(core::mem::replace(&mut layout.modes.modes, modes))?;
             layout.clear_mount_memo();
             for id in layout.dial_readers(false, changed) {
-                if inks(layout.row(id)?.style.get().ink) {
+                let tokens = {
+                    let style = layout.row(id)?.style.get();
+                    [style.ink, style.line_token()]
+                };
+                if tokens.into_iter().any(&inks) {
                     layout.restyle(id, journal, &mut s.layout_links.driver)?;
                 }
             }

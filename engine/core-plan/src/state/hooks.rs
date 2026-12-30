@@ -16,11 +16,38 @@ pub use geometry::{geometry_record, Geometry, RangeReader};
 pub trait RootSettings: Send + Sync {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value>;
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value);
-    /// Remove the saved value, after `forget` gave the slot its `initial` value. Until the app
-    /// closes, `load` gives its other windows `initial`. A host without this refuses `forget`
-    /// when it admits a plan.
-    #[cfg(not(exact_core_product))]
+    /// Remove the saved value. Shared settings pass `initial` to the other open windows.
+    #[cfg(any(not(exact_core_product), exact_forget))]
     fn forget(&self, _plan: &Plan, _id: SlotsId, _initial: &Value) {}
+}
+
+#[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+impl State {
+    pub(super) fn record_window_choices(
+        &mut self,
+        plan: &Plan,
+        assigned: &[SlotsId],
+        forgotten: &[(SlotsId, Value)],
+    ) {
+        if plan.has_restoration_state() {
+            for &id in assigned {
+                if plan
+                    .restoration_state
+                    .binary_search_by_key(&id.0, |row| row.slot.0)
+                    .is_ok()
+                {
+                    self.window_choices
+                        .get_or_insert_with(Default::default)
+                        .insert(id.0);
+                }
+            }
+            if let Some(choices) = &mut self.window_choices {
+                for (id, _) in forgotten {
+                    choices.remove(&id.0);
+                }
+            }
+        }
+    }
 }
 
 /// Visit each mounted slot in document order, including rows without a plan site.
@@ -160,7 +187,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()?
             .data
             .as_mut()
-            .map(|d| d.enable_accounts())
+            .map(|d| d.enable_accounts(false))
     }
 
     /// Return the 32-hex-digit account header seal when account mode is active.
@@ -169,6 +196,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         self.state.as_ref()?.data.as_ref()?.account_seal()
+    }
+
+    /// Replace the window's choices after a successful reset or snapshot restore.
+    #[cfg(all(exact_restoration_state, any(not(exact_core_product), exact_forget)))]
+    pub fn replace_window_choices(&mut self, slots: &[SlotsId]) {
+        if let Some(state) = self.state.as_mut() {
+            state.window_choices = None;
+            state.record_window_choices(&self.plan, slots, &[]);
+        }
     }
 
     /// Settle explicit root-slot writes and journal lines as one transactional turn.
@@ -757,6 +793,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if let Some((_, value)) =
                         self.row_fields(slot).iter().rfind(|(f, _)| *f == cached)
                     {
+                        if field == Field::Text {
+                            return Err(format!(
+                                "Text binding {} needs its row to remount.",
+                                b_id.0
+                            ));
+                        }
                         rows.push((slot, cached, value.clone()));
                         continue;
                     }
@@ -775,6 +817,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
                     let style = if SELECT & crate::BOUND_STYLE != 0
+                        && b.kind == exact_plan::BindingKind::Style
                         && matches!(field, Field::Style(..) | Field::HostStyle(_))
                         && self.core.declaration(slot).is_none()
                     {
@@ -794,6 +837,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         _ => value,
                     };
                     dynamic.push((slot, field, value, style));
+                } else if changed.is_some() {
+                    return Err(format!("Binding {} needs a new mount.", b_id.0));
                 }
             }
         }
@@ -887,6 +932,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             &publish_row,
                         );
                         let mut image = Image::<DATA>::new(state, &changes);
+                        image.project_fields = state.project_fields;
                         let (change, _) = region
                             .render_whole::<DATA, SELECT>(
                                 p,

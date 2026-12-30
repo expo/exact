@@ -279,7 +279,7 @@ fn a_symbol_in_a_paragraph_selects_its_room() {
 }
 
 #[test]
-fn only_axis_requests_link_the_bar_axis_setter() {
+fn bar_setters_follow_each_request() {
     let source = include_str!("../../tests/duo_panes/axis/app.contract");
     let plain = source
         .replace(r#" -exact-bar-axis="horizontal-only""#, "")
@@ -287,13 +287,65 @@ fn only_axis_requests_link_the_bar_axis_setter() {
             r#" -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")"#,
             "",
         );
-    for (source, linked) in [(source, true), (plain.as_str(), false)] {
-        let plan = contract::compile(source).unwrap();
+    let with = |attr: &str| plain.replacen("press=play", &format!("press=play {attr}"), 1);
+    let group = plain.replace(
+        r#"button "12 of 40" press=play"#,
+        r#"row role="group" aria-label="Text size":
+              button "Smaller" press=play
+              button "Reset" press=play"#,
+    );
+    for (source, axis, priority, placement) in [
+        (group.clone(), false, false, false),
+        (
+            group.replace("row role", "column role"),
+            false,
+            false,
+            false,
+        ),
+        (
+            group.replace("header:", r#"header appearance="none":"#),
+            false,
+            false,
+            false,
+        ),
+        (plain.clone(), false, false, false),
+        (source.to_owned(), true, false, false),
+        (
+            with(r#"-exact-visibility-priority="high""#),
+            false,
+            true,
+            false,
+        ),
+        (with(r#"toolbarPlacement="overflow""#), false, false, true),
+        (
+            with(r#"toolbarPlacement="pinned-trailing""#),
+            false,
+            false,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
         let mut hooks = swift_hooks::SwiftHooks::default();
-        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        let mut config = CoreArchivePlan::default();
         let mut links = String::new();
+        hooks.select_plan_chrome(&mut links, &mut Vec::new(), &plan, &mut config, true, false);
         hooks.emit(&mut links);
-        assert_eq!(links.contains("item.axisBehavior ="), linked);
+        assert_eq!(links.contains("item.axisBehavior ="), axis);
+        assert_eq!(config.bar_priority, priority);
+        assert_eq!(config.bar_groups, source == group);
+        assert_eq!(config.bar_placement, placement);
+        assert_eq!(
+            links.contains(include_str!("../../../panes/BarGroups.swift")),
+            source == group
+        );
+        assert_eq!(
+            links.contains(include_str!("../../../panes/BarPriority.swift")),
+            priority
+        );
+        assert_eq!(
+            links.contains(include_str!("../../../panes/BarPlacement.swift")),
+            placement
+        );
     }
 }
 
@@ -357,6 +409,7 @@ fn only_links_in_rows_select_the_row_preview() {
                 hooks.select_plan_chrome(&mut out, &mut sources, &plan, &mut config, false, false);
                 let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
                 assert!(linked("LinkMenu.swift"));
+                assert!(!linked("ListMenu.swift"));
                 assert_eq!(linked("LinkContentPreview.swift"), preview);
                 assert_eq!(linked("RowPreview.swift"), row, "{container}");
                 assert_eq!(out.contains("func independentPaint("), row && !appearance);
@@ -384,5 +437,41 @@ fn only_a_back_title_links_its_reader() {
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("decodeChromeItemSpec(host"), linked);
+    }
+}
+
+#[test]
+fn list_menu_links_row_interactions() {
+    use exact_core_plan::BindingKey;
+    let source = include_str!("../../tests/gestures/list-menu/app.contract");
+    let plan = contract::compile(source).unwrap();
+    for value in ["Archive", "symbol:sf/archivebox"] {
+        let copies = plan
+            .bindings
+            .iter()
+            .filter(|b| b.direct_text(&plan) == Some(value))
+            .count();
+        assert_eq!(copies, 2, "{value} in the menu and swipe");
+    }
+    let dir = root().join("apple/tool/tests/gestures/list-menu");
+    crate::admit::admit_ios_plan(&plan, &dir, false).unwrap();
+    let mut config = CoreArchivePlan::default();
+    config.uikit.bar_menus = true;
+    let mut hooks = swift_hooks::SwiftHooks {
+        alerts: true,
+        context_events: crate::selection::context_events(&plan),
+        ..Default::default()
+    };
+    let mut sources = Vec::new();
+    hooks.select_plan_chrome(
+        &mut String::new(),
+        &mut sources,
+        &plan,
+        &mut config,
+        false,
+        false,
+    );
+    for name in ["LinkMenu.swift", "ListMenu.swift"] {
+        assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
     }
 }

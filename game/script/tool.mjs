@@ -33,7 +33,7 @@ const heard = sounds => Object.entries(sounds).map(([name, count]) => `${name} $
 const COMMANDS = {
   async check(dir) {
     const { check } = await import('./play.mjs'), { ship } = await import('./ship.mjs'), file = fileOf(dir);
-    const { problems, notes, ticks, tick, controls, sounds, state, title, scene } = await check(dir, file), made = await ship(dir, file, title, scene);
+    const { problems, notes, ticks, tick, controls, sounds, state, title, scene, shake } = await check(dir, file), made = await ship(dir, file, title, { scene, shake });
     console.log(`ran   ${ticks} ticks of busy play, ${tick.toFixed(2)} ms a tick; controls that work: ${controls.join(', ') || 'none'}${heard(sounds) ? `; sounds: ${heard(sounds)}` : ''}`);
     console.log(`state ${state.slice(0, 240)}`);
     for (const problem of problems) console.log(`FIX   ${problem}`);
@@ -50,11 +50,11 @@ const COMMANDS = {
     return made.failed ? 1 : 0;
   },
   async dev(dir, [port = '4173']) {
-    const { load } = await import('./play.mjs'), { pageOf } = await import('./ship.mjs'), file = fileOf(dir), open = new Set();
+    const { load } = await import('./play.mjs'), { shakes } = await import('./runtime.mjs'), { pageOf } = await import('./ship.mjs'), file = fileOf(dir), open = new Set();
     const tail = '<script>new EventSource("/changes").onmessage=()=>location.reload()</script>';
     const server = Bun.serve({ port: +port, idleTimeout: 0, async fetch(request) {
       if (new URL(request.url).pathname === '/changes') return new Response(new ReadableStream({ start(stream) { open.add(stream); }, cancel(stream) { open.delete(stream); } }), { headers: { 'content-type': 'text/event-stream' } });
-      try { const scene = !!(await load(`${file}?${Date.now()}`)).scene; return new Response(await pageOf(file, 'Game', { minify: false, tail, scene }), { headers: { 'content-type': 'text/html' } }); } catch (error) { return new Response(`<pre>${Bun.escapeHTML(told(error, dir))}</pre>${tail}`, { headers: { 'content-type': 'text/html' } }); }
+      try { const game = await load(`${file}?${Date.now()}`); return new Response(await pageOf(file, 'Game', { minify: false, tail, scene: !!game.scene, shake: shakes(game) }), { headers: { 'content-type': 'text/html' } }); } catch (error) { return new Response(`<pre>${Bun.escapeHTML(told(error, dir))}</pre>${tail}`, { headers: { 'content-type': 'text/html' } }); }
     } });
     let timer;
     watch(dir, { recursive: true }, (_, name) => { if (!/\.(js|ts|json)$/.test(name ?? '') || /^(dist|shots)/.test(name)) return; clearTimeout(timer); timer = setTimeout(() => { for (const stream of open) try { stream.enqueue('data: 1\n\n'); } catch { open.delete(stream); } }, 60); });

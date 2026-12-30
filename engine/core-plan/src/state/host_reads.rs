@@ -15,6 +15,19 @@ pub(super) fn layout_refusal(core: &CoreSession, names: &Names, key: LayoutRefus
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// Whether an accepted turn left a choice for this window to restore.
+    #[cfg(all(
+        exact_restoration_state,
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_forget)
+    ))]
+    pub fn window_choice(&self, id: SlotsId) -> bool {
+        self.state
+            .as_ref()
+            .and_then(|state| state.window_choices.as_ref())
+            .is_some_and(|slots| slots.contains(&id.0))
+    }
+
     /// What the session retains beyond its slots, as text two sessions of the same state
     /// agree on: each binding's reads and its readers, the mounted region's reads and its
     /// kept occurrences with their items, reads and bytes. Development builds only.
@@ -48,6 +61,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn style_reader(&self) -> crate::paint::Reader<'_> {
         crate::paint::Reader {
             windows: self.window_reader(),
+            geometry: self
+                .state
+                .as_ref()
+                .and_then(|state| state.geometry.as_deref()),
             core: &self.core,
             plan: &self.plan,
             paint: self.styles.as_ref().and_then(|s| s.paint()),

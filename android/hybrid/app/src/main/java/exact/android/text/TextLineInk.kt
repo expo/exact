@@ -14,8 +14,13 @@ import kotlin.math.roundToInt
 
 internal const val LINE_INKS = true
 
-/** The colours of the lines of a text. Zero is a line in the colour of the letters, which their paint draws. */
-internal data class LineInks(val underline: Int, val through: Int)
+/**
+ * The colours of the lines of a text, and how far the top of the underline is below the baseline, in dp. Zero is a line
+ * in the colour of the letters. Their paint draws it, unless [offset] is a number: the paint has no place for one.
+ */
+internal data class LineInks(val underline: Int, val through: Int, val offset: Float = Float.NaN) {
+    fun underlineInk(letters: Int) = if (underline == 0 && !offset.isNaN()) letters else underline
+}
 
 open class LineInkNode : LanguageNode() {
     internal var lineInks: LineInks? = null
@@ -23,11 +28,15 @@ open class LineInkNode : LanguageNode() {
 
 /** The lines that the paint of the letters draws, as in bits 2 and 3 of the text's flags. */
 internal val LineInks?.plain: Int
-    get() = this?.let { (if (it.underline == 0) 1 else 0) or (if (it.through == 0) 2 else 0) } ?: 3
+    get() = this?.let { (if (it.underlineInk(1) == 0) 1 else 0) or (if (it.through == 0) 2 else 0) } ?: 3
+
+/** Where the underline begins below the baseline, in pixels, when the font puts it at [font]. */
+internal fun LineInks?.underlineAt(font: Float, density: Float): Float =
+    this?.offset?.takeIf { !it.isNaN() }?.let { it * density } ?: font
 
 /** Read what follows the language of a text. Bit 4 of the alignment announces it. */
 internal fun SceneNode.readLineInks(buf: ByteBuffer) {
-    lineInks = if (textAlign and 0x10 != 0) LineInks(buf.int, buf.int) else null
+    lineInks = if (textAlign and 0x10 != 0) LineInks(buf.int, buf.int, buf.float) else null
     textAlign = textAlign and 0xF
 }
 
@@ -37,11 +46,14 @@ internal fun SceneNode.readLineInks(buf: ByteBuffer) {
  */
 private enum class Pass { ALL, BACKGROUNDS, UNDERLINE, LETTERS, THROUGH }
 
-private class LineInkSpan(private val inks: LineInks?, val onBackground: Boolean) : CharacterStyle() {
+private class LineInkSpan(
+    private val inks: LineInks?, val onBackground: Boolean, private val density: Float,
+) : CharacterStyle() {
     var pass = Pass.ALL
 
-    fun ink(pass: Pass) = when (pass) {
-        Pass.UNDERLINE -> inks?.underline ?: 0
+    /** The colour of the line that a pass draws, or zero, where the letters have the colour [letters]. */
+    fun ink(pass: Pass, letters: Int = 1) = when (pass) {
+        Pass.UNDERLINE -> inks?.underlineInk(letters) ?: 0
         Pass.THROUGH -> inks?.through ?: 0
         else -> 0
     }
@@ -50,29 +62,31 @@ private class LineInkSpan(private val inks: LineInks?, val onBackground: Boolean
         if (pass == Pass.ALL) return
         if (pass != Pass.BACKGROUNDS) paint.bgColor = 0
         if (pass == Pass.LETTERS) return
+        val ink = ink(pass, paint.color)
         paint.color = 0
         paint.isUnderlineText = false
         paint.isStrikeThruText = false
         // Hidden letters would still cast a blurred shadow.
         paint.clearShadowLayer()
-        paint.underlineColor = ink(pass)
+        paint.underlineColor = ink
         paint.underlineThickness = paint.underlineThickness()
-        if (pass == Pass.THROUGH) {
-            // The platform draws a line in a colour of its own at the underline's place from the shifted baseline.
-            paint.baselineShift += (paint.strikeThruPosition - paint.underlinePosition).roundToInt()
-        }
+        // The platform draws a line in a colour of its own at the underline's place from the shifted baseline.
+        val font = paint.underlinePosition
+        val place = if (pass == Pass.THROUGH) paint.strikeThruPosition else inks.underlineAt(font, density)
+        paint.baselineShift += (place - font).roundToInt()
     }
 }
 
-/** Mark the text of [run] from [start] with the colours of its lines. It stands on [background]. */
-internal fun SpannableStringBuilder.inkLines(run: SceneNode, start: Int, background: Int) {
-    if (start < length) setSpan(LineInkSpan(run.lineInks, background != 0), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+/** Mark the text of [run] from [start] with the look of its lines. It stands on [background]. */
+internal fun SpannableStringBuilder.inkLines(run: SceneNode, start: Int, background: Int, density: Float) {
+    if (start >= length) return
+    setSpan(LineInkSpan(run.lineInks, background != 0, density), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 }
 
 /** The text of a label, marked with the colours of its lines. The runs of a paragraph have marks of their own. */
-internal fun SceneNode.inked(text: CharSequence): CharSequence =
+internal fun SceneNode.inked(text: CharSequence, density: Float): CharSequence =
     if (lineInks == null || children.isNotEmpty()) text
-    else SpannableStringBuilder.valueOf(text).also { it.inkLines(this, 0, 0) }
+    else SpannableStringBuilder.valueOf(text).also { it.inkLines(this, 0, 0, density) }
 
 /** Whether a laid out text has more than the marks of [inked], which leave its lines as they are. */
 internal val CharSequence.styled: Boolean
@@ -114,7 +128,7 @@ internal inline fun Canvas.drawInkedLines(
     inks: LineInks?, left: Float, right: Float, underline: Float, through: Float, thickness: Float, paint: Paint,
     draw: () -> Unit,
 ) {
-    if (inks != null) drawLine(inks.underline, left, underline, right, thickness, paint)
+    if (inks != null) drawLine(inks.underlineInk(paint.color), left, underline, right, thickness, paint)
     draw()
     if (inks != null) drawLine(inks.through, left, through, right, thickness, paint)
 }
@@ -130,9 +144,10 @@ internal fun Canvas.drawLine(color: Int, left: Float, top: Float, right: Float, 
 
 /** Draw the coloured lines of a text on one line, where the platform draws those in the colour of the letters. */
 internal inline fun Canvas.drawInkedLine(
-    node: SceneNode, x: Float, baseline: Float, width: Float, paint: Paint, draw: () -> Unit,
+    node: SceneNode, x: Float, baseline: Float, width: Float, paint: Paint, density: Float, draw: () -> Unit,
 ) = drawInkedLines(
-    node.lineInks, x, x + width, baseline + paint.underlinePosition, baseline + paint.strikeThruPosition,
+    node.lineInks, x, x + width, baseline + node.lineInks.underlineAt(paint.underlinePosition, density),
+    baseline + paint.strikeThruPosition,
     paint.underlineThickness(), paint, draw,
 )
 

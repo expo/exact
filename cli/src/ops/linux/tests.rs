@@ -161,6 +161,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Motion,
         Local,
         Reads,
+        CachedReads,
         Sends,
         LocalCommands,
         ReadsCommands,
@@ -188,6 +189,38 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
             "{provider:?} with routes"
         );
     }
+}
+
+#[test]
+fn a_key_listener_or_tab_stop_requires_presenter_verification() {
+    let source = r#"component App:
+  state last = ""
+  action key(k: string):
+    last = k
+  view:
+    column keydown=key:
+      text last
+"#;
+    let verified = |attribute| {
+        let plan = contract::compile(&source.replace("keydown=key", attribute)).unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    assert!(verified("keydown=key"));
+    assert!(verified("tabindex=0"));
+}
+
+#[test]
+fn an_action_that_awaits_a_motion_requires_presenter_verification() {
+    let verified = |then| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state away = false\n  state ended = 0\n  action count:\n    ended = ended + 1\n  action go:\n    away = true\n{then}  view:\n    column id=\"card\" opacity=(away ? 0 : 1) transition=\"opacity 1s\":\n      button \"Go\" press=go\n      text `${{ended}}`\n"
+        ))
+        .unwrap();
+        super::plan_needs_verification(&plan)
+    };
+    assert!(!verified(""));
+    assert!(verified("    motion(\"card\", then=count)\n"));
 }
 
 /// An installed presenter can be older than the CLI, with the same protocol.
@@ -550,6 +583,17 @@ fn an_account_app_streams_with_its_own_credential() {
         let refused = build(url, secret).err().unwrap();
         assert!(refused.contains("auth.secret"), "{refused}");
     }
+    let copies = std::fs::read_to_string(dir.path().join("app.contract")).unwrap();
+    let copies = copies
+        .replacen("{secret:other}", "{secret:auth.access_token}", 1)
+        .replacen("  action add:\n", "  action add:\n    copyText(draft)\n", 1);
+    manifest["grants"] = serde_json::json!(["clipboard.write"]);
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(dir.path().join("app.contract"), copies).unwrap();
+    let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+    assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+    assert_eq!(app.streams, "event record - - 60000 0 0");
+    open(&app, &plan, dir.path()).unwrap();
 
     manifest["grants"] = serde_json::json!(["net.websocket wss://notes.example"]);
     std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
@@ -768,6 +812,15 @@ fn with(source: &str, extra: &str) -> String {
             "link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Tea\"):\n@  text \"Tea\"\n",
         ),
         "translation" => ("", "text t(\"probe\")\n"),
+        "frame counts" => {
+            let shape = "type Frames = { late: number }\ncomponent ";
+            let source = source.replacen("component ", shape, 1);
+            return shown_with(
+                &source,
+                "  resource frames = exactFrames() as shape Frames\n",
+                "text `Late ${frames.late}`\n",
+            );
+        }
         "fade" => (
             count,
             "box opacity=(probes > 0 ? 1 : 0.5) transition=\"opacity 1s\":\n@  text \"Fade\"\n",
@@ -782,6 +835,11 @@ fn with(source: &str, extra: &str) -> String {
         ),
         _ => return source.to_owned(),
     };
+    shown_with(source, declared, shown)
+}
+
+/// `source` with `declared` before its view and `shown` first inside the root container.
+fn shown_with(source: &str, declared: &str, shown: &str) -> String {
     let (before, view) = source.split_once("  view:\n").unwrap();
     // The opening tag of the root container ends with the first colon at the end of a line.
     let (root, rest) = view.split_once(":\n").unwrap();
@@ -812,9 +870,8 @@ pub(super) fn open(
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
-        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
-            api::decode_desktop::<false, true>(&bytes).map(drop)
-        }
+        Local | Reads | CachedReads | Sends | LocalCommands | ReadsCommands | SendsCommands
+        | DataTransfer(_) => api::decode_desktop::<false, true>(&bytes).map(drop),
         MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
             api::decode_desktop::<true, true>(&bytes).map(drop)
         }
@@ -830,6 +887,9 @@ pub(super) fn open(
         OriginScript => api::origin::decode_script(&bytes).map(drop),
         OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
         Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
+        Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
+            api::account::decode(&bytes).map(drop)
+        }
         Providers => api::providers::decode(&bytes, Sha256::digest(&bytes).into()).map(drop),
         Activities => api::activity::decode(&bytes).map(drop),
         ActivityQueries => api::activity::decode_queries(&bytes, worker).map(drop),
@@ -908,6 +968,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let (origin, account) = ("apps/notes/fixtures/local", "apps/notes/release");
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
+        (
+            "exact-linux-picture-cache",
+            format!(
+                "source thumb(token: string) -> Image:\n  url \"https://a.test/thumb\"\n  header \"Authorization\" \"Bearer {{token}}\"\n{}",
+                app("  state userId = \"one\"\n  resource cover = thumb(\"demo\")\n")
+            ),
+            "",
+            "",
+        ),
         ("exact-linux-sends", loads("  method POST\n"), "", ""),
         (
             "exact-linux-local",
@@ -1016,6 +1085,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "swipe and a text command",
             "translation",
             "fade",
+            "frame counts",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -1024,10 +1094,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             write("app.contract", &with(&source, extra));
             write(
                 "app.json",
-                if runner == "exact-linux-provider" {
-                    MODULE
-                } else {
-                    NAMED
+                match runner {
+                    "exact-linux-provider" => MODULE,
+                    "exact-linux-picture-cache" => {
+                        r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
+                    }
+                    _ => NAMED,
                 },
             );
             write(api::live::FILE, "worker");
@@ -1087,11 +1159,23 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Ok(made) => made,
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
+                    if extra == "frame counts" {
+                        // The policy of a linked region admits one pinned document, and a cache of
+                        // pictures one kind of window.
+                        let cause = match runner {
+                            "exact-linux-regions" => "",
+                            "exact-linux-picture-cache" => "host.linux.pictureCache",
+                            _ => "A Linux game cannot read `exactFrames()`",
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
+                    }
                     if extra == "fade" {
-                        assert!(
-                            reason.contains("The Linux window of an app with"),
-                            "{runner}: {reason}"
-                        );
+                        let cause = if runner == "exact-linux-picture-cache" {
+                            "host.linux.pictureCache"
+                        } else {
+                            "The Linux window of an app with"
+                        };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     continue;
                 }
@@ -1275,8 +1359,9 @@ export const heading = (s: string) => s + fetch("https://a.test/", {}).status;"#
             format!("use writeUrl from \"@exact/clipboard\"\n{copies}"),
         )
         .unwrap();
-        let reason = build().err().unwrap();
-        assert_eq!(reason, "Use the clipboard with a device-local collection on Linux. Omit the account partition.");
+        let (linked, plan, _) = build().unwrap();
+        assert_eq!(linked.provider(&plan), super::api::Provider::Providers);
+        open(&linked, &plan, root).unwrap();
     }
 }
 

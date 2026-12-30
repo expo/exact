@@ -3,6 +3,8 @@ measured_ms = 58
 budget_ms = 200
 readings_ms = [58, 52, 53, 52, 54]
 
+builds = "The script runs outside Cargo, and the shell command retains build ownership."
+exclusive = ["build-directory"]
 gate = true
 
 paths = ["game/dev/api.mjs", "game/dev/tests/api.test.mjs"]

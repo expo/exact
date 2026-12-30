@@ -1,0 +1,10 @@
+# Opt-in R8 keep rules for APKs that ship compiled app code (`app.rs`, LLP 1279, P9).
+-keep class exact.android.AppCodeNative {
+    public static native <methods>;
+}
+-keep class exact.android.AppHttpNative {
+    public static native <methods>;
+}
+-keep class exact.android.AppHttpClient {
+    public byte[] step(int, long, java.nio.ByteBuffer);
+}

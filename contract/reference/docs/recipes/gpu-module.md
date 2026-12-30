@@ -357,7 +357,7 @@ small events such as a new title or an ended session.
 
 ### Pass a colour of the design
 
-On the web and Android a canvas can pass a colour with `color("…")`, which takes a token of
+On the web, Android, iOS and macOS a canvas can pass a colour with `color("…")`, which takes a token of
 `app.forma`, a colour role such as `-exact-label`, or a CSS colour:
 
 ```text
@@ -373,16 +373,18 @@ self.background = args.color("background")?.map(|channel| f32::from(channel) / 2
 gpu.pass(self.background, |pass| { /* … */ })?;
 ```
 
-The colour is the one that a box in the canvas's place shows. `light-dark()`, the nearest
-`color-scheme` and `setScheme` all count. When one of them changes the colour, `args` runs once
+The app resolves the token at the canvas. `light-dark()`, the nearest `color-scheme` and
+`setScheme` all count. When one of them changes the colour, `args` runs once
 with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
-is the nearest `accent-color`, else the design's colour for it, else the system's.
+is the nearest `accent-color`, else the design's colour for it, else the system's. On macOS a
+surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
+blue instead. Give both an explicit token to match them.
 
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
 meaning. A token that follows a mode or a run-time dial is refused.
 
-`exact check` refuses `color(…)` for iOS, macOS, Linux and Windows. Keep the colours in the crate
+`exact check` refuses `color(…)` for Linux and Windows. Keep the colours in the crate
 there, and pass a boolean that picks one.
 
 ## Hear fingers, the mouse and keys
@@ -390,9 +392,9 @@ there, and pass a boolean that picks one.
 | `Input` | What it says |
 |---|---|
 | `Pointer(p)` | A finger or the mouse: `p.phase`, `p.at` in points, `p.contact` for each finger, `p.button` and `p.modifiers`. The mouse also sends `Hover` while no button is down, and `Leave`. |
-| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. |
+| `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. Android fills `w.modifiers`. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
-| `Key(k)` | A physical key. |
+| `Key(k)` | A physical key: `k.code` is its place on the keyboard, `k.down` tells a press from a release, and `k.repeat` marks a press that a held key repeats. Android fills `k.key` and `k.modifiers`. |
 | `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
@@ -410,8 +412,25 @@ conditions hide it, it stays hidden until both clear.
 Native hosts do not track scrolling past a canvas. Covering a mounted canvas with another
 page in the same window sends no event unless the host also hides or detaches it.
 
-Wheel and pinch steps that come before a frame arrive as one, with their sum or product. Every
-contact ends with `Up` or `Cancel`.
+Wheel and pinch steps that come before a frame arrive as one, with their sum or product. Wheel
+steps with different modifiers stay apart. Every contact ends with `Up` or `Cancel`.
+
+To insert what a key types, use `k.text()`. It gives the character of the keyboard's layout, and
+nothing for a release, a named key or a press with Control, Alt or Meta. For those, read `k.key`,
+which has the names of the web's
+[`KeyboardEvent.key`](https://www.w3.org/TR/uievents-key/), such as `Enter` or `c`:
+
+```rust
+Input::Key(key) if key.down => match key.text() {
+    Some(text) => self.insert(text),
+    None if key.key == "Backspace" => self.erase(),
+    None if key.modifiers.control && key.key == "c" => self.interrupt(),
+    None => {}
+},
+```
+
+On iOS, macOS, Linux, Windows and the web `k.key` is empty, no modifier is set and `k.text()`
+gives nothing. Read `k.code` there.
 
 A gesture that starts on the canvas is yours, also inside a page that scrolls. To leave scrolls up
 and down to the page, write `touch-action="pan-y"` on the `canvas`; `pan-x` leaves the ones to the
@@ -507,12 +526,21 @@ whole document that runs scripts: a build with `--embed` refuses `surfaces`.
 [secure pages](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API) alone: HTTPS or
 `localhost`.
 
+**After a lost connection** a file of the surface can be missing, and `error=` hears the browser's
+own words for that. They differ between browsers, so show your own text. To load the files again,
+remove the canvas and mount it again. The word `WebGPU` tells the two cases apart:
+
 ```text
 if failure == "":
   canvas surface=meter(level=level) error=failed width=320 height=48
-else:
+elif failure.includes("WebGPU"):
   text `Level ${level}`
+else:
+  text "The meter could not load."
+  button "Try again" press=again
 ```
+
+Here `failed` stores its message in `failure`, and `again` sets `failure` to `""`.
 
 **Fonts:** `cx.glyphs()` draws with the browser's fonts and with each `font` of your Contract. A
 browser does not say that no font has a character, so such a character draws as the browser's box.
@@ -582,8 +610,11 @@ that `device` makes everything again.
   canvas ends the surface and raises `error=` once. To start again after an error, remove
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
-  values. A press gives it physical keys while the page has focus. Use `Pointer`, `Pinch` and
-  `Wheel` for gestures.
+  values. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- A press on the canvas gives it the keys of a hardware keyboard, Tab too. `Ctrl+Tab` moves the
+  focus to the next control and `Ctrl+Shift+Tab` to the one before. Back and the volume keys stay
+  with Android, and a press with Meta reaches both. An accent key is `Dead`, and the next
+  character has the accent, such as `é`; a chord in between leaves it. When AltGr chose a character, `k.modifiers.alt` is false.
 - To type into a drawer, add `inputmode="text"` to its `canvas`, as in
   [the terminal](../../../../apps/surface-terminal). Tap the canvas to open the software keyboard.
   The page makes room as it does for a field. A drag or pinch leaves the keyboard closed.
@@ -594,6 +625,10 @@ that `device` makes everything again.
     cancels the draft. Enter and the editor action send `"\n"`.
   - `Edit::Delete { before, after, code_points }` removes text on either side of the cursor
     or draft. Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
+
+  Handle `Input::Key` too. Each character arrives once: as an edit from the software keyboard, or
+  as a key from a hardware one. Keys and edits keep their order.
+
   Losing focus, leaving the page or setting `inputmode="none"` ends the editor and cancels
   any unfinished draft.
 - Back, a hidden window, and a page, dialog or sheet over the canvas end each contact with
@@ -609,8 +644,9 @@ that `device` makes everything again.
 - `exact check android` checks the manifest and canvas names. The build links the surface crate
   and checks the names and types of the arguments against `ARGS`.
 - The build needs `spirv-val` of SPIRV-Tools 2025.1 or later on the `PATH`, or its path in
-  `EXACT_SPIRV_VAL`. On a Mac, `brew install spirv-tools` installs it. The one in the NDK is older, and
-  accepts some invalid shaders.
+  `EXACT_SPIRV_VAL`. On a Mac, `brew install spirv-tools` installs it, and `exact setup` in the app's
+  folder says whether the build will find it. The one in the NDK is older, and accepts some invalid
+  shaders.
 
 ## When the build refuses
 

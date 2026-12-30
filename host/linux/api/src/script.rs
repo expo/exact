@@ -55,7 +55,7 @@ pub(super) fn validate(
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
             exact_plan::host_owned_source(name)
-                && name != "exactPage"
+                && !matches!(name, "exactPage" | "exactGeometry" | exact_plan::FRAMES)
                 && !(name == "exactSurface" && app.surfaces.is_some())
                 && !p.split_source(s.name)
         })

@@ -4,3 +4,7 @@ module:
     prop route: string
     prop chrome: string?
     prop level: string?
+    prop anchor: string?
+    prop anchorInset: number?
+    prop panelWidth: number?
+    prop panelHeight: number?

@@ -31,7 +31,7 @@ impl super::core_product::Selected {
         let hatches = self.config.uikit.hatches;
         let audio = self.config.playback.audio;
         let keys = self.config.uikit.shortcut_rows;
-        let hints = self.config.button_hints;
+        let hints = self.config.button_hints || self.config.uikit.pointer_titles;
         if !native && !admission && (keys || hints) {
             Standalone(keys, hints, typography, vectors, images, tier2).headers()
         } else if audio || hatches || self.config.field_decorations {
@@ -55,14 +55,31 @@ impl super::core_product::Selected {
 pub(super) fn write(
     out: &Path,
     (header, scene): (&str, &str),
-    (exgl, shadow, motion): (bool, bool, bool),
+    exgl: bool,
+    hooks: &super::swift_hooks::SwiftHooks,
     sources: &mut Vec<PathBuf>,
 ) -> crate::Result<()> {
     fs::write(out.join("Scene.h"), header)?;
     for (selected, name, text) in [
         (exgl, "ExglWire.swift", exact_scene::EXGL_SWIFT),
-        (shadow, "ShadowWire.swift", exact_scene::SHADOW_SWIFT),
-        (motion, "MotionWire.swift", exact_scene::MOTION_SWIFT),
+        (
+            hooks.box_shadow,
+            "ShadowWire.swift",
+            exact_scene::SHADOW_SWIFT,
+        ),
+        (
+            hooks.motion,
+            "MotionWire.swift",
+            if hooks.box_transforms && hooks.view_timelines {
+                exact_scene::VIEW_LIST_MOTION_SWIFT
+            } else if hooks.box_transforms {
+                exact_scene::LIST_MOTION_SWIFT
+            } else if hooks.view_timelines {
+                exact_scene::VIEW_MOTION_SWIFT
+            } else {
+                exact_scene::MOTION_SWIFT
+            },
+        ),
         (true, "Scene.swift", scene),
     ] {
         if selected {

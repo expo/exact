@@ -3,6 +3,8 @@ import Foundation
 import struct ExactModules.CallContext
 import enum ExactModules.ModuleCallError
 
+@MainActor private func hearReminders(_: some AnyObject, _: ExactModule) {}
+
 extension ExactSDKHost: ModuleServiceLifetime {}
 
 extension _ExactUnsafeInteger {
@@ -16,7 +18,11 @@ extension _ExactUnsafeInteger {
 extension SessionView {
   @MainActor func pumpAppModules(activated: Bool = false) {
     guard let session else { return }
-    startAppModules { _ = AppModuleHost.owned(by: self).module($0) }
+    startAppModules {
+      if let module = AppModuleHost.owned(by: self).module($0) {
+        hearReminders(self, module)
+      }
+    }
     exact_app_modules_take(
       session, Unmanaged.passUnretained(self).toOpaque(), activated,
       {
@@ -30,7 +36,14 @@ extension SessionView {
           #if os(macOS)
             let foreground = view.window != nil
           #else
-            let foreground = view.window != nil || (gesture && view.views[node]?.window != nil)
+            var window = view.window
+            if gesture && window == nil {
+              window = view.views[node]?.window
+              #if NAVIGATION
+                window = window ?? view.modals.presentedWindow
+              #endif
+            }
+            let foreground = window?.windowScene?.activationState == .foregroundActive
           #endif
           let context = CallContext(
             sessionId: sessionID, generation: generation, owner: owner, requestId: ticket,

@@ -258,6 +258,9 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::View(sent)) => Input::Other {
                 kind: format!("emit {} {}", label(sent.node), sent.event),
             },
+            Cause::Event(Event::Module { event, .. }) => Input::Other {
+                kind: format!("module event {event}"),
+            },
             Cause::Event(Event::Pan { node, by }) => Input::Other {
                 kind: format!("drag {} {by:?}", label(*node)),
             },
@@ -313,7 +316,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                     Some(Entry::Stream(_, event)) => {
                         use exact_core_engine::StreamTurn::*;
                         match event {
-                            Subscribe => "stream subscribe",
+                            Subscribe | ActorRead | RetryActorRead => "stream subscribe",
                             Open(_) => "stream open",
                             Event(..) | Sample(_) => "stream event",
                             Lost => "stream lost",

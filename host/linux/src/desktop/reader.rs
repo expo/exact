@@ -3,7 +3,7 @@ use super::{api, backend::Surface, entry, Action};
 use crate::host::asks::{Ask, Told};
 use exact_core_engine::CoreEngine;
 use exact_core_plan::{handles, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
-use exact_plan::NodesId;
+use exact_plan::{EventKind, NodesId};
 use futures_channel::oneshot;
 use gtk4::{glib, prelude::*, Label, Overlay, Widget};
 use std::{
@@ -25,8 +25,13 @@ mod webkit;
 
 #[derive(Clone)]
 enum Page {
-    /// HTML of the app. Its scripts run with `allow-scripts`.
-    Document { html: Arc<str>, scripts: bool },
+    /// HTML of the app. Its scripts run with `allow-scripts`. With `links`, the app takes the
+    /// links that the person presses.
+    Document {
+        html: Arc<str>,
+        scripts: bool,
+        links: bool,
+    },
     /// An address on the web with its `sandbox`. It keeps cookies with `allow-same-origin`. The
     /// app can listen to where the page goes.
     Web { sandbox: Arc<str>, listens: bool },
@@ -51,10 +56,7 @@ impl Documents {
         documents: BTreeMap<u32, String>,
     ) -> Option<Self> {
         exact_core_link::reader::selected(plan).then(|| {
-            let page = |(site, html): (u32, String)| {
-                let (html, scripts) = (html.into(), scripts(sandbox(plan, site)));
-                (site, Page::Document { html, scripts })
-            };
+            let page = |(site, html): (u32, String)| (site, document(plan, site, html));
             Self(documents.into_iter().map(page).collect())
         })
     }
@@ -74,15 +76,13 @@ impl Documents {
         let (target, resource, source) = host.engine.webview_grant(node)?;
         let page = self.0.get(&resource).cloned().or_else(|| {
             let plan = host.engine.plan();
-            let sandbox = sandbox(plan, resource);
             let site = plan.node(NodesId(resource - 1));
             if exact_core_link::reader::web_page(plan, &site) {
                 let listens = FRAME_EVENTS[1..].iter().any(|&e| handles(plan, &site, e));
-                let sandbox = sandbox.into();
+                let sandbox = sandbox(plan, resource).into();
                 return Some(Page::Web { sandbox, listens });
             }
-            let (html, scripts) = (inline(&source)?.into(), scripts(sandbox));
-            Some(Page::Document { html, scripts })
+            Some(document(plan, resource, inline(&source)?))
         });
         let page = page.filter(|page| match page {
             Page::Document { html, .. } => !html.contains('\0'),
@@ -102,6 +102,14 @@ impl Documents {
             size: Size { width, pixels },
             page,
         }))
+    }
+}
+
+fn document(plan: &exact_plan::Plan, site: u32, html: String) -> Page {
+    Page::Document {
+        html: html.into(),
+        scripts: scripts(sandbox(plan, site)),
+        links: handles(plan, &plan.node(NodesId(site - 1)), EventKind::Navigate),
     }
 }
 
@@ -243,6 +251,14 @@ impl Message {
         self.grant.current(surface, visit)
     }
 
+    /// Whether the person pressed a link of the page.
+    pub(super) fn pressed(&self) -> bool {
+        match &self.said {
+            Said::Moved(told) => told.lock().unwrap().as_ref().is_some_and(Told::pressed),
+            Said::Text(_) => false,
+        }
+    }
+
     pub(super) fn apply(self, engine: &mut CoreEngine) -> Result<(), String> {
         let Some(_mount) = self.active.upgrade() else {
             return Ok(());
@@ -288,11 +304,16 @@ fn traversal(window: &gtk4::Window) {
     let pressed = passed.clone();
     pointer.connect_pressed(move |_, _, _, _| drop(pressed.take()));
     window.add_controller(pointer);
+    // Capture below the window so the app always gets the first chance to cancel Tab,
+    // even when the first reader appears after the window opens.
+    let Some(content) = window.child() else {
+        return;
+    };
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     keys.connect_key_pressed(move |controller, key, _, modifiers| {
         passed.take();
-        if !matches!(key, Key::Tab | Key::ISO_Left_Tab)
+        if !matches!(key, Key::Tab | Key::ISO_Left_Tab | Key::KP_Tab)
             || modifiers.intersects(
                 ModifierType::ALT_MASK | ModifierType::CONTROL_MASK | ModifierType::SUPER_MASK,
             )
@@ -300,11 +321,7 @@ fn traversal(window: &gtk4::Window) {
             return glib::Propagation::Proceed;
         }
         let backwards = key == Key::ISO_Left_Tab || modifiers.contains(ModifierType::SHIFT_MASK);
-        let Some(focus) = controller
-            .widget()
-            .and_downcast::<gtk4::Window>()
-            .and_then(|w| gtk4::prelude::GtkWindowExt::focus(&w))
-        else {
+        let Some(focus) = controller.widget().and_then(|w| w.root()?.focus()) else {
             return glib::Propagation::Proceed;
         };
         if inside(&focus) {
@@ -366,7 +383,7 @@ fn traversal(window: &gtk4::Window) {
         }
         glib::Propagation::Proceed
     });
-    window.add_controller(keys);
+    content.add_controller(keys);
 }
 
 const MISSING: &str = "To show this page, install libwebkitgtk-6.0-4 (webkitgtk6.0 on Fedora).";
@@ -713,7 +730,7 @@ const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src dat
 async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()> {
     let app = owner.upgrade()?.app.clone();
     match page {
-        Page::Document { html, scripts } => {
+        Page::Document { html, scripts, .. } => {
             let policy = format!(
                 "{POLICY} {}",
                 if scripts { "'unsafe-inline'" } else { "'none'" }
@@ -994,8 +1011,15 @@ fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: 
         }
         let web = origin(&step.address).is_some();
         if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
-            (load.app.browse)(&step.address);
+            match load.page {
+                Some(Page::Document { links: true, .. }) => load.presses(step.address),
+                _ => (load.app.browse)(&step.address),
+            }
             return allow(false);
+        }
+        // A place in the document is no other page.
+        if !load.web() && kind == webkit::NAVIGATION && moves::within(&expected, &step.address) {
+            return allow(true);
         }
         let inside = web || step.address.starts_with("about:");
         if !(load.web() && kind == webkit::NAVIGATION && inside) {

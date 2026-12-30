@@ -35,6 +35,7 @@ pub(crate) const CANVAS_STYLE: &str =
 pub(crate) struct Worlds {
     names: BTreeSet<String>,
     host_records: bool,
+    navigation_record: bool,
     input_outcomes: BTreeSet<String>,
     bundles: BTreeMap<String, bundle::Delivery>,
     options: BTreeMap<usize, String>,
@@ -48,6 +49,8 @@ pub(crate) struct Worlds {
     colours: BTreeMap<usize, (String, Sides)>,
     /// Whether a canvas is drawn from a worker of the page's origin.
     workers: bool,
+    /// Whether a game compiles its sound mixer on the page.
+    mixer: bool,
 }
 
 impl Worlds {
@@ -142,6 +145,7 @@ impl Worlds {
                 }
                 plan.facts.worlds.names.insert(name.clone());
                 plan.facts.worlds.workers |= bundle.delivery.worker;
+                plan.facts.worlds.mixer |= bundle.delivery.mixer;
                 plan.facts
                     .worlds
                     .bundles
@@ -150,6 +154,10 @@ impl Worlds {
         }
         shader::init(plan, map, app, inputs, assets, static_only)?;
         Ok(())
+    }
+
+    pub(crate) fn reports_navigation(&self) -> bool {
+        self.navigation_record
     }
 
     pub(crate) fn reads_records(&self) -> bool {
@@ -175,6 +183,11 @@ impl Worlds {
 
     pub(crate) fn has_workers(&self) -> bool {
         self.workers
+    }
+
+    /// Whether the page compiles a game's mixer, so that its policy must admit Wasm.
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.mixer
     }
 
     pub(crate) fn has_live_values(&self) -> bool {
@@ -243,6 +256,32 @@ pub(crate) fn link_host_records(plan: &mut Plan, live_document: bool) {
             .resources
             .iter()
             .any(|r| plan.str(r.source) == exact_plan_analysis::surface_record::SOURCE);
+}
+
+/// Select the browser as the provider only when the author has asked it to measure visits.
+pub(crate) fn link_navigation_record(plan: &mut Plan) -> Result<(), String> {
+    reject_if(plan.router.is_none(), "This page has no routes to measure")?;
+    let reads = plan.resources.iter().any(|r| {
+        plan.str(r.source) == exact_plan_analysis::surface_record::SOURCE
+            && exact_plan_analysis::surface_record::surface_name(plan, &r)
+                == Some("exact.navigation")
+    });
+    reject_if(!reads, "No resource reads the exact.navigation record")?;
+    reject_if(
+        !plan.facts.worlds.host_records,
+        "Measuring visits requires a live standalone app-sources page with no canvas or account operations",
+    )?;
+    // A pane is found by comparing its key with the root's. The compiler keys both for an outlet.
+    let has_pane = crate::resource::outlet_key(plan).is_some()
+        && plan
+            .view_nodes()
+            .any(|(site, _)| crate::routes::split::pane(plan, site));
+    reject_if(
+        !has_pane,
+        "This router has no visit pane to measure. Use an outlet, or a navigationKey pane in a root that has a navigationKey too.",
+    )?;
+    plan.facts.worlds.navigation_record = true;
+    Ok(())
 }
 
 /// Emit a combined runtime check for skipping quiet cold-action opening when worlds, modules, motion, or app.ts ESM are active.
@@ -484,6 +523,13 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
         "canvas",
         plan.facts.worlds.enabled(),
     ));
+    if plan.facts.worlds.reports_navigation() {
+        // A routed pane can open as a modal even when the app declares no dialog element.
+        let pane_inert = crate::control::Inert::modal(plan);
+        js.push_str(&pane_inert.guard(include_str!("route-allocation.js")));
+    } else {
+        js.push_str("worldExact.surfaceRecord=worldApplyRecord;");
+    }
     js.lines().map(str::trim).collect()
 }
 

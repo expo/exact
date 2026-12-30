@@ -7,7 +7,8 @@ enum MacScrollerStyle: String { case system, overlay, legacy }
   _ view: NSView, _ extent: @autoclosure () -> CGSize, paneSize: CGSize? = nil,
   extentDirty: Bool = true, place: () -> Void = {}
 ) {
-  guard let scroll = view as? SceneScrollView else { return place() }
+  // Under `display: none` a scroll view has no box. Its extent stays, and so its place.
+  guard let scroll = view as? SceneScrollView, paneSize != .zero else { return place() }
   let reuse = !extentDirty && scroll.measuredPort != .zero
   if !reuse, scroll.deferredDisplays != nil { scroll.needsLayout = true }
   scroll.updateExtent(
@@ -151,6 +152,9 @@ extension NSClipView {
 
 /// Clamp only subpixel drift at either native limit, preserving elastic overscroll.
 final class RangeClipView: MacGeometryClip {
+  /// Whether it is moving what it holds.
+  fileprivate(set) var moving = false
+
   override func scroll(to newOrigin: NSPoint) {
     guard documentView != nil else { return super.scroll(to: newOrigin) }
     let eps = scrollPixel
@@ -164,6 +168,8 @@ final class RangeClipView: MacGeometryClip {
       p.y = closing ? (range.minY / eps).rounded(.up) * eps : range.minY
     }
     if p.y > range.maxY && p.y < range.maxY + eps { p.y = range.maxY }
+    moving = true
+    defer { moving = false }
     super.scroll(to: p)
   }
 }
@@ -629,6 +635,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     return leftward ? range.maxX - x : x - range.minX
   }
 
+  private func placeStrip(_ placed: (shift: CGFloat, end: Bool), from start: CGFloat) {
+    let limit = contentView.scrollRange.width
+    let distance = start + (leftward ? -placed.shift : placed.shift)
+    restoreAcross(placed.end ? limit : min(limit, max(0, distance)))
+  }
+
   private func restoreAcross(_ distance: CGFloat) {
     let range = contentView.scrollRange
     let x = leftward ? range.maxX - distance : range.minX + distance
@@ -703,9 +715,33 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     fitRoundedClip()
   }
 
+  /// AppKit asks a scroll view for layout whenever one around it moves it, and then walks every view
+  /// between them. Only what `laidOut` has changes the layout of one that reads no inset.
+  override var needsLayout: Bool {
+    get { super.needsLayout }
+    set {
+      if newValue, !primary, laidOut == layoutInput, isMoving { return }
+      super.needsLayout = newValue
+    }
+  }
+  /// Whether its own content or something around it is being scrolled.
+  private var isMoving: Bool {
+    let around = sequence(first: contentView as NSView, next: \.superview)
+    return around.contains { ($0 as? RangeClipView)?.moving == true }
+  }
+  private struct LayoutInput: Equatable {
+    let size: CGSize
+    let document: CGRect
+  }
+  private var layoutInput: LayoutInput { LayoutInput(size: frame.size, document: flippedDoc.frame) }
+  private var laidOut: LayoutInput?
+
   override func layout() {
     geometryDepth += 1
-    defer { geometryDepth -= 1 }
+    defer {
+      geometryDepth -= 1
+      laidOut = layoutInput
+    }
     let automatic = primary && automaticallyAdjustsContentInsets
     let fixed = automatic && pendingPolicy == .none && scrollPolicy?.automaticIndicators == false
     let safe = fixed ? scrollClearance : nil
@@ -1101,7 +1137,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let align =
       scripted || movedGeneration != nil
       || (edited && contentView.bounds.minY < contentView.scrollRange.maxY)
-    if placed.end {
+    if macosHasListStrip, reportAxis == 1, listAnchor != nil {
+      if placed.end || placed.shift != 0 { placeStrip(placed, from: distanceFromStart()) }
+    } else if placed.end {
       moveToMeasuredEnd()
     } else if let original, original.following, shift == 0, !edited,
       original.rows != listRowCount || original.limit != contentView.scrollRange.height
@@ -1133,7 +1171,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   {
     let m = contentView.scrollMetrics()
     let (position, range) = (m.position, m.range)
-    // Safe edges can make an otherwise fitting strip scroll. Keyed lists stay vertical.
+    // Safe edges can make an otherwise fitting strip scroll. A keyed list declares its axis.
     var across = reportAxis == 1
     if reportAxis == 0, listAnchor == nil, range.width > 0 {
       let tolerance = contentView.scrollPixel / 2
@@ -1219,7 +1257,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     } else {
       listAnchor = nil
     }
-    let placed = listAnchor == nil ? (shift: 0.0, end: false) : takePlacement()
+    let horizontal = macosHasListStrip && reportAxis == 1 && listAnchor != nil
+    let request = listAnchor == nil ? (shift: 0.0, end: false) : takePlacement()
+    let placed = horizontal ? (shift: 0.0, end: false) : request
     let retained = previous != nil && previous?.generation == listAnchor?.generation
     if !retained { movementNoticed = false }
     var padding = 0.0
@@ -1332,7 +1372,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       beforeResize?.bottom = false
     }
     let strip = resized ? stripReader.destination(contentView) : nil
-    if leftward || turned {
+    if horizontal, request.end || request.shift != 0 {
+      placeStrip(request, from: across)
+    } else if leftward || turned {
       restoreAcross(across)
     } else if let strip {
       moveClip(to: strip)

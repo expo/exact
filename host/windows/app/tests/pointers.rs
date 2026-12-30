@@ -214,7 +214,10 @@ fn seeded_a_short_move_still_clicks_when_places_are_rounded() {
             MouseUp(66, 46, NONE),
         ],
     );
-    assert_eq!(heard(&mut display), "down 10,10 move 13,13 up 13,13 press");
+    assert_eq!(
+        heard(&mut display),
+        "down 10.5,10.5 move 13,13 up 13,13 press"
+    );
 }
 
 #[test]
@@ -685,4 +688,174 @@ fn seeded_a_scroll_bar_keeps_the_pointer() {
     );
     assert!(display.host.presented().unwrap().scrollers[0].offset > 0.);
     assert_eq!(heard(&mut display), "");
+}
+
+#[test]
+fn nested_press_can_stop_at_the_child() {
+    for (stop, expected) in [("stopPropagation()", "C"), ("", "CP")] {
+        let mut display = open(&format!(
+            r#"component App:
+  state log = ""
+  action child:
+    log = `${{log}}C`
+    {stop}
+  action parent:
+    log = `${{log}}P`
+  view:
+    button press=parent aria-label="Parent":
+      button "Child" press=child testId="child"
+      button "Plain" testId="plain"
+      text log testId="log"
+"#
+        ));
+        support::click(&mut display, "child");
+        assert_eq!(display.host.text("log").unwrap(), expected);
+        support::click(&mut display, "plain");
+        assert_eq!(display.host.text("log").unwrap(), format!("{expected}P"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn adjacent_display_pixels_press_the_same_cell_at_distinct_offsets() {
+    let mut display = support::painted(
+        r#"component App:
+  state x = -1
+  state start = -1
+  action down(e: PointerEvent):
+    start = e.offsetX
+  action sample(e: MouseEvent):
+    x = e.offsetX
+  view:
+    column:
+      button "Pick" pointerdown=down press=sample width=1 height=30 padding=0
+      text `${start}` testId="start"
+      text `${x}` testId="log"
+"#,
+        144,
+    );
+    for pixel in [0, 1] {
+        send(
+            &mut display,
+            [MouseDown(pixel, 5, NONE), MouseUp(pixel, 5, NONE)],
+        );
+        assert_eq!(display.host.text("start"), display.host.text("log"));
+        let offset = display.host.text("log").unwrap().parse::<f32>().unwrap();
+        assert_eq!((offset * 1.5).round() as i32, pixel);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn adjacent_pixels_survive_each_step_of_a_drag() {
+    let mut display = support::painted(
+        r#"component App:
+  state log = ""
+  action down(e: PointerEvent):
+    log = `down ${floor(e.offsetX * 1.5 + 0.5)}`
+  action move(e: PointerEvent):
+    log = `${log} move ${floor(e.offsetX * 1.5 + 0.5)}`
+  action up(e: PointerEvent):
+    log = `${log} up ${floor(e.offsetX * 1.5 + 0.5)}`
+  view:
+    column:
+      box pointerdown=down pointermove=move pointerup=up width=100 height=30
+      text log testId="log"
+"#,
+        144,
+    );
+    let logs = [0, 1].map(|x| {
+        send(
+            &mut display,
+            [
+                MouseDown(x, 5, NONE),
+                drag(15, 5, NONE),
+                drag(16, 5, NONE),
+                MouseUp(30 + x, 5, NONE),
+            ],
+        );
+        display.host.text("log").unwrap()
+    });
+    assert_eq!(
+        logs,
+        [
+            "down 0 move 15 move 16 up 30",
+            "down 1 move 15 move 16 up 31"
+        ]
+    );
+}
+
+#[test]
+fn parent_reads_press_in_its_own_padding_box() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action child:
+    preventDefault()
+  action parent(e: MouseEvent):
+    log = `${e.offsetX},${e.offsetY},${e.target},${e.defaultPrevented}`
+  view:
+    column:
+      button press=parent padding=12 aria-label="Parent":
+        button "Child" id="inner" press=child testId="child"
+      text log testId="log"
+"#,
+    );
+    let (x, y) = support::middle(&display, "child");
+    support::click(&mut display, "child");
+    assert_eq!(
+        display.host.text("log").unwrap(),
+        format!("{x},{y},inner,true")
+    );
+}
+
+#[test]
+fn buttons_without_handlers_and_dialog_commands_bubble() {
+    let mut logs = Vec::new();
+    for action in ["", "press=child", "press=stop"] {
+        let mut display = open(&format!(
+            r#"component App:
+  state log = ""
+  action parent:
+    log = `${{log}}P`
+  action child:
+    log = `${{log}}C`
+  action stop:
+    log = `${{log}}S`
+    stopPropagation()
+  view:
+    column:
+      button press=parent aria-label="Parent":
+        button "Plain" testId="plain"
+        button "Open" {action} commandfor="ask" command="show-modal" testId="open"
+      dialog id="ask" aria-label="Ask":
+        button "Done" commandfor="ask" command="close" testId="done"
+      text log testId="log"
+"#
+        ));
+        support::click(&mut display, "plain");
+        support::click(&mut display, "open");
+        support::click(&mut display, "done");
+        logs.push(display.host.text("log").unwrap_or_default().to_owned());
+    }
+    assert_eq!(logs, ["PP", "PCP", "PS"]);
+}
+
+#[test]
+fn a_keyboard_press_keeps_the_target_at_the_parent() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action parent(e: MouseEvent):
+    log = `${e.target}:${e.detail}:${e.pointerType}`
+  view:
+    column:
+      button press=parent id="outer" aria-label="Parent":
+        button "Plain" id="inner" testId="plain"
+      text log testId="log"
+"#,
+    );
+    display.host.set_focus(display.host.find("plain"));
+    send(&mut display, [Stroke("Enter", NONE, false)]);
+    assert_eq!(display.host.text("log").as_deref(), Some("inner:0:"));
 }

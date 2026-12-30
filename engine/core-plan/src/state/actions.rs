@@ -91,17 +91,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Value::record(vec![zero(), zero(), Value::str("")])
                     })
             } else {
-                mouse().unwrap_or_else(|| {
-                    let record = mouse_record(0, 0., 0., 0., [0.; 2]);
-                    if crate::EVENT_FACTS {
-                        with_facts(record, self.press_facts(target, None))
-                    } else {
-                        record
-                    }
-                })
+                mouse().unwrap_or_else(|| self.keyboard_press(target))
             });
         }
         Ok((action, args, context))
+    }
+
+    /// A key or an assistive tool presses the original target without a pointer.
+    pub fn keyboard_press(&self, target: SlotId) -> Value {
+        let record = mouse_record(0, 0., 0., 0., [0.; 2]);
+        if crate::EVENT_FACTS {
+            with_facts(record, self.press_facts(target, None))
+        } else {
+            record
+        }
     }
 
     /// Resolve component bindings before allocating a mouse record.
@@ -138,6 +141,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(drop)
     }
 
+    #[cfg(feature = "app-modules")]
+    pub fn root_activation(
+        &mut self,
+        id: ActionsId,
+        args: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.invoke_input(id, args, Context::default())
+        })
+    }
+
     pub fn action_at(
         &mut self,
         id: ActionsId,
@@ -146,6 +161,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::UnknownAction(id), |s| {
             s.action(id, params)
+        })
+    }
+
+    /// Run the root's action for an event of a package, and return the slots it wrote.
+    #[cfg(any(
+        feature = "app-modules",
+        not(any(exact_core_product, exact_core_no_std))
+    ))]
+    pub fn module_event_at(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.sampled(now, ActionError::UnknownAction(id), |s| {
+            s.invoke(id, params, Context::default(), |_, _| Ok(()))
         })
     }
 
@@ -161,7 +192,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.sampled(now, missing, |s| {
             let (action, mut args, context) = s.invocation(target, kind, None)?;
             let remaining = (s.plan.action(action).params.len as usize).saturating_sub(args.len());
-            args.extend_from_slice(selection::event_args(kind, extra_args, remaining));
+            // The values after these are the ones that the action leaves out.
+            args.extend(extra_args.iter().take(remaining).cloned());
             #[cfg(exact_host_appkit)]
             let before = s.commands().len();
             let changed = s.invoke_input(action, &args, context)?;

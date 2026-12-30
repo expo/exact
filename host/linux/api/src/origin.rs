@@ -31,6 +31,7 @@ pub(super) fn validated(
         CollectionPlan::decode_with_account(bytes, Admission::Open, CollectionPlan::decode)
             .map_err(|e| format!("unsupported Linux collection: {e}"))?;
     let p = envelope.plan();
+    presenter::check_geometry(p)?;
     if envelope.account_partition().is_some()
         || p.account_call().is_some()
         || envelope.declaration().authority != ORIGIN
@@ -39,8 +40,14 @@ pub(super) fn validated(
         || (!linked && !p.modules.is_empty())
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
-            !matches!(name, "exactTime" | "exactViewport" | "exactSurface")
-                && !(linked && p.module_named(name).is_some())
+            !matches!(
+                name,
+                "exactTime"
+                    | "exactViewport"
+                    | "exactSurface"
+                    | "exactGeometry"
+                    | exact_plan::FRAMES
+            ) && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })
         || !p.fetches.is_empty()

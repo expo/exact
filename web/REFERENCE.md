@@ -57,6 +57,8 @@ the app's script removes other content, such as a loading placeholder. The fragm
 head and document shell. Its host typography is scoped with `@scope (#left)`.
 Authored styles belong to the emitted elements. Build each mount with a
 different root id so generated login form ids stay unique.
+A fragment shows one page at a time, also when its routes declare a `split`.
+Use `--embed` for columns.
 
 For a browser test, build a standalone page with `--dev --test-hooks`.
 The page exposes its data and lets the runner replace replies. Serve it only
@@ -202,6 +204,35 @@ The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
 
+### Preview through a reverse proxy
+
+By default, `exact dev web` prints and opens a `http://127.0.0.1:<port>/`
+address. If a reverse proxy serves the preview at another address, set
+`EXACT_DEV_PUBLIC_URL` to it and choose a fixed port for the proxy:
+
+```sh
+EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
+```
+
+The variable changes only the address that the command prints and opens. It
+takes an `http` or `https` URL. A blank value keeps the default, and the server
+refuses to start with any other value.
+
+Without `--lan`, the server still listens only on loopback. Run the proxy on
+the same computer and configure it for the server's request checks:
+
+- Send `Host: 127.0.0.1:8765`, with your port. The server answers 403 to a
+  public host name.
+- If a request has an `Origin` header, check it against the public origin, here
+  `https://preview.example.com`. Then send `Origin: http://127.0.0.1:8765`. The
+  server answers 403 to an `https` origin.
+- The server answers 403 when `Sec-Fetch-Site` is anything other than
+  `same-origin` or `none`, so opening the preview from a link on another site
+  fails if the proxy forwards that header. Type the address in the browser
+  instead.
+- Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
+  when to reload.
+
 ### Open without a connection
 
 Set `host.web.offline` in `app.json` for an app that people open where there is no signal:
@@ -242,6 +273,19 @@ children. A key starts with the route URL and `#`, followed by zero-based
 child indices from the route root. For example, `/#0` identifies the first
 child on the home page. Release builds omit this file.
 
+#### The compiled plan
+
+To inspect the plan that a site was made from, set `EXACT_EMIT_PLAN` to a file
+outside the output directory. The build writes the encoded plan there before it
+publishes the site, creates missing parent directories and replaces an earlier
+file. `exact_plan::Plan::decode` reads it. The published files and their hashes
+stay the same. `exact dev web` writes the file again at each rebuild. A check
+does not write it.
+
+```sh
+EXACT_EMIT_PLAN=target/app.plan exact --static-web build APP --out dist
+```
+
 #### Private TypeScript source maps
 
 To look up a browser stack frame offline, keep the build report outside
@@ -279,6 +323,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
+| `web.app-code` | Fix `app.rs` as the message says. It must compile and answer exactly the sources that the Contract asks for. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
@@ -300,10 +345,13 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-execution` | Check the reported failure while loading or running the data module. It may lack a required export, trap or exhaust its evaluation budget. |
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
+| `web.rust-module` | Fix the Rust source that the message names, or the type of its arguments or answer. The build compiles it to WebAssembly for the page. |
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. An app with route guards can list a route unless a rule in the message blocks the split. Cookie sign-in, browser sign-in and server-driven views are such rules. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
+| `web.repeated-sheet` (warning) | The route line already declares this sheet. Remove `navigationPresentation` or `navigationDetent` from the outer element, as the message says. |
+| `web.canvas-keyboard` (warning) | A phone browser opens its keyboard only for a field, so a `canvas` with `inputMode` gets keys from a hardware keyboard alone. Add an `input` for typing on a phone. |
 | `web.motion-ignored` (warning) | The browser skips an exit when it cannot copy the element faithfully, and moves a `dialog` or a popover immediately. The warning identifies the declaration. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
@@ -1179,7 +1227,8 @@ size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
 for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
 terms. A transform origin takes one or two signed pixel lengths, as in
 `` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
-be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative.
+be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative. A `line-clamp`
+is a whole number from 0 to 4294967295, and 0 sets no limit.
 
 A length may interpolate one number followed by `px`, `%`, `em`, `rem`, `vw`,
 `vh`, `vmin`, `vmax`, `svw`, `svh`, `lvw`, `lvh`, `dvw` or `dvh`. The property

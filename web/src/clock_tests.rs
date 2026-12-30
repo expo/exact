@@ -37,3 +37,80 @@ fn seeded_clock_hooks_refuse_missing_and_duplicate_anchors() {
         }
     }
 }
+
+fn timing(tasks: &str) -> String {
+    let source = format!(
+        r#"component App:
+  state armed = false
+  state other = false
+  state ticks = 0
+  action fire:
+    ticks = ticks + 1
+{tasks}
+  view:
+    text `${{ticks}}`
+"#
+    );
+    let compiled = contract::compile(&source).unwrap();
+    let plan = Plan::new(&compiled);
+    let runtime = include_str!("mutation.js");
+    let wired = wire(&plan, runtime.into(), true, false, false).unwrap();
+    let (_, turn) = wired.split_once("const timing=").unwrap();
+    turn.split_once(';').unwrap().0.to_owned()
+}
+
+#[test]
+fn constant_gates_keep_timer_positions_and_live_keys() {
+    let keys = timing(
+        r#"  task dead when false && other key=(1 / ticks):
+    every(100, fire)
+  task always when true || other && armed key=ticks:
+    every(100, fire)
+  task live when ("web" == "web") && (false || armed):
+    every(100, fire)
+  task nested when !(false && other) && (!false ? armed : other):
+    every(100, fire)
+  task off when !true || "web" == "else":
+    every(100, fire)"#,
+    );
+    assert_eq!(keys, "[null,s2,(s0)||null,(s0)||null,null]");
+}
+
+#[test]
+fn timer_gates_preserve_grouping_and_evaluate_the_left_operand() {
+    let keys = timing(
+        r#"  task choose when (armed ? other : armed) && ticks > 0 key=ticks:
+    every(100, fire)
+  task either when (armed ? other : false) || ticks > 0:
+    every(100, fire)
+  task mixed when false && other || armed:
+    every(100, fire)
+  task left_and when (armed && 1 / ticks > 0) && false:
+    every(100, fire)
+  task left_or when (other && 1 / ticks > 0) || true:
+    every(100, fire)
+  task zero when -0 == 0 && armed:
+    every(100, fire)
+  task nonfinite when (0 / 0) == (0 / 0) && armed:
+    every(100, fire)"#,
+    );
+    assert!(keys.contains("0/0"), "{keys}");
+    crate::tests::run_js(&format!(
+        r#"
+        const keys = (s0,s1,s2) => {keys};
+        for (const a of [true, false]) for (const b of [true, false]) {{
+            for (const n of [0, 1]) {{
+                const got = keys(a, b, n);
+                const want = [a && b && n ? n : null, (a && b || n > 0) || null,
+                              a || null, null, true, a || null, null];
+                if (got.length !== want.length || want.some((v, i) => v !== got[i]))
+                    throw Error(JSON.stringify({{a, b, n, got, want}}));
+            }}
+            // Exactly one of the first two gates compares ticks. Each live division reads it again.
+            let reads = 0;
+            keys(a, b, {{valueOf() {{ reads++; return 1; }}}});
+            if (reads !== 1 + a + b) throw Error(JSON.stringify({{a, b, reads}}));
+        }}
+    "#
+    ));
+}

@@ -426,14 +426,17 @@ pub(super) fn inline_compiled_use(
                 }));
             }
         }
-        super::use_node::bind_injects(c, span, ctx, true, |name, value| {
-            args.push(Attr {
-                name,
-                value,
-                span,
-                written: false,
+        // Lowering supplies the injects of a call that a shared body retains.
+        if ctx.app_root {
+            super::use_node::bind_injects(c, span, ctx, true, |name, value| {
+                args.push(Attr {
+                    name,
+                    value,
+                    span,
+                    written: false,
+                });
             });
-        });
+        }
     }
     // A body that draws no `children` needs no fill, as in the inlined form.
     let mut children = if children.is_empty() || ctx.discarded_slots.contains(name) {

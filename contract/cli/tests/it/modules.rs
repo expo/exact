@@ -110,6 +110,28 @@ export function probe() {{ return typeof fetch; }}"#
             "{module}"
         );
     }
+    // Only a source that app.ts does not export is the crate's.
+    let probe = "export function probe() { return 1; }";
+    let sources = r#"["app-sources"]"#;
+    for (modules, code, warnings) in [("[]", "", 1), (sources, "", 0), (sources, probe, 1)] {
+        app.write(
+            "app.ts",
+            &format!("export const grants = 'net.fetch https://api.example.test';\n{code}"),
+        );
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"org.example.probe","name":"Probe"}},"rust":{{"module":{{"package":"probe"}}}},"modules":{modules}}}"#),
+        );
+        let report = contract::check_path(&path);
+        let found = report.diagnostics.iter();
+        let found = found.filter(|d| d.error.id == "grant-stateless-fetch");
+        assert_eq!(
+            found.count(),
+            warnings,
+            "{modules} {code}: {:?}",
+            report.diagnostics
+        );
+    }
 }
 
 #[test]

@@ -262,9 +262,11 @@ fn seeded_data_actor_admission() {
     manifest(json!({"scope":"session-reset","sources":["count","count"]}));
     refused(dir, "ios", "duplicate");
     manifest(actor.clone());
-    for host in ["android", "web", "linux"] {
+    for host in ["android", "linux"] {
         refused(dir, host, "standalone");
     }
+    let web = findings(dir, &["check", "web"]);
+    assert!(!web.iter().any(|s| s.contains("dataActor")), "{web:?}");
     write(
         "app.contract",
         &APP.replace("home \"/\"", "home \"/\" render=build"),
@@ -382,15 +384,17 @@ fn seeded_data_actor_admission() {
         for mode in [
             &["--release"][..],
             &["--host-pack", "pack"],
-            &["--profile", "app-store"],
+            &["--release", "--profile", "app-store"],
             &["--profile", "app-drop"],
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
             assert!(
-                check.iter().any(|s| s.contains("Release builds refuse it")
-                    && s.contains("exact build ios --sdk simulator")
-                    && build.contains(s)),
+                check
+                    .iter()
+                    .any(|s| s.contains("Release builds for iOS and macOS refuse it")
+                        && s.contains("exact build ios --sdk simulator")
+                        && build.contains(s)),
                 "{check:?} {build:?}"
             );
         }
@@ -449,8 +453,8 @@ fn seeded_data_actor_admission() {
         .any(|s| s.contains("count")));
     for expr in [
         "fetch('/')",
-        "new WebSocket('/')",
         "new EventSource('/')",
+        "new WebSocket('wss://a.example.test')",
         "setTimeout(()=>1,0)",
         "setInterval(()=>1,0)",
         "clearTimeout(0)",
@@ -460,11 +464,12 @@ fn seeded_data_actor_admission() {
             "app.ts",
             &format!("export function count() {{ {expr}; return 1 }}"),
         );
-        refused(
-            dir,
-            "ios",
-            expr.trim_start_matches("new ").split('(').next().unwrap(),
-        );
+        let name = expr.trim_start_matches("new ").split('(').next().unwrap();
+        if ["fetch", "EventSource"].contains(&name) {
+            refused(dir, "ios", name);
+        } else {
+            assert_eq!(findings(dir, &["check", "ios"]), [""; 0], "{expr}");
+        }
     }
 }
 

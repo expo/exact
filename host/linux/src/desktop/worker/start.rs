@@ -74,6 +74,8 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     );
     let (id, url, attach) = start;
     let start = (id, url, |engine: &mut exact_core_engine::CoreEngine| {
+        #[cfg(feature = "uniform")]
+        uniform::measure(engine);
         // Attach after installing the store so the engine can share it across windows.
         if let Some(store) = &channels.settings {
             engine.set_root_settings(store.clone());

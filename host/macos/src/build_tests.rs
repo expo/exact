@@ -6,6 +6,46 @@ use super::compiler_work_dir;
 use std::{fs, os::unix::fs::symlink};
 
 #[test]
+fn quit_drains_only_providers_with_rust_streams() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/meter");
+    fs::create_dir_all(module.join("rust")).unwrap();
+    fs::write(module.join("rust/lib.rs"), "").unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/meter"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use read from "local/meter"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read(label="a")
+  view:
+    button "Read" press=start
+"#,
+    )
+    .unwrap();
+    for streams in [false, true] {
+        let mut declaration = String::from("module:\n  async read(label: string) -> string\n");
+        if streams {
+            declaration.push_str("  stream newest: number latest-value\n");
+        }
+        fs::write(module.join("module.contract"), declaration).unwrap();
+        let compiled = super::compile_presented_app(app, None, false).unwrap();
+        let mut config = super::MacosAppConfig::defaults_for("Meter");
+        let selected = compiled.select(&mut config, true);
+        assert!(selected.archive_plan.app_modules);
+        let links = super::emit_links(&selected).1;
+        assert_eq!(links.contains("func finishMacStreams() {}"), !streams);
+        assert_eq!(links.contains("ExactMacClosingStreams"), streams);
+    }
+}
+
+#[test]
 fn seeded_output_alias_keeps_one_compiler_path() {
     let temp = tempfile::tempdir().unwrap();
     let real = temp.path().join("original");
@@ -63,7 +103,12 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
         );
         for pictures in [false, true] {
             selected.source_pictures = pictures;
-            let readers = super::host_sources(&selected, dir, false)
+            let sources = super::host_sources(&selected, dir, false);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("VideoResolution.swift")),
+                element.starts_with("video")
+            );
+            let readers = sources
                 .iter()
                 .filter(|p| p.ends_with("ExactAppFiles.swift"))
                 .count();
@@ -74,6 +119,11 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
 
 #[test]
 fn video_controls_require_a_dedicated_development_host() {
+    let cache = include_str!("build.rs")
+        .split_once("pub fn dev_host_cache_key(")
+        .unwrap()
+        .1;
+    assert!(cache.contains("video/VideoResolution.swift"));
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let config = super::MacosAppConfig::defaults_for("Clips");
@@ -314,10 +364,9 @@ component App:
     assert_eq!(sites("host.macos.file-drops"), 1);
 }
 
-fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
+fn image_events_release(sizes: bool) -> (super::MacosAppConfig, super::SelectedPlan) {
     let config = super::MacosAppConfig::defaults_for("Images");
-    let plan = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   state status = ""
   action loaded:
     status = "loaded"
@@ -327,9 +376,14 @@ fn image_events_release() -> (super::MacosAppConfig, super::SelectedPlan) {
     column:
       image "assets/sample.png" alt="" load=loaded error=failed
       text status
-"#,
-    )
-    .unwrap();
+"#;
+    let typed = source
+        .replace("loaded:", "loaded(e: ImageLoadEvent):")
+        .replace(
+            "alt=",
+            "placeholder=\"assets/small.png\" fadeDuration=250 alt=",
+        );
+    let plan = contract::compile(if sizes { &typed } else { source }).unwrap();
     let selected = super::select_for_plan(&plan, &config, true);
     (config, selected)
 }
@@ -357,7 +411,7 @@ fn small_releases_typecheck_with_the_scene_header_they_select() {
 
 #[test]
 fn releases_select_image_events_and_a_router_without_native_header() {
-    let events = image_events_release().1.image_events;
+    let events = image_events_release(false).1.image_events;
     assert!(events.load && events.error);
     let routed = routed_release().1;
     assert!(routed.router && !routed.native_hints);
@@ -494,8 +548,10 @@ fn moving_dashes_typecheck_and_reach_the_view() {
 #[cfg(target_os = "macos")]
 #[test]
 fn image_events_links_typecheck_with_host_sources() {
-    let (config, selected) = image_events_release();
-    typecheck_host(&config, selected);
+    for sizes in [false, true] {
+        let (config, selected) = image_events_release(sizes);
+        typecheck_host(&config, selected);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -662,7 +718,7 @@ fn swift_reuses_unchanged_inputs_and_reads_changed_bindings() {
     fs::write(work.join("Bridge.h"), "#include \"Links.h\"\n").unwrap();
     fs::write(
         work.join("App.swift"),
-        "@main struct App { static func main() { print(bound() + label) } }",
+        "import SwiftUI\n@main struct App { static func main() { print(bound() + label) } }",
     )
     .unwrap();
     for (stage, (bound, label, hit)) in [
@@ -687,7 +743,8 @@ fn swift_reuses_unchanged_inputs_and_reads_changed_bindings() {
         .unwrap();
         let generation = tmp.path().join(stage.to_string());
         fs::create_dir(&generation).unwrap();
-        let exe = generation.join("Test");
+        // SwiftUI imports Symbols through SwiftUICore. The executable may share its name.
+        let exe = generation.join("Symbols");
         let result = Command::new("xcrun")
             .current_dir(&work)
             .args([
@@ -1034,6 +1091,11 @@ fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
         ] {
             assert_eq!(args.contains(flag), uniform, "{flag}: {args}");
         }
+        // The host asks each text whether it has links or is in a dialog.
+        let work = tempfile::tempdir().unwrap();
+        super::write_host_headers(work.path(), &selected, (header, links), false).unwrap();
+        let rows = fs::read_to_string(work.path().join("Scene.swift")).unwrap();
+        assert_eq!(rows.contains("case `paragraphlinks`"), uniform);
         // Only an app that shows pictures has their rows, with either renderer.
         assert_eq!(args.contains("exact_canvas_images"), source == picture);
     }
@@ -1107,4 +1169,324 @@ component App:
             .any(|e| e.key.as_deref() == Some("prop.decorations")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn the_store_profile_refuses_a_process_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    for grant in ["process.run git", "process.run"] {
+        fs::write(
+            dir.path().join("app.json"),
+            format!(r#"{{"app":{{"id":"org.example.site","name":"Site"}},"grants":["{grant}"]}}"#),
+        )
+        .unwrap();
+        let mut options = crate::MacosBuildOptions::default();
+        super::configured(dir.path(), &options).unwrap();
+        options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
+        let reason = super::configured(dir.path(), &options)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            reason.contains("process.run") && reason.contains("direct"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn only_a_canvas_capture_links_the_png_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::MacosAppConfig::defaults_for("Ink");
+    for save in [false, true] {
+        let command = if save {
+            r#"    captureScreenshot("ink", "app:/tmp/picture.png")"#
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state level = 0
+  action draw:
+    level = 1
+{command}
+  view:
+    column:
+      canvas surface=board(level=level) id="ink" width=40 height=20
+      button "Draw" press=draw
+"#
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let selected = super::select_for_plan(&plan, &config, release);
+            assert_eq!(
+                super::frameworks(&selected).iter().any(|f| f == "ImageIO"),
+                save
+            );
+            let sources = super::host_sources(&selected, dir.path(), false);
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("CanvasCapture.swift")),
+                save
+            );
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_canvas_capture"),
+                save
+            );
+        }
+    }
+}
+
+#[test]
+fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let plan = |grants, source: &str, view: &str| {
+        let manifest = serde_json::json!({
+            "app":{"id":"org.example.notes","name":"Notes"},
+            "categories":["productivity"], "grants":grants
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(
+            app.join("app.contract"),
+            format!("component App:\n{source}  view:\n    {view}\n"),
+        )
+        .unwrap();
+        let mut result = serde_json::json!({});
+        super::record_signing_plan(&mut result, app, &options, false, &mut vec![]).unwrap();
+        result["entitlements"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let plain = plan(vec![], "", "text \"Notes\"");
+    assert!(
+        plain.contains("<key>com.apple.security.app-sandbox</key><true/>"),
+        "{plain}"
+    );
+    assert_eq!(plain.matches("<key>").count(), 1);
+    let files = plan(vec![], "", "input type=\"file\" aria-label=\"Open\"");
+    assert!(files.contains("files.user-selected.read-write"));
+    assert_eq!(files.matches("<key>").count(), 2);
+    let server = plan(vec!["net.listen.loopback"], "", "text \"Server\"");
+    assert!(server.contains("network.server"));
+    assert_eq!(server.matches("<key>").count(), 2);
+    let client = plan(
+        vec!["net.fetch https://example.org", "fs.write doc:/"],
+        "",
+        "text \"Export\"",
+    );
+    assert!(client.contains("network.client") && client.contains("files.user-selected.read-write"));
+    assert_eq!(client.matches("<key>").count(), 3);
+    fs::write(
+        app.join("app.ts"),
+        r#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://example.org";
+export function fetchNote(): string { return fetch("https://example.org/note"); }
+"#,
+    )
+    .unwrap();
+    let http = plan(
+        vec![],
+        "  resource note = fetchNote() as shape string\n",
+        "text note",
+    );
+    assert!(
+        http.contains("network.client") && http.contains("network.server"),
+        "{http}"
+    );
+    assert_eq!(http.matches("<key>").count(), 3);
+}
+
+#[test]
+fn store_sandbox_allows_the_google_token_exchange_only_when_linked() {
+    use exact_module_schema::local::SIGN_IN;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let manifest = serde_json::json!({
+        "app":{"id":"dev.example.preview","name":"Preview"},
+        "categories":["productivity"], "packages":[SIGN_IN], "grants":["signin.google","signin.apple"],
+        "config":{(SIGN_IN):{
+            "apple.clientId":"dev.example.preview",
+            "google.serverClientId":"123-web.apps.googleusercontent.com",
+            "google.iosClientId":"123-ios.apps.googleusercontent.com"
+        }}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    for (call, linked) in [("signInWithApple", false), ("signInWithGoogle", true)] {
+        let source = format!(
+            r#"use {{ {call}, SignInCredential }} from "{SIGN_IN}"
+component App:
+  mutation cred as shape SignInCredential
+  action start:
+    send cred = {call}(nonce="0123456789abcdef")
+  view:
+    button("Continue", press=start)
+"#
+        );
+        fs::write(app.join("app.contract"), source).unwrap();
+        let mut result = serde_json::json!({});
+        super::record_signing_plan(&mut result, app, &options, false, &mut vec![]).unwrap();
+        let plist = result["entitlements"].as_str().unwrap();
+        assert_eq!(
+            plist.contains("<key>com.apple.security.network.client</key><true/>"),
+            linked,
+            "{plist}"
+        );
+        assert!(!plist.contains("network.server"), "{plist}");
+    }
+}
+
+#[test]
+fn store_sandbox_excludes_the_relay_and_direct_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"categories":["productivity"],"host":{"macos":{"store":true,"mcpRelay":true}}}"#).unwrap();
+    let mut options = crate::MacosBuildOptions::default();
+    assert!(super::configured(app, &options).unwrap().mcp_relay);
+    options.profile = Some(exact_toolchain_api::DistributionProfile::AppStore);
+    options.release = true;
+    let config = super::configured(app, &options).unwrap();
+    assert!(!config.mcp_relay);
+    let mut manifest = contract::Manifest::read(app).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Notes\"\n").unwrap();
+    for listener in [false, true] {
+        if listener {
+            manifest.json["host"]["macos"]["mcpHttp"] = "http://localhost:7391/mcp".into();
+        }
+        let mut packages = Default::default();
+        super::plan::sandbox(&mut packages, &plan, &config, &manifest, None, false);
+        assert_eq!(
+            packages
+                .entitlements
+                .contains("com.apple.security.network.server"),
+            listener
+        );
+        assert!(!packages
+            .entitlements
+            .contains("com.apple.security.network.client"));
+    }
+    fs::write(app.join("delivery.json"), "{}").unwrap();
+    assert!(super::configured(app, &options)
+        .unwrap_err()
+        .to_string()
+        .contains("delivery.json"));
+}
+
+#[test]
+fn store_plans_refuse_a_widget_before_the_profile_is_supplied() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"categories":["productivity"],"host":{"macos":{"minimumOS":"14.0","widgetBundle":"Widgets"}}}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Notes\"\n",
+    )
+    .unwrap();
+    fs::create_dir(app.join("Widgets")).unwrap();
+    fs::write(app.join("Widgets/Bundle.swift"), "").unwrap();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let mut blockers = vec![];
+    super::record_signing_plan(
+        &mut serde_json::json!({}),
+        app,
+        &options,
+        false,
+        &mut blockers,
+    )
+    .unwrap();
+    assert_eq!(blockers.len(), 2, "{blockers:?}");
+    assert!(blockers[0].contains("host.macos.widgetBundle"));
+    assert_eq!(blockers[1], super::STORE_SIGNING);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_store_installer_preserves_the_sandboxed_app() {
+    use super::{
+        package::{checked, run_tool, sign_app, stage_installer, verify},
+        plan,
+    };
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Notes.app");
+    let contents = bundle.join("Contents");
+    fs::create_dir_all(contents.join("MacOS")).unwrap();
+    let mut config = crate::MacosAppConfig::defaults_for("Notes");
+    config.bundle_id = "org.example.notes".into();
+    let mut manifest = contract::Manifest::read(dir.path()).unwrap();
+    manifest.json["categories"] = serde_json::json!(["productivity"]);
+    plan::store_category(&mut config, &manifest).unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        crate::plist::render_info_plist(&config).unwrap(),
+    )
+    .unwrap();
+    let binary = contents.join("MacOS").join(config.executable_name());
+    let source = dir.path().join("main.c");
+    fs::write(&source, "int main(void) { return 0; }").unwrap();
+    run_tool!("xcrun", "clang", &source, "-o", &binary => "compile fixture").unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let mut packages = Default::default();
+    plan::sandbox(&mut packages, &plan, &config, &manifest, None, false);
+    let plist = dir.path().join("sandbox.plist");
+    fs::write(
+        &plist,
+        crate::plist::module_entitlements(&packages, &config.bundle_id, false, &[]),
+    )
+    .unwrap();
+    sign_app(&bundle, &config.bundle_id, None, None, Some(&plist)).unwrap();
+
+    let pkg = bundle.with_extension("pkg");
+    // productbuild has no ad hoc signer. Exercise its component mode without the certificate.
+    let error = stage_installer(&bundle, "Installer", |cmd, op| {
+        if cmd.get_program() == "/usr/bin/productbuild" {
+            let args = cmd.get_args().collect::<Vec<_>>();
+            return checked(
+                Command::new(cmd.get_program()).args(&args[..3]).arg(&pkg),
+                op,
+            );
+        }
+        checked(cmd, op)
+    })
+    .unwrap_err();
+    assert!(error.contains("verify installer signature"), "{error}");
+    let unpacked = dir.path().join("unpacked");
+    checked(
+        Command::new("/usr/sbin/pkgutil")
+            .arg("--expand-full")
+            .arg(pkg)
+            .arg(&unpacked),
+        "expand fixture",
+    )
+    .unwrap();
+    let component = unpacked.join("org.example.notes.pkg");
+    assert!(fs::read_to_string(component.join("PackageInfo"))
+        .unwrap()
+        .contains("install-location=\"/Applications\""));
+    let app = component.join("Payload/Notes.app");
+    verify(&app).unwrap();
+    let signed =
+        run_tool!("codesign", "-d", "--entitlements", "-", "--xml", &app => "read sandbox")
+            .unwrap();
+    assert!(String::from_utf8_lossy(&signed.stdout).contains("com.apple.security.app-sandbox"));
+    let info = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+    assert!(info.contains("public.app-category.productivity"));
 }

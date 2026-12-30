@@ -14,6 +14,16 @@ pub(crate) fn viewport_style(space: Constraints) -> BoxStyle {
 }
 
 impl CoreLayoutDriver {
+    pub(crate) fn viewport_box_style(&mut self, space: Constraints) -> Rc<BoxStyle> {
+        if space == Constraints::default() {
+            self.default_viewport
+                .get_or_insert_with(|| Rc::new(viewport_style(space)))
+                .clone()
+        } else {
+            Rc::new(viewport_style(space))
+        }
+    }
+
     pub(crate) fn document(&self, mut id: SlotId) -> Option<(SlotId, Constraints)> {
         loop {
             let meta = self.nodes.find(&slot_key(id))?;
@@ -31,6 +41,9 @@ impl CoreLayoutDriver {
         kind: LayoutKind,
         space: Constraints,
     ) -> Result<(), CoreFault> {
+        if !OUT_OF_FLOW {
+            return Err(CoreFault::LayoutRefused(LayoutRefusalKey::UnlinkedSolver));
+        }
         let positioned = out.position == Position::Absolute;
         let dialog = kind == LayoutKind::Dialog;
         if !dialog {
@@ -201,7 +214,7 @@ impl CoreLayoutDriver {
             let viewport = self.job.txn_insert_shared(None, vp);
             self.job.txn_reparent(key, viewport, 0);
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
-            meta.root = NodeMeta::root(Some(space), Some(viewport));
+            meta.root = NodeMeta::root(Some(space), Some(viewport), false);
             if !self.roots.contains(&id) {
                 self.top_layer.push(id);
                 self.roots.push(id);
@@ -238,6 +251,11 @@ impl CoreLayoutDriver {
         let find = |slot: Option<SlotId>| Some((slot?, self.nodes.find(&slot_key(slot?))?));
         if meta.viewport().is_some() {
             let mut at = meta.placed_offset;
+            #[cfg(exact_native_slots)]
+            if let Some(top) = meta.root.as_ref().and_then(|r| r.slot_top) {
+                at.y = at.y + top;
+                return at;
+            }
             if let Some(owner) = owner() {
                 let [top, _, _, left] = owner.clearance();
                 at.x = at.x + LayoutUnit::from_raw(left);
@@ -356,10 +374,11 @@ impl CoreLayoutDriver {
 
 fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior> {
     let p = geometry.padding;
+    let field = cfg!(any(exact_native, feature = "field-insets"))
+        && matches!(kind, LayoutKind::Field | LayoutKind::TextArea);
     if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-        || cfg!(any(exact_native, feature = "field-insets"))
-            && matches!(kind, LayoutKind::Field | LayoutKind::TextArea)
-        || cfg!(all(exact_native, exact_select_control)) && kind == LayoutKind::Select
+        || field
+        || cfg!(all(exact_native, exact_select_control)) && kind.is_select()
     {
         let b = geometry.border;
         let edges = [
@@ -369,7 +388,9 @@ fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior>
             p.left + b.left,
         ]
         .map(LayoutUnit::raw);
-        return (edges != [0; 4]).then_some(LayoutInterior::FieldInsets(edges));
+        // Where fields have margins of their own, the engine tells a written zero from none.
+        let reported = field && FIELD_MARGINS || edges != [0; 4];
+        return reported.then_some(LayoutInterior::FieldInsets(edges));
     }
     let padding = [p.top.raw(), p.right.raw(), p.bottom.raw(), p.left.raw()];
     scroll_bounds(geometry.scroll.as_deref().copied(), padding).map(LayoutInterior::Scroll)

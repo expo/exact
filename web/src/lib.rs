@@ -61,6 +61,7 @@ mod drawing;
 #[doc(hidden)]
 pub mod drawing_layout;
 mod focus;
+mod font_pieces;
 mod list_hint;
 mod list_window;
 #[doc(hidden)]
@@ -96,6 +97,7 @@ mod orientation_lock;
 mod outbound;
 pub(crate) mod output;
 mod output_measure;
+pub use output_measure::CheckJobs;
 mod page_data;
 pub use output_measure::{report_largest_page, Measure};
 mod offline;
@@ -172,7 +174,9 @@ use exact_op::Envelope;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-pub use admission::{check_session, check_source};
+pub use admission::{
+    check_options, check_session, check_session_with_jobs, check_source, test_sources_build,
+};
 pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
@@ -228,6 +232,8 @@ pub(crate) struct Prepared {
     /// Authored statuses of a publication without a route table, which would carry them.
     statuses: BTreeMap<String, u16>,
     files: BTreeMap<String, Vec<u8>>,
+    /// The encoded plan that `files` were emitted from.
+    plan: Vec<u8>,
     assets: assets::Cache,
     inputs_sha256: String,
     app_data_wasm_sha256: Option<String>,
@@ -454,6 +460,9 @@ fn prepare_inner(
                 app,
                 manifest,
                 census.test_hooks,
+                options.development,
+                census.check_only,
+                census.app_code.as_mut(),
                 resolve,
                 app_source_maps.as_mut(),
             )
@@ -465,9 +474,24 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.local_imports {
-                    type_warning = app_data::types::check(app, authored, map, &modules)?;
+                    type_warning = app_data::types::check(app, authored, map, &modules, None)?;
                 }
                 inputs.extend(modules);
+                app_module = module;
+                None
+            }
+            Some(app_data::Input::AppCode {
+                ts_inputs,
+                ts_sources,
+                app_rs,
+                module,
+            }) => {
+                if !ts_inputs.is_empty() && !module.local_imports {
+                    type_warning =
+                        app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
+                }
+                inputs.extend(ts_inputs);
+                inputs.insert(exact_library_build::FILE.into(), app_rs);
                 app_module = module;
                 None
             }
@@ -552,11 +576,17 @@ fn prepare_inner(
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
     plan.facts.templates = std::sync::Arc::new(collected.templates);
+    if let Some(client) = &app_module.client {
+        collected.head_sources.connect(&client.sockets);
+    }
+    if !app_module.fetch_origins.is_empty() {
+        collected.head_sources.connect(&app_module.fetch_origins);
+    }
     if plan.has_pictures() {
         collected.head_sources.pictures();
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
-    let fonts = projection::styles::font_faces(&plan)
+    let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
@@ -626,9 +656,14 @@ fn prepare_inner(
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
+    if manifest["web_routes"]["report_visible_visits"] == true {
+        world::link_navigation_record(&mut plan).map_err(diagnostic::input_error(
+            r#"Use a routed host page that reads exactSurface("exact.navigation"), or remove web_routes.report_visible_visits"#,
+        ))?;
+    }
     census.worlds = plan.facts.worlds.clone();
     // The pages' policy then lets the canvases' worker start.
-    plan.facts.modules.local_workers |= plan.facts.worlds.has_workers();
+    plan.facts.modules.workers.own |= plan.facts.worlds.has_workers();
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
@@ -690,7 +725,8 @@ fn prepare_inner(
         digest.update(b"exact-app-data-wasm\0");
         digest.update(wasm.as_bytes());
     }
-    digest.update(plan.encode());
+    let encoded_plan = plan.encode();
+    digest.update(&encoded_plan);
     let router_key = digest.clone().finalize().into();
     digest.update([u8::from(options.development)]);
     if census.session_selection {
@@ -856,8 +892,12 @@ fn prepare_inner(
     let all_tabs = tab_keys::select(&plan);
     plan.facts.tab_keys.clone_from(&all_tabs);
     let client_shell = plan.facts.route_options.client_shell;
+    // A page can have only one import map, and server-driven views need it for their modules.
+    // Their document policy also excludes the blob modules of a split.
+    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !uses_sdui
         && !client_shell
         && !plan.facts.replies.enabled();
     let cache_session = client_shell && standalone && !options.development;
@@ -882,9 +922,6 @@ fn prepare_inner(
             ColdEntries::CompareDeferred => regions::eligible(&plan),
         };
     census.split_regions = !options.development && (request_regions || literal_regions);
-    // SDUI's document policy excludes the blob modules used by transactional route splits, and its
-    // import map would be the second in a page of the data split.
-    let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
     if uses_sdui {
         collected
             .site_head
@@ -901,8 +938,7 @@ fn prepare_inner(
         snapshot.is_some(),
         literal_regions,
         request_regions,
-    ) && !uses_sdui
-        && can_split;
+    ) && can_split;
     let account = admission::auth::declared(&plan);
     let split_shell = cache_session && snapshot.is_none();
     census.data_regions = (full_documents || split_shell)
@@ -921,7 +957,7 @@ fn prepare_inner(
         && routed
         && !plan.facts.route_options.separate.is_empty()
         && !(census.split_regions || tx_split || census.data_regions)
-        && !(account || uses_sdui || height_drag::releases(&plan))
+        && !(account || height_drag::releases(&plan))
         && region_tx::only_weight(&plan);
     let tx_split = tx_split || census.weight_waived;
     census.tx_split = tx_split;
@@ -1064,6 +1100,9 @@ fn prepare_inner(
     if split_shell && census.shell_codec.is_none() {
         census.data_regions = false;
     }
+    if let Some(cache) = &census.activation_cache {
+        cache.clear_entries();
+    }
     if cache_session && census.shell_codec.is_none() {
         output::cache_session(&mut files, &activations);
     }
@@ -1154,11 +1193,14 @@ fn prepare_inner(
     )
     .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
     if uses_sdui {
+        let mut workers = plan.facts.modules.workers;
+        workers.own |= plan.facts.replies.reads() && manifest.get("web_source_worker").is_some();
         sdui::publish::attach(
             &document_files,
             &mut files,
             expr::dataset::has_custom_properties(&plan),
-            plan.facts.modules.local_workers,
+            plan.facts.links_wasm() || plan.facts.replies.reads(),
+            workers,
         )
         .map_err(|why| refusal(diagnostic::STATIC, why, "Restore SDUI publication"))?;
     }
@@ -1228,7 +1270,7 @@ fn prepare_inner(
     // Include generated sidecars and assets in the final overlap check.
     let names = files
         .keys()
-        .chain(collected.fingerprints.values().map(|fp| &fp.published_path));
+        .chain(assets::published(&collected.fingerprints).map(|file| &file.path));
     let paths = &plan.facts.route_options.external_paths;
     if let Some(refusal) = output::external_collision(paths, names) {
         return Err(refusal);
@@ -1265,7 +1307,8 @@ fn prepare_inner(
         None
     };
     OpenStage::Publish.report(options, census)?;
-    let lowering_witness = Some(witness::build_witness_for_files(&compiled, &files, &hash));
+    let lowering_witness =
+        (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
     let server = census
         .prepare_requests
         .then(|| {
@@ -1296,8 +1339,8 @@ fn prepare_inner(
                 &files,
                 &import_map,
                 false,
-                false,
-                plan.facts.modules.local_workers,
+                plan.facts.links_wasm(),
+                plan.facts.modules.workers,
                 &collected.head_sources,
             )
             .map_err(input_error("Check host.web.head in app.json"))?,
@@ -1321,7 +1364,7 @@ fn prepare_inner(
     Ok(Prepared {
         server,
         head_policies,
-        local_workers: plan.facts.modules.local_workers,
+        local_workers: plan.facts.modules.workers.own,
         regions: census.regions.clone(),
         reader_policies,
         statuses: document_statuses,
@@ -1333,6 +1376,7 @@ fn prepare_inner(
         warnings,
         layout_warnings: Vec::new(),
         files,
+        plan: encoded_plan,
         assets: collected.fingerprints,
         inputs_sha256: hash,
         receipt,

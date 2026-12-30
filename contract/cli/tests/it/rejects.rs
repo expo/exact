@@ -184,7 +184,6 @@ const SECTIONS: &[Section] = &[
             "event-field-",
             "event-stream-",
             "focus-",
-            "image-load-",
             "ios-",
             "mouse-",
             "ndjson-",
@@ -216,6 +215,7 @@ const SECTIONS: &[Section] = &[
 const NOT_DIAGNOSTICS: &[&str] = &[
     "app-param",
     "app-token",
+    "aria-controls",
     "background-color",
     "button-context",
     "forma-check",

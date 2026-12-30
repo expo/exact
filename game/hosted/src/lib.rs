@@ -65,6 +65,11 @@ const HOSTED_RATE_CEILING_HZ: u32 = 120;
 type HapticsFn = Box<dyn FnMut(&mut Session) -> Vec<WorldHaptic>>;
 /// Opt-in host-installed sink receiving drained haptic cues (`LLP 1226.002 D3`, 0 B when unused).
 type HapticSink = Box<dyn FnMut(&[WorldHaptic])>;
+/// Whether a binding names `Shake`, and who hears of a change.
+struct Shake {
+    wanted: bool,
+    listen: Box<dyn FnMut(bool)>,
+}
 /// Opt-in frame-thread sound batch sink (`LLP 1226.002 D4`, `LLP 1183 D10`): encodes
 /// `exact_game_audio::Batch` packets for `Player` without mixing PCM on the frame thread.
 type SoundSink = Box<dyn FnMut(&mut Session)>;
@@ -146,6 +151,7 @@ pub struct HostedWorld {
     pressure_hook: Option<PressureHook>,
     haptics_fn: Option<HapticsFn>,
     haptic_sink: Option<HapticSink>,
+    shake: Option<Shake>,
     sound_sink: Option<SoundSink>,
     frame_overlay: Option<Box<dyn FrameOverlay>>,
     os_text_bridge: Option<std::sync::Arc<dyn exact_game_host::OsTextBridge>>,
@@ -200,6 +206,7 @@ impl HostedWorld {
             pressure_hook: None,
             haptics_fn: None,
             haptic_sink: None,
+            shake: None,
             sound_sink: None,
             frame_overlay: None,
             os_text_bridge: None,
@@ -320,6 +327,33 @@ impl HostedWorld {
     pub fn set_haptic_sink(&mut self, sink: impl FnMut(&[WorldHaptic]) + 'static) {
         self.haptic_sink = Some(Box::new(sink));
         self.flush_haptics();
+    }
+
+    /// States that this host recognizes a shake of the device and sends it as
+    /// [`DeviceEvent::Shake`]. `listen` hears whether a binding names `Shake`, once
+    /// one does and at each change after. Without this call, a world whose bindings
+    /// name it is refused.
+    pub fn set_shake(&mut self, listen: impl FnMut(bool) + 'static) {
+        self.shake = Some(Shake {
+            wanted: false,
+            listen: Box::new(listen),
+        });
+    }
+
+    /// Refuses bindings that name `Shake` unless [`Self::set_shake`] was called.
+    fn state_shake(&mut self) -> Result<(), Refusal> {
+        self.session
+            .host_shake(self.shake.is_some())
+            .map_err(session_refusal)
+    }
+
+    fn tell_shake(&mut self) {
+        if let Some(shake) = self.shake.as_mut() {
+            let wanted = self.session.wants_shake();
+            if std::mem::replace(&mut shake.wanted, wanted) != wanted {
+                (shake.listen)(wanted);
+            }
+        }
     }
 
     /// Installs an opt-in frame-thread sound batch sink invoked after ticks advance
@@ -458,15 +492,16 @@ impl HostedWorld {
     where
         W: World<E> + 'static,
     {
-        if let Some(bytes) = kept {
-            if let Err(why) = self.load_on_mount(bytes, now) {
-                self.session.healthy().map_err(session_refusal)?;
-                return Ok(Made::SetAside {
-                    occupancy: self.queue.occupancy(),
-                    fresh: Box::new(wrap(self)),
-                    why,
-                });
-            }
+        self.state_shake()?;
+        let loaded = kept.map_or(Ok(()), |bytes| self.load_on_mount(bytes, now));
+        self.tell_shake();
+        if let Err(why) = loaded {
+            self.session.healthy().map_err(session_refusal)?;
+            return Ok(Made::SetAside {
+                occupancy: self.queue.occupancy(),
+                fresh: Box::new(wrap(self)),
+                why,
+            });
         }
         Ok(Made::Ready {
             occupancy: self.queue.occupancy(),
@@ -639,6 +674,8 @@ impl World<DeviceEvent> for HostedWorld {
         if self.shaders == Some(generation) {
             return Ok(());
         }
+        // A host that mounts the world without `into_made` states a shake here first.
+        self.state_shake()?;
         // Enforce complete-bundle digest pinning before decoding `EXGSKEY1` or
         // handing the manifest to the device, including across recovery (LLP 1225.000 D3).
         if let Some(expected) = self.expected_bundle_sha256 {
@@ -892,6 +929,7 @@ impl World<DeviceEvent> for HostedWorld {
             .run_until(c.began, self.hz, ticks as u8, tick, || pausing.get())?;
         answer.occupancy = self.queue.occupancy();
         self.flush_haptics();
+        self.tell_shake();
         if let Some(sink) = self.sound_sink.as_mut() {
             sink(&mut self.session);
         }

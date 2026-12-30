@@ -12,6 +12,7 @@ use exact_layout_unit::*;
 mod order;
 mod overflow;
 mod resolve;
+mod row_users;
 mod slots;
 mod state;
 mod tree;
@@ -19,6 +20,7 @@ pub(crate) use tree::PageWalk;
 mod undo;
 pub use overflow::SAFE_ALIGNMENT;
 pub use resolve::*;
+pub use row_users::always_uses_row;
 use slots::{DependencyWalk, KeywordWalk};
 pub(crate) use undo::{
     AncestorUndo, NodeFieldsSnapshot, RemovedNode, StyleChangeKind, TextFieldUndo,
@@ -126,6 +128,15 @@ impl LengthValue {
     #[inline(always)]
     pub fn is_auto(&self) -> bool {
         matches!(self, Self::Auto)
+    }
+    /// An authored percentage, where 10,000 basis points are `100%`. `0%` and `100%` are exact as
+    /// fractions, and get the form that a solver compares with where it has a shorter way for them.
+    pub const fn from_basis_points(basis_points: i32) -> Self {
+        match basis_points {
+            0 => Self::Percent(0.),
+            10_000 => Self::Percent(1.),
+            _ => Self::AuthoredPercent(AuthoredPercentage::from_basis_points(basis_points)),
+        }
     }
     fn has_nan(self, calc: &CalcTable) -> bool {
         match self {
@@ -793,9 +804,14 @@ impl BoxStyle {
         }
     }
 
-    pub(crate) fn visit_all_lengths(&self, read: &mut dyn FnMut(LengthValue)) {
-        self.visit_lengths(|_, l| read(l));
-        read(self.column_style().gap);
+    pub(crate) fn visit_calculations(&self, read: &mut dyn FnMut(CalcId)) {
+        let mut visit = |length| {
+            if let LengthValue::Calc(id) = length {
+                read(id);
+            }
+        };
+        self.visit_lengths(|_, l| visit(l));
+        visit(self.column_style().gap);
     }
 }
 #[inline]
@@ -878,12 +894,14 @@ pub struct TextStyle {
     pub widows: LineCount,
 }
 impl TextStyle {
-    pub(crate) fn visit_lengths(&self, read: &mut dyn FnMut(LengthValue)) {
-        if let VerticalAlign::Length(length) = self.vertical_align {
-            read(length);
+    pub(crate) fn visit_calculations(&self, read: &mut dyn FnMut(CalcId)) {
+        if let VerticalAlign::Length(LengthValue::Calc(id)) = self.vertical_align {
+            read(id);
         }
         if let Some(options) = &self.properties {
-            read(options.indent.amount);
+            if let LengthValue::Calc(id) = options.indent.amount {
+                read(id);
+            }
         }
     }
 
@@ -1019,6 +1037,11 @@ pub trait LayoutTree {
     /// Returns `None` when the tree does not track a subtree-validity generation.
     fn natural_gen(&self) -> Option<u64> {
         None
+    }
+    /// Whether some picture that [`SubtreeHints::intrinsic_depends_on_block`] may leave out can have
+    /// a height that follows the one of a box around it.
+    fn holds_row_pictures(&self) -> bool {
+        true
     }
     /// Whether no box reads the baseline of the measured box, or how far its lines reach where they
     /// can reach past it. A tree that cannot tell says no.
@@ -1235,6 +1258,8 @@ pub struct SimpleTree {
     natural_gen: u64,
     /// Changes with what a box can read of the boxes in it, or of which boxes.
     readers_gen: u64,
+    /// Never taken back.
+    holds_row_pictures: bool,
     text_identity: core::cell::OnceCell<TextSourceId>,
     pub calc: CalcTable,
     /// Box-local summaries only. A weak key cannot alias a later style at the same address.

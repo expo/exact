@@ -1025,6 +1025,10 @@ fn seeded_checked_pngs_expand_opaque_pixels_in_window_order() {
 #[path = "saved.rs"]
 mod saved;
 
+#[cfg(feature = "reads")]
+#[path = "source_pictures.rs"]
+mod source_pictures;
+
 #[cfg(all(feature = "reads", feature = "wayland-desktop"))]
 #[path = "../photos/large.rs"]
 mod photos;
@@ -1032,7 +1036,7 @@ mod photos;
 #[cfg(all(feature = "reads", feature = "wayland-desktop"))]
 mod large {
     use super::*;
-    use photos::{framed, jpeg, near, padded, turned, TURNED};
+    use photos::{framed, jpeg, near, padded, png, turned, TURNED};
 
     const PAGE: &str = r#"type Row = { id: number }
 source rows() -> Row[]:
@@ -1151,25 +1155,52 @@ component App:
     fn seeded_a_phones_photo_shows_upright_from_the_package_and_the_network() {
         let photo = jpeg(4000, 3000);
         for (orientation, corners) in (1..).zip(TURNED) {
-            let bytes = turned(&photo, orientation);
-            let (natural, said) = match orientation {
-                1..5 => ((4000., 3000.), "4000x3000."),
-                _ => ((3000., 4000.), "3000x4000."),
-            };
-            let mut web = Window::open(URL, vec![bytes.clone()], None);
-            web.resolve();
-            web.arrive();
-            for mut window in [web, Window::open("assets/a.jpg", vec![], Some(&bytes))] {
-                let (photo, size) = window.resolve();
-                assert_eq!(size, Some(natural), "{orientation}");
-                for (got, corner) in painted(&photo, &mut Sources::default(), (80, 60))
-                    .into_iter()
-                    .zip(corners)
-                {
-                    assert!(near(got, corner), "{orientation}: {got:?} for {corner:?}");
+            for (name, (w, h), bytes) in [
+                ("a.jpg", (4000, 3000), turned(&photo, orientation)),
+                ("a.png", (400, 300), png(400, 300, orientation)),
+            ] {
+                let (w, h) = if orientation < 5 { (w, h) } else { (h, w) };
+                let mut web = Window::open(URL, vec![bytes.clone()], None);
+                web.resolve();
+                web.arrive();
+                let packed = Window::open(&format!("assets/{name}"), vec![], Some(&bytes));
+                for mut window in [web, packed] {
+                    let (photo, size) = window.resolve();
+                    assert_eq!(size, Some((w as f32, h as f32)), "{name} {orientation}");
+                    let painted = painted(&photo, &mut Sources::default(), (80, 60));
+                    for (got, corner) in painted.into_iter().zip(corners) {
+                        assert!(
+                            near(got, corner),
+                            "{name} {orientation}: {got:?} for {corner:?}"
+                        );
+                    }
+                    assert_eq!(window.told(), format!("{w}x{h}."), "{name} {orientation}");
                 }
-                assert_eq!(window.told(), said, "{orientation}");
             }
+        }
+    }
+
+    /// A box as wide as the turned picture is high shows all of it with `contain`, between two
+    /// empty sides, and its middle with `cover`.
+    #[test]
+    fn a_turned_png_fits_its_box_by_its_upright_shape() {
+        let bytes = png(400, 200, 6);
+        for (fit, sides, middle) in [("contain", 0, 220), ("cover", 220, 220)] {
+            let source = format!("assets/a.png\" object-fit=\"{fit}");
+            let mut window = Window::open(&source, vec![], Some(&bytes));
+            let (photo, _) = window.resolve();
+            let ink = rgba(0xff);
+            let mut shown = photo
+                .compose((80, 60), (80, 60), &mut Sources::default(), false, ink)
+                .unwrap();
+            let stride = shown.stride() as usize;
+            let data = shown.data().unwrap();
+            // The upright picture has red in its top right quarter.
+            let red = |x: usize| {
+                let at = 20 * stride + x * 4;
+                (u32::from_ne_bytes(data[at..at + 4].try_into().unwrap()) >> 16) as u8
+            };
+            assert_eq!((red(78), red(50)), (sides, middle), "{fit}");
         }
     }
 

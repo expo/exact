@@ -75,6 +75,9 @@
 -keep class exact.android.ScreenTurnNative {
     public static native <methods>;
 }
+-keep class exact.android.LayerNative {
+    public static native <methods>;
+}
 -keep class exact.android.PointersNative {
     public static native <methods>;
 }
@@ -144,6 +147,9 @@
 -keep class exact.android.LayoutNative {
     public static native <methods>;
 }
+-keep class exact.android.MotionResultsNative {
+    public static native <methods>;
+}
 -keep class exact.android.PopoverNative {
     public static native <methods>;
 }
@@ -179,6 +185,7 @@
     private void onNativeStatus(java.lang.String);
     private void onNativeRecord(java.lang.String);
     private void onNativeHapticsAvailable();
+    private void onNativeShakeWanted(boolean);
     private byte[] onNativeShapeLine(java.lang.String, float, boolean);
     private byte[] onNativeRasterizeGlyph(int, int, float);
 }
@@ -225,5 +232,8 @@
     native <methods>;
 }
 -keep class exact.android.NativeMeasurement {
+    public static native <methods>;
+}
+-keep class exact.android.SlotNative {
     public static native <methods>;
 }

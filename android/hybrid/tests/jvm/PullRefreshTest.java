@@ -292,6 +292,49 @@ final class PullRefreshTest {
         }
     }
 
+    /**
+     * As in a browser, the `touch-action` of an element around the list does not count, though the list is too
+     * short to scroll. A pull reaches the list, and a drag up the scroller around that element.
+     */
+    private static void touchActionAroundAShortListEndsAtTheList() {
+        for (int touch : new int[]{1, 2}) for (boolean fromView : new boolean[]{false, true}) {
+            var test = new PullRefreshTest();
+            var feed = test.scroller(6, 1);
+            feed.setHeight(700);
+            feed.setContentHeight(2000);
+            var box = new SceneNode(7);
+            box.setParentId(6);
+            box.setWidth(400);
+            box.setHeight(700);
+            box.setMotion$main(new CanvasMotion(0, 0, touch, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
+            test.scene.getNodes().put(7, box);
+            test.scene.getNodes().get(1).setChildren(new int[]{6});
+            feed.setChildren(new int[]{7});
+            box.setChildren(new int[]{3});
+            test.list.setParentId(7);
+            test.list.setContentHeight(20);
+            var name = "touch-action " + touch + " around a short list, from a view: " + fromView;
+            var view = fromView ? test.new OverNativeView(test.list) : null;
+            if (fromView) check(!view.keeps(300), name + ": the view kept a pull");
+            else {
+                test.pull(200);
+                test.lift();
+            }
+            test.asks(1, name);
+            test.answer(false);
+            test.at(1000);
+            if (fromView) check(!view.keeps(-300), name + ": the view kept a drag up");
+            else {
+                test.send(ACTION_DOWN, 80, 400, false);
+                test.move(300);
+                test.move(200);
+                test.lift();
+            }
+            check(feed.getScrollY() > 0, name + ": the page around it did not scroll");
+            feed.setScrollY(0);
+        }
+    }
+
     /** The list is too short to scroll, and a native view that takes every touch fills it. */
     private final class OverNativeView {
         final List<Integer> heard = new ArrayList<>();
@@ -519,6 +562,7 @@ final class PullRefreshTest {
         startsOnlyAtTheTop();
         anInnerScrollerGoesFirst();
         aShortListObeysTouchAction();
+        touchActionAroundAShortListEndsAtTheList();
         aNativeViewInAShortListGivesUpOnlyAPull();
         showsWhatTheAppStarts();
         drawsTheRing();

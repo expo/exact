@@ -1,7 +1,7 @@
 use super::*;
 
 fn panel(style: &str, inset: &str) -> Plan {
-    compile(&format!(
+    let source = format!(
         r#"
 routes nav:
   home "/"
@@ -28,7 +28,12 @@ component App:
                   text "More"
             column flex=1 min-width=1
 "#
-    ))
+    );
+    if style == "grouped" {
+        readable::compiled(&source, "ios")
+    } else {
+        compile(&source)
+    }
 }
 
 #[test]
@@ -67,7 +72,7 @@ fn fixed_card_insets_survive_controller_reports_and_withdrawal() {
                 }
                 sync_snapshot(&mut engine, &mut scene);
                 let (edge, padding, radius) = if style == "grouped" {
-                    (0., 16., 0.)
+                    (0., sides.unwrap_or([16.; 2])[0], 0.)
                 } else {
                     let gutter = fixed.unwrap_or(sides.unwrap_or([16.; 2])[0]);
                     (gutter, gutter + inner, 26.)
@@ -78,7 +83,11 @@ fn fixed_card_insets_survive_controller_reports_and_withdrawal() {
                 let case = format!("{style} {attr} step {step}");
                 assert_eq!(x, 16., "{case}");
                 assert_eq!([cx - x, x + width - cx - cw], [edge; 2], "{case}");
-                assert_eq!(frame(node_id(&mut engine, "label")).0, cx + inner, "{case}");
+                assert_eq!(
+                    frame(node_id(&mut engine, "label")).0,
+                    x + padding,
+                    "{case}"
+                );
                 let paint = scene.row::<exact_scene::Paint>(card).unwrap().0;
                 assert_eq!(
                     [

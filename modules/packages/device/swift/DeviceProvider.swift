@@ -1,12 +1,13 @@
 import ExactAppModules
 import ExactModules
+import Foundation
 
 /// Answers an app's calls. The path monitor runs only while one of them needs it.
 final class ExactDeviceModule: ExactModule {
   private var session: ExactDeviceSession?
   private var users = 0
   private var revision: Int64 = 0
-  private var readers: [UInt64: AsyncStream<NetworkState>.Continuation] = [:]
+  var readers: [UUID: () -> Void] = [:]
 
   func getInfo(context _: CallContext, args _: ExactDevice_GetInfoArgs) async throws -> DeviceInfo {
     ExactDeviceSession.info()
@@ -28,11 +29,12 @@ final class ExactDeviceModule: ExactModule {
       pair.continuation.finish()
       return pair.stream
     }
-    readers[id] = pair.continuation
+    let key = UUID()
+    readers[key] = { [continuation = pair.continuation] in continuation.finish() }
     pair.continuation.onTermination = { [weak self] _ in
       session.unsubscribeNetworkChanges(id: id)
       Task { @MainActor in
-        self?.readers[id] = nil
+        self?.readers[key] = nil
         self?.release()
       }
     }
@@ -58,6 +60,7 @@ final class ExactDeviceModule: ExactModule {
 
   override func destroy() {
     session?.close()
-    for reader in readers.values { reader.finish() }
+    for finish in readers.values { finish() }
+    readers.removeAll()
   }
 }

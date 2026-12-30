@@ -161,6 +161,7 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
             }
         };
     let haptics_inbox = boot.haptics.clone();
+    let shake = Arc::clone(&boot.shake);
     let os_text_bridge: Option<Arc<dyn OsTextBridge>> = boot
         .os_text
         .clone()
@@ -180,6 +181,7 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
             move |world| {
                 dev_prepare(world);
                 install_haptics(world, haptics_inbox);
+                world.set_shake(move |wanted| shake(wanted));
                 if let Some(bridge) = os_text_bridge {
                     world.set_os_text_bridge(bridge);
                 }
@@ -197,6 +199,7 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
         None,
         move |world| {
             install_haptics(world, haptics_inbox);
+            world.set_shake(move |wanted| shake(wanted));
             if let Some(bridge) = os_text_bridge {
                 world.set_os_text_bridge(bridge);
             }

@@ -173,6 +173,28 @@ impl Delivery {
         Refusal::new(error, sequence.unwrap_or(0))
     }
 
+    /// A single-document update carries its signed metadata alongside its files.
+    pub fn bundle_refusal(&self, error: &Error, bytes: &[u8]) -> Refusal {
+        let sequence = if matches!(error, Error::OversizedMetadata { .. }) {
+            None
+        } else {
+            serde_json::from_slice::<crate::host::SignedUpdateBundle>(bytes)
+                .ok()
+                .and_then(|bundle| {
+                    self.refused_sequence(
+                        error,
+                        &SignedUpdateMetadata {
+                            root_chain: bundle.root_chain,
+                            timestamp: bundle.timestamp,
+                            targets: bundle.targets,
+                            manifest: bundle.manifest,
+                        },
+                    )
+                })
+        };
+        Refusal::new(error, sequence.unwrap_or(0))
+    }
+
     fn refused_sequence(&self, error: &Error, metadata: &SignedUpdateMetadata) -> Option<u64> {
         match error {
             Error::Trust(TrustError::TargetsRollback { seq, .. }) => Some(*seq),

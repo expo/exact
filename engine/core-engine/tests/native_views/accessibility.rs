@@ -50,7 +50,8 @@ fn advisory_updates_use_the_selected_property() {
             };
             let expected = if !cfg!(exact_advisory) {
                 title.map(str::to_owned)
-            } else if cfg!(exact_host_appkit) {
+            } else if cfg!(exact_host_appkit) || cfg!(exact_pointer_titles) && name != "decoration"
+            {
                 let both = hint.map(|hint| format!("{}\0{hint}", title.unwrap_or_default()));
                 both.or(title.map(str::to_owned))
             } else {
@@ -73,7 +74,7 @@ fn the_other_names_of_a_button_follow_its_description() {
     .unwrap();
     let names = ["play", "clear", "next"];
     let (mut engine, mut scene, nodes) = mount(plan, &names);
-    let hint = if cfg!(exact_host_appkit) {
+    let hint = if cfg!(any(exact_host_appkit, exact_pointer_titles)) {
         "\0Word audio"
     } else {
         "Word audio"

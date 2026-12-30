@@ -25,7 +25,7 @@ private val TOUCH_ACTIONS = listOf(
     Triple("pan-left pan-down", 771, "right up"),
     Triple("pan-right pan-up", 770, "left down"),
     Triple("pan-right pan-down", 768, "left up"),
-    Triple("pinch-zoom", 0, "left right up down"),
+    Triple("pinch-zoom", 33, ""),
     Triple("pan-y pinch-zoom", 3, "up down"),
     Triple("pan-up pinch-zoom", 513, "down"),
     Triple("pan-down pinch-zoom", 515, "up"),

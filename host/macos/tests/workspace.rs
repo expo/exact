@@ -125,14 +125,20 @@ fn window_flags_are_independent_and_opt_in() {
         json!({"keepRunning":false, "compactToolbar":false, "hiddenTitle":false}),
         json!({"keepRunning":true}),
         json!({"hiddenTitle":true}),
+        json!({"trafficLights":false}),
+        json!({"trafficLights":false,"hiddenTitle":true}),
+        json!({"trafficLights":true}),
         json!({"background":{"light":"#ff0011","dark":"#02040a"}}),
         json!({"compactToolbar":true}),
         json!({"keepRunning":true, "compactToolbar":true}),
     ] {
         let config = parse(&window).unwrap();
+        let hidden = window["trafficLights"] == false;
+        assert_eq!(config.window.traffic_lights, !hidden);
         let keep = window["keepRunning"] == true;
         assert_eq!(config.window.keep_running, keep);
         let xml = render_info_plist(&config).unwrap();
+        assert_eq!(xml.contains("<key>trafficLights</key><false/>"), hidden);
         for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
             let tag = format!("<key>{key}</key>");
             assert_eq!(xml.contains(&tag), window[key] == true);
@@ -143,7 +149,9 @@ fn window_flags_are_independent_and_opt_in() {
         );
         let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
         assert_eq!(links.contains("applicationShouldHandleReopen"), keep);
+        assert_eq!(links.contains("scheme.display |="), hidden);
         for (flag, enabled) in [
+            ("macosCanHideButtons", hidden),
             ("macosHasHiddenTitle", window["hiddenTitle"] == true),
             (
                 "macosHasWindowBackground",
@@ -179,11 +187,82 @@ fn window_flags_are_independent_and_opt_in() {
             .unwrap_err()
             .contains("window.background.dark"));
     }
-    for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
+    for key in [
+        "keepRunning",
+        "compactToolbar",
+        "hiddenTitle",
+        "trafficLights",
+    ] {
         for bad in [json!(null), json!(1), json!("true")] {
             assert!(parse(&json!({(key):bad}))
                 .unwrap_err()
                 .contains(&format!("window.{key}")));
+        }
+    }
+}
+
+#[test]
+fn a_window_without_buttons_needs_a_drag_strip() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.json"),
+        r#"{"app":{"name":"Player","id":"org.example.player"},"host":{"macos":{"window":{"trafficLights":false}}}}"#).unwrap();
+    for strip in [
+        r#"row display="none" app-region="drag""#,
+        "if false:\n        row app-region=\"drag\"",
+        "button \"Play\" app-region=\"drag\"",
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column:\n      {strip}\n"
+        ))
+        .unwrap();
+        assert!(
+            exact_macos::admit::check_macos_plan(&plan, dir.path(), None, false, false).is_err(),
+            "{strip}"
+        );
+    }
+    for (other, allowed) in [("text \"Clip\"", false), ("row app-region=\"drag\"", true)] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  clip "/clip" window=new
+component App:
+  view:
+    main:
+      if top(nav).name == "clip":
+        row app-region="drag"
+      else:
+        {other}
+"#
+        ))
+        .unwrap();
+        let check = exact_macos::admit::check_macos_plan(&plan, dir.path(), None, false, false);
+        assert_eq!(check.is_ok(), allowed, "{check:?}");
+    }
+    let hidden = contract::compile(
+        r#"component App:
+  state playing = false
+  view:
+    column display="none":
+      if playing:
+        row app-region="drag"
+      else:
+        row app-region="drag"
+"#,
+    )
+    .unwrap();
+    assert!(exact_macos::admit::check_macos_plan(&hidden, dir.path(), None, false, false).is_err());
+    for region in ["", r#"app-region="no-drag""#, r#"app-region="drag""#] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column {region}:\n      text \"Clip\"\n"
+        ))
+        .unwrap();
+        let check = exact_macos::admit::check_macos_plan(&plan, dir.path(), None, false, false);
+        if region == r#"app-region="drag""# {
+            check.unwrap();
+        } else {
+            assert!(check.unwrap_err()[0]
+                .message
+                .contains(r#"app-region="drag""#));
         }
     }
 }
@@ -373,7 +452,6 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("func captureAppListRows(")
                 || line.contains("func setAppScrollActive(")
                 || line.contains("typealias ListPlacementRow")
-                || line.contains("typealias MacGeometryClip")
                 || line.contains("func macReadingOrder(")
                 || line.contains("func followAppNamedBoxes(")
                 || line.contains("func carryMacReveal(")
@@ -453,6 +531,8 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             &swipe[..swipe.find("\n}").unwrap() + 2],
             snap,
             &scroll_links,
+            // The clip only reports what this test does not read.
+            "typealias MacGeometryClip = NSClipView",
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
             include_str!("../swift/NoScrollDrag.swift"),
@@ -468,11 +548,17 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
             include_str!("../../../apple/fonts/FaceOptionsStub.swift"),
-            // `Controls.swift` has the same private stub, and one file takes only one.
-            &include_str!("../swift/Applier.swift").replace(
-                "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
-                "",
-            ),
+            // `Controls.swift` and `Hover.swift` have the same private stubs, and one file takes
+            // only one of each.
+            &include_str!("../swift/Applier.swift")
+                .replace(
+                    "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
+                    "",
+                )
+                .replace(
+                    "private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }\n",
+                    "",
+                ),
             include_str!("../swift/Hover.swift"),
             include_str!("../swift/Placement.swift"),
             include_str!("../swift/ViewRecycling.swift"),

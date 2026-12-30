@@ -3,7 +3,7 @@
 
 mod admit;
 pub mod calls;
-mod check;
+pub mod check;
 mod collected;
 mod define;
 mod local;
@@ -11,7 +11,8 @@ mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
 pub use native::{
-    native_product, native_product_with_map, stateless_product, stateless_product_keeping_secrets,
+    actor_product, native_product, native_product_with_map, stateless_product,
+    stateless_product_keeping_secrets,
 };
 mod snapshot;
 mod web;
@@ -25,7 +26,7 @@ pub use exact_js_admit::secrets::{secret_store, unapplied_policy, Reservations};
 pub use exact_js_admit::{app_grant_export, check_app_grants, GrantExport, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
-pub use web::{account_esm, bundle_app_sources, AppBundleCache};
+pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -35,6 +36,8 @@ use std::process::{Command, Output as ProcessOutput};
 use std::{env, fmt, fs};
 
 pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
+/// The checker that replaces the pinned `tsc`: a path, or a name on `PATH`.
+pub const CHECKER_ENV: &str = "EXACT_TS_CHECKER";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
@@ -56,20 +59,25 @@ impl Tools {
 
     pub fn resolve() -> Result<Self, BuildError> {
         let var = |k| env::var(k).ok().filter(|v| !v.is_empty());
-        if let Some(dir) = var(TOOLS_DIR_ENV) {
-            return Self::resolve_in(Path::new(&dir));
+        let tools = if let Some(dir) = var(TOOLS_DIR_ENV) {
+            Self::resolve_in(Path::new(&dir))?
+        } else {
+            let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
+            let dir = var("XDG_CACHE_HOME")
+                .map(|d| PathBuf::from(d).join(&rel))
+                .filter(|p| p.is_dir())
+                .or_else(|| {
+                    var("HOME")
+                        .or_else(|| var("USERPROFILE"))
+                        .map(|h| PathBuf::from(h).join(".cache").join(&rel))
+                })
+                .ok_or_else(|| missing_tools("no cache directory"))?;
+            Self::resolve_in(&dir)?
+        };
+        match var(CHECKER_ENV) {
+            Some(checker) => tools.with_checker(Path::new(&checker)),
+            None => Ok(tools),
         }
-        let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
-        let dir = var("XDG_CACHE_HOME")
-            .map(|d| PathBuf::from(d).join(&rel))
-            .filter(|p| p.is_dir())
-            .or_else(|| {
-                var("HOME")
-                    .or_else(|| var("USERPROFILE"))
-                    .map(|h| PathBuf::from(h).join(".cache").join(&rel))
-            })
-            .ok_or_else(|| missing_tools("no cache directory"))?;
-        Self::resolve_in(&dir)
     }
 
     /// The native checker the build runs and digests.
@@ -98,6 +106,13 @@ impl Tools {
                 .or_else(|| executable(Path::new("bin/tsc")))
                 .ok_or_else(|| missing(&format!("lib/tsc, {} or bin/tsc", platform.display())))?,
         })
+    }
+
+    /// Check with the program at `checker`, a path or a name on `PATH`, instead of
+    /// the pinned `tsc`. A program named `bun` runs `bun check`.
+    pub fn with_checker(mut self, checker: &Path) -> Result<Self, BuildError> {
+        self.checker = check::find(checker)?;
+        Ok(self)
     }
 }
 
@@ -198,6 +213,8 @@ pub struct BuiltBundle {
     // A retained import can have no grants. Its carrier will refuse to load it.
     fetch: Option<Vec<String>>,
     secrets: Option<Vec<String>>,
+    /// The `net.websocket` lines, if the bundle opens a socket. They select the host's transport.
+    sockets: Option<Vec<String>>,
     pub bundle_mjs: BundleSource,
     pub manifest: BundleManifest,
     pub manifest_json: String,
@@ -426,7 +443,6 @@ fn build_staged(
     snapshot: &snapshot::Snapshot,
     publication: native::Publication,
 ) -> Result<BuiltBundle, BuildError> {
-    let confined = publication == native::Publication::Stateless;
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let original = fs::read_to_string(&entry)?;
@@ -460,7 +476,7 @@ fn build_staged(
         });
     let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
     if snapshot.work.reader {
-        if publication != native::Publication::Actor {
+        if !publication.actor() {
             return Err(BuildError::new(
                 "contract-ts-admission",
                 "Use `exact:fetch` inside a dataActor source in a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
@@ -475,6 +491,9 @@ fn build_staged(
             include_str!("stream-decoder.mjs"),
         )?;
     }
+    if publication.actor() {
+        fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
+    }
     // The file exports of a page can use its store, which no native bundle holds.
     if req.entry_file == "app.ts"
         && WEB_EXPORTS
@@ -483,7 +502,7 @@ fn build_staged(
     {
         types.to_mut().push_str(include_str!("web-storage.d.ts"));
     }
-    let http = if publication == native::Publication::Actor {
+    let http = if publication.actor() {
         concat!(
             include_str!("exact-http-types.d.ts"),
             include_str!("exact-http-actor.d.ts")
@@ -532,7 +551,15 @@ fn build_staged(
         };
         let typed = reasons.is_empty();
         let built = bundle(
-            tools, snapshot, req, public_env, grants, checker, typed, output, confined,
+            tools,
+            snapshot,
+            req,
+            public_env,
+            grants,
+            checker,
+            typed,
+            output,
+            publication,
         );
         match built {
             Ok(built) if typed => return Ok(built),
@@ -545,7 +572,9 @@ fn build_staged(
     // A browser export may need a DOM, so it only replaces a default that
     // cannot be bundled.
     let built = attempt(None).or_else(|default| {
-        if !confined || default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir()
+        if !publication.confined()
+            || default.code != "contract-ts-bundle"
+            || !stage.join("node_modules").is_dir()
         {
             return Err(default);
         }
@@ -556,7 +585,7 @@ fn build_staged(
         return Err(BuildError::joined(reasons).expect("a refusal"));
     }
     let mut built = built?;
-    if built.fetch.is_some() || built.secrets.is_some() {
+    if built.fetch.is_some() || built.secrets.is_some() || built.sockets.is_some() {
         if let Some(export) = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
         {
@@ -572,6 +601,7 @@ fn build_staged(
                 }
             }
             built.secrets = built.secrets.map(|_| export.secrets);
+            built.sockets = built.sockets.map(|_| export.sockets);
         }
     }
     Ok(built)
@@ -612,6 +642,14 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
 pub fn compile_with_reservations(
     built: &BuiltBundle,
     reserved: &secrets::Reservations,
+) -> Result<Vec<u8>, BuildError> {
+    compile_ibc(built, reserved, false)
+}
+
+fn compile_ibc(
+    built: &BuiltBundle,
+    reserved: &secrets::Reservations,
+    actor: bool,
 ) -> Result<Vec<u8>, BuildError> {
     let mut kept = Vec::new();
     if let Some(lines) = &built.secrets {
@@ -660,14 +698,18 @@ pub fn compile_with_reservations(
     } else {
         exact_js_ibex_compile::compile_module(BUNDLE_FILENAME, &built.bundle_mjs)
     };
+    let requests = built.fetch.iter().chain(&built.sockets).flatten();
+    let requests: Vec<_> = requests.cloned().collect();
     compiled
         .map(|module| {
             let module = module
                 .with_grants(exact_js_prelude::stateless_grants(built.grants))
-                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default())
+                .with_fetch_grants(&requests)
                 .with_secret_grants(&kept);
             if built.bundle_mjs.runtime_keys.is_empty() && built.secrets.is_none() {
                 module.bytes
+            } else if actor {
+                module.confined_actor().bytes
             } else {
                 module.confined_stateless().bytes
             }
@@ -753,6 +795,12 @@ fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
 /// native bundle leaves them out unless Contract declares them.
 const WEB_EXPORTS: [&str; 3] = ["pickFiles", "saveFile", "shareFiles"];
 
+/// Staged only for a session actor. It defines the globals that live longer than one call.
+const ACTOR_GLOBALS: &str = "__exact_actor.mjs";
+
+/// What a bundle with the `WebSocket` of that file says without a grant.
+const SOCKET: &str = "to the grants of app.ts to open this WebSocket";
+
 const NATIVE_ENTRY: &str = "__exact_entry.mjs";
 
 /// The virtual capability whose import stays in the bundle for ibex to bind.
@@ -805,6 +853,12 @@ fn run_bundler(
                     .into_iter()
                     .flatten(),
             )
+            .args(
+                stage
+                    .join(ACTOR_GLOBALS)
+                    .is_file()
+                    .then(|| format!("--inject:./{ACTOR_GLOBALS}")),
+            )
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"))
@@ -850,7 +904,7 @@ fn bundle(
     checker: Option<ToolDigest>,
     typed: bool,
     output: &ToolOutput<'_>,
-    confined: bool,
+    publication: native::Publication,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
     let run = |entry| run_bundler(tools, snapshot, req, entry, public_env, output);
@@ -956,8 +1010,14 @@ fn bundle(
     let raw = out.read_source(stage, limit)?;
     let map = fs::read_to_string(stage.join(MAP))?;
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
-    let admitted =
-        admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts, confined);
+    let admitted = admit::admit_and_format(
+        &raw,
+        &map,
+        &inputs,
+        grants,
+        &snapshot.work.mounts,
+        publication,
+    );
     let (bundle_mjs, uses_intl, counts) = match admitted {
         Ok(admitted) if reasons.is_empty() => admitted,
         admitted => {
@@ -1016,6 +1076,7 @@ fn bundle(
         grants,
         fetch: retains(HTTP_CAPABILITY).then(Vec::new),
         secrets: retains(secrets::IMPORT).then(Vec::new),
+        sockets: bundle_mjs.contains(SOCKET).then(Vec::new),
         bundle_mjs,
         manifest,
         manifest_json: format!("{json}\n"),

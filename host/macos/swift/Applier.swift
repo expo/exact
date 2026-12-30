@@ -279,6 +279,7 @@ extension SessionView {
     let rests = SnapRests(self, snapshot, revision)
     captureAppListRows(self, revision)
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
+    let unpaired = macTokenFields(snapshot, removed)
     accessibilityRoots += try snapshot.apply(revision)
     applyMacUniform(self, revision, snapshot)
     defer { showMacUniform(self) }
@@ -359,7 +360,10 @@ extension SessionView {
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      let presented = withMeters(withLanguages(revision.presented, revision), revision)
+      let presented = withMeters(
+        withLanguages(
+          withLineInks(withImageArrivals(revision.presented, revision), revision), revision),
+        revision)
       if !placementOnly.isEmpty {
         // A different ancestor can change link ink or accessibility without a label edit.
         if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
@@ -394,6 +398,8 @@ extension SessionView {
       addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
       includeMacOwners(&set, &placementSet, parent: snapshot.parent, node: snapshot.node)
+      set.formUnion(unpaired)
+      set.formUnion(macTokenFields(snapshot, set))
       // Even unchanged frames depend on the absolute pixel grid. A fractional
       // move can change a local edge at any depth below a mounted view.
       if newScale {
@@ -459,7 +465,8 @@ extension SessionView {
       guard let node = snapshot.node(id) else { continue }
       let projected = node.kind == SceneKind.field.rawValue && isAppToolbarChromeNode(snapshot, id)
       let tier: SceneTier =
-        projected || macDrawsTextAlone(self, snapshot, node)
+        projected || projectsSearchTokens(snapshot, id)
+          || macDrawsTextAlone(self, snapshot, node)
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
           ? .view : snapshot.tier(node)
@@ -544,6 +551,7 @@ extension SessionView {
       placementIds.append(contentsOf: updates.lazy.filter { !newSet.contains($0) })
     }
 
+    updateSlotHeights(self, revision)
     var parentCache: [UInt32: (NSView, CGPoint, CGPoint)] = [:]
     func resolveParent(_ pid: UInt32) -> (NSView, CGPoint, CGPoint) {
       if let cached = parentCache[pid] { return cached }
@@ -563,8 +571,10 @@ extension SessionView {
         return placement(id, in: snapshot)
       }
       let (parent, local, abs) = resolveParent(pid)
+      var frame = node.frame.offsetBy(dx: local.x, dy: local.y)
+      let target = nativeSlot(self, id, parent, &frame) ?? parent
       return (
-        parent, node.frame.offsetBy(dx: local.x, dy: local.y),
+        target, frame,
         CGPoint(x: CGFloat(node.x) + abs.x, y: CGFloat(node.y) + abs.y), grid
       )
     }
@@ -664,6 +674,7 @@ extension SessionView {
     landLabels?()
     applyScrollZoom(self, revision, snapshot, touched, placementIds)
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
+    refreshHoverLook(self)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
@@ -948,7 +959,7 @@ extension SessionView {
       let multiline = (node.flags & SceneFlag.fieldMultiline) != 0
       let hints = multiline ? nil : snapshotFieldHints(snapshot, id)
       if let existing,
-        matchesMacFieldView(existing, multiline: multiline, hints: hints)
+        matchesMacFieldView(existing, node, snapshot, multiline: multiline, hints: hints)
       {
         return (existing, false)
       }
@@ -1125,7 +1136,7 @@ extension SessionView {
       box.isDisabled = disabled || inert
       box.isPressable = pressable
       box.isFocusableNode = focusable || pressable
-      box.listensHover = (node.flags & SceneFlag.nativeHover) != 0
+      box.listensHover = (node.flags & SceneFlag.nativeHover) != 0 || hasHoverLook(snapshot, id)
       box.listensKey = (node.flags & SceneFlag.fieldKey) != 0
       box.hitSlop =
         (snapshot.row(id, .slop) as ExactSceneSlop?).map {
@@ -1169,7 +1180,8 @@ extension SessionView {
         tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
         paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id), language: textLanguage(snapshot, id))
+        smoothing: MacSmoothing(snapshot, id), lineInk: TextLineInk(snapshot, id),
+        language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
         MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
@@ -1288,6 +1300,7 @@ extension SessionView {
 
   func refreshAllAppearances() {
     refreshAppearances(in: views.keys)
+    refreshHoverLook(self)
     press.refresh(self)
     syncAppCaret(self)
   }
@@ -1362,8 +1375,7 @@ struct MacUpdateFonts {
   ) -> NSFont {
     let heading: ExactSceneHeading? = snapshot.row(id, .heading)
     let size = CGFloat(heading?.size ?? snapshot.font(id) ?? Float(NSFont.systemFontSize))
-    let authoredHeading = macosHasHeading && row?.own_weight == 1 ? heading?.weight : nil
-    let weight = authoredHeading ?? row?.weight ?? heading?.weight ?? 0
+    let weight = heading?.weight ?? row?.weight ?? 0
     let (family, slant, numeric) = (style?.family ?? 0, style?.slant ?? 0, style?.numeric ?? 0)
     return resolveMacCustomFont(host, family, size, weight, slant, numeric)
       ?? resolve(size: size, weight: weight, slant: slant, numeric: numeric, family: family)
@@ -1419,3 +1431,10 @@ private func retirePhotoZoom(_: some NSView) {}
 private func rememberPhotoZoom(_: some NSView, _: [UInt32]) {}
 private func applyScrollZoom(_: some NSView, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32])
 {}
+
+private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
+@MainActor private func refreshHoverLook<T>(_: T) {}
+@inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
+
+@inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }

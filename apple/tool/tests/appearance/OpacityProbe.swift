@@ -23,6 +23,10 @@ func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactScen
 
 private final class Photo: UIView {}
 
+@MainActor func stopLabel(_ layer: CALayer) {
+  layer.removeAnimation(forKey: "flight")
+}
+
 @MainActor func applyGestureTransform(_ row: ExactSceneTransform, in host: SessionView) -> Bool {
   host.views[row.node] is Photo
 }
@@ -402,6 +406,9 @@ struct OpacityProbe {
     }
     check(photo.layer.transform.m41 == 25, "a second presenter moved the photo")
     check(photo.layer.animation(forKey: "exact.opacity") != nil, "the moving photo lost its fade")
+    photo.layer.add(CABasicAnimation(keyPath: "opacity"), forKey: "flight")
+    host.retireTransform(1)
+    check(photo.layer.animation(forKey: "flight") == nil, "the retired photo kept its flight")
   }
 
   static func main() {
@@ -428,6 +435,16 @@ struct OpacityProbe {
       paint.node = id
       paint.background_light = 0x0000_00ff
       paint.background_dark = paint.background_light
+      if index == 2 {
+        paint.top_left_x = 8
+        paint.top_left_y = 8
+        paint.top_right_x = 8
+        paint.top_right_y = 8
+        paint.bottom_left_x = 8
+        paint.bottom_left_y = 8
+        paint.bottom_right_x = 8
+        paint.bottom_right_y = 8
+      }
       if index == 1 {
         paint.top_left_x = 8
         paint.top_left_y = 8
@@ -449,6 +466,8 @@ struct OpacityProbe {
         data: nil, width: 96, height: 24, bitsPerComponent: 8, bytesPerRow: 96,
         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
       host.layer.render(in: context)
+      let corner = context.data!.assumingMemoryBound(to: UInt8.self)[64]
+      precondition(corner == 255, "control fill escaped its rounded corner")
       let row = context.data!.assumingMemoryBound(to: UInt8.self) + 12 * 96
       let fills = boxes.indices.map { row[32 * $0 + 4] }
       let ink = boxes.indices.map { row[32 * $0 + 16] }

@@ -14,10 +14,8 @@ extension SessionView {
     guard accepts(), prepareAppFieldPress(self, accepts) else { return }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: generation)
-    if postAppNativeEvent(session, target, SceneNativeEvent.doubletap.rawValue, "", snapshot) {
-      activateNativeModules(self)
-      take()
-    }
+    finishActivation(
+      postAppNativeEvent(session, target, SceneNativeEvent.doubletap.rawValue, "", snapshot))
   }
 }
 
@@ -31,7 +29,7 @@ extension SceneIdentifiedView {
       let row: ExactScenePointerTarget = snapshot.row(id, .pointertarget), row.up & 2 != 0,
       let node = snapshot.node(id),
       let hit = host.contentHit(at: event.locationInWindow, in: window?.contentView),
-      hit.isDescendant(of: self), macMovesWindow(hit, unless: self) != true
+      hit.isDescendant(of: self)
     else { return super.mouseUp(with: event) }
     host.postDoubleClick(id, generation: node.generation)
   }

@@ -1220,9 +1220,54 @@ fn interactive_save_replaces_only_presentation_on_the_open_session() {
         plan.encode()
     };
     let saved = edit("Waiting", "Loading");
-    let apply = |bytes: &[u8]| unsafe { exact_host_edit(raw, bytes.as_ptr(), bytes.len()) };
-    assert!(apply(&saved));
+    let mut listener = Listener::default();
+    let mut apply = |plan: &[u8], parts: usize| unsafe {
+        let mut save = Vec::new();
+        for part in [plan, b"sites", b"styles"].into_iter().take(parts) {
+            save.extend((part.len() as u32).to_be_bytes());
+            save.extend(part);
+        }
+        let owner = (&mut listener as *mut Listener).cast();
+        exact_host_edit(owner, raw, save.as_ptr(), save.len())
+    };
+    assert!(!apply(&saved, 2), "a save without its style table");
+    shown(unsafe { &mut *raw.cast::<Session>() }, "Waiting");
+    assert!(apply(&saved, 3));
     shown(unsafe { &mut *raw.cast::<Session>() }, "Loading");
-    assert!(!apply(&edit("advance", "renamed")));
+    assert!(!apply(&edit("advance", "renamed"), 3));
     shown(unsafe { &mut *raw.cast::<Session>() }, "Loading");
+    assert_eq!(listener.selections.as_deref(), Some(&b"styles"[..]));
+}
+
+#[test]
+fn an_attached_listener_lists_requests_and_leaves_them_to_the_app() {
+    let mut session = boot();
+    let mut attached = Resident {
+        listener: Listener {
+            live: true,
+            attached: Some(0),
+            ..Listener::default()
+        },
+    };
+    show(&mut session);
+    attached.request(&mut session, Record::Url);
+    assert_eq!(attached.requests(&mut session), []);
+    let sent = session.engine().unwrap().take_work();
+    let [work] = &sent[..] else {
+        panic!("the listener took the app's request");
+    };
+    assert_eq!(attached.requests(&mut session), [work.capability.info()]);
+
+    let node = Listener::node(&mut session, "advance".into())
+        .unwrap()
+        .unwrap();
+    let press = Record::Press("advance".into());
+    let (verdict, _) = answer_with(&mut attached, &mut session, press, [Event::Press { node }]);
+    assert_eq!(verdict, Verdict::Accepted);
+    let next = session.engine().unwrap().take_work();
+    assert_eq!(attached.requests(&mut session), [next[0].capability.info()]);
+    let Answered::Cancelled(cancelled) = attached.request(&mut session, Record::Cancelled) else {
+        panic!("the listener must report cancellations");
+    };
+    assert_eq!(cancelled, [work.capability.info().ticket]);
 }

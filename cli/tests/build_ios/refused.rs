@@ -76,7 +76,7 @@ fn seeded_background_modes_without_host_code_are_refused_at_their_lines() {
     for (finding, (line, mode, repair)) in refused.iter().zip([
         (4, "fetch", "background_tasks"),
         (5, "voip", "device.calls"),
-        (6, "remote-notification", "Only audio works"),
+        (6, "remote-notification", "notifications.push"),
     ]) {
         let range = finding.range.as_ref().unwrap();
         assert_eq!((range.file.as_str(), range.line), ("app.json", line));
@@ -297,11 +297,17 @@ fn a_check_and_a_plan_refuse_the_same_input_types() {
         fs::write(app.path().join("app.contract"), source).unwrap();
         let checked = findings(app.path(), "ios");
         let plan = super::mobile(app.path(), "build ios --plan", false);
-        let reasons = plan["result"]["native_reasons"].as_array().unwrap();
+        // The metrics of a date button need a build from source, which is no refusal.
+        let reasons: Vec<_> = plan["result"]["native_reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|reason| reason["kind"] != "date_metrics_required")
+            .collect();
         assert_eq!(reasons.len(), usize::from(refused), "{ty}: {plan}");
         assert_eq!(checked.len(), usize::from(refused), "{ty}: {checked:?}");
         if refused {
-            let (check, reason) = (&checked[0], &reasons[0]);
+            let (check, reason) = (&checked[0], reasons[0]);
             let key = format!("host.ios.unpresented-control.{ty}");
             assert_eq!(check.actual.as_deref(), Some(key.as_str()));
             assert_eq!(check.range.as_ref().unwrap().line, 6);

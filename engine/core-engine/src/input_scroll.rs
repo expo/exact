@@ -43,10 +43,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };
-        let within = |(_, max)| (0.0..=max).contains(&offset);
-        if self.covers(id, node) || !session.window_position(id).is_some_and(within) {
+        let Some((_, maximum)) = session.window_position(id) else {
+            return false;
+        };
+        if self.covers(id, node) || !(0.0..=maximum).contains(&offset) {
             return false;
         }
+        let offset = if session.strip_leftward(id) {
+            maximum - offset
+        } else {
+            offset
+        };
         let moved = self.session.as_mut().unwrap().move_quiet_window(id, offset);
         if moved {
             self.view.forget_frames();
@@ -76,7 +83,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
-            return session.window_quiet_interval(id);
+            return Self::host_interval(session, id, session.window_quiet_interval(id)?);
         }
         Some((f64::NEG_INFINITY, f64::INFINITY))
     }
@@ -84,7 +91,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(exact_native)]
     pub fn scroll_coast_interval(&self, node: u32) -> Option<(f64, f64)> {
         let (session, id) = self.mounted_node(node)?;
-        session.window_coast_interval(id)
+        Self::host_interval(session, id, session.window_coast_interval(id)?)
+    }
+
+    fn host_interval(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+        (low, high): (f64, f64),
+    ) -> Option<(f64, f64)> {
+        if session.strip_leftward(id) {
+            let (_, end) = session.window_position(id)?;
+            return Some((end - high, end - low));
+        }
+        Some((low, high))
     }
 
     /// Resolve one freshly mounted button in a keyed list. A recycled
@@ -209,6 +228,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.window.display_list_seek = true;
     }
 
+    /// Mount and measure the row that a keyed `scrollIntoView` names, before a host that owns
+    /// the live offset moves there. Returns whether a laid-out list has the row.
+    #[cfg(feature = "display-list-seek")]
+    pub fn mount_list_row(&mut self, args: &[Value]) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        // A keyed row names its list and the row around it, so the action's own row is not needed.
+        let mounted = crate::host_commands::reveal(session, args, &[]).is_some();
+        if mounted {
+            self.view.forget_frames();
+            self.view.status.changed(false);
+        }
+        mounted
+    }
+
     /// Read the list anchor after measuring the rows in the current window.
     #[cfg(not(exact_core_no_std))]
     pub fn display_list_offset(&self, node: u32) -> Option<f64> {
@@ -225,15 +260,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Resolve a keyed row in the current scene, including an enclosing row
-    /// when the same list occurs more than once.
+    /// when the same list occurs more than once. Returns the list, the top of the row, and the
+    /// offsets that show the row at the start and at the end.
     pub fn display_row(
         &self,
         list: &str,
         key: &exact_plan::Value,
         outer: Option<&exact_plan::Value>,
-    ) -> Option<(u32, f64, f64)> {
-        let (slot, top, height) = self.session.as_ref()?.window_row(list, key, outer)?;
-        Some((self.view.numbers.held(slot)?, top, height))
+    ) -> Option<(u32, f64, [f64; 2])> {
+        let (slot, top, edges) = self.session.as_ref()?.row_edges(list, key, outer)?;
+        Some((self.view.numbers.held(slot)?, top, edges))
     }
 
     /// A list's logical row count and end tolerance, for a host's native inset rules.
@@ -330,6 +366,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         else {
             return Verdict::Dropped;
         };
+        let mut ack = ack;
+        if session.strip_leftward(id) {
+            let Some((_, end)) = session.window_position(id) else {
+                return Verdict::Dropped;
+            };
+            ack.offset = end - ack.offset;
+            ack.applied = -ack.applied;
+        }
         let ack = ack.restore_scene_total(session.list_request(id));
         let (changed, resume) = session.acknowledge_list(id, ack);
         if changed || resume.is_some() {
@@ -356,8 +400,56 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .or_else(|| Self::swipe_toggle(session, id))
     }
 
+    /// How far a scroller's content has travelled across and down.
+    pub(crate) fn travel(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
+        #[allow(unused_mut)]
+        let mut travelled = Self::travel_along(session, numbers, id);
+        #[cfg(not(exact_core_product))]
+        if let Some(style) = session.core().computed_style(id) {
+            travelled[usize::from(style.horizontal_scroll())] += numbers.crossed(id);
+        }
+        travelled
+    }
+
+    fn travel_along(
+        session: &Session<DATA, SELECT>,
+        numbers: &exact_core::scene_names::NodeNumbers,
+        id: exact_core::SlotId,
+    ) -> [f64; 2] {
+        if let Some((at, end)) = session.observed_window_position(id) {
+            return if session.lists_across(id) {
+                [
+                    if session.strip_leftward(id) {
+                        end - at
+                    } else {
+                        at
+                    },
+                    0.,
+                ]
+            } else {
+                [0., at]
+            };
+        }
+        let offset = numbers.scroll_offset(id);
+        let core = session.core();
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return [0., offset];
+        };
+        if !Self::scrolls_across(&style, &port) {
+            [0., offset]
+        } else if style.scrolls_left() {
+            // The children lie to the right of the left edge that a host scrolls from.
+            [port.horizontal_maximum - offset, 0.]
+        } else {
+            [offset, 0.]
+        }
+    }
+
     /// Content that overflows on one side only cannot move along the other.
-    #[cfg(any(exact_scroll_metrics, not(all(exact_core_product, exact_core_no_std))))]
     pub(crate) fn scrolls_across(
         style: &exact_core::style_ir::ComputedStyle,
         port: &exact_core::layout_seam::ScrollPort,
@@ -385,16 +477,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// The axis of a scalar host observation (LLP 1172.002 E7). A measured
-    /// vertical list reports its window even when a row overflows sideways.
+    /// The axis of a scalar host observation (LLP 1172.002 E7). A windowed list
+    /// reports along its own axis even when a row overflows the other way.
     pub fn reports_scroll_x(&self, node: u32) -> bool {
+        if SELECT & exact_core_plan::WINDOWS != 0 {
+            if let Some((session, id)) = self.mounted_node(node) {
+                if session.lists_across(id) {
+                    return true;
+                }
+            }
+        }
         let listener = || {
             let (session, id) = self.mounted_node(node)?;
             Self::scroll_listener(session, id)?;
-            if SELECT & exact_core_plan::WINDOWS != 0
-                && session.window_position(id).is_some()
-                && !session.lists_across(id)
-            {
+            if SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some() {
                 return None;
             }
             session.core().computed_style(id)
@@ -402,8 +498,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A list inside a shelf shows other rows as the shelf moves.
         let moves = || {
             let (session, id) = self.mounted_node(node)?;
-            let along = !self.holds_window(node) || session.lists_across(id);
-            (session.moves_visible_rows(id) && along).then(|| session.core().computed_style(id))?
+            (session.moves_visible_rows(id) && !self.holds_window(node))
+                .then(|| session.core().computed_style(id))?
         };
         #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
         if let Some((session, id)) = self.mounted_node(node) {
@@ -590,7 +686,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some((offset, maximum)) = session.observed_window_position(id) {
                 let mut at = apply(offset, maximum)?;
                 let axis = if session.lists_across(id) {
-                    Along::Row { left: false }
+                    // Host clip coordinates start at the left. Window offsets start at the first key.
+                    let left = session.strip_leftward(id);
+                    if left {
+                        if let Some(limit) = native_maximum {
+                            at = limit - at;
+                        }
+                    }
+                    Along::Row { left }
                 } else {
                     Along::Column
                 };
@@ -714,8 +817,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[allow(unused_mut)]
         let mut horizontal = style.horizontal_scroll();
         #[cfg(any(exact_scroll_metrics, exact_point_reads, not(exact_core_product)))]
-        if self.follows_content(session, id) {
-            horizontal = Self::scrolls_across(&style, &port);
+        {
+            // Looking up who hears the scroller is only worth its cost where the axes differ.
+            let across = Self::scrolls_across(&style, &port);
+            if across != horizontal && self.follows_content(session, id) {
+                horizontal = across;
+            }
         }
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
@@ -849,11 +956,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let record = if params.checked_sub(handler.args.len) == Some(3) {
             let port = session.core().scroll_port(id).ok_or(Verdict::Dropped)?;
             let (w, h) = (f64::from(port.width), f64::from(port.height));
-            let (at, page) = if horizontal { (left, w) } else { (top, h) };
+            // The index measures from the first key, even when scrollLeft is negative.
+            let page = if horizontal { w } else { h };
             let shown = if cfg!(exact_native) {
-                (at + drawn).max(0.)
+                (position.offset + drawn).max(0.)
             } else {
-                at
+                position.offset
             };
             let (key, within) = session
                 .first_visible_row(id, shown, page)
@@ -1153,6 +1261,12 @@ pub(crate) fn placement_row<const SELECT: u32>(
         PlacementPayload::Delta { run, total } => {
             (1 + u32::from(core.list_counts(id)), run, total as f32)
         }
+    };
+    let total = if core.list_across(id) && core.computed_style(id).is_some_and(|s| s.scrolls_left())
+    {
+        -total
+    } else {
+        total
     };
     let placement = ScrollPlacement::new(node, row.sequence, row.input_epoch, kind, run, total);
     crate::publication::side(sides, placement);

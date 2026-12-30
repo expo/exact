@@ -15,11 +15,16 @@ use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
 mod details;
 mod facts;
+mod input;
 pub use facts::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub fn bubbles_presses(&self) -> bool {
+        self.admitted.links().windows_events()
+    }
+
     /// Construct a `CoreEngine` configured for a terminal plan using
     /// `exact_core_link::terminal()` (`StyleColumn::Terminal` + cell-quantized layout).
     pub fn open_terminal(
@@ -254,12 +259,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         };
         let reader = session.style_reader();
-        let Some(updates) = reader
+        #[cfg_attr(not(exact_translate_math), allow(unused_mut))]
+        let Some(mut updates) = reader
             .pending_updates()
             .or_else(|| reader.pending_change().map(|c| c.updated))
         else {
             return false;
         };
+        #[cfg(exact_translate_math)]
+        updates.extend(
+            self.view
+                .sites
+                .offset_rows(&reader)
+                .into_iter()
+                .map(|(row, _)| row),
+        );
         let plain = TerminalNodeMeta::plain();
         for row in &updates {
             let Some(node_num) = self.view.numbers.held(row.id) else {
@@ -279,10 +293,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            if carried_int(row, PropId::TabIndex) != prev.tab_index
-                || carried_bool(row, PropId::RetainFocus) != prev.retain_focus
-                || carried_str(row, PropId::Dataset) != prev.dataset
-                || menu_action(row).as_ref().map(|(t, h)| (t, *h))
+            let columns = row.properties.carried();
+            let columns = columns.as_deref();
+            if carried_int(columns, PropId::TabIndex) != prev.tab_index
+                || carried_bool(columns, PropId::RetainFocus) != prev.retain_focus
+                || text(columns, PropId::Dataset) != prev.dataset
+                || menu_action(columns).as_ref().map(|(t, h)| (t, *h))
                     != prev.popover.as_deref().map(|p| (&p.target, p.hide))
                 || string(row, StringProperty::Id) != prev.id
             {
@@ -294,37 +310,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
             let declaration = (&*self.plan, site.declaration);
-            if self.view.moves
-                && (crate::terminal_motion::own_ink(session, row.id, declaration) != prev.own_ink
-                    || crate::terminal_motion::read(session, row.id, declaration, paint.as_ref())
-                        != prev.motion)
-            {
-                return true;
+            if self.view.moves {
+                let (motion, own_ink) =
+                    crate::terminal_motion::read(session, row.id, declaration, paint.as_ref());
+                if own_ink != prev.own_ink || motion != prev.motion {
+                    return true;
+                }
             }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
-            if preferences(row, control, colour) != prev.preferences
-                || carried::markdown_in(row.properties.carried().as_deref()) != prev.markup_markdown
+            if preferences(columns, control, colour) != prev.preferences
+                || carried::markdown_in(columns) != prev.markup_markdown
                 || navigation(row) != prev.navigation
-                || widget(row) != prev.widget
-                || carried_str(row, PropId::HeadTitle) != prev.head_title
-                || carried_str(row, PropId::AccessibilityKeyShortcuts) != prev.aria_keyshortcuts
+                || widget(columns) != prev.widget
+                || text(columns, PropId::HeadTitle) != prev.head_title
+                || text(columns, PropId::AccessibilityKeyShortcuts) != prev.aria_keyshortcuts
                 // Advisory titles are read on demand by command presenters.
-                || carried_str(row, PropId::Title).is_some()
-                || carried_str(row, PropId::AccessibilityLive) != prev.live
-                || carried_str(row, PropId::AccessibilityControls) != prev.controls
+                || text(columns, PropId::Title).is_some()
+                || text(columns, PropId::AccessibilityLive) != prev.live
+                || text(columns, PropId::AccessibilityControls) != prev.controls
                 || href(row) != prev.href
                 || string(row, StringProperty::ImageSource)
                     != prev.image_source
                 || paint.as_ref().map_or(0, |p| p.object_fit) != prev.object_fit
-                || carried_str(row, PropId::BackgroundMaterial) != prev.background_material
+                || text(columns, PropId::BackgroundMaterial) != prev.background_material
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
                 || tint(row, paint.as_ref(), prev.image_source.as_deref())
                     != (prev.tint, prev.tint_role)
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.colour_scope(node_num)
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
-                || carried_bool(row, PropId::Destructive) != prev.destructive
-                || button_style(row) != prev.button_style
+                || carried_bool(columns, PropId::Destructive) != prev.destructive
+                || button_style(columns) != prev.button_style
             {
                 return true;
             }
@@ -410,8 +426,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
+                    // It resolves against the revision that starts the motion.
                     #[cfg(exact_motion_results)]
-                    AwaitMotion(..) => continue,
+                    AwaitMotion(..) => {
+                        self.window.pending_host_commands.push(cmd);
+                        continue;
+                    }
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -434,22 +454,34 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     CloseWindow => ("close", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
                     Fullscreen(false) => ("exitFullscreen", Vec::new()),
-                    SetWindowOpacity(bits) => {
-                        let value = Value::Number(f32::from_bits(bits).into());
-                        ("setWindowOpacity", alloc::vec![value])
+                    SetWindowAlwaysOnTop(on) => {
+                        ("setWindowAlwaysOnTop", alloc::vec![Value::Bool(on)])
                     }
-                    Focus(field) => ("focus", text(&field.id)),
+                    SetWindowIgnoreMouseEvents(on) => {
+                        ("setWindowIgnoreMouseEvents", alloc::vec![Value::Bool(on)])
+                    }
+                    SetWindowOpacity(bits, ms) => {
+                        let value = Value::Number(f32::from_bits(bits).into());
+                        let mut args = alloc::vec![value];
+                        if ms != 0 {
+                            args.push(Value::Number(f32::from_bits(ms).into()));
+                        }
+                        ("setWindowOpacity", args)
+                    }
+                    Focus(id) => ("focus", text(&id.id)),
                     ReplaceText(..) | Format(..) => {
                         unreachable!("text edits are only drained on Apple hosts")
                     }
-                    SelectText(id) => ("selectText", text(&id)),
+                    SelectText(id) => ("selectText", text(&id.id)),
                     Blur => ("blur", Vec::new()),
                     #[cfg(any(exact_modal_blur, not(exact_core_product)))]
                     BlurBeforeModal(_) => ("blur", Vec::new()),
                     #[cfg(exact_field_commands)]
-                    BlurField(id) => ("blur", text(&id)),
+                    BlurField(id) => ("blur", text(&id.id)),
                     #[cfg(any(not(exact_core_product), exact_url_results))]
                     UrlResult { .. } => continue,
+                    #[cfg(any(not(exact_core_product), exact_restart_session))]
+                    RestartSession(_) => unreachable!("only a standalone Apple window restarts"),
                     OpenUrl(url) => ("openURL", text(&url)),
                     SetScheme(scheme) => {
                         let name = match scheme {
@@ -464,6 +496,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         if let Some(s) = self.session.as_mut() {
+            #[cfg(exact_motion_results)]
+            for (_, args) in s.drain_matching_commands(|c| c.starts_with(exact_plan::MOTION_THEN)) {
+                let pending = &mut self.window.pending_host_commands;
+                pending.extend(crate::HostCommand::await_motion(&args));
+            }
             out.extend(s.drain_commands());
         }
         out
@@ -521,7 +558,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Some(id) => handler(id),
                 None => roots.find_map(handler),
             };
-            route.extend(outermost.filter(|&(slot, _)| self.takes_keys(&reader, slot)));
+            route.extend(outermost.filter(|&(slot, _)| self.takes_event(&reader, slot)));
         }
         if route.is_empty() {
             return Ok(false);
@@ -545,7 +582,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let work_before = session.queued_terminal_work_count();
         let mut changed = Vec::new();
         for (at, (slot, _)) in route.into_iter().enumerate() {
-            if at > 0 && !self.key_goes_on(target, slot, modals_before.as_deref()) {
+            if at > 0 && !self.event_goes_on(target, slot, modals_before.as_deref()) {
                 break;
             }
             let session = self.session.as_mut().expect("a session delivers the key");
@@ -575,9 +612,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(acted)
     }
 
-    /// Whether a key reaches `next` after an action heard it. An action that calls
-    /// `stopPropagation()`, opens or closes a dialog, or takes the focused element away ends it.
-    fn key_goes_on(&self, target: Option<SlotId>, next: SlotId, modals: Option<&[String]>) -> bool {
+    /// Whether an event reaches `next` after an action heard it. An action that calls
+    /// `stopPropagation()`, opens or closes a dialog, or removes the target ends it.
+    pub(super) fn event_goes_on(
+        &self,
+        target: Option<SlotId>,
+        next: SlotId,
+        modals: Option<&[String]>,
+    ) -> bool {
         let Some(session) = self.session.as_ref() else {
             return false;
         };
@@ -586,11 +628,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let reader = session.reader();
-        let takes = |id| reader.get(id).is_some() && self.takes_keys(&reader, id);
+        let takes = |id| reader.get(id).is_some() && self.takes_event(&reader, id);
         session.open_modals() == modals && takes(next) && target.is_none_or(takes)
     }
 
-    fn takes_keys(&self, reader: &exact_core::scene_delta::ReaderProjection, id: SlotId) -> bool {
+    pub(super) fn takes_event(
+        &self,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        id: SlotId,
+    ) -> bool {
         !self.view.slot_disabled(reader, id) && !self.slot_inert(reader, id)
     }
 
@@ -716,232 +762,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         exact_core_plan::remote::mounted(session, slot, sites)
     }
 
-    pub fn terminal_reorders(&self) -> Vec<ReorderPart> {
-        let Some(session) = self.session.as_ref() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        reorder::collect_reorder(
-            &session.style_reader(),
-            &session.reader(),
-            &self.view.numbers,
-            |slot| {
-                self.view
-                    .sites
-                    .site(session.core(), slot)
-                    .map(|(_, site)| site)
-            },
-            |part, _| out.push(part),
-        );
-        out
-    }
-
-    pub fn terminal_reorder(
-        &mut self,
-        node: u32,
-        generation: u32,
-        payload: &str,
-    ) -> Result<(), String> {
-        let Some((target, args)) = exact_scene::parse_reorder_drop_payload(payload)
-            .and_then(|p| self.prepare_drop(node, generation, p))
-        else {
-            return Ok(());
-        };
-        self.companion_dispatch_at(target, EventKind::Reorderdrop, None, &args)
-    }
-
-    pub fn terminal_gesture(
-        &mut self,
-        node: u32,
-        event: EventKind,
-        args: &[Value],
-    ) -> Result<(), String> {
-        use EventKind::*;
-        match (event, args) {
-            (Swipeleft | Swiperight | Longpress, [])
-            | (Dblclick, [Value::Record(_)])
-            | (Transformrelease, [_, _, _, _, _, _])
-            | (Panrelease, [_, _, Value::Record(_)])
-            | (Detentrelease | Heightrelease, [_, _]) => {
-                self.companion_dispatch(node, event, None, args)
-            }
-            _ => Err("invalid companion gesture".into()),
-        }
-    }
-
-    // Text delivery already falls back to change when there is no input
-    // handler. Only a field with both handlers needs a separate commit.
-    pub fn terminal_needs_commit(&self, node: u32) -> bool {
-        self.mounted_node(node).is_some_and(|(session, slot)| {
-            session.handler(slot, EventKind::Input).is_some()
-                && session.handler(slot, EventKind::Change).is_some()
-        })
-    }
-
-    pub fn terminal_composition_start(&mut self, node: u32, text: &str) -> Result<(), String> {
-        let Some((session, slot)) = self.mounted_node(node) else {
-            return Ok(());
-        };
-        let kind = EventKind::Compositionstart;
-        if session.handler(slot, kind).is_none() || self.locked_field(slot) {
-            return Ok(());
-        }
-        self.companion_dispatch_at(
-            slot,
-            kind,
-            None,
-            &[Value::str(text), Value::record(vec![Value::str("")])],
-        )
-    }
-
-    pub fn terminal_marked(&mut self, node: u32, text: &str) -> Result<(), String> {
-        let Some((_, slot)) = self.mounted_node(node) else {
-            return Ok(());
-        };
-        if self.edit_kind(slot) != Some(EventKind::Input) {
-            return self.terminal_change(node, text);
-        }
-        if self.locked_field(slot) {
-            return Ok(());
-        }
-        self.sync_geometry_frames();
-        let session = self.session.as_mut().expect("mounted field");
-        let changed = session
-            .dispatch_marked(slot, Value::str(text), None)
-            .map_err(|e| format!("marked input failed: {e:?}"))?;
-        self.after_companion_event(&changed);
-        Ok(())
-    }
-
-    pub fn terminal_change(&mut self, node: u32, text: &str) -> Result<(), String> {
-        if (self.mounted_node(node)).is_some_and(|(_, id)| self.locked_field(id)) {
-            return Ok(());
-        }
-        self.companion_event(node, EventKind::Change, Some(Value::str(text)))
-    }
-
-    /// `other` is the node and generation of the other element of the move.
-    pub fn terminal_focus(
-        &mut self,
-        node: u32,
-        entered: bool,
-        other: Option<(u32, u32)>,
-    ) -> Result<(), String> {
-        let Some((_, id)) = self.mounted_node(node) else {
-            return Ok(());
-        };
-        let route = self
-            .focus_route(id, entered, self.focus_other(other, entered))
-            .map_err(|e| format!("invalid focus target: {e:?}"))?;
-        for (slot, event, payload) in route {
-            if self.focus_listener_live(slot) {
-                self.companion_dispatch_at(slot, event, payload, &[])?;
-            }
-        }
-        Ok(())
-    }
-
-    /// For displays that admit one permanent root listener.
-    pub fn dispatch_before_unload(&mut self) -> Result<bool, String> {
-        let event = exact_plan::EventKind::Beforeunload;
-        let Some(slot) = self.view.sites.roots.iter().copied().find(|&root| {
-            self.session
-                .as_ref()
-                .is_some_and(|s| s.handler(root, event).is_some())
-        }) else {
-            return Ok(false);
-        };
-        self.companion_dispatch_at(slot, event, None, &[])?;
-        Ok(true)
-    }
-
-    pub fn terminal_context_menu(&mut self, node: u32) -> Result<(), String> {
-        self.companion_event(node, EventKind::Contextmenu, None)
-    }
-
-    pub fn terminal_hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
-        self.companion_dispatch(
-            node,
-            EventKind::Hover,
-            None,
-            &crate::input::mouse_hover(bounds),
-        )
-    }
-
-    /// Report that an element entered or left its viewport.
-    #[cfg(feature = "intersections")]
-    pub fn terminal_intersect(
-        &mut self,
-        node: u32,
-        inside: bool,
-        ratio: f64,
-    ) -> Result<(), String> {
-        let entry = crate::intersections::entry(inside, ratio);
-        self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
-    }
-
-    /// Report the current size of an element to its `resize` action.
-    #[cfg(feature = "intersections")]
-    pub fn terminal_resize(&mut self, node: u32) -> Result<(), String> {
-        let Some(content) = self.content_box(node) else {
-            return Ok(());
-        };
-        let args = crate::content_box::arguments(content);
-        self.companion_dispatch(node, EventKind::Resize, None, &args)
-    }
-
-    /// Send a mouse event to the element that the host chose.
-    #[cfg(feature = "pointer-events")]
-    pub fn terminal_pointer(
-        &mut self,
-        node: u32,
-        event: EventKind,
-        sample: PointerSample,
-    ) -> Result<(), String> {
-        let button = match event {
-            EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel => 0.,
-            EventKind::Pointermove => -1.,
-            _ => return Err("invalid companion pointer event".into()),
-        };
-        // A mouse without a pressure sensor reports 0.5 while a button is down.
-        let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
-        let session = self.session.as_ref().ok_or("no session")?;
-        let id = self.view.numbers.resolve(&session.reader(), node);
-        let facts = id.map_or_else(Vec::new, |id| {
-            session.pointer_facts(id, [0.; 2], sample.border.map(f64::from), 0)
-        });
-        let record = super::input::pointer_record(
-            ("mouse", 1.),
-            sample.border.map(f64::from),
-            sample.client.map(f64::from),
-            button,
-            buttons,
-            pressure,
-            sample.modifiers,
-            facts,
-        );
-        self.companion_dispatch(node, event, None, &[record])
-    }
-
-    /// Runs the action of a canvas for a text that its surface sent, or for why it ended.
-    pub fn surface_event(
-        &mut self,
-        node: u32,
-        generation: u32,
-        ended: bool,
-        text: &str,
-    ) -> Result<(), String> {
-        if self.surface_name(node, generation).is_none() {
-            return Ok(());
-        }
-        let event = if ended {
-            EventKind::Error
-        } else {
-            EventKind::Message
-        };
-        self.companion_event(node, event, Some(Value::str(text)))
-    }
-
     pub(super) fn companion_event(
         &mut self,
         node: u32,
@@ -1038,7 +858,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The dialog with this id, though another element can have the id too. Of several dialogs,
     /// one that nothing covers comes first.
     #[cfg(exact_dynamic_host)]
-    fn named_dialog(&self, id: &str) -> Option<exact_core::SlotId> {
+    pub(super) fn named_dialog(&self, id: &str) -> Option<exact_core::SlotId> {
         let reader = self.session.as_ref()?.reader();
         let named = |slot: &exact_core::SlotId| {
             reader.get(*slot).is_some_and(|row| {
@@ -1209,10 +1029,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 meta.test_id = session.role(slot_id).and_then(|r| r.1).map(str::to_owned);
             }
             meta.href = href(row);
-            let carried = carried_metadata(row, &mut meta);
+            let columns = row.properties.carried();
+            let columns = columns.as_deref();
+            let carried = carried_metadata(
+                #[cfg(feature = "shortcut-menu")]
+                row,
+                columns,
+                &mut meta,
+            );
             if carried {
-                let columns = row.properties.carried();
-                let names = columns.and_then(|c| crate::anchors::names(c.as_ref()));
+                let names = columns.and_then(crate::anchors::names);
                 meta.anchor_name = names.as_ref().is_some_and(|[name, _]| name.is_some());
                 named.extend(names.map(|names| (node_num, slot_id, names)));
             }
@@ -1243,7 +1069,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
                     if carried {
-                        if let Some((target, hide)) = menu_action(row) {
+                        if let Some((target, hide)) = menu_action(columns) {
                             meta.popover = Some(Box::new(terminal_menus::Popover {
                                 site: site.declaration,
                                 target,
@@ -1353,22 +1179,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         Some(paint.as_ref().and_then(|p| p.translate).unwrap_or_default());
                 }
             }
-            let moves = site_info.filter(|_| self.view.moves);
-            meta.motion = moves.and_then(|(_, site)| {
+            if let Some((_, site)) = site_info.filter(|_| self.view.moves) {
                 let declaration = (&*self.plan, site.declaration);
-                crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref())
-            });
-            meta.own_ink = moves.is_some_and(|(_, site)| {
-                let declaration = (&*self.plan, site.declaration);
-                crate::terminal_motion::own_ink(session, slot_id, declaration)
-            });
+                (meta.motion, meta.own_ink) =
+                    crate::terminal_motion::read(session, slot_id, declaration, paint.as_ref());
+            }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
             (meta.tint, meta.tint_role) = tint(row, paint.as_ref(), meta.image_source.as_deref());
             let colour = paint.as_ref().and_then(|p| p.placeholder);
             if carried || colour.is_some() {
                 let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
-                meta.preferences = preferences(row, control, colour);
+                meta.preferences = preferences(columns, control, colour);
             }
             if let Some(opacity) = paint.as_ref().and_then(|p| p.opacity) {
                 meta.opacity = opacity;

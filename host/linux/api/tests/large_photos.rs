@@ -1,7 +1,7 @@
 //! A JPEG above four megapixels, reduced while it decodes (LLP 1231.000 D3).
 #[path = "../../tests/photos/large.rs"]
 mod large;
-use exact_linux_api::{own_still, raster, still, Still};
+use exact_linux_api::{copied_png, own_still, raster, still, Images, Raster, Still};
 use large::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -150,4 +150,71 @@ fn seeded_the_end_of_a_thumbnail_is_not_the_end_of_the_photo() {
             );
         }
     }
+}
+
+#[test]
+fn a_png_is_checked_for_a_copy_row_by_row() {
+    let _one = ONE.lock();
+    // In RGB the whole picture takes 34 MiB.
+    let (w, h) = (4000, 3000);
+    let upright = png(w, h, 1);
+    let (copied, held) = peak(|| copied_png(&upright).unwrap());
+    assert!(*copied == *upright);
+    assert!(held < 1 << 20, "{held}");
+    // Damage in the last rows, and an end that is missing, are still found.
+    let end = upright.len() - 12;
+    for damaged in [&upright[..end], &upright[..end - 20]] {
+        assert!(copied_png(damaged).is_err());
+    }
+}
+
+/// Chromium and Firefox turn a PNG only if its EXIF data comes before its pixels.
+#[test]
+fn a_png_with_its_orientation_after_the_pixels_stays_as_it_is() {
+    let _one = ONE.lock();
+    let before = png(40, 30, 6);
+    let turned = raster(&before).unwrap();
+    assert_eq!((turned.width, turned.height), (30, 40));
+    // The signature and the header take 33 bytes, the EXIF chunk 38 and the end 12.
+    let (start, rest) = before.split_at(33);
+    let (exif, rest) = rest.split_at(38);
+    let (pixels, end) = rest.split_at(rest.len() - 12);
+    assert_eq!(&exif[4..8], b"eXIf");
+    let after = [start, pixels, exif, end].concat();
+    let plain = raster(&png(40, 30, 1)).unwrap();
+    let shown = raster(&after).unwrap();
+    assert_eq!((shown.width, shown.height), (40, 30));
+    assert!(shown.rgba == plain.rgba);
+    assert!(*copied_png(&after).unwrap() == *after);
+}
+
+/// Only opaque three-channel rows can become a thumbnail while they decode.
+#[test]
+fn a_packaged_turned_png_keeps_opaque_rows_and_alpha() {
+    let _one = ONE.lock();
+    let opaque = png(40, 80, 6);
+    let mut clear = Vec::new();
+    let mut encoder = png::Encoder::new(&mut clear, 40, 80);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[9, 9, 9, 7].repeat(3200)).unwrap();
+    writer.finish().unwrap();
+    // The EXIF chunk follows the signature and the header.
+    clear.splice(33..33, opaque[33..71].iter().copied());
+
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    let source = "component App:\n  view:\n    image \"assets/a.png\" width=80 height=40\n";
+    let plan = contract::compile(source).unwrap();
+    let packaged = |bytes: &[u8]| {
+        std::fs::write(app.path().join("assets/a.png"), bytes).unwrap();
+        let images = Images::bundled(app.path(), &plan).unwrap();
+        images.files["assets/a.png"].clone()
+    };
+    let (shown, kept) = (packaged(&opaque), packaged(&clear));
+    assert!(raster(&shown).unwrap().rgba == raster(&opaque).unwrap().rgba);
+    assert!(Raster::rgb_rows(&shown, 20, 10).is_some());
+    let kept = raster(&kept).unwrap();
+    assert_eq!((kept.width, kept.height), (80, 40));
+    assert_eq!(kept.rgba[..4], [9, 9, 9, 7]);
 }

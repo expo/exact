@@ -11,10 +11,16 @@ an `if` or view `match` arm, an unkeyed child's timer runs only while the arm sh
 the task's own `when` holds. The child's state initializes at launch and
 keeps its value while hidden.
 
-Outside a row, an unkeyed child's timer runs at the root. Its schedule, action and the child's state
+Outside a row or route screen, an unkeyed child's timer runs at the root.
+Its schedule, action and the child's state
 initializers cannot use a value bound by the arm or state that belongs
 to the arm (`syntax-child-request-state`). Pass those values and actions
 from outside the arm.
+
+When the action changes the state of a component around the child, declare the
+task in that component. The state then keeps its value while the arm is hidden.
+To start over each time the arm shows, also give that component's call a key,
+under the conditions below.
 
 In a tab panel, a child's timer does not wait for its tab to be selected.
 It continues while another tab is selected.
@@ -113,15 +119,23 @@ Use `when` to run a timer only while a condition holds or `key=` on the
 task to restart it when a value changes. Tasks due together run in mount
 order and share a presentation. One clock advance allows 4,096 fires.
 
-Keep the task at the root and pass values and actions as props for:
+On iOS, Android, macOS, Linux and Windows, a screen shown by `outlet` can
+run a timer for each visit. Declare `state` on the screen and omit scheduling
+options such as `wait=`. A child on that screen can do the same outside a
+tab panel if it has its own state and no mutation or data resource.
 
-- a row task with scheduling options;
-- a row without local state;
-- a row that also owns a mutation or a data resource;
-- a child in an optional `match` arm or route screen;
-- a child in a tab panel, if the panel is inside another tab panel, the panel
-  or the child is inside a `for`, `if` or `match`, or the child or a component
-  around it has a `key=`.
+On the web and tvOS, keep the timer and its state in the root. Pass values
+and actions to the screen with `provide` and `inject`.
+
+On every host, keep the task at the root and pass values and actions as
+props in these cases.
+
+- A row needs scheduling options, lacks local state or also owns a mutation
+  or a data resource.
+- The child is in an optional `match` arm outside a row or route screen.
+- The child is in a tab panel on a route screen or inside another tab panel.
+- A `for`, `if` or `match` surrounds the panel or the child in it, or the
+  child in the panel or a component around it has a `key=`.
 
 ## Run an action in each row when a value changes
 

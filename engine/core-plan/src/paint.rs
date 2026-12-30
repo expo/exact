@@ -62,6 +62,16 @@ pub enum PaintValue {
     /// The least radius of a corner that follows the box around.
     Concentric(u32),
     Display(DisplayRadius),
+    /// The calculations of x and y, one-based in the product's math table.
+    Math([u32; 2]),
+}
+
+/// The matrix places the box. The list selects its implicit keyframe endpoints.
+#[cfg(any(not(exact_core_product), exact_box_transforms))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoxList {
+    pub text: alloc::borrow::Cow<'static, str>,
+    pub matrix: [u32; 6],
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -177,6 +187,8 @@ mod concentric;
 mod display;
 pub use concentric::{Concentric, Corners, Declared, Following};
 pub use display::DisplayRadius;
+mod offset;
+pub use offset::{Calculation, Offset, OffsetReader};
 #[path = "gradients.rs"]
 mod gradients;
 #[cfg(any(
@@ -217,6 +229,7 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
+    pub symbol_scale: u32,
     /// One plus the binary32 bits, so an absent declaration differs from zero.
     pub symbol_value: u32,
     pub symbol_replace: bool,
@@ -239,6 +252,9 @@ pub struct PaintInputs<'a> {
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
+    /// The calculation that gives `translate`, if any.
+    #[cfg(exact_translate_math)]
+    pub offset: Option<Offset>,
     pub scale: Option<[f32; 2]>,
     pub rotation: Option<Rotation>,
     /// An authored none cancels playback without discarding the latest pose.
@@ -248,8 +264,10 @@ pub struct PaintInputs<'a> {
     /// The duration a mount's layout choice selects, in seconds.
     pub layout_duration: Option<f32>,
     /// The text of a `transform` list, for a host that draws one on a box.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub transform_list: Option<&'a str>,
+    #[cfg(exact_box_transforms)]
+    pub matrix: Option<[f32; 6]>,
     pub scale_origin: Option<ScaleOrigin>,
     pub color_scheme: Option<u8>,
     pub accent_color: Option<ScopeColor>,
@@ -284,7 +302,9 @@ impl PaintInputs<'_> {
             .flatten()
             .unwrap_or_default();
         // ImageStyle reserves the low two bits for the kernel rendering mode.
-        let flags = self.symbol_rendering | (u32::from(self.symbol_replace) << 2);
+        let flags = self.symbol_rendering
+            | (u32::from(self.symbol_replace) << 2)
+            | (self.symbol_scale << 3);
         (flags, self.symbol_value, palette)
     }
 }
@@ -405,8 +425,8 @@ enum Op {
         #[cfg(exact_dials)]
         dialed: Option<Box<crate::modes::Moded>>,
     },
-    #[cfg(not(exact_core_product))]
-    TransformList(alloc::sync::Arc<str>),
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    TransformList(alloc::sync::Arc<crate::paint::BoxList>),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -478,7 +498,7 @@ impl Op {
                 };
                 let value = match op.value {
                     V::None | V::Current => [0; 2],
-                    V::Pair(pair) | V::Accent(pair) => pair,
+                    V::Pair(pair) | V::Accent(pair) | V::Math(pair) => pair,
                     V::Rotation([x, y, z], degrees) => {
                         detail = [z, degrees];
                         [x, y]
@@ -524,7 +544,7 @@ impl Op {
             Declaration::Dashes(d) => Some(Self::Dashes(d)),
             Declaration::Gradient(g) => Some(Self::Gradient(g)),
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
-            #[cfg(not(exact_core_product))]
+            #[cfg(any(not(exact_core_product), exact_box_transforms))]
             Declaration::TransformList(text) => Some(Self::TransformList(text)),
             #[cfg(not(exact_core_no_std))]
             Declaration::Transition(list) => Some(Self::Transition(list)),
@@ -858,6 +878,7 @@ fn reads_body_cold<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
 fn is_paint_style<const ROWS: u32>(b: BindingsRow) -> bool {
     use crate::support::{binding, unread_style, Lower};
     b.kind == BindingKind::Style
+        && !crate::support::browser_only(&b)
         && !unread_style::<ROWS>(b.id)
         && !matches!(binding(b.kind, b.id), Some(Lower::Style(_)))
 }
@@ -948,8 +969,14 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Dashes(d) => out.dashes = Some(d.clone()),
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
-            #[cfg(not(exact_core_product))]
-            Op::TransformList(text) => out.transform_list = Some(text),
+            #[cfg(any(not(exact_core_product), exact_box_transforms))]
+            Op::TransformList(list) => {
+                out.transform_list = Some(&list.text);
+                #[cfg(exact_box_transforms)]
+                {
+                    out.matrix = Some(list.matrix.map(f32::from_bits));
+                }
+            }
             #[cfg(not(exact_core_no_std))]
             Op::Transition(list) => out.transition = Some(list),
             Op::Timeline(t) => t.apply(&mut out.timeline),
@@ -1135,6 +1162,7 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
 /// The core and the fixed operands shared by its mounted rows. A snapshot holds its
 /// own bound choices, so reading it can never observe a later edit's operand.
 pub struct Reader<'a> {
+    pub(crate) geometry: Option<&'a crate::state::geometry::Samples>,
     pub(crate) windows: Option<crate::state::WindowReader<'a>>,
     pub(crate) core: &'a CoreSession,
     pub(crate) plan: &'a Plan,
@@ -1214,6 +1242,10 @@ impl<'a> Reader<'a> {
     pub fn drops_several(&self, declaration: u32) -> bool {
         let list = exact_plan::NodesId(declaration);
         crate::lists::drops_several(self.plan, &self.plan.node(list))
+    }
+
+    pub fn list_across(&self, id: SlotId) -> bool {
+        self.windows.is_some_and(|w| w.across(id))
     }
 
     pub fn list_total_count(&self, id: SlotId) -> Option<u32> {

@@ -32,13 +32,23 @@ const publish = () => {
 };
 const levels = BRIDGE && new Set();
 let chain = Promise.resolve();
+/* HALF */ const halfPrecision = create => desc => {
+  for (let depth = 0, at = 0; ;) {
+    const tail = desc.code.slice(at), token = tail.match(depth ? /\/\*|\*\// : /\/\/[^\n\r]*|\/\*|alias shading = f32;/);
+    if (!token) return create(desc);
+    if (token[0].startsWith('alias')) return create({ ...desc, code: 'enable f16; ' + desc.code.slice(0, at) + tail.replace(token[0], 'alias shading = f16;') });
+    if (token[0] === '/*') depth++;
+    else if (token[0] === '*/') depth--;
+    at += token.index + token[0].length;
+  }
+}; /* HALF_END */
 const ask = async (allowFallback, foundAdapter) => {
   current();
   if (!navigator.gpu) throw Error('WebGPU unavailable; fix: enable WebGPU in a secure browser');
   const adapter = foundAdapter ?? await navigator.gpu.requestAdapter(); current();
   if (!adapter || (adapter.info.isFallbackAdapter && !allowFallback)) throw Object.assign(Error('hardware adapter required; fix: enable hardware WebGPU or explicitly allow fallback'), { adapter });
-  const desc = webGpuDeviceDescriptor(adapter, ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance', ...(computeCommands ? ['texture-formats-tier1'] : []), ...(gpuTimestamps ? ['timestamp-query'] : [])]);
-  const found = await adapter.requestDevice(desc); if (stopped) found.destroy(); current(); raw = found; return found;
+  const desc = webGpuDeviceDescriptor(adapter, ['texture-compression-astc', 'texture-compression-bc', 'indirect-first-instance', /* HALF */ 'shader-f16', /* HALF_END */ ...(computeCommands ? ['texture-formats-tier1'] : []), ...(gpuTimestamps ? ['timestamp-query'] : [])]);
+  const found = await adapter.requestDevice(desc); /* HALF */ if (found.features?.has('shader-f16')) found.createShaderModule = halfPrecision(found.createShaderModule.bind(found)); /* HALF_END */ if (stopped) found.destroy(); current(); raw = found; return found;
 };
 let asked = ask(false), compiled = WebAssembly.compileStreaming(fetch(new URL('./fixture.wasm', import.meta.url), { signal: lifetime.signal }));
 asked.catch(() => {}); compiled.catch(() => {});

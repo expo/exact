@@ -6,9 +6,13 @@ fn covered_view() -> String {
     .unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.development = true;
+    covered_region(&plan)
+}
+
+fn covered_region(plan: &Plan) -> String {
     plan.facts.binding_graph.set(true);
     hidden(
-        &plan,
+        plan,
         0,
         &Scope::default(),
         ",inert:covered",
@@ -35,6 +39,162 @@ fn covered_runtime(seed: &str) -> String {
     } else {
         runtime
     }
+}
+
+#[test]
+fn a_list_count_does_not_retain_the_items() {
+    let compiled = contract::compile(
+        r#"component App:
+  state tags: number[] = [1]
+  derive count = tags.length
+  derive empty = tags.isEmpty()
+  derive head = first(tags) ?? 0
+  derive ids = tags.map(tag => tag + 1)
+  derive size = ids.length
+  derive top = first(ids) ?? 0
+  derive copies = [1].map(tag => tags).length
+  derive many = tags.length > 1
+  derive any = ids.length != 0
+  action add:
+    tags = tags.concat([2])
+  view:
+    column:
+      text `${count} ${empty} ${head} ${size} ${top} ${copies}`
+      button "Add" press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let read = |ids: &[usize]| {
+        let codes = || ids.iter().map(|&i| plan.derives[i].body).collect();
+        let scope = Scope::default();
+        let view = inputs(&plan, codes(), &scope).unwrap();
+        let text = version_inputs(&plan, codes(), &scope, Version::Text, false).unwrap();
+        assert_eq!(text.values, view);
+        // Only the first expression guards the rows while the view is covered.
+        let guard = vec![plan.derives[ids[0]].body];
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert_eq!(members.values, view);
+        view
+    };
+    assert_eq!(read(&[0, 1]), ["s0?.length"]);
+    assert_eq!(read(&[1]), ["s0?.length>0"]);
+    assert_eq!(read(&[0, 2]), ["s0"]);
+    assert_eq!(read(&[2, 0]), ["s0"]);
+    assert_eq!(read(&[4]), ["d3('')?.length"]);
+    assert_eq!(read(&[4, 5]), ["d3('')"]);
+    assert_eq!(read(&[5, 4]), ["d3('')"]);
+    assert_eq!(read(&[6]), ["s0"]);
+    assert_eq!(read(&[7]), ["s0?.length"]);
+    assert_eq!(read(&[8]), ["d3('')?.length>0"]);
+}
+
+#[test]
+fn a_list_count_does_not_retain_the_items_while_covered() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  tab home "/"
+  tab more "/more"
+  notfound
+component App:
+  state tags: number[] = [1]
+  action add:
+    tags = tags.concat([2])
+  view:
+    column:
+      if tags.length > 0:
+        for id in [1, 2] key=id:
+          text `${id} of ${tags.length}`
+      button "Add" press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let view = covered_region(&plan);
+    plan.facts.cache_journal.set(true);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{}{}
+const assert = require('node:assert/strict'), k = '';
+let s0, builds = 0, walks = 0;
+function sample() {{ builds++; return s0.length; }}
+function each() {{ walks++; return []; }}
+const read = (tags, covered) => {{ s0 = tags; return {view}; }};
+assert.equal(read([1], false), 1);
+assert.equal(read([2], false), 1);
+read([3], true);
+assert.deepEqual([builds, walks], [1, 1]);
+read([3, 4], true);
+assert.deepEqual([builds, walks], [1, 1]);
+read([], true);
+read([5, 6], true);
+assert.deepEqual([builds, walks], [1, 2]);
+assert.equal(read([5, 6], false), 2);
+assert.equal(builds, 2);
+"#,
+        cache_runtime(&plan, true, false, false, true),
+        scope_runtime(&plan, "", None)
+    ));
+}
+
+#[test]
+fn a_list_keeps_its_state_field_as_the_only_input() {
+    let raw = contract::compile(
+        r#"type Catalog = { label: string, products: string[], updated: bool }
+component App:
+  state catalog = Catalog(label="Open", products=["Pen"], updated=false)
+  action close:
+    catalog = Catalog(label="Closed", products=[], updated=true)
+  view:
+    column:
+      text `Matches ${catalog.products.filter(p => p == "Pen").length}`
+      text (catalog.updated ? "Changed" : "Original")
+      button "Close" press=close
+      column:
+        text catalog.label
+        column:
+          for product in catalog.products key=product:
+            text product
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let deps = |codes| inputs(&plan, codes, &Scope::default()).unwrap();
+    let products = plan.regions[0].parent;
+    assert_eq!(deps(codes(&plan, products, None).0), ["s0?.[1]"]);
+    let section = plan.node(products.unwrap()).parent;
+    assert_eq!(deps(codes(&plan, section, None).0), ["s0?.[0]", "s0?.[1]"]);
+    let view = deps(codes(&plan, None, None).0);
+    assert_eq!(view, ["s0"]);
+    let members = version_inputs(
+        &plan,
+        vec![plan.regions[0].subject],
+        &Scope::default(),
+        Version::Membership(&view),
+        false,
+    )
+    .unwrap();
+    assert_eq!(members.values, view);
+    let count = plan
+        .nodes
+        .iter()
+        .position(|node| node.node_type == exact_kernel_style::NodeType::Text as u8)
+        .unwrap();
+    plan.facts.binding_graph.set(true);
+    let binding =
+        crate::projection::props::binding(&plan, count, exact_kernel_style::PropId::Text).unwrap();
+    let covers = |scope: &Scope| {
+        crate::leaf_updates::row_covers_value(&plan, scope, NodesId(count as u32), &binding)
+            .unwrap()
+    };
+    let mut row = Scope::default();
+    row.flat = true;
+    // Changing the label must not rerun the filter.
+    assert_eq!(row_plan(&plan, count, &row).unwrap().deps, ["s0"]);
+    assert!(!covers(&row));
+    row.enclosing_kept = Some("[s0?.[1]]".into());
+    assert_eq!(row_plan(&plan, count, &row).unwrap().deps, ["s0?.[1]"]);
+    assert!(covers(&row));
 }
 
 #[test]
@@ -156,6 +316,23 @@ fn a_media_rule_can_drop_the_viewport_and_keep_the_row_index() {
         assert!(!html.contains("platformSample"));
         assert_eq!(html.contains("function viewportEach("), indexed);
     }
+}
+
+#[test]
+fn a_split_list_can_read_its_visit_from_a_slice() {
+    let source = include_str!("../tests/routes/declared-split.contract")
+        .replace(
+            r#"tab home "/" "#,
+            r#"tab home "/" split width=280 minWidth=600 "#,
+        )
+        .replace(" navigationSplit=280", "")
+        .replace("in stack(nav)", "in stack(nav).slice(0)");
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // The reader must call its visibility test in addition to defining it.
+    assert!(html.matches("routeSplitVisible(").count() > 1);
 }
 
 #[test]
@@ -946,4 +1123,248 @@ component Dot(name: string, tone: string):
         ("Dot::toned", false, false),
     ];
     assert_eq!(found, expected);
+}
+
+#[test]
+fn adjacent_styles_share_their_cache_only_for_matching_inputs() {
+    use crate::component_factories::component_dom;
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r##"component App:
+  state n = 0
+  state mark = 0
+  derive wide = n > 0
+  derive dark = mark > 0
+  action grow:
+    n = 1
+  action paint:
+    mark = 1
+  view:
+    column:
+      button "Grow" press=grow
+      button "Paint" press=paint
+      row height=(wide ? 36 : 28) width=(wide ? 88 : 70) color=(dark ? "#000000" : "#ff0000")
+"##,
+    );
+    let html = crate::tests::publish(&request.app, &request.out);
+    let js = component_dom::extract_scripts(&html);
+    assert_eq!(js.matches("kept(\"binding:").count(), 2);
+    component_dom::run(
+        &js,
+        r#"
+const css=()=>root.firstElementChild.children[2].getAttribute('style');
+buttons(root)[0].onclick(ev());
+if(!css().includes('width:88px;') || !css().includes('height:36px;'))throw Error(css());
+const before=css();
+buttons(root)[1].onclick(ev());
+if(css()===before || !css().includes('width:88px;'))throw Error(css());
+"#,
+    );
+}
+
+#[test]
+fn only_computed_touch_callout_needs_a_runtime_binding() {
+    let compiled = contract::compile(
+        r#"component App:
+  state on = false
+  view:
+    column -webkit-touch-callout="none":
+      text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let skipped: Vec<_> = plan
+        .bindings
+        .iter()
+        .filter(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::TouchCallout as u16
+        })
+        .map(|b| skipped_runtime_binding(&plan, &b))
+        .collect();
+    assert_eq!(skipped, [true, false]);
+}
+
+#[test]
+fn selection_keeps_unaffected_rows_without_hiding_other_reads() {
+    let compiled = contract::compile(
+        r#"type Station = { id: number }
+component App:
+  state picked = 0
+  state another = 1
+  derive next = picked + 1
+  state stations = [Station(id=0), Station(id=1)]
+  action selectStation(id: number):
+    picked = id
+  view:
+    column:
+      for station in stations key=station.id:
+        let active = picked == station.id
+        let upcoming = station.id == next || station.id == another
+        let later = next != station.id
+        text (upcoming ? "Next" : "")
+        text (later ? "Later" : "")
+        button press=selectStation(station.id) aria-pressed=active:
+          text (active ? "Playing" : "Listen")
+        text `Picked ${picked}`
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    let arm = plan.derives.last().unwrap().owner;
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    let inputs_for = |codes| inputs(&plan, codes, &scope).unwrap();
+    let pressed = plan
+        .bindings
+        .iter()
+        .find(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::AccessibilityPressed as u16
+        })
+        .unwrap();
+    assert_eq!(inputs_for(vec![pressed.expr]), ["v[0]===s0"]);
+    let (upcoming, _) = plan.nodes_at(None, arm).next().unwrap();
+    assert_eq!(
+        row_plan(&plan, upcoming, &scope).unwrap().deps,
+        ["s1", "v[0]===d0('')"]
+    );
+    let (mut all, _) = codes(&plan, None, arm);
+    let expected = ["s0", "s1", "v[0]===d0('')"];
+    assert_eq!(inputs_for(all.clone()), expected);
+    all.reverse();
+    assert_eq!(inputs_for(all), expected);
+}
+
+#[test]
+fn a_local_selection_keeps_other_tracks_and_players() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"type Track = { id: number }
+component App:
+  view:
+    column:
+      for n in [0, 2] key=n:
+        Player(start=n)
+
+component Player(start: number):
+  state picked = start
+  action play(id: number):
+    picked = id
+  view:
+    column:
+      for track in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
+        let idle = picked != track.id
+        button press=play(track.id):
+          text (idle ? "Play" : "Playing")
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const tracks = buttons(root);
+const before = tracks.map(n => n._row);
+assert.ok(before.every(Boolean));
+tracks[1].onclick(ev());
+assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
+assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
+"#,
+    );
+}
+
+#[test]
+fn a_forwarded_read_compares_the_value_and_a_direct_read_keeps_the_row() {
+    let compiled = contract::compile(
+        r#"type Sensor = { name: string, reading: number }
+component App:
+  state sensors = [Sensor(name="Roof", reading=1)]
+  state unit = "kg"
+  derive suffix = unit
+  view:
+    column:
+      for sensor in sensors key=sensor.name:
+        let label = sensor.name
+        text label
+        text `${label} ${sensor.reading}`
+        text `Unit ${suffix}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.binding_graph.set(true);
+    plan.facts.derive_cache.set(true);
+    plan.facts.flat_view.set(true);
+    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner);
+    scope.flat = true;
+    let mut census = crate::census::Census::default();
+    let mut reads = Vec::new();
+    for (i, binding) in plan.bindings.iter().enumerate() {
+        if binding.kind == exact_plan::BindingKind::Prop
+            && binding.id == exact_kernel_style::PropId::Text as u16
+        {
+            reads.push(
+                value(
+                    &plan,
+                    binding.expr,
+                    &scope,
+                    BindingsId(i as u32),
+                    if reads.len() == 2 {
+                        "unit()".into()
+                    } else {
+                        "sample(items)".into()
+                    },
+                    &mut census,
+                )
+                .unwrap(),
+            );
+        }
+    }
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{}{}
+let calls=0, units=0, s1="kg";
+const unit=()=>s1+(++units);
+const sample=items=>{{ if(!items) throw Error("missing frame"); return ++calls; }};
+const d0=()=>s1, d1=(_,items)=>items[0][0], k='sensor';
+const read=items=>[{}];
+for (const [row,want] of [[['Roof',1],'1,2,kg1'],[['Roof',2],'1,3,kg1'],[['Door',2],'4,5,kg1']]) {{
+  const got=read([row]).join();
+  if (got!==want) throw Error(got+' expected '+want);
+}}
+s1="lb";
+if(read([['Door',2]]).join()!=="4,5,lb2") throw Error("stale unit");"#,
+        cache_runtime(&plan, false, false, false, false),
+        census.view_functions.take(),
+        reads.join(",")
+    ));
+}
+
+#[test]
+fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
+    for (read, input) in [
+        ("next.length", "?undefined:d0('')?.length"),
+        ("next.isEmpty()", "?undefined:d0('')?.length>0"),
+    ] {
+        let source = include_str!("../tests/fixtures/reply-visits.contract")
+            .replace(
+                "  state asked",
+                "  derive next = list.rows.map(id => id + 1)\n  state asked",
+            )
+            .replace(
+                "                button press=open",
+                &format!("                text `${{{read}}}`\n                button press=open"),
+            );
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            site.files
+                .values()
+                .any(|file| String::from_utf8_lossy(file).contains(input)),
+            "{read}"
+        );
+    }
 }

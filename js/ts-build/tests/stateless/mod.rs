@@ -1,10 +1,10 @@
-//! What the driver and the bytecode compiler admit in calls without state (LLP 1207 D3).
+//! Which native products may rely on Ibex confinement (LLP 1192.001 D2).
 
 use super::{driver_output, resolve_tools_or_skip, run_driver};
 use exact_js_ts_build::{BuildMode, BuildRequest};
 
 #[test]
-fn seeded_only_stateless_bytecode_admits_computed_keys() {
+fn seeded_only_confined_bytecode_admits_computed_keys() {
     use exact_js_ts_build::{app_bytecode, native_product, PublicEnv};
     use std::fs;
     if resolve_tools_or_skip("stateless keys").is_none() {
@@ -96,22 +96,36 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
     };
     assert!(device(true, &[]).unwrap().starts_with(b"XSC1"));
     let stateless = device(false, &[]).unwrap();
+    let actor = device(false, req.expected_sources).unwrap();
+    assert!(actor.starts_with(b"XAC1"));
     for kept in [None, Some(&Default::default())] {
         assert!(hostless(kept, &[]).unwrap() == stateless);
-        let refusal = hostless(kept, req.expected_sources).unwrap_err();
-        assert_eq!(refusal, device(false, req.expected_sources).unwrap_err());
-        assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+        assert!(hostless(kept, req.expected_sources).unwrap() == actor);
     }
-    let [esm, manifest, hex] = driver_output(serde_json::json!({
-        "app_dir": req.app_dir, "contract_dts": req.contract_dts,
-        "sources": req.expected_sources, "dev": false,
-        "skip_typecheck": false, "stateless_native": true
-    }))
+    for (actor, magic) in [(false, "58534331"), (true, "58414331")] {
+        let [esm, manifest, hex] = driver_output(serde_json::json!({
+            "app_dir": req.app_dir, "contract_dts": req.contract_dts,
+            "sources": req.expected_sources, "dev": false, "skip_typecheck": false,
+            "stateless_native": !actor, "actor": actor, "actor_native": actor
+        }))
+        .unwrap();
+        assert!(esm.is_none());
+        assert!(hex.unwrap().starts_with(magic));
+        let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+        assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
+    }
+    fs::copy(package.join("index.ts"), app.path().join("app.ts")).unwrap();
+    let refusal = device(false, req.expected_sources).unwrap_err();
+    assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+
+    fs::write(
+        app.path().join("app.ts"),
+        "export function run(key: string) { return key.length }",
+    )
     .unwrap();
-    assert!(esm.is_none());
-    assert!(hex.unwrap().starts_with("58534331"));
-    let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
-    assert_eq!(manifest["runtime_keys"]["node_modules/lookup"], 3);
+    let raw = native_product(&req, &env, true).unwrap().2;
+    assert!(raw.starts_with(b"IBC0"));
+    assert!(device(true, req.expected_sources).unwrap() == raw);
 }
 
 #[test]
@@ -362,4 +376,85 @@ export async function run() { return (await fetch("https://api.example.test", {}
     assert!(build(&granted, true, false).unwrap()[0].contains("exact:http"));
     // Other sources keep the name, which no native realm defines.
     assert!(build(global, false, false).unwrap()[0].contains("fetch("));
+}
+
+/// The other functions of `app.ts` run without the host that keeps the timers.
+#[test]
+fn only_a_session_actor_binds_the_timer_globals() {
+    if resolve_tools_or_skip("actor timers").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let build = |body: &str, actor: bool| {
+        let source = format!(
+            "let ticks: ReturnType<typeof setInterval> | undefined;\nexport async function run(): Promise<number> {{ {body} }}"
+        );
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+        driver_output(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): Promise<number> }",
+            "dev": true, "skip_typecheck": false, "actor": actor, "source_map": false
+        }))
+        .map(|parts| parts[0].clone().unwrap())
+    };
+    let timers = "clearInterval(ticks); ticks = setInterval(() => {}, 1000);
+        await new Promise<void>(done => { const id = setTimeout(done, 5); if (!id) clearTimeout(id); });
+        return typeof setTimeout === 'function' ? 1 : 0;";
+    let bundle = build(timers, true).unwrap();
+    assert!(bundle.contains("__exact_turn_host"), "{bundle}");
+    assert!(!build("return 1;", true)
+        .unwrap()
+        .contains("__exact_turn_host"));
+    let refusal = build(timers, false).unwrap_err();
+    assert_eq!(refusal["code"], "contract-ts-admission", "{refusal}");
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains("setTimeout"), "{message}");
+}
+
+/// The lines of `net.websocket` select the transport that a host links.
+#[test]
+fn only_a_session_actor_opens_web_sockets() {
+    use exact_js_ts_build::{native_product, PublicEnv};
+    if resolve_tools_or_skip("actor sockets").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let socket = r#"
+let socket: WebSocket | undefined;
+export async function run(): Promise<number> {
+  socket ??= new WebSocket("wss://a.example.test/live", ["v1"]);
+  socket.onmessage = (event: MessageEvent) => { if (typeof event.data === "string") socket!.close(3000, "done"); };
+  socket.addEventListener("close", (event: CloseEvent) => { if (event.wasClean) socket = undefined; });
+  return socket.readyState;
+}"#;
+    let build = |grants: &str, source: &str, actor: bool| {
+        let source = format!("export const grants = {grants:?};\n{source}");
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+        let request = BuildRequest {
+            app_dir: app.path(),
+            entry_file: "app.ts",
+            contract_dts: "export interface TypeScriptSources { run(): Promise<number> }",
+            expected_sources: &["run".into()],
+            dep_root: None,
+            grants: Default::default(),
+            mode: BuildMode::Release,
+        };
+        native_product(&request, &PublicEnv::default(), actor)
+    };
+    let grants = "net.fetch https://a.example.test\nnet.websocket wss://a.example.test";
+    // The bytecode ends with the grants that its host reads.
+    let line = b"net.websocket wss://a.example.test";
+    let sockets = |(_, _, code): (_, _, Vec<u8>)| code.windows(line.len()).any(|at| at == line);
+    assert!(sockets(build(grants, socket, true).unwrap()));
+    // Without the name, the module has neither the lines nor the class.
+    let plain = "export async function run() { return 1; }";
+    assert!(!sockets(build(grants, plain, true).unwrap()));
+    // Another source keeps the name, which no native realm defines.
+    let (bundle, manifest, code) = build(grants, socket, false).unwrap();
+    assert!(!bundle.as_ref().unwrap().contains("__exact_turn_host"));
+    assert!(!sockets((bundle, manifest, code)));
+    let refusal = build("net.websocket feed", socket, true)
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("net.websocket"), "{refusal}");
 }

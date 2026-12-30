@@ -727,6 +727,7 @@ fn queued_input(earlier: usize, later: usize, handover: Handover) -> Result<(), 
     for _ in 0..later {
         post(&mut host);
     }
+    assert_eq!(unsafe { pending_inputs(host.0) }, earlier + 1 + later);
     if handover != Handover::InOrder {
         let session = host.session();
         let event = session.pending[earlier].input().event().clone();
@@ -758,7 +759,7 @@ fn queued_input(earlier: usize, later: usize, handover: Handover) -> Result<(), 
     assert!(dropped(turns.last().unwrap(), removed));
     assert_eq!(host.edges(edges), ["First: 0 Second: 0"]);
     assert!(host.session().pending.is_empty());
-    assert_eq!(host.session().base.engine().unwrap().engine.posted_len(), 0);
+    assert_eq!(unsafe { pending_inputs(host.0) }, 0);
     Ok(())
 }
 

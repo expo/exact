@@ -50,6 +50,7 @@ component Tab(add: action()):
     };
     for header in [
         "h1 \"A\"\nbutton \"Add\" press=go",
+        "h1 \"A\"\nselect value=q change=find aria-label=\"Scope\":\n  option \"All\" value=\"\"",
         "h1 \"A\"\nif n > 0:\n  button \"Add\" press=go",
         "h1 \"A\"\nAdd(add=go)",
         "link \"Next\" href=\"/\"\nh1 \"A\"",
@@ -71,6 +72,20 @@ component Tab(add: action()):
         "h1 \"A\"\nbutton \"Add\" press=go display=(n > 0 ? \"flex\" : \"none\")",
     ] {
         check(&page(header), true);
+    }
+    for (alt, linked) in [("", true), ("Logo", false)] {
+        let header = format!(
+            r#"row:
+  image "assets/mark.png" alt="{alt}"
+  h2 "Library""#
+        );
+        let inline = check(&page(&header).replace(" title=\"Tip\"", ""), false);
+        assert!(!inline.native_hints && !inline.wordmark);
+        let selected = check(&page(&header), linked);
+        assert_eq!(
+            emit_links(&selected).1.contains("class MacWordmark"),
+            linked
+        );
     }
     for (header, segments) in [
         (
@@ -94,6 +109,7 @@ component Tab(add: action()):
     let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
     let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
     for header in [
+        "h1 \"A\"\nselect value=q change=find aria-label=\"Scope\":\n  optgroup label=\"Modes\":\n    option \"All\" value=\"\"",
         "h1 \"A\"\ntext \"b\"",
         "h1 \"A\"\ntext \"b\" role=\"status\"",
         "button press=go:\n  h1 \"A\"",
@@ -179,4 +195,62 @@ fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
     ] {
         assert_eq!(linked(&page(header)), shown, "{header}");
     }
+}
+
+#[test]
+fn macos_links_search_tokens_only_for_a_paired_multiple_select() {
+    let config = MacosAppConfig::defaults_for("Study");
+    for (file, tokens) in [("search.contract", false), ("search-tokens.contract", true)] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/mail")
+            .join(file);
+        let plan = contract::compile_path(&path).unwrap();
+        let (selected, args) =
+            exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_search_tokens")),
+            tokens
+        );
+        assert_eq!(swift.contains("class MacTokenSearch:"), tokens);
+    }
+}
+
+#[test]
+fn inline_tokens_offer_cancel_without_a_toolbar() {
+    let selected = inline_tokens();
+    assert!(selected.native_hints && !selected.header_search);
+    let swift = emit_links(&selected).1;
+    assert!(swift.contains("class MacTokenSearch:"));
+    assert!(swift.contains("extension MacHeaderSearchCell {"));
+    assert!(swift.contains("extension MacHeaderSearch {"));
+}
+
+#[test]
+fn tokens_without_native_hints_have_no_field_hooks() {
+    let mut selected = inline_tokens();
+    selected.native_hints = false;
+    let swift = emit_links(&selected).1;
+    assert!(!swift.contains("MacTokenSearch") && !swift.contains("tokenOwner("));
+}
+
+fn inline_tokens() -> exact_macos::build::SelectedPlan {
+    let config = MacosAppConfig::defaults_for("Study");
+    let plan = contract::compile(
+        r#"component App:
+  state query = ""
+  action cancel:
+    query = ""
+  action filters(ids: string[]):
+    query = ids.join(",")
+  view:
+    column:
+      input id="q" type="search" value=query aria-label="Search"
+      select multiple change=filters aria-controls="q" toolbarPlacement="search":
+        option "Study" value="deck" selected=true
+      button "Cancel" press=cancel -exact-accessibility-action="escape"
+"#,
+    )
+    .unwrap();
+    select_for_plan(&plan, &config, true)
 }

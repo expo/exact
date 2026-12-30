@@ -157,4 +157,17 @@ extension ExactModuleContext {
     _ = try await sdk(call, grant: "fs.read")
     return result
   }
+
+  func selectedImage(_ path: String, _ call: CallContext) throws -> ExactAppFiles? {
+    try sdk(call).selections.files[path]?.selection.app
+  }
+
+  func permitsImage(_ path: String, for call: CallContext) throws -> Bool {
+    let host = try sdk(call)
+    return host.requests[call.requestId]?.grants.contains { grant in
+      guard grant.hasPrefix("fs.read app:") else { return false }
+      let prefix = grant.dropFirst("fs.read ".count)
+      return path.utf8.elementsEqual(prefix.utf8) || path.utf8.starts(with: (prefix + "/").utf8)
+    } == true
+  }
 }

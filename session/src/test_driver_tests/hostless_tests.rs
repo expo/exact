@@ -375,6 +375,12 @@ fn a_popover_sends_toggle_when_the_test_opens_and_closes_it() {
     log = `${log}panel:${e.oldState}-${e.newState};`
   action open:
     showPopover("panel")
+  action reading:
+    showPopover("panel", source="sentence", selectionStart=1, selectionEnd=3)
+  action word:
+    showPopover("panel", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18))
+  action flip:
+    togglePopover("panel", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18))
   action shut:
     hidePopover("panel")
   view:
@@ -386,6 +392,10 @@ fn a_popover_sends_toggle_when_the_test_opens_and_closes_it() {
       button "Close" popovertarget="panel" popovertargetaction="hide" testId="close"
       button "Open" press=open testId="open"
       button "Shut" press=shut testId="shut"
+      input id="sentence" value="read" aria-label="Sentence"
+      button "Read" press=reading testId="read"
+      button "Word" id="page" press=word testId="word"
+      button "Flip" press=flip testId="flip"
       column id="panel" popover="auto" toggle=panel:
         text "x"
       text log testId="log"
@@ -403,6 +413,16 @@ test "opening a panel closes the menu":
   tap "close"
   tap "close"
   expect text "log" == "menu:closed-open;menu:open-closed;panel:closed-open;panel:open-closed;"
+
+test "a range opens the named panel":
+  tap "read"
+  expect text "log" == "panel:closed-open;"
+
+test "a rectangle leaves both command targets intact":
+  tap "word"
+  expect text "log" == "panel:closed-open;"
+  tap "flip"
+  expect text "log" == "panel:closed-open;panel:open-closed;"
 
 test "a command opens and closes a panel once":
   tap "open"
@@ -954,6 +974,77 @@ test "dialog":
     );
 }
 
+/// No scroll around the declaration of a dialog moves the elements in it.
+#[test]
+fn an_action_measures_a_dialog_where_it_stands_in_a_scrolled_box() {
+    let source = r#"component App:
+  state said = ""
+  action read:
+    let first = frame("first")
+    let row = frame("row")
+    said = `${first.x},${first.y} ${row.y}`
+  action ask:
+    showModal("ask")
+  view:
+    column width="100%" height="100%":
+      column testId="box" overflow="auto" width=100 height=100:
+        column height=500 flex-shrink=0:
+          view id="row" height=20
+          dialog id="ask" aria-label="Ask" width=200 height=100:
+            view id="first" height=20
+            button "Read" testId="inside" press=read
+      button "Ask" testId="ask" press=ask
+"#;
+    passes(
+        source,
+        r#"test "dialog":
+  tap "box" drag 0 -60
+  tap "ask"
+  tap "inside"
+  expect state said == "0,0 -60"
+"#,
+    );
+}
+
+/// `translate`, `rotate`, `scale` and `transform` move a box and what is in it, as in a browser.
+#[test]
+fn an_action_measures_and_finds_a_box_where_its_transform_shows_it() {
+    let source = r#"component App:
+  state said = ""
+  action look(id: string, x: number, y: number):
+    let at = frame(id)
+    said = `${round(at.x)},${round(at.y)} ${round(at.width)}x${round(at.height)} ${elementsFromPoint(x, y).join(" ")}`
+  view:
+    column width="100%" height="100%":
+      view position="absolute" top=0 left=0 id="moved" width=40 height=20 translate="100px 50%":
+        view id="inner" width=10 height=10
+      view position="absolute" top=100 left=0 id="turned" width=40 height=20 rotate="90deg"
+      view position="absolute" top=200 left=0 id="grown" width=40 height=20 scale=2 transform-origin="0 0"
+      view position="absolute" top=300 left=0 id="listed" width=40 height=20 transform="translate(30px, 0px) scale(0.5)"
+      column position="absolute" top=400 left=0:
+        button "Moved" testId="moved" press=look("inner", 105, 15)
+        button "Old" testId="old" press=look("moved", 5, 5)
+        button "Turned" testId="turned" press=look("turned", 20, 92)
+        button "Grown" testId="grown" press=look("grown", 75, 235)
+        button "Listed" testId="listed" press=look("listed", 45, 310)
+"#;
+    passes(
+        source,
+        r#"test "transforms":
+  tap "moved"
+  expect state said == "100,10 10x10 inner moved"
+  tap "old"
+  expect state said == "100,10 40x20 "
+  tap "turned"
+  expect state said == "10,90 20x40 turned"
+  tap "grown"
+  expect state said == "0,200 80x40 grown"
+  tap "listed"
+  expect state said == "40,305 20x10 listed"
+"#,
+    );
+}
+
 const TILE: &str = "  column width=200 height=300 flex-shrink=0";
 
 fn dragged(view: &str, by: &str) -> serde_json::Value {
@@ -1043,6 +1134,14 @@ fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
         said.contains("because group node ") && said.contains("at the center")
     };
     assert!(names_the_cover("0 -60"));
+    for view in [&covered, &plain] {
+        let test = dragged(view, "0 -60 release 10 10");
+        let said = test["unknown"].as_str().unwrap();
+        assert!(
+            said.contains("pointer handlers") && !said.contains("needs a host"),
+            "{said}"
+        );
+    }
     // This touch does not start in the center.
     assert!(!names_the_cover("0 -60 from 10 10"));
 

@@ -29,6 +29,7 @@ impl CoreLayoutDriver {
             txn_active,
             rollback_count: _,
             releafed,
+            refixed: _,    // Read by the next flush.
             root_specs: _, // Empty between flushes.
             undo,
             meta_saved,
@@ -237,6 +238,9 @@ impl PublishedDelta {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct RootMeta {
+    /// The top of an unassigned child in the fallback column.
+    #[cfg(exact_native_slots)]
+    pub(crate) slot_top: Option<LayoutUnit>,
     pub(crate) space: Option<Constraints>,
     /// A root's viewport: the box the solvers place it in, which no slot names.
     pub(crate) viewport: Option<NodeKey>,
@@ -250,7 +254,7 @@ impl super::NodeMeta {
             return None;
         };
         let travel = bounds.overflow_width.saturating_sub(bounds.width);
-        let scrolls = self.kind == LayoutKind::Scroll && self.style.scrolls_left();
+        let scrolls = self.kind.is_scroll() && self.style.scrolls_left();
         (travel > 0 && scrolls).then_some(travel)
     }
     /// Where a scroll view that moves its content sideways shows it: the distance from the
@@ -266,14 +270,21 @@ impl super::NodeMeta {
         } else {
             across
         };
-        (self.kind == LayoutKind::Scroll && sideways)
-            .then_some((port.left.into(), port.width.into()))
+        (self.kind.is_scroll() && sideways).then_some((port.left.into(), port.width.into()))
     }
     pub(crate) fn root(
         space: Option<Constraints>,
         viewport: Option<NodeKey>,
+        _slotted: bool,
     ) -> Option<Box<RootMeta>> {
-        (space.is_some() || viewport.is_some()).then(|| Box::new(RootMeta { space, viewport }))
+        (space.is_some() || viewport.is_some()).then(|| {
+            Box::new(RootMeta {
+                space,
+                viewport,
+                #[cfg(exact_native_slots)]
+                slot_top: _slotted.then_some(LayoutUnit::ZERO),
+            })
+        })
     }
     pub(crate) fn root_space(&self) -> Option<Constraints> {
         self.root.as_ref().and_then(|root| root.space)

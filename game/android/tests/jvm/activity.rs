@@ -76,6 +76,7 @@ impl Fixture {
                 .arg(&classes.0)
                 .arg(game)
                 .arg(surface)
+                .arg(root.join("../../android/shell/java/dev/exact/shell/ExactShake.java"))
                 .arg(sources.join("GameActivityTest.java")),
             Command::new("cc")
                 .args(["-shared", "-fPIC", "-I"])

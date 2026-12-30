@@ -5,6 +5,10 @@ simulator, or `exact dev ios --sim <udid|name>`). Single-key controls in the ter
 launch or relaunch iOS (`i`), pick a simulator (`Shift+I`), toggle iOS logs (`l`), and
 trigger rebuilds (`r`). For a non-interactive check, pass `--once`.
 
+While it runs, `exact show ios`, `inspect`, `style`, `requests`, `lookup` and `wait` read
+the app the person has open. `press`, `type`, `scroll` and `back` are refused until the
+person presses `a` in that terminal or starts it with `--agent-input`.
+
 **Deterministic iOS sessions:** `exact` drives an app session directly on `ios` (as well
 as hostlessly or on `web`) through the resident session verbs (`exact help`):
 
@@ -18,9 +22,27 @@ exact back ios
 exact close ios
 ```
 
-**Verify and test:** run `exact test` for authored tests in `app.test.contract` and
-`exact verify` for hostless state-space exploration and receipts ([tests](tests.md#before-you-call-it-done)).
-Run `exact check ios` to validate iOS target admission before building.
+**Run tests on Simulator.** On a Mac with Xcode, run `exact test ios` beside
+`app.contract` to run `app.test.contract`. To keep iPhone cases in their own file,
+run `exact test ios phone.test.contract`. The command checks each case before launch.
+
+```contract-test
+test "Read the title after scrolling" on ios:
+  tap "list" drag 0 -80 over 300
+  expect text "title" == "Title"
+```
+
+Each case starts with a fresh install. Use a leading `at` for the opening URL,
+`tap` for a button, `type` to replace a field’s text and `back` to pop a screen.
+`expect text` reads visible UIKit text. The example moves a finger up 80 points
+over 300 ms on a vertical scroll view. Omit `over` for the same duration.
+A drag uses live time for the case, so its checkpoint is null.
+
+A hidden or missing title fails the assertion, even when the expected text is empty.
+A disabled control, Back at the root or a drag across the scroll axis fails the step.
+A test that excludes iOS or uses an unsupported step is `unknown`. Plain
+`exact test`, `exact test --target ios` and `exact verify` run without a host
+and leave `on ios` tests unknown.
 
 **Simulator setup:** override the simulator status bar with:
 

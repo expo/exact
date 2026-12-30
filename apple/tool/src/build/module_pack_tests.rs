@@ -11,6 +11,34 @@ fn compress_standalone_icons_for_both_device_families() {
     }
 }
 
+/// The compiler gives one of two results, about as often, so eight builds nearly always differ.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_launch_colour_that_did_not_change_compiles_to_the_same_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut builds = 0;
+    let mut compile = |colour: &str| {
+        builds += 1;
+        let bundle = temp.path().join(format!("{builds}/App.app"));
+        fs::create_dir_all(&bundle).unwrap();
+        let mut manifest = contract::Manifest::default();
+        manifest.json = serde_json::json!({
+            "background_color": colour,
+            "color_scheme_dark": {"background_color": "#001a33"},
+        });
+        let mut plist = exact_apple_stamp::plist::PlistOptions::minimal("org.example.app", "App");
+        let sdk = "iphonesimulator";
+        compile_host_icons(&manifest, temp.path(), sdk, &bundle, &mut plist).unwrap();
+        assert!(plist.launch_colour);
+        fs::read(bundle.join("Assets.car")).unwrap()
+    };
+    let first = compile("#ffe6cc");
+    for _ in 0..7 {
+        assert!(compile("#ffe6cc") == first);
+    }
+    assert!(compile("#ccffe6") != first);
+}
+
 #[test]
 fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     let temp = tempfile::tempdir().unwrap();

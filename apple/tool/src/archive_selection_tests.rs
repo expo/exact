@@ -159,7 +159,7 @@ fn canvas_input_archive_omits_the_captured_constructors() {
     use std::process::Command;
 
     let root = crate::root();
-    let target = root.join("target");
+    let target = root.join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()));
     let archive = built_archive(
         Command::new("cargo")
             .current_dir(&root)
@@ -169,11 +169,13 @@ fn canvas_input_archive_omits_the_captured_constructors() {
                 "--cfg exact_native --cfg exact_canvas_draw --cfg exact_apple_canvas",
             )
             .args([
-                "build",
+                "rustc",
                 "--locked",
                 "-p",
                 "exact-apple-inputs",
                 "--lib",
+                "--crate-type",
+                "staticlib",
                 "--features",
                 "exact-apple-session/canvas-draw",
                 "--target-dir",

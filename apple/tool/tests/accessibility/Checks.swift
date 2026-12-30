@@ -6,6 +6,19 @@ import UIKit
 // the tree of the hand-built screen (Reference.swift) in the same window, and no element that
 // shows a node is replaced by a state change. Writes Documents/accessibility.json.
 
+@MainActor func postReadingPage(
+  _ host: SessionView, _ source: UIView, _ notification: UIAccessibility.Notification
+) {
+  guard CommandLine.arguments.contains(where: { $0.hasPrefix("--page-turn") }) else {
+    return UIAccessibility.post(notification: notification, argument: nil)
+  }
+  let first = source.accessibilityElements?.first as? UITextView
+  host.announcements.append([
+    "first": first?.text ?? "", "scrolled": notification == .pageScrolled,
+    "settled": host.acknowledgement == nil && !host.applyingRevision,
+  ])
+}
+
 final class AccessibilityChecks {
   weak var host: SessionView?
   var reference: ReferenceScreen?
@@ -74,6 +87,12 @@ final class AccessibilityChecks {
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn-delay") { return checkDelay(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn-routes") {
+      return checkReadingRoutes(host, snapshot)
+    }
+    if CommandLine.arguments.contains("--page-turn-manual") { return checkManual(host, snapshot) }
+    if CommandLine.arguments.contains("--page-turn") { return checkPageTurn(host, snapshot) }
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)
     }
@@ -84,6 +103,9 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--button-value") { return checkValues(host, snapshot) }
     if CommandLine.arguments.contains("--activation-point") { return checkPoints(host, snapshot) }
     if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
+    if CommandLine.arguments.contains("--sidebar-disclosure") {
+      return checkSidebar(host, snapshot)
+    }
     if CommandLine.arguments.contains("--disclosure") { return checkDisclosure(host, snapshot) }
     if reference == nil, let parent = host.superview {
       let screen = ReferenceScreen(frame: host.frame)
@@ -165,6 +187,48 @@ final class AccessibilityChecks {
     else { return poll() }
     record(field)
     finish()
+  }
+  private weak var lastPage: UITextView?
+  private func checkPageTurn(_ host: SessionView, _ scene: Snapshot) {
+    guard let window = host.window, window.isKeyWindow else { return poll() }
+    window.layoutIfNeeded()
+    let paragraphs = inlineElements(host).compactMap { $0 as? UITextView }
+    let mounted = host.views.values.compactMap { $0 as? UITextView }
+    if step == 0 { lastPage = mounted.first { $0.text == "Page 3" } }
+    guard let lastPage, mounted.count == 4, let last = paragraphs.last else {
+      failures.append("missing mounted paragraphs")
+      return finish()
+    }
+    if (paragraphs.first === lastPage) != (step == 2) {
+      failures.append("wrong first paragraph at step \(step)")
+    }
+    if mounted.contains(where: { $0 !== last && $0.accessibilityTraits.contains(.causesPageTurn) })
+    {
+      failures.append("a second paragraph could turn the page")
+    }
+    func scroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+      sequence(first: last as UIResponder, next: \.next).contains {
+        $0.accessibilityScroll(direction)
+      }
+    }
+    var presses = 0
+    host.pressSink = { _ in presses += 1 }
+    defer { host.pressSink = nil }
+    if scroll(.previous) { failures.append("turned backwards") }
+    let traits = paragraphs.map { $0.accessibilityTraits.contains(.causesPageTurn) }
+    let before = scene.header.revision
+    let accepted = scroll(.next)
+    if host.accessibilityScroll(.next) { failures.append("turned twice at step \(step)") }
+    records.append([
+      "resumed": host.announcements,
+      "paragraphs": paragraphs.map { $0.text ?? "" }, "turns": traits,
+      "accepted": accepted, "presses": presses,
+    ])
+    host.announcements.removeAll()
+    guard accepted, step < 2 else { return finish() }
+    waitingFor = before
+    step += 1
+    poll()
   }
   private func checkActionsInPage(_ host: SessionView, _ scene: Snapshot) {
     func button(_ name: String) -> UIControl? {
@@ -611,6 +675,53 @@ final class AccessibilityChecks {
       failures.append("Cherry refused activation")
       return finish()
     }
+    poll()
+  }
+
+  private func checkSidebar(_ host: SessionView, _ snapshot: Snapshot) {
+    guard #available(iOS 18.0, *) else {
+      failures.append("expanded status requires iOS 18")
+      return finish()
+    }
+    func arrow(_ view: UIView) -> UIImageView? {
+      guard !view.isHidden, view.alpha > 0 else { return nil }
+      if let image = view as? UIImageView, image.image != nil { return image }
+      return view.subviews.compactMap(arrow).first
+    }
+    host.layoutIfNeeded()
+    var next: UIControl?
+    for name in ["favorites", "recent"] {
+      let rtl = name == "recent"
+      let open = step == 0 || (rtl && step == 1)
+      guard
+        let button = host.views.values.first(where: { $0.accessibilityIdentifier == name })
+          as? UIControl,
+        button.accessibilityExpandedStatus == (open ? .expanded : .collapsed),
+        let cell = button.subviews.first(where: { $0 is UICollectionViewListCell })
+          as? UICollectionViewListCell, cell.window != nil, !cell.isHidden, cell.alpha > 0,
+        cell.accessibilityElementsHidden, !cell.isUserInteractionEnabled,
+        !cell.bounds.isEmpty, button.bounds.contains(cell.frame),
+        cell.configurationState.isExpanded == open, cell.accessories.count == 1,
+        let image = arrow(cell), !image.bounds.isEmpty,
+        (abs(image.transform.b) > 0.99) == open,
+        button.bounds.contains(image.convert(image.bounds, to: button)),
+        (image.convert(image.bounds, to: button).midX < button.bounds.midX) == rtl
+      else {
+        failures.append("missing or incorrect \(name) disclosure at step \(step)")
+        return finish()
+      }
+      if step == (rtl ? 1 : 0) { next = button }
+      if step == 2 {
+        MainActor.assumeIsolated {
+          syncSectionAccessory(button as UIView, snapshot, UInt32(button.tag), 0)
+        }
+        if cell.superview != nil { failures.append("stale indicator") }
+      }
+    }
+    guard let next else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    next.sendActions(for: .touchUpInside)
     poll()
   }
 
@@ -1189,3 +1300,5 @@ private func listRotor(_: some UIView, _: UIView, _: UInt32, _: UInt32, _: Strin
 {
   preconditionFailure("The rotor fixture must link the list reader")
 }
+
+private func syncSectionAccessory(_: some UIView, _: Snapshot, _: UInt32, _: UInt32) {}

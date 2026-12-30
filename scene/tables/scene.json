@@ -220,7 +220,7 @@
         "ios17_traits": [
           "toggleButton"
         ],
-        "source": "A custom checkbox exposes a toggle button with .selected while aria-checked is true. The input control has separate admission."
+        "source": "A checkbox exposes a toggle button with .selected while checked."
       },
       "appkit": "button",
       "name_from": "content",
@@ -1088,6 +1088,18 @@
       "name": "horizontalGroup",
       "uikit": "",
       "source": "A horizontal menu group can present its radio actions in a symbol palette."
+    },
+    {
+      "name": "compactGroup",
+      "uikit": "",
+      "source": "A named group with toolbarPlacement=menu always presents its actions in a menu."
+    },
+    {
+      "name": "pageNext",
+      "prop": "accessibilityAction",
+      "word": "page-next",
+      "uikit": "",
+      "source": "The button that turns the page for accessibilityScroll(.next) on iOS."
     }
   ],
   "relations": [
@@ -1378,13 +1390,10 @@
         "android": "Nothing"
       },
       "presented": [
-        "appkit"
+        "appkit",
+        "uikit"
       ],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-control.checkbox",
-        "description": "Checkbox (`input type=\"checkbox\"`)",
-        "guidance": "Use a `button` with `aria-pressed` or add UIKit Checkbox presentation."
-      }
+      "uikit_catalogue": "native"
     },
     {
       "name": "Switch",
@@ -1974,7 +1983,7 @@
           "grouped_edges",
           "u32",
           [0, 4294967295],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. Bit 31 marks the title that the separator of its row starts at."
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. On a disclosure button, bit 12 marks a section heading. On a list, bit 13 allows sidebar styling in the primary column. Bit 31 marks the title that the separator of its row starts at."
         ]
       ],
       "key": [
@@ -2453,9 +2462,9 @@
           "u32",
           [
             0,
-            7
+            31
           ],
-          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes."
+          "Bits 0 and 1 select the kernel SymbolRendering mode. Bit 2 requests a native replacement when the resolved symbol changes. Bits 3 and 4 select the kernel SymbolScale."
         ],
         [
           "palette_count",
@@ -2602,8 +2611,8 @@
         [
           "editor_events",
           "u32",
-          [0, 63],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength."
+          [0, 255],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area."
         ],
         [
           "content_sizing",
@@ -3263,7 +3272,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred), bit 20 Back control that shows its title when nonempty and the chevron otherwise (header is 0 when the bar has no other item for it); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space, bit 8 search field sticky at the top edge, bit 9 pressed search button or selected title segment, bit 10 scope selector, bit 11 search control, bit 12 default header action, bits 13 and 14 system role (1 close, 2 cancel, 3 confirm), bit 15 search scopes that wait for the first character, bit 16 search field stacked below the title, bit 17 title segment (a tab of the header's tab list), bits 18 and 19 bar axis (0 automatic, 1 horizontal only, 2 vertical preferred), bit 20 Back control that shows its title when nonempty and the chevron otherwise (header is 0 when the bar has no other item for it), bit 25 inline title field (bit 1 also set when read-only); results is the controlled direct child of the route, the tab list of a segment or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3598,6 +3607,12 @@
     },
     {
       "name": "Transform",
+      "list_fields": [
+        ["has_list", "u32"],
+        ["matrix", "f32", {"repeat": 6}],
+        ["pivot_x", "f32"],
+        ["pivot_y", "f32"]
+      ],
       "rows": "transforms",
       "exclusive_arena": "positions",
       "feature": "native",
@@ -3770,7 +3785,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01 and uses bit 5 to limit selection to listed days or bit 6 for multiple selection with comma-separated ISO days in node text. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes, bits 8 and 5 together for removable search tokens, bit 9 for a page of the navigation stack and bit 10 for an inline wheel. Color uses the bit in color_flags for a value with opacity. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01 and uses bit 5 to limit selection to listed days or bit 6 for multiple selection with comma-separated ISO days in node text. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch and Checkbox use bit 7 for a press handler. Select uses bit 8 for search scopes, bits 8 and 5 together for removable search tokens, bit 9 for a page of the navigation stack and bit 10 for an inline wheel. Color uses the bit in color_flags for a value with opacity. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {
@@ -4107,7 +4122,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Android builds with descriptions publish aria-description. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. UIKit builds with pointer titles and AppKit builds with descriptions publish title followed by a NUL and the description when present. Android builds with descriptions publish aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -5625,11 +5640,12 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["lines", "u32", [1, 3], "The lines of `TextStyle.decoration` with a colour of their own. Bit 0 is the underline and bit 1 the line through."],
+        ["lines", "u32", [1, 7], "The lines of `TextStyle.decoration` with a look of their own. Bit 0 is the colour of the underline, bit 1 the colour of the line through, and bit 2 the distance of the underline."],
         ["underline_light", "u32"],
         ["underline_dark", "u32"],
         ["through_light", "u32"],
-        ["through_dark", "u32"]
+        ["through_dark", "u32"],
+        ["underline_offset", "f32", "How far the top of the underline is below the baseline, in points."]
       ]
     },
     {
@@ -5720,6 +5736,17 @@
         ["node", "u32"],
         ["name", "str", "The rotor this row belongs to, empty if it is outside the subset."]
       ]
+    },
+    {
+      "name": "RouteMotion",
+      "rows": "route_motions",
+      "feature": "route_motion",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["animations", "str", "Entrance and exit EXKA strings separated by a newline. An empty string cuts (LLP 1013)."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5745,6 +5772,7 @@
       "appearance",
       "line_height",
       "text_box_edge",
+      "writing_mode",
       "line_clamp",
       "text_overflow",
       "fit",
@@ -5757,10 +5785,12 @@
       "allows_tightening",
       "max_text_size",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "box_shadow",
       "clip_path",
       "cursor",
+      "touch_callout",
       "content_visibility",
       "contain_intrinsic_height",
       "direction",
@@ -5779,6 +5809,7 @@
       "content_transition",
       "text_box_trim",
       "text_box_edge",
+      "writing_mode",
       "line_height",
       "line_clamp",
       "text_overflow",
@@ -5790,6 +5821,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ],
@@ -5798,6 +5830,7 @@
       "symbol_effect",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_scale",
       "symbol_value",
       "symbol_variant",
       "tint_color"
@@ -5807,6 +5840,7 @@
       "content_transition",
       "text_box_trim",
       "text_box_edge",
+      "writing_mode",
       "line_height",
       "line_clamp",
       "text_overflow",
@@ -5818,6 +5852,7 @@
       "font_variant_caps",
       "allows_tightening",
       "text_decoration_line",
+      "text_decoration_color",
       "text_transform",
       "direction"
     ]
@@ -6178,7 +6213,7 @@
       "fields": [
         ["start", "u32", "Inclusive UTF-16 offset."],
         ["end", "u32", "Exclusive UTF-16 offset."],
-        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3."],
+        ["flags", "u32", "Presence of foreground, background and line in bits 0 to 2. TextDecorationLine starts at bit 3. Bits 8 and 9 encode normal (1) or italic (2). Bits 10 and above hold the CSS font weight. Zero inherits the corresponding font property."],
         ["light", "u32"],
         ["dark", "u32"],
         ["background_light", "u32"],
@@ -7066,6 +7101,7 @@
     "box_shadow": "shadows",
     "text_shadow": "shadows",
     "background_image": "gradients",
+    "transform": "transforms",
     "translate": "transforms",
     "translate_percent": "transforms",
     "translate_z": "transforms",
@@ -7081,6 +7117,9 @@
     "scroll_timeline_name": "keyframe_anim",
     "drag_timeline": "keyframe_anim",
     "scroll_timeline_axis": "keyframe_anim",
+    "view_timeline_name": "keyframe_anim",
+    "view_timeline_axis": "keyframe_anim",
+    "view_timeline_inset": "keyframe_anim",
     "animation_timeline": "keyframe_anim",
     "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",

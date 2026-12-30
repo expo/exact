@@ -5,6 +5,8 @@ use crate::sites::{node_bindings, BindingKey};
 mod census;
 mod events;
 mod literals;
+#[cfg(not(exact_core_no_std))]
+mod pages;
 mod plan_checks;
 mod resources;
 mod selected;
@@ -32,6 +34,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Resolve the presenter here so the theme callback need not carry it as data.
     let target = target(links);
     let host = target.presenter();
+    #[cfg(any(not(exact_core_product), feature = "app-modules"))]
+    events::check_emissions(p, host)?;
     let preview = links.preview(host);
     let file_targets = matches!(host, AppKit | UIKit)
         && cfg!(any(
@@ -242,6 +246,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let key =
             rule_key(b.kind, b.id) | (u128::from(switch_size) << 24) | (u128::from(look) << 25);
         let (rule_idx, _) = rules.get_or_insert_with(key, || {
+            // WebKit reads this declaration directly. The binding still needs a slot
+            // for node checks, but contributes no native admission key.
+            if support::browser_only(&b) {
+                return (String::new(), None, 0, [0; 4]);
+            }
             let key = if look {
                 "table.looks".into()
             } else if switch_size {
@@ -260,6 +269,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         if !cfg!(exact_transitions) && needs_transitions(|k| key == k) {
             emit("transitions.unlinked");
+        }
+        if !cfg!(exact_out_of_flow) && out_of_flow_binding(&b) {
+            emit("layout.position.unlinked");
         }
         // A product for one app draws what its build has admitted.
         #[cfg(not(exact_core_no_std))]
@@ -384,7 +396,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             || *placed_grid
                             || styles.and_then(|unit| (unit.grid?.tracks)(p, &b)).is_none());
                     let (mut block, mut none, mut other_display) = (false, false, false);
+                    // Only filters need the choices of a paint binding before it binds.
+                    // A fixed product also uses them to explain a missing value reader.
                     let closed = SELECT & BOUND_STYLE != 0
+                        && (style.is_some() || filter || paint && links.product.is_some())
                         && code::guarded_values::<SELECT>(p, &b, |v| {
                             if style == Some(P::DISPLAY) {
                                 let word = v.as_str()?;
@@ -473,6 +488,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
@@ -480,6 +496,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                                 || chosen_transition
                                 || b.is_style(StyleId::Cursor)
                                 || b.is_style(StyleId::FontSmoothing)
+                                || (links.carries_visibility() && visibility::declaration(&b))
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -542,7 +559,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     a.count_str("style-binding.implied", implied_count, true);
     for (key, _, n, _) in rules.values() {
-        a.count_str(key, *n, true);
+        if !key.is_empty() {
+            a.count_str(key, *n, true);
+        }
     }
     a.count_str(
         "layout.typography-unlinked",
@@ -760,22 +779,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 a.count_str("layout.overflow-axis", 1, true);
             }
         }
-        // The core sizes controls from schema metrics (LLP 1069.001).
-        let (button, button_box) = match name {
-            Some("Control") => {
-                let button = sites::button(p, &n);
-                if !button
-                    && sites::progress(p, &n).is_none()
-                    && sites::form_control(p, &n).is_none()
-                    && !controls()
-                {
-                    a.count_str("layout.control-metrics", 1, true);
-                }
-                (button, false)
-            }
-            Some("Pressable") => (false, sites::button_box(p, &n)),
-            _ => (false, false),
-        };
+        let button_box = name == Some("Pressable") && sites::button_box(p, &n);
+        if name == Some("Control")
+            && !controls()
+            && !sites::button(p, &n)
+            && sites::progress(p, &n).is_none()
+            && sites::form_control(p, &n).is_none()
+        {
+            a.count_str("layout.control-metrics", 1, true);
+        }
         #[cfg(not(exact_core_product))]
         if keeps_no_drags {
             if let Some(id) = native_tables::private_item(p, &n) {
@@ -786,27 +798,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         #[cfg(not(exact_core_no_std))]
         if uikit && native_tables::page_fits(p, &n) {
-            let last = |style| {
-                n.bindings
-                    .iter()
-                    .filter(|&id| p.binding(id).is_style(style))
-                    .last()
-            };
-            let height = last(StyleId::Height).filter(|&id| {
-                !matches!(p.binding(id).direct_text(p), Some("auto" | "fit-content"))
-            });
-            let full_min = last(StyleId::MinHeight).filter(|&id| {
-                p.binding(id)
-                    .direct_text(p)
-                    .and_then(|s| {
-                        ["%", "dvh", "svh", "lvh", "vh"]
-                            .iter()
-                            .find_map(|unit| s.strip_suffix(unit))
-                    })
-                    .and_then(exact_core::style_ir::literal::basis_points)
-                    .is_some_and(|n| n >= 10_000)
-            });
-            if let Some(id) = height.or(full_min) {
+            if let Some(id) = pages::fixed_height(p, &n) {
                 let key = "navigationDetent.page-height";
                 site(NodeBinding(node_id, id), key);
                 a.count_str(key, 1, true);
@@ -814,6 +806,19 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         for id in n.handlers.iter() {
             if let Some(key) = match p.handler(id).event {
+                #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+                event @ (E::Dblclick | E::Longpress | E::Swipeleft | E::Swiperight)
+                    if matches!(host, AppKit | AndroidCanvas | AdmissionHost::Gtk)
+                        && !(host == AppKit && event == E::Dblclick)
+                        && !presentation::has_gesture(p, &n) =>
+                {
+                    Some(match event {
+                        E::Dblclick => "handlers.gesture.dblclick",
+                        E::Longpress => "handlers.gesture.longpress",
+                        E::Swipeleft => "handlers.gesture.swipeleft",
+                        _ => "handlers.gesture.swiperight",
+                    })
+                }
                 E::Contextmenu
                     if PARAGRAPH_MENUS
                         && host == AppKit
@@ -821,6 +826,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && paragraph_menu_veto(p, &n).is_none() =>
                 {
                     Some("handlers.contextmenu-conditional")
+                }
+                E::Hover if host != AppKit && p.hover_pointer(p.handler(id)) => {
+                    Some("handlers.hover-pointer")
                 }
                 E::Hover
                     if !matches!(host, UIKit | AppKit | AdmissionHost::Gtk)
@@ -993,8 +1001,6 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         let kind = BoxKind {
             text,
-            button,
-            control: name == Some("Control"),
             field: name == Some("TextInput"),
             image: name == Some("Image"),
             metadata: name == Some("Head"),
@@ -1160,11 +1166,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
-                    !sites::shrinks_lines(p, node_id, &b, runs)
+                    !sites::shrinks_lines(&opt_outs.mounts, node_id, &b, runs)
                         && !(apple && sites::shrinks_title(p, node_id))
                 }
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
+                Some(StyleId::Fit) => !sites::shrinks_one_line(&opt_outs.mounts, node_id, &b, leaf),
                 _ => false,
             };
             if refused && rule.is_some() {
@@ -1256,6 +1262,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         StyleId::SymbolRendering
                             | StyleId::SymbolPalette
                             | StyleId::SymbolEffect
+                            | StyleId::SymbolScale
                             | StyleId::SymbolValue
                     )
                 )
@@ -1382,6 +1389,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
+                && !links.carries_visibility()
                 && !hidden_content(node_id)
             {
                 mark(
@@ -1397,9 +1405,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     }
     a.count_str("nodes.arm", arm_nodes, true);
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-    if host == AdmissionHost::Gtk {
-        events::swipe_haptics(p, &mut a, &mut site);
-    }
+    events::swipe_haptics(p, host, &mut a, &mut site);
     if !theme::contextual(links) {
         a.count_str("nodes.surface", surface_nodes, true);
     }
@@ -1415,16 +1421,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         layout_parent,
         |key| a.count_str(key, 1, true),
     );
-    // The rank of a fixed box among the children of the box that holds it is always published.
-    #[cfg(not(exact_core_no_std))]
-    let missing_stacking = missing_stacking || fixed;
-    if missing_stacking {
-        a.count_str(style_selection::paint_order_key::<SELECT>(links), 1, true);
-    }
-    #[cfg(exact_fixed_boxes)]
-    if fixed && crate::fixed::in_window(p) {
-        a.count_str("list.window-fixed", 1, true);
-    }
+    #[cfg(exact_core_no_std)]
+    let fixed = false;
+    unlinked::paint_order::<SELECT>(p, links, missing_stacking, fixed, &mut a);
     style_selection::solver_gaps(
         |i| choices.get(i).copied().flatten().map(|c| c.mask),
         p,

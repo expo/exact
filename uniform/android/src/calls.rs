@@ -1,6 +1,7 @@
 //! The functions of `exact.android.UniformNative`, which the host calls on one thread.
 use crate::{
     bitmap::Bitmap,
+    pace::Due,
     screen::Screen,
     view::{Acts, Moved, View, log},
 };
@@ -293,7 +294,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+/// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether a
+/// whole frame is on the screen, so that the host's window shows nothing.
 ///
 /// # Safety
 /// The view is open.
@@ -302,8 +304,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_rest(
     _: EnvUnowned,
     _: JClass,
     view: jlong,
-) {
-    unsafe { held(view) }.rest();
+) -> jboolean {
+    unsafe { held(view) }.rest()
 }
 
 /// The source of a picture that the renderer has no more use for now, or null. The host can let go of its
@@ -395,8 +397,9 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_window(
 /// [`Java_exact_android_UniformNative_refresh`] does for it. Or it gives -1 and draws nothing, when the
 /// page shows a box that only the host can draw. The host stretches the scroller `pulled`, or none for 0:
 /// `x` and `y` are how much is added to the scale at its left and its top, or below 0 at its right and its
-/// bottom. The frame shows from the first refresh of the screen that is not before `due`, on
-/// `System.nanoTime`'s clock. For 0 it shows at once, and the window system has it when this returns.
+/// bottom. The frame shows from the first refresh of the screen that is not before `due`, if the window
+/// system has it `by` then, and a refresh takes so long, all on `System.nanoTime`'s clock. For a `due` of 0
+/// it shows at once, and the window system has it when this returns.
 ///
 /// # Safety
 /// The view is open.
@@ -416,6 +419,8 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
     x: jfloat,
     y: jfloat,
     due: jlong,
+    by: jlong,
+    refresh: jlong,
 ) -> jint {
     let moves = moved(env, &moves);
     let (Some(size), Some(ground)) = (size(width, height), opaque(ground)) else {
@@ -429,7 +434,11 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
         scheme(dark),
         ground,
         Acts { moves, pulled },
-        due,
+        Due {
+            from: due,
+            by,
+            refresh,
+        },
     ) {
         Some(more) => news(view, more),
         None => -1,

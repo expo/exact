@@ -58,8 +58,9 @@ pub(super) fn live_operations<'a>(
             O::JumpIfFalse
                 if at > 0
                     && ops[at - 1].op == O::Bool
+                    // A short circuit puts the jump just before the fallback literal.
                     && !ops[..at]
-                        .iter()
+                        .iter().rev()
                         .any(|i| i.op == O::Jump && i.args[0] as usize == op.pc) =>
             {
                 let start = ops.partition_point(|i| i.pc < op.args[0] as usize);

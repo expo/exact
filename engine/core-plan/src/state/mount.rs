@@ -111,8 +111,11 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
             crate::modes::open(p, parse, window)
         }));
     }
-    if let Some(resolve) = links.styles.and_then(|s| s.font_math) {
-        core.link_font_calculations(resolve, viewport_sample.points);
+    if let Some(unit) = links
+        .styles
+        .filter(|unit| unit.font_math.is_some() || cfg!(exact_translate_math))
+    {
+        core.link_viewport(unit.font_math, viewport_sample.points);
     }
     let driver = selection::build_layout_driver(
         p,
@@ -130,7 +133,8 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
     let stateful_flag = needs_session(p, used, links.opcodes);
     // The column that carries `visibility` is a session's.
     #[cfg(not(exact_core_product))]
-    let stateful_flag = stateful_flag || links.authored() && crate::visibility::selected(used);
+    let stateful_flag =
+        stateful_flag || links.carries_visibility() && crate::visibility::selected(used);
     if SELECT & crate::MOUNTED_STYLE != 0 && links.mounts_scene() {
         session.styles = crate::baked::mount_operands(&session.plan, links, stateful_flag);
         #[cfg(exact_dials)]
@@ -284,7 +288,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
         #[cfg(not(exact_core_no_std))]
-        layout_reads: LayoutReads::of(used),
+        layout_reads: {
+            let reads = LayoutReads::of(used);
+            if reads.any && !LayoutReads::LINKED {
+                return Err(
+                    "Actions read layout. Regenerate the product links for this plan".into(),
+                );
+            }
+            reads
+        },
         #[cfg(not(exact_core_product))]
         sent: admitted
             .development
@@ -364,9 +376,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
     }
     #[cfg(not(exact_core_no_std))]
-    if DATA && links.data.is_some_and(|d| d.accounts) {
-        if let Some(data) = state.data.as_mut() {
-            let _ = data.enable_accounts();
+    if let (true, Some(link), Some(data)) = (DATA, links.data, state.data.as_mut()) {
+        if link.accounts {
+            let _ = data.enable_accounts(link.public_account);
         }
     }
     let guard_res = match state.routing() {
@@ -436,6 +448,25 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .source(core, value)
             .map_err(|e| format!("{e:?}"))?;
     }
+    if p.router.is_some()
+        && (used.contains_key("prop.navigationPresentation")
+            || !p.route_splits.is_empty()
+                && used.contains_key("prop.navigationSplit")
+                && splits::asks_width(p))
+    {
+        state.split_saved_styles.requests = Some(Box::new(splits::Requests {
+            panes: Some(Default::default()),
+            ..Default::default()
+        }));
+    }
+    #[cfg(exact_visit_visible)]
+    let cover = |state: &mut State| {
+        if let Some((slot, value)) = state.covered(p, visible::At::Launch) {
+            state.graph.slots[slot.0 as usize].value = value;
+        }
+    };
+    #[cfg(exact_visit_visible)]
+    cover(&mut state);
     if DATA {
         data::sources::<SELECT>(&mut state, core, pages, mutations)?;
     }
@@ -631,6 +662,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 .ok_or("missing guard slot")?
                 .value = value;
         }
+        #[cfg(exact_visit_visible)]
+        cover(&mut state);
         // Phase 3: evaluate remaining router-dependent derives and lifted `each` resources.
         for index in deferred_order {
             if DATA && index >= p.derives.len() {
@@ -706,8 +739,6 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             link = list::select(p, parent, link);
         }
         links.regions = Some(link);
-        let mut image = Image::<DATA>::new(&state, &changes);
-        image.questions = Some(&questions);
         let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
@@ -734,12 +765,21 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             keyed = Some(0);
             links.regions = Some(link);
         }
+        // Window selection tests the committed cells directly when reconciling keys.
+        state.project_fields = DATA
+            && p.resources.iter().any(|r| p.type_(r.ty).fields.len > 1)
+            && !(cfg!(exact_list_selection)
+                && (windowed || !regions.is_empty())
+                && crate::lists::uses_selection(p));
+        let mut image = Image::<DATA>::new(&state, &changes);
+        image.questions = Some(&questions);
         let positions =
             (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
             rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
+        image.project_fields = state.project_fields;
         image.siblings = (keyed.is_none() || beside.is_some()).then(Box::default);
         let mut render = |sites: Option<&core::cell::RefCell<_>>| {
             let hook = list::forest::row_hook::<SELECT>(sites);
@@ -759,7 +799,16 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         // Keep the renderer's vtable and the pending windows' destructors behind the same link.
         let ((rows, live, kept), windows) =
             if const { SELECT & crate::WINDOWS != 0 } && !regions.is_empty() {
-                let windows = Windows::new(regions, state.graph.clock_source() + 1, window_link);
+                let fields = if state.project_fields {
+                    p.fields.len()
+                } else {
+                    0
+                };
+                let windows = Windows::new(
+                    regions,
+                    state.graph.clock_source() + 1 + fields,
+                    window_link,
+                );
                 let unchanged = BTreeSet::new();
                 let sites = core::cell::RefCell::new(windows.sites(
                     base.expect("window link"),
@@ -850,6 +899,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             journal.append(&mut image.turn.journal);
             shared = image.shared;
             let forms = if SELECT & crate::BOUND_STYLE != 0
+                // A Boolean font shorthand marker is already a typed property.
+                && b.kind == exact_plan::BindingKind::Style
                 && (paint || matches!(field, Field::Style(..)))
                 && crate::code::Scan::scalar(&p.code_at(b.expr)).is_none()
             {
@@ -1024,17 +1075,6 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
-        if p.router.is_some()
-            && (used.contains_key("prop.navigationPresentation")
-                || !p.route_splits.is_empty()
-                    && used.contains_key("prop.navigationSplit")
-                    && splits::asks_width(p))
-        {
-            state.split_saved_styles.requests = Some(Box::new(splits::Requests {
-                panes: Some(Default::default()),
-                ..Default::default()
-            }));
-        }
         #[cfg(exact_confirm_leave)]
         if p.router.is_some() && used.contains_key("prop.confirmLeave") {
             let requests = state
@@ -1135,6 +1175,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .settle_intents(intents)
             .map_err(|e| format!("{e:?}"))?;
     }
+    #[cfg(exact_visit_visible)]
+    session.cover_visits();
     Ok(session)
 }
 

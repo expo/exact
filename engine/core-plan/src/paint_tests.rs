@@ -18,6 +18,7 @@ fn reader<'a>(plan: &'a Plan, paint: &'a paint::PaintRows, core: &'a CoreSession
     Reader {
         plan,
         windows: None,
+        geometry: None,
         paint: Some(paint),
         core,
     }
@@ -249,7 +250,16 @@ fn paint_rows_reuse_the_operation_range_for_repeated_guards() {
 #[test]
 fn layout_only_rows_do_not_call_the_paint_parser() {
     let p = plan(
-        "component App:\n  state wide = true\n  view:\n    view:\n      if wide:\n        view width=(wide ? 24 : 12) height=16\n",
+        r#"component App:
+  state wide = true
+  state size = "30%"
+  action resize(value: string):
+    size = value
+  view:
+    view:
+      if wide:
+        view width=(wide ? 24 : 12) height=size
+"#,
     );
     let unit = DYNAMIC.styles.unwrap();
     let parsed = (unit.paint.unwrap().prepare)(
@@ -261,7 +271,7 @@ fn layout_only_rows_do_not_call_the_paint_parser() {
     assert!(parsed.is_none());
     const LINKS: Links = Links {
         styles: Some(&StyleUnit {
-            parse: |_, _, _| panic!("scalar widths need no linked parser"),
+            parse: |_, _, _| panic!("numeric widths and open heights need no linked parser"),
             ..*DYNAMIC.styles.unwrap()
         }),
         ..DYNAMIC
@@ -808,4 +818,25 @@ fn a_slider_keeps_the_current_symbol_level_inline() {
     for n in [-0.1, 1.1, f64::NAN] {
         assert_eq!(choice(Value::Number(n)), None);
     }
+}
+
+#[test]
+fn touch_callout_is_neither_shared_nor_painted() {
+    let p = plan("component App:\n  view:\n    text \"Hold\" -webkit-touch-callout=\"none\"\n");
+    assert!(rows(&p).is_none());
+    boot(&p, 1, Default::default()).unwrap();
+    let guarded = plan(
+        r#"component App:
+  state on = true
+  view:
+    column:
+      if on:
+        text "Hold" -webkit-touch-callout=(on ? "none" : "default")
+"#,
+    );
+    boot(&guarded, 1, Default::default()).unwrap();
+    assert!(
+        crate::support::binding(exact_plan::BindingKind::Style, StyleId::TouchCallout as u16)
+            .is_none()
+    );
 }

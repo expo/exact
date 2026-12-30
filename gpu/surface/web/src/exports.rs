@@ -26,7 +26,7 @@ exports! {
     fn hide(s, hidden: u32) { s.hide(hidden != 0); }
     fn focus(s, focused: u32) { s.hear(Input::Focus(focused != 0)); }
     fn message(s) { s.hear_text(|text| Input::Message(text)); }
-    fn key(s, down: u32) { s.hear_text(|code| Input::Key(Key { code, down: down != 0 })); }
+    fn key(s, down: u32) { s.hear_text(|code| Input::Key(Key::new(code, down != 0))); }
     fn pointer(s, step: u32, contact: u32, button: u32, modifiers: u32, x: f32, y: f32) {
         let input = Input::Pointer(Pointer {
             phase: phase(step),
@@ -52,6 +52,7 @@ exports! {
             precise: precise != 0,
             phase: None,
             momentum: false,
+            modifiers: Modifiers::default(),
         }));
     }
     fn pinch(s, step: u32, x: f32, y: f32, scale: f32) {

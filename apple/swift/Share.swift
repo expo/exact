@@ -1,6 +1,10 @@
 import LinkPresentation
 import UIKit
 
+@MainActor private func barPopoverSource(_ item: some UIBarButtonItem)
+  -> UIPopoverPresentationControllerSourceItem
+{ item }
+
 @MainActor func shareCommands(_: SessionView) -> AppleShareDecoder {
   AppleShareDecoder()
 }
@@ -64,78 +68,165 @@ extension AppleShareDecoder {
     let request = read(kind, argument)
     guard kind == 15 else { return }
     let ticket = takeTicket()
-    guard let request, let (presenter, sheet) = request.activity(in: host) else {
+    guard let request, let (presenter, sheet) = request.activity(in: host, ticket: ticket) else {
       host.observeShare(ticket, nil)
       AppleShareDecoder.refused()
       return
     }
-    host.observeShare(ticket, sheet)
     presenter.present(sheet, animated: true)
   }
 }
 
+@MainActor private func shareLayer<T>(_: T, _: UInt32) -> CALayer? { nil }
+@MainActor private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
+
+@MainActor private struct SharePictureSource {
+  /// The view that a popover can point at, and the box in it that a picture without a view fills.
+  let anchor: (view: UIView, box: CGRect?)
+  let render: () -> UIImage
+
+  init?(_ host: SessionView, _ id: UInt32, _ window: UIWindow) {
+    if let view = host.mountedPictureView(id, in: window) {
+      guard pictureReady(view) else { return nil }
+      anchor = (view, nil)
+      render = { renderSharePicture(view) }
+      return
+    }
+    guard host.views[id] == nil, let scene = host.snapshot,
+      let (parent, frame) = host.placement(id), parent.window === window, !frame.isEmpty
+    else { return nil }
+    var ancestor: UIView? = parent
+    while let view = ancestor {
+      if view.isHidden || view.alpha <= 0 { return nil }
+      ancestor = view.superview
+    }
+    let layers = scene.pictureParts(
+      id, in: parent.layer.sublayers ?? [], view: { host.views[$0]?.layer },
+      paint: { outerShadowLayers(host, $0) + [shareLayer(host, $0)].compactMap { $0 } }
+    )
+    .filter { !$0.isHidden && $0.opacity > 0 }
+    .sorted { $0.zPosition < $1.zPosition }
+    guard !layers.isEmpty,
+      layers.allSatisfy({ ($0.delegate as? UIView).map(pictureReady) ?? true })
+    else { return nil }
+    anchor = (parent, frame)
+    render = {
+      let format = UIGraphicsImageRendererFormat.preferred()
+      format.scale = parent.traitCollection.displayScale
+      return UIGraphicsImageRenderer(bounds: frame, format: format).image { output in
+        for layer in layers { draw(layer, in: output.cgContext) }
+      }
+    }
+  }
+}
+
+/// Draws a layer where its superlayer shows it.
+@MainActor private func draw(_ layer: CALayer, in context: CGContext) {
+  context.saveGState()
+  defer { context.restoreGState() }
+  let bounds = layer.bounds
+  context.translateBy(x: layer.position.x, y: layer.position.y)
+  context.concatenate(layer.affineTransform())
+  context.translateBy(
+    x: -bounds.minX - layer.anchorPoint.x * bounds.width,
+    y: -bounds.minY - layer.anchorPoint.y * bounds.height)
+  if let view = layer.delegate as? UIView {
+    renderSharePicture(view).draw(in: bounds)
+    // UIKit's picture of a view ends at its bounds. The layer adds only what overflows them,
+    // because it ignores the `zPosition` of its sublayers.
+    context.addRect(context.boundingBoxOfClipPath)
+    context.addRect(bounds)
+    context.clip(using: .evenOdd)
+  }
+  layer.render(in: context)
+}
+
 extension AppleShareDecoder.Request {
-  @MainActor func activity(in host: SessionView) -> (UIViewController, UIActivityViewController)? {
+  @MainActor func activity(in host: SessionView, ticket: UInt64? = nil) -> (
+    UIViewController, UIActivityViewController
+  )? {
     guard let window = host.window, !window.isHidden, var items = initialItems() else { return nil }
     func mounted(_ id: UInt32) -> UIView? { host.mountedPictureView(id, in: window) }
     var owner = origin.flatMap(mounted)
-    var source = owner.flatMap { visible($0, in: window) ? $0 : nil }
-    var views: [UIView] = []
+    var source = owner.flatMap { visible($0, in: window) == nil ? nil : ($0, nil as CGRect?) }
+    var images: [SharePictureSource] = []
     for id in pictures {
-      guard let view = mounted(id), pictureReady(view) else { return nil }
-      views.append(view)
+      guard let image = SharePictureSource(host, id, window) else { return nil }
+      images.append(image)
+      let (view, box) = image.anchor
       if owner == nil { owner = view }
-      if source == nil, visible(view, in: window) { source = view }
+      if source == nil, let shown = visible(view, box, in: window) {
+        source = (view, box == nil ? nil : shown)
+      }
     }
-    guard !items.isEmpty || !views.isEmpty else { return nil }
-    var shown: UIView?
-    if let id = preview.node {
-      guard let view = mounted(id), pictureReady(view) else { return nil }
-      shown = view
-    }
+    let shown = preview.node.flatMap { SharePictureSource(host, $0, window) }
+    guard preview.node == nil || shown != nil else { return nil }
     let bar = origin.flatMap { host.sharingBarItem($0, in: window) }
-    var responder: UIResponder? = source ?? owner ?? host
+    var responder: UIResponder? = source?.0 ?? owner ?? host
     while let next = responder, !(next is UIViewController) { responder = next.next }
     guard let presenter = bar?.0 ?? (responder as? UIViewController),
       let container = presenter.viewIfLoaded, container.window === window,
       !presenter.isBeingDismissed, !presenter.isBeingPresented,
       presenter.presentedViewController == nil
     else { return nil }
-    for view in views {
-      items.append(renderSharePicture(view))
+    for image in images { items.append(image.render()) }
+    let retire: (@MainActor () -> Void)?
+    do {
+      retire = try files.insert(
+        into: &items, pictures: images.count, mac: false, item: files.activityFile)
+    } catch {
+      return nil
     }
-    let picture = shown.map(renderSharePicture)
+    guard !items.isEmpty else { return nil }
+    let picture = shown?.render()
     let sheet =
       excerpt.sheet(items, title, picture)
       ?? UIActivityViewController(
         activityItems: items.map { ActivityItem($0, title, picture) }, applicationActivities: nil)
     if let popover = sheet.popoverPresentationController {
-      anchor(popover, in: container, source: source, button: bar?.1)
+      anchor(popover, in: container, source: source?.0, box: source?.1, button: bar?.1)
+    }
+    host.observeShare(ticket, sheet)
+    if let retire {
+      let answer = sheet.completionWithItemsHandler
+      sheet.completionWithItemsHandler = { @Sendable activity, completed, returned, error in
+        DispatchQueue.main.async { retire() }
+        answer?(activity, completed, returned, error)
+      }
     }
     return (presenter, sheet)
   }
 
-  @MainActor private func visible(_ source: UIView, in container: UIView) -> Bool {
-    var rect = source.bounds
+  /// The part of a view, or of a box in it, that no ancestor and not the window cuts off.
+  @MainActor private func visible(_ source: UIView, _ box: CGRect? = nil, in window: UIView)
+    -> CGRect?
+  {
+    var rect = box ?? source.bounds
     var view = source
-    while view !== container {
-      guard let parent = view.superview else { return false }
+    if box != nil, view.clipsToBounds || view is UIScrollView {
+      rect = rect.intersection(view.bounds)
+    }
+    while view !== window {
+      guard !rect.isEmpty, let parent = view.superview else { return nil }
       rect = view.convert(rect, to: parent)
       if parent.clipsToBounds || parent is UIScrollView {
         rect = rect.intersection(parent.bounds)
-        if rect.isEmpty { return false }
       }
       view = parent
     }
-    return container.bounds.intersects(rect)
+    rect = rect.intersection(window.bounds)
+    return rect.isEmpty ? nil : source.convert(rect, from: window)
   }
 
   @MainActor func anchor(
     _ popover: UIPopoverPresentationController, in container: UIView,
-    source: UIView?, button: UIBarButtonItem?
+    source: UIView?, box: CGRect? = nil, button: UIBarButtonItem?
   ) {
     if let button {
-      popover.sourceItem = button
+      popover.sourceItem = barPopoverSource(button)
+    } else if let source, let box {
+      popover.sourceView = source
+      popover.sourceRect = box
     } else if let source {
       popover.sourceItem = source
     } else {

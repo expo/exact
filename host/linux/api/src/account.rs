@@ -57,6 +57,9 @@ pub fn profile_matches(body: &[u8], expected: &str) -> bool {
 pub struct Account {
     pub auth: AuthConfig,
     pub project: Option<String>,
+    #[cfg(feature = "providers")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked: Option<Linking>,
     #[serde(skip)]
     pub envelope: Vec<u8>,
     #[cfg(feature = "script")]
@@ -64,14 +67,42 @@ pub struct Account {
     pub module: Option<Vec<u8>>,
 }
 
+/// What a presenter that the app builds adds to the record.
+#[cfg(feature = "providers")]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Linking {
+    /// As [`providers::Linked::input`].
+    pub input: [u8; 32],
+    pub script: bool,
+}
+
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
+    // A prebuilt presenter links no clipboard, and `plan` has refused one there.
+    #[cfg(feature = "providers")]
+    let window = providers::links(plan);
+    #[cfg(not(feature = "providers"))]
+    let window = window_links(plan);
     exact_core_plan::Links {
         data: exact_core_link::development(plan, exact_core_plan::StyleColumn::Neutral, true).data,
-        ..window_links(plan)
+        ..window
     }
 }
 
 impl Account {
+    /// Whether the app builds the presenter, which then links the clipboard.
+    pub(super) fn is_linked(&self) -> bool {
+        #[cfg(feature = "providers")]
+        return self.linked.is_some();
+        #[cfg(not(feature = "providers"))]
+        false
+    }
+
+    #[cfg(all(feature = "providers", feature = "script"))]
+    pub(super) fn scripted(&self) -> bool {
+        self.linked.as_ref().is_some_and(|linked| linked.script)
+    }
+
     pub(super) fn encode(&self, bytes: &mut Vec<u8>) -> Result<(), String> {
         serde_json::to_writer(&mut *bytes, self).map_err(|e| e.to_string())?;
         bytes.push(b'\n');
@@ -179,7 +210,9 @@ impl Account {
         }
         #[cfg(feature = "script")]
         if let Some(module) = &self.module {
-            if !exact_core_plan::has_app_sources(plan) || !plan.modules.is_empty() {
+            if !exact_core_plan::has_app_sources(plan)
+                || !self.is_linked() && !plan.modules.is_empty()
+            {
                 return Err("Use declared application calls without native modules for Linux account scripts.".into());
             }
             script::verify(plan, module, &[])?;
@@ -193,8 +226,11 @@ impl Account {
             {
                 continue;
             }
-            let native = exact_plan::is_account_source(name)
-                || matches!(name, "exactTime" | "exactViewport");
+            // `providers::check_modules` reads what these call.
+            let module = self.is_linked() && plan.module_named(name).is_some();
+            let native = module
+                || exact_plan::is_account_source(name)
+                || matches!(name, "exactTime" | "exactViewport" | exact_plan::FRAMES);
             let requests = plan
                 .fetches
                 .iter()
@@ -239,6 +275,28 @@ pub fn describe(
         dev,
         #[cfg(feature = "script")]
         None,
+        #[cfg(feature = "providers")]
+        None,
+        "",
+    )
+}
+
+/// As [`describe`], with the compiled functions of the app's `app.ts`.
+#[cfg(feature = "script")]
+pub fn describe_script(
+    root: &Path,
+    envelope: Vec<u8>,
+    auth: AuthConfig,
+    module: Option<Vec<u8>>,
+) -> Result<(App, Plan), Refusals> {
+    prepare(
+        root,
+        envelope,
+        auth,
+        false,
+        module,
+        #[cfg(feature = "providers")]
+        None,
         "",
     )
 }
@@ -249,6 +307,7 @@ pub fn prepare(
     auth: AuthConfig,
     dev: bool,
     #[cfg(feature = "script")] module: Option<Vec<u8>>,
+    #[cfg(feature = "providers")] linked: Option<[u8; 32]>,
     streams: &str,
 ) -> Result<(App, Plan), Refusals> {
     let project = if dev {
@@ -263,6 +322,14 @@ pub fn prepare(
     let account = Account {
         auth,
         project,
+        #[cfg(feature = "providers")]
+        linked: linked.map(|input| Linking {
+            input,
+            #[cfg(feature = "script")]
+            script: module.is_some(),
+            #[cfg(not(feature = "script"))]
+            script: false,
+        }),
         envelope,
         #[cfg(feature = "script")]
         module,
@@ -295,10 +362,13 @@ pub fn decode_with_plan(bytes: &[u8]) -> Result<(App, Plan), String> {
         serde_json::from_slice(&payload[..split]).map_err(|_| "Invalid Linux account record")?;
     let bytes = &payload[split + 1..];
     #[cfg(feature = "script")]
-    let bytes = if header
+    let scripted = header
         .protocol
-        .starts_with(&Provider::AccountScript.protocol())
-    {
+        .starts_with(&Provider::AccountScript.protocol());
+    #[cfg(all(feature = "script", feature = "providers"))]
+    let scripted = scripted || account.scripted();
+    #[cfg(feature = "script")]
+    let bytes = if scripted {
         let (envelope, module) = script::split_module(bytes)?;
         account.module = Some(module.to_vec());
         envelope

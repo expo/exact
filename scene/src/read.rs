@@ -279,6 +279,29 @@ impl Snapshot {
         self.inert_reading(node, None, self.authored_inert != 0)
     }
 
+    /// As `inert`, with the parent's answer from this same snapshot and modal state.
+    #[inline]
+    pub fn inert_with_parent(&self, node: u32, parent: impl FnOnce(u32) -> bool) -> bool {
+        if self.has_coverage() {
+            // A layer can escape a bar, and a modal stops authored inheritance but
+            // not entry coverage. The parent's one bit cannot distinguish the two.
+            #[cfg(exact_native)]
+            if self.is_layer(node) {
+                return self.inert(node);
+            }
+            if self.modal_root(node) {
+                return self.inert(node);
+            }
+            if self.covered_at(node, node, None, None) {
+                return true;
+            }
+        } else if !self.has_authored_inert() {
+            return false;
+        }
+        self.item(node)
+            .is_some_and(|item| self.authored_in_walk(item, self.parent(node).is_some_and(parent)))
+    }
+
     #[cfg(debug_assertions)]
     #[doc(hidden)]
     pub fn counted_inert(&self, node: u32, work: &core::cell::Cell<[usize; 3]>) -> bool {
@@ -329,6 +352,16 @@ impl Snapshot {
     /// Whether a later entry or a platform cover hides this part of the scene.
     pub fn navigation_covered(&self, node: u32) -> bool {
         self.inert_reading(node, None, false)
+    }
+
+    /// Whether a cover starts at `node`. It hides all in the node except a dialog or popover, so a
+    /// walk from the root that leaves those out needs no `navigation_covered` of each node.
+    pub fn starts_cover(&self, node: u32) -> bool {
+        #[cfg(exact_native)]
+        if self.has_covered() && self.bar_replaces(node) {
+            return true;
+        }
+        self.covered.contains(&node)
     }
 
     /// Nodes where a cover starts. A retained tree can hide the subtree there. Where native bars
@@ -701,12 +734,15 @@ impl Snapshot {
 
     /// A frame in window coordinates before live scrolling or transforms.
     pub fn window_frame(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
-        let n = self.item(node)?.node;
-        let (mut x, mut y, mut at) = (n.x, n.y, node);
-        while let Some(p) = self.parent(at) {
-            let n = self.item(p)?.node;
-            (x, y, at) = (x + n.x, y + n.y, p);
-        }
+        let n = &self.item(node)?.node;
+        // Origins add up from the root, as a walk and `scroll_clip` add them.
+        let (x, y) = match self.parent(node) {
+            Some(parent) => {
+                let (x, y, ..) = self.window_frame(parent)?;
+                (x + n.x, y + n.y)
+            }
+            None => (n.x, n.y),
+        };
         Some((x, y, n.width, n.height))
     }
 
@@ -1267,6 +1303,8 @@ mod authored_inert_tests {
         let order = scene.reading_order();
         for id in 1..=7 {
             assert_eq!(order.contains(&id), !scene.inert(id), "node {id} in {order:?}");
+            let inherited = scene.inert_with_parent(id, |parent| scene.inert(parent));
+            assert_eq!(order.contains(&id), !inherited, "node {id} in {order:?}");
         }
         let takes = |&(id, y): &(u32, f32)| {
             let takes = scene.accepts_target(&Target::new(1, id, 1));

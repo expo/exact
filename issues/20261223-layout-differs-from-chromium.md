@@ -104,7 +104,9 @@ grows. Chromium then breaks the column's line at its content height, and the col
   What an item over several tracks adds to them is shared the same way.
 - Grid lanes are never less than 0px high (CSS Sizing 3 §2.1). In Chromium, items whose negative
   margins take more than the gap after them give their lanes a negative automatic height, which moves
-  the boxes below up. At -1px it also drops their `min-height`.
+  the boxes below up. At -1px it also drops their `min-height`. The negative height is taken from the
+  lanes' padding too: with `padding: 2px` around an empty item with `margin-top: -3px` they are 1px high there,
+  and 4px here.
 - `justify-self: baseline` leaves an item's percentage margins and padding to resolve against its area
   (CSS Box 4 §3, §4). Chromium lays such an item out with the size it had while they were unknown: with
   `margin-bottom: 10%` in a row 74px high and 320px wide it stretches to 74px, not to 42px. The same
@@ -120,7 +122,27 @@ grows. Chromium then breaks the column's line at its content height, and the col
   and in Firefox. This is about 1 of 10,000 trees with flex at the root.
 - An item of a wrapping flex column that does not stretch fits its content into the container's width
   (CSS Flexbox 1 §9.4, step 7). In Chromium it can be as wide as its line: next to a box 150px wide in a
-  column 136px wide, a 200px text is 150px wide there, and 136px here and in Firefox.
+  column 136px wide, a 200px text is 150px wide there, and 136px here and in Firefox. Vertical text in a
+  wrapping row does the same with its height: beside a box 80px high in a row 50px high, `abcd ab` with letters
+  10px long is 70px high there, and 50px here and in Firefox.
+- A wrapping column is measured for its width in the lines that its items make (CSS Flexbox 1 §9.3, step 5, and
+  §9.9.2), and an image's content is as high as the image is by nature. While Chromium measures such a column,
+  it takes the `height` of an image that has a ratio and no width for the height of its content. That changes
+  the image's automatic minimum, and its flex base where a percentage `flex-basis` has nothing to refer to yet.
+  Chromium then lays the image out by its natural height, as here. Firefox measures the column as if it had one
+  line. The width of the column in three examples:
+
+  | Column | Items | Here | Chromium | Firefox |
+  |---|---|---|---|---|
+  | `height: 120px; row-gap: 10px` | a box with `flex-basis: 60px`, an image of 100 by 30px with `flex-basis: 30px; height: 60px`, a box of 44 by 30px | 244px | 200px | 200px |
+  | `max-height: 40px` | an image with `width: 20px` that has no natural size, an image of 40 by 60px with `flex-basis: 50%; height: 40px` | 46.7px | 26.7px | 26.7px |
+  | `max-height: 40px` | a box of 20 by 5px, an image of 40 by 20px with `flex-basis: 50%; height: 40px` | 80px | 100px | 80px |
+
+  In the first two both browsers are narrower, each for its own reason: with a box of 200 by 60px in place of the
+  image of the first, Chromium has 244px too. In the third the items end in one line, and Chromium's column is
+  wider than that line. Of 3,000 random pages with a wrapping column around images, boxes and texts, 83 differ in
+  this way. Firefox agrees with Exact on 60 of them and with Chromium on 2. Of 6,000 pages that also have ratios
+  and padding, 129 differ, and Firefox agrees with Exact on 67 and with Chromium on 10.
 - A scroll bar takes no room, as on iOS, Android and a Mac with a trackpad, where it is drawn over
   the content. Chromium on Linux and Windows takes 15px from a box with `overflow: scroll`, and from one
   with `overflow: auto` whose content is larger. Whether hosts with such bars should take the room is
@@ -158,6 +180,10 @@ does not align blocks with `justify-self`, and where it differs from both the li
   - In a row directly in a block, the inner box is 60px high, as in Chromium. In Firefox it is 127.5px high.
   - In a row that is an item of a column, a row or a grid, it is 127.5px high, as in Firefox. In Chromium
     it is 60px high.
+  - A percentage `flex-basis` of an item in a column with a ratio does the same. A column 160px wide at 1:1 holds
+    a box of `flex: 0 0 100%` and 16px of text, and stands in a row that is an item of a column. The box is 176px
+    high, as in Firefox, and 160px in Chromium. In a row directly in a block, it is 160px, as in Chromium. Of 324
+    such pages, 116 differ from Chromium, and all have Firefox's boxes.
 - A box with a ratio, a width of its own and a flex basis widens its row by its automatic minimum, which
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide
@@ -170,8 +196,38 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - A grid item keeps the width that it had before its row was sized, without its percentage `min-height`, also
   where it has a height and a ratio. In Chromium one tree of 400,000 differs: a grid 80px high at 1:2 with
   `min-height: 100%` and `repeat(auto-fit, minmax(30px, 1fr))` columns is 60px wide there, and 40px here and
-  in Firefox.
+  in Firefox. With `min-height: 80px`, the same size, it is 40px wide in Chromium too.
+- A grid with `aspect-ratio: 1; min-height: 25%` in a column 100px high that does not stretch, around a box at 3:2, is
+  37.5px wide and high here, and 25px in both browsers. The size of the box from the minimum height widens the
+  grid. Chromium does the same in the three cases beside it: with `min-height: 25px`, in a row, and without the
+  ratio the grid is 37.5px wide there and here. Probably Chromium measures the flex base size without the
+  percentage; its code was not read. In Firefox the box takes no size from the minimum height in any of the
+  four. In a grid with `align-items: start; justify-items: start` it is the other way round: such a grid is
+  25px wide here and in Firefox, and 37.5px in Chromium.
+- `1fr` written several times in a row sizes as `repeat()` of it does, in a grid as wide as its content. An item of
+  180px across seven such columns makes the grid 180px wide, here, in Firefox and in Chromium with `repeat(7, 1fr)`.
+  With `1fr 1fr 1fr 1fr 1fr 1fr 1fr` it is 179.98px wide in Chromium, and a text of 180px breaks there.
+  An item of a given width makes such a grid wider there, as each column is rounded up: an item of 67 units of 1/64 px
+  across `1fr 1fr 1fr` gives 69 units in Chromium, and 67 here and with `repeat(3, 1fr)` in Chromium. Firefox gives
+  67.2 with both, as it counts in 1/60 px.
+- Between columns of `minmax(0, 1fr)` that each hold an item, Chromium loses a unit of 1/64 px. An item of 14 units
+  across three of them gets a grid of 13 there, and of 14 here. With 65 units it is 64 there and 65 here.
+- Many rows under several items of different heights add up their roundings, up to 1/64 px for each row. With
+  `repeat(200, auto)` rows under items of 20px and 21px a grid is 21.38px high here, and 21px in both browsers.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
+- Open, not intended: a grid of `min-height: 100%` in a row that grows in a column and is not stretched
+  across it takes its width from the ratio of a box in it.
+
+  ```html
+  <div style="display: flex; flex-direction: column; height: 112px; align-items: center">
+    <div style="display: flex; flex-grow: 1; align-items: flex-start">
+      <div style="display: grid; min-height: 100%; grid-template-columns: 1fr">
+        <div style="aspect-ratio: 2/1"></div>
+  ```
+
+  The grid and the row are 224px wide here, and 0px in Chromium and in Firefox. Chromium gives 224px too
+  with `height: 112px` on the row in place of `flex-grow`, with `height: 100%` on the grid, or with
+  `align-items: flex-start` on the column and none on the row. Firefox gives 0px in these as well.
 - An image keeps its natural size where no limit changes it (CSS 2.2 §§10.3.2, 10.6.2), also when that
   is a fraction of a pixel, as in some SVG files. Chromium takes the width back from the rounded height,
   and in some containers the height from the rounded width first. An image of 40 by 30.01px in a block is
@@ -197,6 +253,20 @@ does not align blocks with `justify-self`, and where it differs from both the li
   | in a row as wide as its content, beside a text of 40 by 16px | 40 by 80px | 0 by 16px |
   | the same row, stretched by a row of automatic height | 40 by 80px | 8 by 16px |
 
+- An image without a source keeps the place that its `aspect-ratio` gives it, as one that has not loaded does.
+  With `alt=""` and no width, height or stretching column, both browsers give it none, since it stands for
+  nothing (HTML §15.4.2). `image(alt="", aspect-ratio="3")` in a box 120px wide is 120 by 40px on native hosts,
+  and 0 by 0px on the web. So a row that has no picture yet does not collapse. With a text for `alt` the
+  browsers show the text, and the image is as large as that. The layout does not know the `alt`.
+- In a column, an image with a percentage `height` has an automatic minimum height, also before it has loaded
+  if it has an `aspect-ratio` (CSS Flexbox 1 §4.5). In Firefox it has none. With
+  `width: 90px; flex-basis: 20px; height: 50%` at 1:1, in a column of automatic height, the image is 90px high
+  here and in Chromium, and 20px in Firefox. Without the `height` it is 90px high there too.
+- An image that has not loaded, with an `aspect-ratio` and a percentage `height`, keeps its place in a column
+  here and in neither browser, each for its own reason above: it is empty in Chromium until it has loaded, and
+  has no automatic minimum height in Firefox. In `<div style="width: 150px; display: flex; flex-flow: column wrap">`,
+  `<img style="flex-basis: 0px; aspect-ratio: 1/1; height: 50%">` is 150 by 150px here, and 150 by 0px in both.
+
 One case is wrong here, since Firefox agrees with Chromium: an image with `width: min-content` and a
 percentage maximum, directly in a wrapping column that has a maximum height and is as wide as its content.
 The image of 40 by 20px at `max-width: 50%` is 20px wide in both browsers, and 7.5px here beside a box of
@@ -214,20 +284,37 @@ flex container:
 ```
 
 With an image of 40 by 20px the grid is 40px wide in both browsers and 200px here. Of 9,000 random pages made for
-such heights 9 differ through this. A cure was built and not kept:
+such heights 12 differ from both browsers, all through this. A cure was built and not kept:
 
 - The question for an item's layout must say that the height came late, in the general solver, and the fast path
   must leave such an item to it. If any item with a percentage height and an image or a ratio counts, pages leave
   the fast path, `chat-mac` of the benchmark trees among them. A count of the grids in question in `SubtreeHints`
   prevents that: none of 204 pages leaves it.
-- With that count a resize costs 0.4 to 0.64% more on 5 of the 204 pages.
+- With that count a resize costs 0.4 to 0.7% more on 5 of the 204 pages.
 - The fast path must decline items of rows too, not only of columns. A row of `min-height: 60px` around a flex
   container of `width: 120px` stayed on it and came out too wide.
 - No test was found that fails if an edit does not tell the boxes above that such a grid came or went.
 
-Wrapping columns around a grid with a percentage `min-height` can have another width than in both browsers
-too: 5 of the same 9,000 pages. A column of `height: 60px` around a block and in it a grid, both with `min-height: 100%`, around a square,
-beside a box 50px high, gives the block 160px in both browsers and 190px here.
+A wrapping column with a height of its own is another gap. A column of `height: 60px` holds a box 50px high and
+a block with `min-height: 100%`, and in the block is a grid with `min-height: 100%` around a square. The block
+is 160px wide in both browsers and 190px here. None of the 9,000 pages has this shape.
+
+A third gap is a wrapping column with a ratio, in a row that shrinks it, where the row stands in a column of a
+definite height:
+
+```html
+<div style="display: flex">
+  <div style="display: flex; flex-direction: column; width: 8px">
+    <div style="display: flex">
+      <div style="display: flex; flex-flow: column wrap; aspect-ratio: 3/1; min-width: 2px">
+        <div style="width: 8px; height: 16px"></div>
+        <div></div>
+```
+
+Both browsers break the lines in the height that the ratio gives, 2.67px, and then make the box 16px high, so the
+empty box starts a second line at 8px. Here the row's height of 16px counts as definite, the lines are broken in
+it, and the empty box is below the first. 10 of 60 pages made for this differ from both browsers. With
+`width: 40px` Chromium has one line, as here, and Firefox two. No cure was tried.
 
 Not settled, since all three differ and the specification leaves it open, one tree each unless it says
 otherwise:
@@ -312,18 +399,41 @@ This is a gap and not a choice. It shows where such a text is narrower than its 
 - It is rare: of about 17,000 texts on 204 pages, 9 are a flex row or a grid, and 3 of those are narrower than
   their longest word. Each of the 3 is a single word, whose height is right.
 
+## Grids at a maximum height in a column
+
+Here Exact follows Chromium and not the specification. This is not settled.
+
+- In a column of automatic height, a grid with `max-height: 20px` holds an item with `overflow: hidden` around a
+  box 40px high, and a second item 10px high. If the grid's own height is `auto`, a percentage or `max-content`,
+  Chromium and Exact keep the first item at 40px. Firefox makes it 10px.
+- CSS Grid 2 §12.6 supports Firefox: if the grid would be larger than its `max-height` allows, its rows are sized
+  again for that height. Chromium and Exact do so too if the grid also has a definite height, such as
+  `height: 120px`.
+
 ## Vertical text
 
+- Here Exact follows Chromium and not the specification. A grid with `max-height: 60px` holds an item with
+  `min-height: 30px` around a box 200px high. CSS Grid 2 §12.6 grows the row to 60px only, Chromium and Exact to
+  200px. They keep to the 60px if the item holds vertical text, a wrapping column, a picture or a box with a ratio
+  whose width it asks for and whose height follows the row.
 - `height: 50%` on vertical text in an automatic block that is an item of a column or of a grid 200px high: Chromium
   gives half of the page's height. Exact and Firefox give a quarter, since the item's own height, half of the page's,
   is definite once it is laid out (CSS Flexbox §9.8).
 - In an automatic block in a scroller 200px high, Exact and Chromium give such text half of the page's height. Firefox
   gives 100px, and CSS Writing Modes 4 §7.3.1 agrees with it: the nearest scrollport counts before the page.
+- The height that an item gets in a column with a height of its own is definite (CSS Flexbox 1 §9.8), so vertical
+  text in the item breaks at it: `abc abcd` in an item with `min-height: 0`, in a column 60px high, is 60px high
+  here. If that column is an item of a column of automatic height, the text is 80px high in both browsers. If it is
+  in a block, or in a column with a height, Chromium has 60px too, and Firefox 80px.
 
 ## Tables
 
 - A box that is narrower than the caption around it stands at the caption's start. Chromium centers it,
   and Firefox does not.
+- A table with a ratio and a maximum height below the height of its rows, in a wrapping column, takes its width
+  from its rows: with `aspect-ratio: 3; max-height: 20px` and rows of 60px it is 180px wide in a column 100px
+  wide. In Chromium and Firefox it is as wide as the column. With `align-items: flex-start` all three differ:
+  Chromium takes the width from the maximum height, 60px, and Firefox from the content.
 
 ## Out of an app's reach
 
@@ -334,6 +444,11 @@ can make does this: a removed row takes everything in it along (`retire_row` in
 A grid in a block of vertical text fills the width of that block. In Chromium and Firefox it is as wide
 as its content (CSS Writing Modes 4 §7.3). An app cannot show this: Contract takes `writing-mode` on a
 `text` only, and core-layout lays out every box as horizontal.
+
+A vertical flex column or grid in a horizontal row is measured for its width before its height is known. In a
+row with `max-height: 60px`, a vertical grid around five vertical words of 40px is 16px wide here and 80px in
+Chromium and Firefox. A vertical column around a box of 90 by 90px and one with `aspect-ratio: 1` has no width
+for the second. An app cannot show this either, for the same reason.
 
 A block with a height of its own in a box with `-webkit-line-clamp` is cut to the clamped lines
 (`layout/block/src/clamp.rs`): with a height of 50px, 9px of it padding below, and 3px of padding around it, the

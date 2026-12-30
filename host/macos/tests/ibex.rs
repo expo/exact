@@ -68,10 +68,17 @@ fn seeded_mac_uses_one_carrier_only_for_app_sources() {
             assert_eq!(args.iter().any(|a| a.contains("ibex-carrier")), expected);
             assert_eq!(header.contains("exact_mac_calls_pump"), expected);
             assert_eq!(swift.contains("MacCalls.start("), expected);
-            assert_eq!(swift.contains("app.ibc"), expected);
+            // A development app can lose its script while it runs, so only a release says it is missing.
+            assert_eq!(swift.contains("Missing app.ibc"), expected && release);
             assert!(!header.contains("exact_http_sender_install"));
             if expected {
                 assert!(swift.contains("func installIbexHTTP"));
+                assert!(swift.contains("func installIbexSockets"));
+                let mut socket = selected.clone();
+                socket.archive_plan.app_socket = true;
+                let (linked, code) = emit_links(&socket);
+                assert!(linked.contains("exact_actor_socket_install"));
+                assert!(!code.contains("func installIbexSockets"));
                 let mut http = selected.clone();
                 http.archive_plan.app_http = true;
                 let (linked, code) = emit_links(&http);

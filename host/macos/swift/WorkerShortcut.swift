@@ -1,3 +1,5 @@
+@inline(__always) private func previewForwardsKeys<T>(_: T, _: NSWindow) -> Bool { false }
+
 // Keep the original events for AppKit's input manager, including dead keys and composition.
 struct AppShortcutInput {
   private var next: UInt64 = 0
@@ -58,7 +60,9 @@ struct AppShortcutInput {
 
   @MainActor static func keyWindow(_ host: SessionView) -> NSWindow? {
     guard let window = macInputWindow(host) else { return nil }
-    if window === host.window && !host.isWindowKey { return nil }
+    if window === host.window && !host.isWindowKey && !previewForwardsKeys(host, window) {
+      return nil
+    }
     return window
   }
 

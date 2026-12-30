@@ -53,15 +53,15 @@ Verbs:
   test             Run Contract tests in fresh sessions.
   verify           Check hostless app facts and print a receipt.
   update           Move the app's toolchain pin to the qualified release.
-  dev              Preview the app with live reload and platform shortcuts.
+  dev              Reload the app on save.
   fmt              Format a Contract source file without changing literal spelling.
   lsp              Serve Contract editors over standard input and output.
-  check            Check Contract files and host admission or emit editor grammars.
+  check            Check Contract and hosts or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
-  build            Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
-  keys             Create an offline trust root and release keys.
-  sign             Sign an approved update manifest offline.
+  build            Build an app.
+  keys             Create a trust root and release keys.
+  sign             Sign an update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
@@ -1189,26 +1189,29 @@ Its result, when it passes:
 ### `dev`
 
 ```text
-exact dev: Preview the app with live reload and platform shortcuts.
+exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
+Usage: exact dev [host] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--agent-input] [--lan]
 
-Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
-or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
-On Mac, w starts the server. Linux and Windows restart on valid edits with
-separate development data.
+w web (loopback), i iOS, I pick Simulator, m Mac, r rebuild, l logs, q quit.
+Linux and Windows restart on valid edits with separate data.
+For show, inspect, requests, press and type, name ios or macos if both
+are shared. Press a to toggle input for the last Apple app opened.
+iOS also supports scroll, back, style, lookup and wait.
 
-Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
+Hosts: web, ios, macos, android, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
-  --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
-  --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
+  --port <integer>  optional. HTTP port (default 8765–8864, 0 for any).
+  --data-dir <string>  optional. Existing folder for Mac Swift providers.
+  --preview <string>  optional. Named preview on macOS or the iOS Simulator.
+  --sim <string>  optional. Simulator UDID, exact name or unique iOS substring.
 Flags:
-  --pick            Choose an iOS Simulator before launch.
-  --no-interactive  Disable TTY single-key controls and interactive pickers.
-  --once            Build for the selected host (default web) and exit without launching.
-  --lan             Share the web preview on a trusted private IPv4 network.
+  --pick            Pick an iOS Simulator.
+  --no-interactive  Disable keys and pickers.
+  --once            Build without launching (default web).
+  --agent-input     Allow input on ios or macos.
+  --lan             Share web on a trusted IPv4 LAN.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -1228,6 +1231,7 @@ Its result, when it passes:
         "web",
         "ios",
         "macos",
+        "android",
         "linux",
         "windows",
         null
@@ -1277,7 +1281,7 @@ Its result, when it passes:
       ]
     },
     "url": {
-      "description": "Loopback URL served by `exact dev`, or null under `--once`.",
+      "description": "Web preview URL from `EXACT_DEV_PUBLIC_URL` or the loopback default. Null when no web server starts, including under `--once`.",
       "type": [
         "string",
         "null"
@@ -1303,32 +1307,32 @@ exact module: Manage modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
-`install NAME` providers
+`test NAME` runs Swift tests in modules/NAME/tests on Mac.
+`install NAME`
 Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
-iOS scenes
+iOS reading-editor, scenes
 Android documents
 Web camera, maps
-Windows global-shortcuts, screen-capture
-Linux process
+Windows global-shortcuts, screen-capture, screenshots
+Mac/Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
-Mac/Windows desktop-window, window-capture
+Mac/Windows desktop-window, global-pointer, login-item, window-capture
 Apple/Android storage
-Apple/Android/web audio, microphone
+Apple/Android/web audio, kv-storage, microphone, speech-synthesis
 iOS/Android/web midi
 Apple/web gamepad, reading-text
-Apple/Android/web speech-synthesis
 `inspect HOST` lists members and grants.
 
 Hosts: none; it takes no host.
-Target: <action>, required. Use new, install or inspect.
+Target: <action>, required. new, install, test or inspect.
 Arguments:
   <name>  required. Name or host (ios, android, macos, web).
   --receipt <string>  optional. New file for inspect's push candidate.
-  --app <string>  optional. The app directory.
+  --app <string>  optional. App directory.
 Global flags: --json, --strict, --help.
-Side effects: writes-files.
+Side effects: writes-files, spawns, network.
 Progress: none. Cancellation: instant.
-Refusals: check.finding, and the parser's.
+Refusals: check.finding, build.module-error, session.refused, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1364,6 +1368,10 @@ Its result, when it passes:
     },
     "target": {
       "type": "string"
+    },
+    "tests": {
+      "minimum": 1,
+      "type": "integer"
     }
   },
   "required": [
@@ -1428,25 +1436,26 @@ Its result, when it passes:
 ### `check`
 
 ```text
-exact check: Check Contract files and host admission or emit editor grammars.
+exact check: Check Contract and hosts or emit editor grammars.
 
-Usage: exact check [host] [path] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
-Checks the entry and imports. Omit the host to check configured hosts and
-add --strict for preview. Use --stdin with --stdin-as for editor buffers.
+Checks imports and configured hosts by default. Use --strict for preview
+and --stdin with --stdin-as for editor buffers.
 
 Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
-Target: <path>, optional. Contract file or app folder (default app.contract).
+Target: <path>, optional. File or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Host pack that has to hold the app.
+  --host-pack <string>  optional. Required host pack.
+  --jobs <integer>  optional. Web thread limit including the active caller (max 8).
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
-  --release             Check release requirements for data providers, streams and packaging. Compile app.ts in release mode.
-  --unsigned            Check an unsigned device build.
-  --stdin               Read Contract from stdin.
-  --overlays-stdin      Read web editor buffers as JSON from stdin.
+  --release             Check release providers, streams and packaging. Compile app.ts for release.
+  --unsigned            Unsigned device build.
+  --stdin               Contract on stdin.
+  --overlays-stdin      Read web buffers as JSON on stdin.
   --grammar-textmate    Emit TextMate grammar JSON.
   --grammar-treesitter  Emit Tree-sitter grammar.js.
 Global flags: --json, --strict, --help.
@@ -1876,10 +1885,10 @@ exact press: Press by test id.
 
 Usage: exact press [host] <test-id> [--action <string>]
 
-Reports released and cancelled work. A named action keeps focus.
+Actions keep focus. macOS refuses --action.
 
-Hosts: web, ios; or none, for the session's engine.
-Target: <test-id>, required. The first matching node.
+Hosts: web, ios, android, macos; or none, for the session's engine.
+Target: <test-id>, required. The first match.
 Arguments:
   --action <string>  optional. The name a screen reader speaks.
 Global flags: --json, --strict, --help.
@@ -1930,6 +1939,22 @@ Its result, when it passes:
     }
   },
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "checkpoint",
+        "url",
+        "released",
+        "cancelled"
+      ]
+    },
+    {
+      "required": [
+        "package",
+        "through"
+      ]
+    }
+  ],
   "description": "Every turn the input caused was accepted: the work those turns released and the tickets they cancelled.",
   "properties": {
     "cancelled": {
@@ -1941,6 +1966,10 @@ Its result, when it passes:
     },
     "checkpoint": {
       "description": "`<turns>.<digest>` for `exact reopen`, or `live` on a live iOS host.",
+      "type": "string"
+    },
+    "package": {
+      "description": "On Android, the app that took the press. It has no session, so the other fields are left out.",
       "type": "string"
     },
     "released": {
@@ -1957,12 +1986,6 @@ Its result, when it passes:
       "type": "string"
     }
   },
-  "required": [
-    "checkpoint",
-    "url",
-    "released",
-    "cancelled"
-  ],
   "type": "object"
 }
 ```
@@ -1972,14 +1995,14 @@ Its result, when it passes:
 ```text
 exact type: Set a field's text, as one turn.
 
-Usage: exact type [host] <test-id> --text <string>
+Usage: exact type [host] <test-id> <text>
 
 Gives the field with the test id its whole new text, as typing it would.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <test-id>, required. The field's test id.
 Arguments:
-  --text <string>  required. The field's new text.
+  <text>  required. The field's new text.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -2694,9 +2717,9 @@ exact show: Read screen or node text.
 
 Usage: exact show [host] [test-id]
 
-Without a test id, read the screen. With one, read its subtree's texts and field values in tree order. Also print the selection when one has been made.
+Read text and field values in tree order across the screen or under a test id. Include any selection.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
 Global flags: --json, --strict, --help.
 Side effects: none.
@@ -2744,12 +2767,13 @@ exact close: End the session, or close one of its hosts.
 
 Usage: exact close [host] [device]
 
-A named host restarts on next use. Omit it to close all hosts and remove the
+Shared apps stay open (i or m to reconnect). Other hosts restart on use.
+Omit the host to close all and remove the
 session socket and directory. Origin collections wait up to 10 s for writes.
 Each refused, unconfirmed or unanswered edit yields a finding. An unanswered
 edit may still have been saved.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <device>, optional. One device, such as ios#2.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, device.
@@ -3166,9 +3190,9 @@ Usage: exact inspect [host] [test-id] [--text-lines]
 
 Show the declaring component, inlined calls (inner first), shared use site,
 style tokens, and the value and origin of text_color and row_gap.
-Without an id, use the held selection; iOS needs an id.
+Use the held selection or give an id (required on iOS and macOS).
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: <test-id>, optional. The node's test id.
 Flags:
   --text-lines  Add subtree boxes and line advances in CSS px (web).
@@ -3960,7 +3984,7 @@ Usage: exact requests [host]
 Each request the session holds, by ticket; one from app.ts has its call's. None
 is sent: `exact answer` replies to each. Then each app call, settled or not.
 
-Hosts: web, ios; or none, for the session's engine.
+Hosts: web, ios, macos; or none, for the session's engine.
 Target: none.
 Global flags: --json, --strict, --help.
 Side effects: none.
@@ -4915,12 +4939,12 @@ exact test: Run Contract tests in fresh sessions.
 
 Usage: exact test [host] [file]... [--target <string>]...
 
-Reports failures, replies and checkpoints.
+iOS needs a Mac with Xcode.
 
-Hosts: web; optional (with none, runs hostless).
+Hosts: web, ios; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
 Arguments:
-  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows. Repeatable.
+  --target <string>  optional. Hostless. Repeat for ios, macos, tvos, android, web, linux or windows.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -5285,41 +5309,43 @@ Its result, when it passes:
 ### `build`
 
 ```text
-exact build: Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
+exact build: Build an app.
 
-Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
-For play or app-store use --release, --store-input, --expect and a fresh --out.
---plan checks offline without signing and exits zero even if blocked.
-Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
-with --version. Windows emits an x64 folder. --release adds a zip of it.
-Xcode links Swift modules. Share IPA or APK: --profile app-drop.
+Mobile stores need --release, --store-input, --expect and a fresh --out.
+Linux builds a GTK 4 app, Windows an x64 folder. Releases add an unsigned
+.deb (with --version) or zip. Share IPAs and APKs with --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
 Arguments:
-  --abis <string>  optional. Android APK ABIs, comma-separated.
-  --store-input <string>  optional. Play module or App Store archive directory.
-  --expect <string>  optional. Independently approved input.json SHA-256.
+  --abis <string>  optional. Android ABIs, comma-separated.
+  --store-input <string>  optional. Play module or App Store archive.
+  --expect <string>  optional. Approved input.json SHA-256.
   --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
-  --sdk <string>  optional. iOS device or simulator (default for dataActor).
+  --sdk <string>  optional. iOS device or simulator (dataActor default).
   --out <string>  optional. Output directory.
-  --host-pack <string>  optional. Trusted iOS, macOS or Windows Android stage.
-  --bundle-id <string>  optional. Set CFBundleIdentifier.
+  --host-pack <string>  optional. Trusted native host pack.
+  --bundle-id <string>  optional. CFBundleIdentifier.
   --version <string>  optional. Debian version or CFBundleShortVersionString.
-  --build-number <string>  optional. Linux build number or CFBundleVersion.
-  --notary-profile <string>  optional. Notarize a direct macOS release with this Keychain profile and verify the stapled ticket.
-  --sign-identity <string>  optional. macOS release identity or iOS development certificate fingerprint.
-  --provisioning-profile <string>  optional. iOS development profile path for --sign-identity.
-  --device <string>  optional. Check the iPhone UDID against the profile.
+  --build-number <string>  optional. Linux number or CFBundleVersion.
+  --notary-key <string>  optional. Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY).
+  --notary-key-id <string>  optional. EXACT_NOTARY_KEY_ID.
+  --notary-issuer <string>  optional. Team issuer UUID (EXACT_NOTARY_ISSUER).
+  --notary-profile <string>  optional. Mac Keychain profile.
+  --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
+  --installer-identity <string>  optional. Mac App Store package signer.
+  --provisioning-profile <string>  optional. iOS development or Mac release.
+  --device <string>  optional. iPhone UDID.
 Flags:
-  --release                   Package a release.
-  --plan                      List host and blockers offline.
+  --release                   Release build.
+  --plan                      Blockers and source errors.
   --unsigned                  Unsigned .app.
-  --link-resources            Relink Android --host-pack labels and images on Windows.
-  --allow-unpinned-host-pack  Allow another iOS host commit. ABI and digest checks still apply.
-  --export-host-pack          Save this macOS Core archive and manifest in MacHostPack.
-  --dmg                       Package a macOS release as a UDZO image.
+  --link-resources            Relink Android pack resources on Windows.
+  --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.
+  --export-host-pack          Export Mac Core and manifest.
+  --dmg                       Mac release disk image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
@@ -5485,6 +5511,9 @@ Its result, when it passes:
     },
     "permits_native_code_ota": {
       "type": "boolean"
+    },
+    "pkg": {
+      "type": "string"
     },
     "plan_digest": {
       "type": [
@@ -5742,16 +5771,16 @@ Its result, when it passes:
 ### `keys`
 
 ```text
-exact keys: Create an offline trust root and release keys.
+exact keys: Create a trust root and release keys.
 
 Usage: exact keys <config> --out <string>
 
-Keep the new directory private and outside the app. Copy only delivery.json into the build. Back up root.pk8 offline.
+Keep keys private outside the app. Back up root.pk8 offline. Ship only delivery.json.
 
 Hosts: none; it takes no host.
 Target: <config>, required. Bootstrap JSON without root_text or root_version.
 Arguments:
-  --out <string>  required. New directory for unencrypted keys.
+  --out <string>  required. New folder for unencrypted keys.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5779,20 +5808,20 @@ Its result, when it passes:
 ### `sign`
 
 ```text
-exact sign: Sign an approved update manifest offline.
+exact sign: Sign an update manifest offline.
 
 Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
 
-Verify the digest and the signed result, advance the sequence and write update.json beside the manifest. Use exact push to publish.
+Verify, reserve the sequence and write update.json beside the manifest.
 
 Hosts: none; it takes no host.
 Target: <manifest>, required. Unsigned manifest.json.
 Arguments:
-  --keys <string>  required. Private release directory from exact keys.
-  --bootstrap <path>  required. The build's delivery.json.
-  --sha256 <string>  required. Approved manifest SHA-256 in lowercase hex.
-  --sequence <integer>  required. Sequence above the last signed release.
-  --commit <string>  required. Source revision for this manifest.
+  --keys <string>  required. Release folder from exact keys.
+  --bootstrap <path>  required. Bundled delivery.json.
+  --sha256 <string>  required. Approved SHA-256 in lowercase hex.
+  --sequence <integer>  required. Higher than the last signed sequence.
+  --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5826,26 +5855,30 @@ Its result, when it passes:
 ```text
 exact push: Check, stage or publish local updates.
 
-Usage: exact push [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
+Usage: exact push [host] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Check before signing. Mobile decoding stays pending.
+Use --against to build and sign a Mac update from source. Mobile decoding stays pending.
 
-Hosts: none; it takes no host.
+Hosts: macos; optional (with none, uses app.json or prepared files).
 Target: none.
 Arguments:
+  --against <string>  optional. Shipped .app or its delivery.json.
+  --keys <string>  optional. Release keys folder.
+  --sequence <integer>  optional. Next sequence.
+  --commit <string>  optional. Source revision.
   --set <path>  optional. Release set JSON.
   --ios-build <string>  optional. Check expressions and selected styles for RECORD_SHA256:EXECUTABLE.
-  --fleet-sha256 <string>  optional. Pin this digest and require all routes.
-  --profile <string>  optional. Policy check only.
+  --fleet-sha256 <string>  optional. Require the entire pinned fleet.
+  --profile <string>  optional. Policy check or direct for Mac.
   --bootstrap <path>  optional. Binary delivery.json.
-  --recovery <path>  optional. Prior state, modules or signed update.json.
-  --candidate <path>  optional. Next state, modules, manifest or signed update.json.
-  --expect <string>  optional. Comparison digest from --check.
+  --recovery <path>  optional. Prior state, modules or update.json.
+  --candidate <path>  optional. New state, modules, manifest or update.json.
+  --expect <string>  optional. Digest from --check.
   --out <string>  optional. Stage or local origin.
 Flags:
-  --check    Compare a pair or signed set.
-  --publish  Switch to a checked set.
-  --stage    Verify and stage a signed candidate.
+  --check    Check only.
+  --publish  Publish a checked set.
+  --stage    Stage a signed update.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5879,6 +5912,17 @@ Its result, when it passes:
         "admitted",
         "published",
         "verdict"
+      ]
+    },
+    {
+      "required": [
+        "state",
+        "target",
+        "manifest_sha256",
+        "manifest_bytes",
+        "bootstrap_provenance",
+        "plan_decoding",
+        "sequence"
       ]
     },
     {
@@ -5971,6 +6015,12 @@ Its result, when it passes:
     "release": {
       "type": [
         "object",
+        "null"
+      ]
+    },
+    "sequence": {
+      "type": [
+        "integer",
         "null"
       ]
     },

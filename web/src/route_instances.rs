@@ -1,11 +1,16 @@
 //! Per-instance arm-local and framed-component state lowering for the static web route runtime.
 use crate::events::Template;
 use crate::plan::Plan;
-use crate::resource::sources;
 use exact_plan::RegionKind;
 use serde_json::json;
 
 use super::{commit_body, enabled, kept, select_template, InstanceSlots};
+
+#[path = "route_covered.rs"]
+pub(crate) mod covered;
+
+/// A task needs a mount that ends with its component. State that a visit keeps outlives it.
+const CLOCK_MOUNT: &str = "function clockMount(identity){(/*graph{*/routeSeen.locals??=new Set()/*}else{*/routeSeen/*}graph*/).add(identity);if(!routeLocals.has(identity))routeLocals.set(identity,{});return identity;}";
 
 /// A row or a repeated fill can extend the key of the component that owns the state.
 fn extends_state_key(plan: &Plan) -> bool {
@@ -79,13 +84,22 @@ pub(crate) fn instances(
     if plan.facts.cold_region.is_some() {
         return Ok(view);
     }
-    let mut local_slots = plan.slots.iter().filter(|s| s.owner.is_some());
-    let delayed = local_slots.clone().any(|s| sources::delayed(plan, s));
+    let mut local_slots = plan
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.owner.is_some());
+    let mutations = plan.conditional_mutations();
+    let initializers = local_slots.clone().any(|(id, _)| plan.delayed_slot(id))
+        || plan.direct_local_defaults()
+            && reached
+                .iter()
+                .any(|&id| plan.slots[id as usize].owner.is_some() && !mutations.contains_key(&id));
     let snapshot = slots.snapshot(plan);
-    let mut runtime = kept::instances(plan, development, delayed, startup, slots);
+    let mut runtime = kept::instances(plan, development, initializers, startup, slots);
     let own = slots.keeps();
     let graph = plan.facts.binding_graph.get();
-    let observers = !plan.conditional_mutations().is_empty();
+    let observers = !mutations.is_empty();
     if graph {
         runtime = crate::bindings::scope_runtime(plan, &runtime, snapshot.then_some(reached.len()));
         if observers {
@@ -120,14 +134,14 @@ pub(crate) fn instances(
         };
         runtime.patch("JSON.parse(key||'[]').slice(0,routeDepth[slot])", &prefix)?;
     }
-    if delayed {
+    if initializers {
         if own {
             runtime.patch("keptValue(slot,key)", "keptValue(slot,key,init)")?;
         }
         // Kept visits and early input replay refer to init by name. With only
         // delayed locals, the fallback is always null (sources::initial).
         let shared = own || plan.facts.adoption.get().is_some_and(|a| a.locals);
-        let (signature, value) = if shared || local_slots.any(|s| sources::constant(plan, s)) {
+        let (signature, value) = if shared || local_slots.any(|(id, _)| !plan.delayed_slot(id)) {
             (
                 "function routeLocal(slot,key,init){",
                 "{value:init?init():read()[slot]}",
@@ -139,10 +153,12 @@ pub(crate) fn instances(
         runtime.patch("{value:read()[slot]}", value)?;
     }
     if !plan.component_def_timers.is_empty() {
+        let mounts = crate::component_factories::mounts_tasks(plan, slots);
         tail.patch(
             "routeLocals=saved.instances;",
             "routeLocals=saved.instances;clockDraft=new Map(clockRows);",
         )?;
+        runtime.push_if(mounts, &select_template(CLOCK_MOUNT, "graph", graph));
         runtime.patch(
             "routeLocals.set(identity,{value:",
             "routeLocals.set(identity,{identity,value:",
@@ -175,5 +191,6 @@ pub(crate) fn instances(
         }
         "new Set()"
     };
-    Ok(format!("{{routeSeen={scope};return {view}}}"))
+    let covered = covered::before_view(plan);
+    Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
 }

@@ -1,6 +1,8 @@
 # The Win32 trial shares the CPU display. Only Linux links Wayland (LLPs 1197, 1231).
 [package]
 name = "exact-linux"
+# Add new suites to tests/all.rs. Keep desktop and feature-gated suites separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +10,7 @@ description = "Linux host: the scene painted in whole pixels into a Wayland surf
 publish = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_draw)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact_canvas_draw)', 'cfg(exact_tier2_text)'] }
 
 [lib]
 bench = false
@@ -69,6 +71,9 @@ exact-gpu-device = { path = "../../gpu/device", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 exact-gpu-vulkan = { path = "../../gpu/vulkan", optional = true }
 bytemuck = { version = "1", default-features = false }
+exact-layout = { path = "../../layout/api", optional = true }
+exact-uniform-linux = { path = "../../uniform/linux", optional = true }
+exact-uniform-text = { path = "../../uniform/text", optional = true }
 gstreamer = { version = "0.24", optional = true }
 gstreamer-app = { version = "0.24", optional = true }
 qrcodegen = { version = "=1.8.0", optional = true }
@@ -133,6 +138,12 @@ serde_json = "1"
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
 app-surfaces = []
+# The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
+# the switches of the scene that it reads.
+uniform = ["desktop", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
+# A window that paints its controls itself has its page's boxes, texts and pictures drawn elsewhere
+# (LLP 1172.023.007 D19).
+drawn-elsewhere = ["artwork", "drawn-tiles", "pointing", "text-links"]
 headless = ["bitmap-wrap", "dep:contract", "dep:exact-painted"]
 # Scroll bars, hover, cursors and sideways travel for a window that paints itself (LLP 1271.005).
 pointing = []
@@ -185,7 +196,9 @@ clear-ground = []
 # A frame records where it was drawn on, for a painter that uses its memory again.
 drawn-tiles = []
 # Frames that another Rust program draws into its own picture (LLP 1231 D2).
-frames = ["clear-ground", "dialogs", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo", "exact-core-engine/painted-motion"]
+frames = ["clear-ground", "dialogs", "poses", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo"]
+# Boxes drawn away from their layout, such as those with a `scale`.
+poses = ["exact-core-engine/painted-motion"]
 reorder-steps = []
 signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "exact-delivery/refusals", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]
@@ -222,6 +235,12 @@ providers = ["desktop", "services", "dep:exact-fs", "dep:qrcodegen", "exact-linu
 services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules", "exact-engine-origin?/app-modules"]
 facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
+# Kept secrets for the live queries (LLP 1231.000 D28), over a store that the host gives.
+query-needs = ["queries", "dep:exact-secrets"]
+# The same over the desktop keyring.
+query-secrets = ["query-needs", "exact-secrets/linux-service"]
+# The files of the app for the live queries.
+query-files = ["queries", "exact-engine-carrier/files"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
 commands = ["context-menus", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
@@ -232,7 +251,7 @@ drag-trial = ["transfers"]
 glass-trial = ["desktop"]
 transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact-linux-api/transfers", "drag-source"]
 # Pages in an `iframe`. WebKitGTK opens with the first one (LLP 1231.000 D20).
-reader = ["desktop", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
+reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
 # app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
 surfaces = ["desktop", "exact-linux-api/surfaces"]
@@ -252,9 +271,10 @@ documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-core-layout", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
+picture-cache = ["web-reads", "exact-linux-api/picture-cache", "dep:ring"]
 # The read carrier without a desktop presenter (LLP 1197 D1).
 web-reads = ["http-tls", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
@@ -546,6 +566,13 @@ required-features = ["sends"]
 test = false
 
 [[bin]]
+name = "exact-linux-picture-cache"
+path = "src/picture_cache_main.rs"
+required-features = ["reads", "picture-cache"]
+test = false
+bench = false
+
+[[bin]]
 name = "exact-linux-reads"
 path = "src/reads_main.rs"
 required-features = ["reads"]
@@ -556,3 +583,11 @@ name = "exact-linux-updates"
 test = false
 path = "src/updates_main.rs"
 required-features = ["signed-live", "signed-network"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "desktop"
+path = "tests/desktop.rs"

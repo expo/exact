@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". In the top level of a menu opened by tapping a page button, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". In the top level of a menu opened by tapping a page button, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -538,7 +538,7 @@ fn menu_nodes(
             && !has(id, Href)
             && !has(id, Commandfor)
             && !has(id, Command);
-        (link || row)
+        (link || row || crate::classify::list_menu(plan, &n))
             && !has(id, Popovertarget)
             && !has(id, Popover)
             && handles(&n, EventKind::Contextmenu)
@@ -987,6 +987,7 @@ fn menu_nodes(
             has_popover: has(n, Popover),
             press: handles(&node, EventKind::Press),
             opens: has(n, Popovertarget) || has(n, Commandfor),
+            context_menu: has(n, ContextPopover),
             ..Default::default()
         })
     };
@@ -1195,13 +1196,40 @@ pub fn anchored<'p>(
         std::cell::LazyCell::new(move || menu_nodes(mounts, inactive_site, &mut BTreeSet::new()));
     let panels = std::cell::LazyCell::new(move || panel_nodes(plan));
     move |site| {
-        plan.node(site).node_type == NodeType::View as u8
+        exact_core_plan::native_tables::uikit_panel_box(&plan.node(site))
             && (menus.contains(&site) || panels.as_ref().is_some_and(|ids| ids.contains(&site)))
     }
 }
 
 pub fn has_panel(plan: &Plan) -> bool {
     panel_nodes(plan).is_some_and(|nodes| !nodes.is_empty())
+}
+
+pub fn unique_range_source(plan: &Plan, source: &str) -> bool {
+    let mut found = None;
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let Some(id) = last_prop(plan, &node, PropId::Id) else {
+            continue;
+        };
+        if single_constant_word(plan, &id).as_deref() == Some(source) {
+            if found.is_some() || !plain_editor(plan, &node) {
+                return false;
+            }
+            found = Some(NodesId(index as u32));
+        } else if !all_closed_words(plan, &id, |word| word != source)
+            && pattern_may_match(&open_id_pattern(plan, &id), source)
+        {
+            return false;
+        }
+    }
+    found.is_some_and(|id| single_mount_scope(plan, &plan.component_regions(), id, None).is_some())
+}
+
+pub fn plain_editor(plan: &Plan, node: &NodesRow) -> bool {
+    exact_core_plan::hears_paste(plan, node)
+        && last_prop(plan, node, PropId::Atoms).is_none()
+        && last_prop(plan, node, PropId::Markup)
+            .is_none_or(|b| all_closed_words(plan, &b, |s| s == "none"))
 }
 
 /// The engine resolves ordinary invocations by id. A repeated route or a
@@ -1285,7 +1313,8 @@ fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
             let id = *sites.first()?;
             let binding = last_prop(plan, &plan.node(id), Id)?;
             let (root, arms) = node_scope(plan, id)?;
-            if sites.len() != 1
+            if command.range && !plain_editor(plan, &plan.node(id))
+                || sites.len() != 1
                 || open_shadows(source)
                 || panel == id
                 || root != owner

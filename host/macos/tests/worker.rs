@@ -240,7 +240,13 @@ fn only_possible_toolbars_and_grids_link_group_keys() {
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        let (_, swift) = emit_links(&selected);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
+        assert_eq!(
+            header.contains("exact_mac_recovery_order"),
+            linked,
+            "{attr}"
+        );
         assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
         assert_eq!(
             swift.contains(include_str!("../swift/GroupKeys.swift").trim()),
@@ -393,6 +399,7 @@ fn element_reveal_only_links_with_a_scroll_command() {
         ("n = n + 1", false),
         (r#"scrollIntoView("end")"#, true),
         (r#"scrollBy("port", 0, -20.5)"#, true),
+        ("scrollBy(0, 120)", true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -411,6 +418,10 @@ fn element_reveal_only_links_with_a_scroll_command() {
         assert!(selected.scroll);
         assert_eq!(selected.host_commands, enabled);
         assert_eq!(selected.reveal, enabled);
+        assert_eq!(
+            selected.archive_plan.page_scroll,
+            action == "scrollBy(0, 120)"
+        );
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("func revealOffset("), enabled);
         let product =
@@ -484,6 +495,8 @@ fn window_commands_link_without_a_field_or_a_sibling() {
         ("exitFullscreen()", true),
         ("requestFullscreen()", true),
         ("setWindowOpacity(0.25)", true),
+        ("setWindowAlwaysOnTop(true)", true),
+        ("setWindowIgnoreMouseEvents(false)", true),
         (r#"focus("editor")"#, false),
         ("blur()", false),
         (r#"setScheme("dark")"#, false),
@@ -833,7 +846,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
         let (_, links) = emit_links(&selected);
         assert!(links.contains("resolveWorkerCustomFontHook("));
         assert_eq!(
-            links.contains("MacCustomFontRegistry"),
+            links.contains("MacCustomFontRegistry.sharedReadOnly.resolve"),
             selected.custom_fonts
         );
         if family == "ui-rounded" {

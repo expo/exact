@@ -7,14 +7,17 @@
 //! - Single-row patch (Sparse): when a single row's height changes by `dy`,
 //!   re-solves only the `<= ncols` cells on that row and shifts subsequent rows
 //!   via `ChildList::shift_y_from`.
-use super::patch_env::{recover_extent, ItemCell, PatchEnv, Prebuilt};
+use super::patch_env::{
+    aligns_to_baseline, expected_offset, recover_extent, ItemCell, PatchEnv, Prebuilt,
+};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::simple_inline::placer::{Cell, Placer};
 use crate::simple_inline::support::{
-    check_auto_min_col, grid_columns, init_simple_cols, item_widths, signed_h_margin,
+    check_auto_min_col, col_span_area_x, grid_columns, init_simple_cols, item_widths,
+    signed_h_margin,
 };
 use crate::simple_inline::{MAX_SIMPLE_COLS, MAX_SIMPLE_ITEMS};
 use crate::sizing::finalize_simple_tracks;
@@ -24,6 +27,15 @@ use exact_layout::*;
 
 const MAX_DIRTY: usize = 8;
 const MAX_DENSE_ROWS: usize = 256;
+
+/// The first unchanged item over each run of columns that has one.
+struct Samples {
+    alone: [Option<usize>; MAX_SIMPLE_COLS],
+    spanning: [usize; MAX_SIMPLE_COLS],
+    spans: usize,
+    /// For each first column, a bit for each last one.
+    seen: [u32; MAX_SIMPLE_COLS],
+}
 
 #[inline]
 fn parse_dense_span(line: [GridLine; 2], limit: usize) -> Option<usize> {
@@ -46,9 +58,14 @@ fn place_items_into(
     is_dense: bool,
     dirty: &[usize],
     cells: &mut [ItemCell],
-) -> Option<(usize, [Option<usize>; MAX_SIMPLE_COLS])> {
+) -> Option<(usize, Samples)> {
     let mut last_dense = (0, 0, 0);
-    let mut clean_col_sample = [None; MAX_SIMPLE_COLS];
+    let mut samples = Samples {
+        alone: [None; MAX_SIMPLE_COLS],
+        spanning: [0; MAX_SIMPLE_COLS],
+        spans: 0,
+        seen: [0; MAX_SIMPLE_COLS],
+    };
     let mut placer = Placer::new(s, ncols, kids.len(), true);
     let mut first_open = 0usize;
     let mut occ = [0u32; MAX_DENSE_ROWS];
@@ -109,8 +126,15 @@ fn place_items_into(
             last_dense = last_dense.max((r1, c0, i));
             (r0, r1, c0, c1)
         };
-        if c1 - c0 == 1 && clean_col_sample[c0].is_none() && !dirty.contains(&i) {
-            clean_col_sample[c0] = Some(i);
+        let run = 1u32 << (c1 - 1);
+        if samples.seen[c0] & run == 0 && !dirty.contains(&i) {
+            samples.seen[c0] |= run;
+            if c1 - c0 == 1 {
+                samples.alone[c0] = Some(i);
+            } else {
+                *samples.spanning.get_mut(samples.spans)? = i;
+                samples.spans += 1;
+            }
         }
         cells[i] = ItemCell {
             row_start: r0 as u16,
@@ -124,7 +148,7 @@ fn place_items_into(
     } else {
         kids.len() - 1
     };
-    Some((last_item, clean_col_sample))
+    Some((last_item, samples))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -137,7 +161,7 @@ fn verify_columns(
     cells: &[ItemCell],
     dirty: &[usize],
     cols: &mut [Track],
-    clean_col_sample: &[Option<usize>; MAX_SIMPLE_COLS],
+    samples: &Samples,
     (col_gap, old_width): (LayoutUnit, LayoutUnit),
     (any_auto_col, any_auto_min_col): (bool, bool),
     env: EnvRevision,
@@ -157,18 +181,40 @@ fn verify_columns(
             return None;
         }
         if any_auto_min_col {
-            for c in 0..ncols {
-                if let Some(si) = clean_col_sample[c] {
-                    if recover_clean_col_w(si)? != cols[c].base {
+            // The content of a changed item can have widened its column before. An unchanged item
+            // tells how wide its columns were, and its place tells what stood before them.
+            let widths_known = samples.alone[..ncols].iter().all(Option::is_some);
+            let spans = if widths_known { 0 } else { samples.spans };
+            let spanning = &samples.spanning[..spans];
+            for &i in samples.alone.iter().flatten().chain(spanning) {
+                let cell = cells[i];
+                let (start, end) = (usize::from(cell.col_start), usize::from(cell.col_end));
+                let area = col_span_area_x(cols, geom.start[0], start, end);
+                if recover_clean_col_w(i)? != area.1 {
+                    return None;
+                }
+                if !widths_known {
+                    let (info, placed) = (tree.node_info(kids[i]), list.get(i)?);
+                    let is_leaf = info.children.is_empty() && info.has_leaf;
+                    let size = arena.with(placed.fragment, |f| f.size);
+                    let area = [area, (0, size.height)];
+                    let expected =
+                        expected_offset((geom, s), (info.style, is_leaf), area, size, calc)?;
+                    if expected.x != placed.offset.x {
                         return None;
                     }
                 }
             }
-            for &di in dirty {
-                let cell = cells[di];
+            // The minimum of an unchanged item over several columns may fit only in columns that
+            // meet elsewhere. That of one in a single column fits in the width compared above.
+            let unproved = if widths_known { 0 } else { kids.len() };
+            let several = |i: &usize| cells[*i].col_end > cells[*i].col_start + 1;
+            let unchanged = (0..unproved).filter(|i| several(i) && !dirty.contains(i));
+            for i in dirty.iter().copied().chain(unchanged) {
+                let cell = cells[i];
                 check_auto_min_col(
                     ctx,
-                    kids[di],
+                    kids[i],
                     usize::from(cell.col_start),
                     usize::from(cell.col_end),
                     cols,
@@ -188,7 +234,7 @@ fn verify_columns(
     let mut was_auto_mask = 0u32;
     let mut settled_sum = i64::from(col_gap.raw()) * ncols.saturating_sub(1) as i64;
     for c in 0..ncols {
-        let si = clean_col_sample[c]?;
+        let si = samples.alone[c]?;
         let w = recover_clean_col_w(si)?;
         settled_w[c] = w;
         settled_sum += i64::from(w.raw());
@@ -364,9 +410,9 @@ pub(super) fn try_patch_prev_grid(
     let columns = grid_columns(s);
     let ncols = columns.len();
 
-    let mut col_tracks: [Track; MAX_SIMPLE_COLS] = core::array::from_fn(|_| Track::collapsed());
-    let (any_auto_min_col, any_auto_col) =
-        init_simple_cols(columns, Some(basis_x), calc, &mut col_tracks)?;
+    let mut col_tracks = SmallBuf::<Track, 4>::from_elem(Track::collapsed(), ncols);
+    let cols: &mut [Track] = &mut col_tracks;
+    let (any_auto_min_col, any_auto_col) = init_simple_cols(columns, Some(basis_x), calc, cols)?;
     if is_dense && any_auto_col {
         return None;
     }
@@ -464,11 +510,10 @@ pub(super) fn try_patch_prev_grid(
     }
 
     let mut cells_buf = SmallBuf::<ItemCell, 64>::from_elem(ItemCell::default(), kids.len());
-    let (last_item, clean_col_sample) =
+    let (last_item, samples) =
         place_items_into(tree, s, kids, ncols, is_dense, dirty, &mut cells_buf)?;
     let cells: &[ItemCell] = &cells_buf;
     let max_row = usize::from(cells[last_item].row_end) - 1;
-    let cols = &mut col_tracks[..ncols];
     verify_columns(
         ctx,
         s,
@@ -478,7 +523,7 @@ pub(super) fn try_patch_prev_grid(
         cells,
         dirty,
         cols,
-        &clean_col_sample,
+        &samples,
         (col_gap, old_size.width),
         (any_auto_col, any_auto_min_col),
         sp.env,
@@ -491,10 +536,7 @@ pub(super) fn try_patch_prev_grid(
         let meets = |&d: &usize| c.row_start < cells[d].row_end && cells[d].row_start < c.row_end;
         dirty.iter().any(meets)
     };
-    let shares = |k: usize| {
-        let align = item_alignment(s, tree.style(kids[k]), 1).0;
-        matches!(align, AlignSelf::Baseline | AlignSelf::LastBaseline)
-    };
+    let shares = |k: usize| aligns_to_baseline(s, tree.style(kids[k]));
     if (0..kids.len()).any(|k| near(&cells[k]) && !dirty.contains(&k) && shares(k)) {
         return None;
     }
@@ -551,49 +593,6 @@ pub(super) fn try_patch_prev_grid(
         }
         if !natural_verified || !rows_fit_content(&env, &list, cold, budget)? {
             return None;
-        }
-    }
-
-    for &di in dirty {
-        let cell = cells[di];
-        let (area_x, col_w) = env.col_area_x(cell);
-        let old_p = *list.get(di)?;
-        let old_sp = ctx.arena.space(ctx.arena.with(old_p.fragment, |f| f.key.0));
-        if old_sp.orthogonal_flow || old_sp.percent_basis[0].is_some_and(|w| w != col_w) {
-            return None;
-        }
-        if let Some(next_i) = ((di + 1)..kids.len()).find(|&j| !dirty.contains(&j)) {
-            let (n_ax, n_cw) = env.col_area_x(cells[next_i]);
-            let np = *list.get(next_i)?;
-            let (n_sp_id, n_sz) = ctx.arena.with(np.fragment, |f| (f.key.0, f.size));
-            let n_sp = ctx.arena.space(n_sp_id);
-            if recover_extent(tree, s, calc, kids[next_i], &n_sp, 0, None) != Some(n_cw) {
-                return None;
-            }
-            let n_rh = env
-                .recover_row_h(kids[next_i], &n_sp, n_cw)
-                .unwrap_or(n_sz.height);
-            let ninfo = tree.node_info(kids[next_i]);
-            let exp_off = env.expected_offset(
-                ninfo.style,
-                ninfo.children.is_empty() && ninfo.has_leaf,
-                [(n_ax, n_cw), (0, n_rh)],
-                n_sz,
-            )?;
-            if exp_off.x != np.offset.x {
-                return None;
-            }
-        }
-        let cs = tree.style(kids[di]);
-        if cs.position == Position::Static {
-            let ml =
-                resolve_lengths(cs.margin, [Some(col_w); 4], calc).ok()?[3].unwrap_or_default();
-            if ml >= LayoutUnit::ZERO
-                && (i64::from(old_p.offset.x.raw()) < area_x
-                    || i64::from(old_p.offset.x.raw()) > area_x + i64::from(col_w.raw()))
-            {
-                return None;
-            }
         }
     }
 
@@ -938,13 +937,16 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
         let cinfo = tree.node_info(ch);
         let (_, cw) = env.col_area_x(cell);
         let old_p = *list.get(di)?;
-        let (old_key, old_sz, old_bl_c) =
-            arena.with(old_p.fragment, |f| (f.key, f.size, f.baselines));
+        let old_key = arena.with(old_p.fragment, |f| f.key);
         let old_sp = arena.space(old_key.0);
-        // The old space gives the row's height less the margins, which an edit may have changed.
-        let same_style = cinfo.style_epoch <= old_key.1;
-        let from_style = || env.recover_row_h(ch, &old_sp, cw).filter(|_| same_style);
-        let mut old_row_h_opt = old_sp.percent_basis[1].or_else(from_style);
+        // The old space gives the row's height less the margins. An edit may have changed them, or
+        // the column that they are a part of.
+        let same_margins = cinfo.style_epoch <= old_key.1
+            && old_sp.percent_basis[0].is_none_or(|width| width == cw);
+        let from_style = || env.recover_row_h(ch, &old_sp, cw).filter(|_| same_margins);
+        // The axes of a space for turned text are the text's.
+        let basis = old_sp.percent_basis[1].filter(|_| !old_sp.orthogonal_flow);
+        let mut old_row_h_opt = basis.or_else(from_style);
         let mut area_y_opt = None;
         for (j, cj) in cells.iter().enumerate() {
             if j == di || dirty.contains(&j) || cj.row_start != cell.row_start {
@@ -1024,12 +1026,7 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
             budget,
         )?;
         let child = &item.child;
-        if !rect_fits_in_box(child.overflow, item.offset, env.old_size)
-            || ((r0 == 0 || r1 > env.max_row)
-                && (child.size.height != old_sz.height
-                    || child.baselines != old_bl_c
-                    || item.offset.y != old_p.offset.y))
-        {
+        if !rect_fits_in_box(child.overflow, item.offset, env.old_size) {
             arena.release(item.id);
             return None;
         }

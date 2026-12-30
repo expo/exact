@@ -785,6 +785,7 @@ dependencies = [
  "exact-layout-block",
  "exact-layout-flex",
  "exact-layout-grid",
+ "exact-library-build",
  "exact-module-schema",
  "exact-motion",
  "exact-num",
@@ -1497,6 +1498,7 @@ dependencies = [
  "base64",
  "contract",
  "contract-types",
+ "exact-app",
  "exact-collection-door",
  "exact-core",
  "exact-core-engine",
@@ -1513,6 +1515,8 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-value",
  "exact-layout",
+ "exact-library-abi",
+ "exact-library-session",
  "exact-loader",
  "exact-markdown",
  "exact-motion",
@@ -1612,19 +1616,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-symbols"
+version = "0.1.0"
+dependencies = [
+ "contract-lower",
+ "exact-scene",
+ "exact-schema",
+ "exact-svg-parse",
+]
+
+[[package]]
 name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [
  "contract",
  "dunce",
- "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
  "exact-engine-carrier",
- "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-library-build",
  "exact-loader",
  "exact-module-schema",
  "exact-native-cache",
@@ -1640,6 +1653,7 @@ dependencies = [
  "exact-pkg-notifications",
  "exact-pkg-passkeys",
  "exact-pkg-photos",
+ "exact-pkg-sign-in",
  "exact-plan",
  "exact-plan-analysis",
  "exact-schema",
@@ -1675,6 +1689,14 @@ dependencies = [
  "exact-schema",
  "exact-svg-parse",
  "jni",
+]
+
+[[package]]
+name = "exact-app"
+version = "0.1.0"
+dependencies = [
+ "exact-library-abi",
+ "exact-plan",
 ]
 
 [[package]]
@@ -1794,6 +1816,7 @@ name = "exact-apple-inputs"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-app",
  "exact-apple-session",
  "exact-core-engine",
  "exact-engine-api",
@@ -1810,6 +1833,8 @@ dependencies = [
 name = "exact-apple-keychain"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-keychain",
+ "exact-engine-carrier",
  "exact-grants",
  "libc",
  "tempfile",
@@ -1844,6 +1869,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-app",
  "exact-apple-keychain",
  "exact-canvas",
  "exact-core",
@@ -1863,12 +1889,14 @@ dependencies = [
  "exact-js-value",
  "exact-kernel-style",
  "exact-layout",
+ "exact-library-session",
  "exact-loader",
  "exact-location",
  "exact-markdown",
  "exact-motion",
  "exact-pkg-clipboard",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-plan-observe",
  "exact-scene",
  "exact-schema",
@@ -1915,6 +1943,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-svg-file",
  "exact-toolchain",
  "exact-toolchain-api",
  "exact-vector",
@@ -1928,7 +1957,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
- "unicode-ident",
 ]
 
 [[package]]
@@ -1961,10 +1989,12 @@ dependencies = [
  "exact-engine-slice",
  "exact-grants",
  "exact-image-api",
+ "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-kernel-style",
+ "exact-library-build",
  "exact-loader",
  "exact-module-schema",
  "exact-native-cache",
@@ -1992,6 +2022,7 @@ dependencies = [
  "exact-scene-images",
  "exact-schema",
  "exact-session-host",
+ "exact-shader-build",
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
@@ -2454,6 +2485,8 @@ name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-syntax",
+ "contract-types",
  "exact-color",
  "exact-core",
  "exact-core-data",
@@ -2622,6 +2655,8 @@ dependencies = [
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-carrier",
+ "exact-fs",
+ "exact-grants",
  "exact-logic-abi",
  "exact-module-schema",
  "exact-plan",
@@ -2863,6 +2898,15 @@ dependencies = [
  "naga",
  "naga-types",
  "spirv",
+]
+
+[[package]]
+name = "exact-gpu-d3d11"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "windows",
 ]
 
 [[package]]
@@ -3224,6 +3268,87 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-library-abi"
+version = "0.1.0"
+
+[[package]]
+name = "exact-library-build"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "exact-library-carrier"
+version = "0.1.0"
+dependencies = [
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+]
+
+[[package]]
+name = "exact-library-fixtures"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "exact-app",
+]
+
+[[package]]
+name = "exact-library-kotlin-fixture"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+ "libc",
+]
+
+[[package]]
+name = "exact-library-session"
+version = "0.1.0"
+dependencies = [
+ "exact-engine-api",
+ "exact-grants",
+ "exact-js-ibex",
+ "exact-library-carrier",
+]
+
+[[package]]
+name = "exact-library-swift-fixture"
+version = "0.1.0"
+dependencies = [
+ "exact-app",
+ "exact-js-value",
+ "exact-library-abi",
+ "exact-library-carrier",
+ "exact-library-fixtures",
+ "exact-plan",
+ "ibex-compile",
+ "ibex-seam",
+ "ibex-value",
+ "ibex-vm",
+]
+
+[[package]]
 name = "exact-linux"
 version = "0.1.0"
 dependencies = [
@@ -3258,6 +3383,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-value",
+ "exact-layout",
  "exact-linux",
  "exact-linux-api",
  "exact-markdown",
@@ -3285,6 +3411,8 @@ dependencies = [
  "exact-store-sqlite",
  "exact-text",
  "exact-trust",
+ "exact-uniform-linux",
+ "exact-uniform-text",
  "exact-vector",
  "futures-channel",
  "futures-util",
@@ -4040,6 +4168,7 @@ dependencies = [
  "exact-core",
  "exact-engine-wire",
  "exact-markdown",
+ "exact-pkg-webview",
  "exact-plan",
  "exact-schema",
  "exact-sdui-host",
@@ -4319,8 +4448,10 @@ dependencies = [
  "exact-engine-slice",
  "exact-filesystem",
  "exact-forma",
+ "exact-grants",
  "exact-js-ts-build",
  "exact-kernel-style",
+ "exact-library-build",
  "exact-location",
  "exact-markdown",
  "exact-module-schema",
@@ -4348,10 +4479,12 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "proc-macro2",
+ "read-fonts 0.47.0",
  "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "skera",
  "syn 2.0.119",
  "tempfile",
  "toml",
@@ -4545,6 +4678,8 @@ dependencies = [
  "exact-core-plan",
  "exact-plan",
  "exact-schema",
+ "exact-shader-build",
+ "serde_json",
  "toml",
 ]
 
@@ -4736,6 +4871,18 @@ dependencies = [
  "exact-scene",
  "exact-uniform-text",
  "exact-vector",
+ "memmap2",
+]
+
+[[package]]
+name = "exact-uniform-linux"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-vulkan",
+ "exact-uniform",
 ]
 
 [[package]]
@@ -4746,7 +4893,26 @@ dependencies = [
  "exact-text",
  "exact-text-tables",
  "harfrust",
- "skrifa",
+ "skrifa 0.44.0",
+]
+
+[[package]]
+name = "exact-uniform-windows"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-bake",
+ "exact-gpu-d3d11",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-layout",
+ "exact-uniform",
+ "exact-uniform-text",
+ "exact-vector",
+ "harfrust",
+ "skrifa 0.44.0",
+ "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]
@@ -4837,6 +5003,8 @@ dependencies = [
  "base64",
  "contract",
  "exact-core",
+ "exact-core-engine",
+ "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
  "exact-fs",
@@ -4849,6 +5017,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-schema",
+ "exact-uniform-windows",
  "exact-vector",
  "exact-windows-editor",
  "exact-windows-password",
@@ -5745,7 +5914,7 @@ checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
 dependencies = [
  "bitflags",
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.41.0",
  "smallvec",
 ]
 
@@ -8146,6 +8315,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "read-fonts"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types",
+ "once_cell",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8197,6 +8380,10 @@ dependencies = [
  "tiny-skia",
  "usvg",
 ]
+
+[[package]]
+name = "reversi-engine"
+version = "0.1.0"
 
 [[package]]
 name = "rfc6979"
@@ -8725,13 +8912,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
+name = "skera"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02fa4a4dc04b2d2326e4cfdcf890234a58419d00953e512fbf2823d33965d26b"
+dependencies = [
+ "foldhash 0.2.0",
+ "hashbrown 0.17.2",
+ "read-fonts 0.47.0",
+ "skrifa 0.50.0",
+ "thiserror",
+ "write-fonts",
+]
+
+[[package]]
 name = "skrifa"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
 dependencies = [
  "bytemuck",
- "read-fonts",
+ "read-fonts 0.41.0",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.50.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.47.0",
+ "smallvec",
+ "yoke",
 ]
 
 [[package]]
@@ -10268,6 +10482,17 @@ dependencies = [
  "group",
  "hybrid-array",
  "primefield",
+]
+
+[[package]]
+name = "write-fonts"
+version = "0.56.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "944049531d52f9002812ea9de23ec8aa4e9577a7bee6869a1d0f297c679817ea"
+dependencies = [
+ "font-types",
+ "log",
+ "read-fonts 0.47.0",
 ]
 
 [[package]]

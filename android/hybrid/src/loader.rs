@@ -12,7 +12,13 @@ impl Session {
         }
         #[cfg(exact_local_calls)]
         self.pump_with_local_calls(now_ms);
-        #[cfg(all(feature = "ibex-carrier", not(exact_local_calls)))]
+        #[cfg(all(exact_app_library, not(exact_local_calls)))]
+        self.pump_with_app_libraries(now_ms);
+        #[cfg(all(
+            feature = "ibex-carrier",
+            not(exact_local_calls),
+            not(exact_app_library)
+        ))]
         core_engine::pump_loader_with_ibex(
             &mut self.engine,
             &mut self.loader,
@@ -20,15 +26,18 @@ impl Session {
             &mut self.ibex,
             now_ms,
         );
-        #[cfg(not(any(feature = "ibex-carrier", exact_local_calls)))]
+        #[cfg(not(any(feature = "ibex-carrier", exact_local_calls, exact_app_library)))]
         let _ = self
             .loader
             .pump(core(&mut self.engine), &mut self.transport, now_ms);
         #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
         self.engine.settle();
         let end = self.engine.next_turn_index();
-        #[cfg(exact_android_diagnostics)]
+        #[cfg(any(test, exact_android_diagnostics))]
         for index in std::mem::replace(&mut self.next_report, end)..end {
+            if self.error.is_empty() {
+                self.error = turn_refusal(&self.engine, index).unwrap_or_default();
+            }
             log_warning(turn_warning(&self.engine, index));
             log_warning(self.engine.next_limit());
         }
@@ -43,14 +52,36 @@ impl Session {
         for request in &mut started {
             let exchange = self.transport.exchanges.get(&request.id);
             let asker = exchange.and_then(|x| self.loader.asker(x));
+            request.picture = asker.is_some_and(|cap| cap.picture.is_some());
             let limit = asker.and_then(|cap| self.engine.request_limit(cap));
             request.limit = limit.unwrap_or(0);
+            #[cfg(exact_local_calls)]
+            if let Some(seal) = self.engine.account_seal() {
+                // Only a checked seal can produce the NUL prefix. The fetch encoder
+                // rejects NUL in both literal headers and interpolated arguments.
+                for (key, value) in &mut request.headers {
+                    if key.eq_ignore_ascii_case("Authorization") {
+                        if let Some(name) = value
+                            .strip_prefix("Bearer \u{1}")
+                            .and_then(|v| v.strip_prefix(seal))
+                            .and_then(|v| v.strip_suffix('\u{1}'))
+                        {
+                            *value = format!("\0{name}");
+                        }
+                    }
+                }
+            }
         }
         started
     }
 
-    /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).
+    /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4),
+    /// and of those whose picture the host can free.
     pub fn take_aborted_http(&mut self) -> Vec<u64> {
+        #[cfg(any(exact_source_pictures, not(target_os = "android")))]
+        self.transport
+            .aborted
+            .append(&mut self.transport.released.lock().unwrap());
         std::mem::take(&mut self.transport.aborted)
     }
 
@@ -72,6 +103,14 @@ impl Session {
         let Some(exchange) = self.transport.exchanges.remove(&id) else {
             return false;
         };
+        #[cfg(any(exact_source_pictures, not(target_os = "android")))]
+        if (200..300).contains(&status) {
+            let asker = self.loader.asker(&exchange);
+            if let Some(picture) = asker.and_then(|cap| cap.picture.as_ref()) {
+                let released = self.transport.released.clone();
+                picture.on_release(move || released.lock().unwrap().push(id));
+            }
+        }
         let verdict = self.loader.complete(
             &exchange,
             Reply::Response {

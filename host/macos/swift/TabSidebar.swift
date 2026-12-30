@@ -1,20 +1,23 @@
 import AppKit
 
+@inline(__always) private func macProjectSidebar<T>(_: T, _: NSWindow) -> Bool { false }
+
 /// The tabs of the root `tablist` as the sidebar of a window. The app owns the selection: a click
 /// or an arrow key presses the tab, and the list shows the tab that the app publishes.
 @MainActor
-final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
+class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   NSOutlineViewDelegate
 {
-  private struct Tab: Equatable {
+  struct Tab: Equatable {
     let node: UInt32
     let generation: UInt32
     let title: String
     /// The authored label where it is not the title.
     let spoken: String?
-    let symbol: String
+    /// A root icon, a section ID or a destination URL.
+    let detail: String
     let badge: String
-    let flags: UInt32
+    var flags: UInt32
     let identifier: String?
     var selected: Bool { flags & 1 != 0 }
     var disabled: Bool { flags & 2 != 0 }
@@ -24,7 +27,7 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   let list = MacTabList()
   private let side: NSSplitViewItem
   unowned let host: SessionView
-  private var tabs: [Tab] = []
+  private(set) var tabs: [Tab] = []
   /// Whether the sidebar was hidden when the last page with tabs went away.
   private var closed: Bool?
   /// Set once the window has shown a sidebar. A constraint then keeps the page under the toolbar.
@@ -34,6 +37,14 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   /// The time of the event that proposed the last row.
   private var proposed: TimeInterval? = 0
   private var collapse: NSKeyValueObservation?
+
+  func visibleOutlet(_ scene: Snapshot) -> UInt32? {
+    guard !side.isCollapsed, let node = tabs.first?.node,
+      let item: ExactSceneTabBarItem = scene.row(node, .tabbaritem),
+      let bar: ExactSceneTabBar = scene.row(item.bar, .tabbar), bar.hidden == 0
+    else { return nil }
+    return bar.outlet
+  }
 
   init(_ page: SessionView, minimumHeight: CGFloat) {
     self.minimumHeight = minimumHeight
@@ -71,7 +82,11 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     addSplitViewItem(NSSplitViewItem(viewController: content))
     // A hidden list is no stop of the Tab key.
     collapse = side.observe(\.isCollapsed) { [weak page] _, _ in
-      MainActor.assumeIsolated { page?.keyViewLoopDirty = true }
+      MainActor.assumeIsolated {
+        guard let page else { return }
+        page.keyViewLoopDirty = true
+        sampleTabPresentation(page)
+      }
     }
   }
 
@@ -81,11 +96,13 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   /// tabs has it as the person left it.
   func sync(_ snapshot: Snapshot) {
     var next: [Tab] = []
+    var active: UInt32?
     var label = ""
     for id in snapshot.all {
       guard let bar: ExactSceneTabBar = snapshot.row(id, .tabbar), bar.adaptive != 0,
         bar.hidden == 0
       else { continue }
+      active = id
       label = snapshot.name(id)
       let rows: [ExactSceneTabBarItem] = snapshot.children(id).compactMap {
         snapshot.row($0, .tabbaritem)
@@ -96,18 +113,12 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     let old = tabs
     tabs = next
     list.setAccessibilityLabel(label)
-    list.inert = IndexSet(next.indices.filter { next[$0].inert })
-    list.setAccessibilityElement(!next.allSatisfy(\.inert))
+    updateRows(snapshot, active, old)
+    updateAccessibility()
     if !list.isAccessibilityElement(), list.window?.firstResponder === list {
       list.window?.makeFirstResponder(nil)
     }
     host.keyViewLoopDirty = true
-    if old.map(\.node) != next.map(\.node) {
-      list.reloadData()
-    } else {
-      let changed = IndexSet(next.indices.filter { old[$0] != next[$0] })
-      if !changed.isEmpty { list.reloadData(forRowIndexes: changed, columnIndexes: [0]) }
-    }
     if old.isEmpty != next.isEmpty {
       showButton(!next.isEmpty)
       if next.isEmpty {
@@ -123,14 +134,38 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
         if let closed { side.isCollapsed = closed }
       }
     }
-    let selected = next.firstIndex(where: \.selected)
+    selectPublished()
+  }
+
+  func updateAccessibility() {
+    list.inert = IndexSet(tabs.indices.filter { tabs[$0].inert })
+    list.setAccessibilityElement(!tabs.allSatisfy(\.inert))
+  }
+
+  var hasSections: Bool { false }
+
+  func updateRows(_ snapshot: Snapshot, _ bar: UInt32?, _ old: [Tab]) {
+    let next = tabs
+    if old.map(\.node) != next.map(\.node) {
+      list.reloadData()
+    } else {
+      let changed = IndexSet(next.indices.filter { old[$0] != next[$0] })
+      if !changed.isEmpty { list.reloadData(forRowIndexes: changed, columnIndexes: [0]) }
+    }
+  }
+
+  func selectPublished() {
+    select(tabs.firstIndex(where: \.selected))
+  }
+
+  func select(_ selected: Int?) {
     if selected != (list.selectedRow < 0 ? nil : list.selectedRow) {
       list.selectRowIndexes(selected.map { [$0] } ?? [], byExtendingSelection: false)
     }
   }
 
   /// The key of the saved width. AppKit brings a width past the limits back into them.
-  private var saved: String? {
+  var saved: String? {
     if host.isPrimaryWindow { return "ExactSidebar.main" }
     let name = (host.window?.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? ""
     return name.isEmpty ? nil : "ExactSidebar." + name
@@ -176,7 +211,10 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   func fit(_ window: NSWindow, cover: Bool) -> Bool {
     (cover ? below : behind).isActive = false
     (cover ? behind : below).isActive = true
-    if tall { window.titlebarAppearsTransparent = cover || window.reservesWindowButtons }
+    if tall {
+      window.titlebarAppearsTransparent =
+        cover || window.reservesWindowButtons || window.hasHiddenWindowButtons
+    }
     updateMinimum(window)
     return tall
   }
@@ -189,15 +227,20 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   private func showButton(_ shown: Bool) {
     guard let window = host.window else { return }
     let owner = MacToolbarHost.of(host)
-    for (index, item) in Self.items.enumerated() {
-      if shown {
-        owner.toolbar.insertItem(withItemIdentifier: item, at: index)
-      } else {
-        owner.toolbar.removeItem(at: 0)
+    let projected = macProjectSidebar(owner, window)
+    if !projected {
+      for (index, item) in Self.items.enumerated() {
+        if shown {
+          owner.toolbar.insertItem(withItemIdentifier: item, at: index)
+        } else {
+          owner.toolbar.removeItem(at: 0)
+        }
       }
     }
     let atMinimum = window.frame.height == window.minSize.height
-    showMacToolbar(window, owner.toolbar, !owner.toolbar.items.isEmpty) { before in
+    // An empty customized toolbar must still offer the palette.
+    let visible = !owner.toolbar.items.isEmpty || (projected && !owner.items.isEmpty)
+    showMacToolbar(window, owner.toolbar, visible) { before in
       updateMinimum(window)
       if atMinimum { before = minimumFrame(window, before) }
     }
@@ -219,21 +262,21 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     return image
   }
 
-  private func tab(_ row: ExactSceneTabBarItem, _ snapshot: Snapshot) -> Tab {
+  func tab(_ row: ExactSceneTabBarItem, _ snapshot: Snapshot) -> Tab {
     let (title, symbol, badge) = decodeLenPrefixed3(snapshot.sideText(row.node, .tabbaritem))
     let authored: ExactSceneLabel? = snapshot.row(row.node, .label)
     let label = authored == nil ? "" : snapshot.name(row.node)
     return Tab(
       node: row.node, generation: snapshot.node(row.node)?.generation ?? 0, title: title,
-      spoken: label.isEmpty || label == title ? nil : label, symbol: symbol, badge: badge,
+      spoken: label.isEmpty || label == title ? nil : label, detail: symbol, badge: badge,
       flags: row.flags, identifier: host.testIds[row.node])
   }
 
   // A click on the shown tab proposes no row. It presses the tab here, which returns the tab to
   // its first screen. AppKit sends the action after any other click too.
   @objc private func choose() {
-    if NSApp.currentEvent?.timestamp != proposed, tabs.indices.contains(list.clickedRow) {
-      press(tabs[list.clickedRow])
+    if NSApp.currentEvent?.timestamp != proposed, let item = destination(list.clickedRow) {
+      press(item)
     }
   }
 
@@ -250,9 +293,16 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     )
   }
 
-  private func press(_ tab: Tab) {
-    guard !tab.disabled, host.snapshot?.node(tab.node)?.generation == tab.generation else { return }
-    _ = host.performAccessiblePress(tab.node)
+  func destination(_ row: Int) -> Tab? {
+    tabs.indices.contains(row) ? tabs[row] : nil
+  }
+
+  func sectionKey(_ event: NSEvent) -> Bool { false }
+
+  @discardableResult func press(_ tab: Tab) -> Bool {
+    guard !tab.disabled, !tab.inert, host.snapshot?.node(tab.node)?.generation == tab.generation
+    else { return false }
+    return host.performAccessiblePress(tab.node)
   }
 
   override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
@@ -285,11 +335,10 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
       proposed = event?.timestamp
       let step = row > list.selectedRow ? 1 : -1
       // An arrow key passes a disabled tab and an inert one.
-      while event?.type == .keyDown, tabs.indices.contains(row),
-        tabs[row].disabled || tabs[row].inert
+      while event?.type == .keyDown, let tab = destination(row),
+        tab.disabled || tab.inert
       { row += step }
-      if tabs.indices.contains(row) {
-        let tab = tabs[row]
+      if let tab = destination(row) {
         DispatchQueue.main.async { [weak self] in self?.press(tab) }
       }
     }
@@ -306,7 +355,7 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     title.lineBreakMode = .byTruncatingTail
     title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     badge.textColor = .secondaryLabelColor
-    let image = icon(tab.symbol).map { NSImageView(image: $0) }
+    let image = icon(tab.detail).map { NSImageView(image: $0) }
     let row = NSStackView(views: (image.map { [$0] } ?? []) + [title, badge])
     row.setHuggingPriority(.defaultLow, for: .horizontal)
     title.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -353,6 +402,7 @@ final class MacTabList: NSOutlineView {
 
   /// An outline view passes the Tab key on, and nothing behind it moves the focus.
   override func keyDown(with event: NSEvent) {
+    if (delegate as? MacTabSidebar)?.sectionKey(event) == true { return }
     guard event.keyCode == 48,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option])
     else { return super.keyDown(with: event) }
@@ -366,7 +416,7 @@ final class MacTabList: NSOutlineView {
 
 @MainActor func placeMacPage(_ window: ExactWindow, _ page: SessionView) {
   let frame = window.frame
-  let sidebar = MacTabSidebar(page, minimumHeight: window.contentMinSize.height)
+  let sidebar = WindowSidebar(page, minimumHeight: window.contentMinSize.height)
   sidebar.view.frame = page.frame
   window.contentViewController = sidebar
   // A new content controller gives the window its own size.
@@ -403,16 +453,22 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
   }
 }
 
-@MainActor func syncMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
+@inline(__always) private func sampleTabPresentation<T: NSView>(_: T) {}
+
+@MainActor func updateMacSidebar(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {
+  defer { sampleTabPresentation(host) }
   let (bar, label) = (SceneTable.tabbar.rawValue, SceneTable.label.rawValue)
   let isTab = { (id: UInt32) in
     (snapshot.row(id, .tabbaritem) as ExactSceneTabBarItem?) != nil
   }
   guard
-    revision.header.whole != 0 || !revision.tab_bars.isEmpty || !revision.tab_bar_items.isEmpty
+    (revision.header.tables & (1 << SceneTable.entry.rawValue) != 0
+      && (host.window?.contentViewController as? MacTabSidebar)?.hasSections == true)
+      || revision.header.whole != 0 || !revision.tab_bars.isEmpty || !revision.tab_bar_items.isEmpty
       || revision.labels.contains(where: { isTab($0.node) })
       || revision.removals.contains(where: {
-        $0.table == bar || $0.table == label && isTab(UInt32(truncatingIfNeeded: $0.key))
+        $0.table == bar || $0.table == SceneTable.tabbaritem.rawValue
+          || $0.table == label && isTab(UInt32(truncatingIfNeeded: $0.key))
       })
   else { return }
   (host.window?.contentViewController as? MacTabSidebar)?.sync(snapshot)

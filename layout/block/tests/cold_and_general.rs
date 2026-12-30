@@ -15,6 +15,8 @@ mod calculations;
 mod captions;
 #[path = "cold_and_general/column_items.rs"]
 mod column_items;
+#[path = "cold_and_general/content_alignment.rs"]
+mod content_alignment;
 #[path = "cold_and_general/content_columns.rs"]
 mod content_columns;
 #[path = "cold_and_general/empty_containers.rs"]
@@ -23,6 +25,8 @@ mod empty_containers;
 mod fitted_boxes;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
+#[path = "cold_and_general/flex_in_flex.rs"]
+mod flex_in_flex;
 #[path = "cold_and_general/flex_order.rs"]
 mod flex_order;
 #[path = "cold_and_general/floats.rs"]
@@ -63,6 +67,8 @@ mod ratios;
 mod scroll;
 #[path = "cold_and_general/sheets.rs"]
 mod sheets;
+#[path = "cold_and_general/sidebars.rs"]
+mod sidebars;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
 #[path = "cold_and_general/unread_ratios.rs"]
@@ -143,13 +149,42 @@ impl MeasureLeaf for ShrinkingLine {
     }
 }
 
+/// Two words of 40, the second in a font whose line is 24 high with its baseline at 20. A line of
+/// the first alone is 16 high with its baseline at 12.
+struct FallbackWord;
+impl MeasureLeaf for FallbackWord {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let width = known[0].unwrap_or(units(80));
+        let [natural, baseline] = if width < units(80) {
+            [40, 12]
+        } else {
+            [24, 20]
+        };
+        let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(units(natural))]);
+        metrics.contributions[1] = MinMaxSizes::fixed(units(natural));
+        metrics.baseline = Some(units(baseline));
+        metrics.widest_line = units(if natural == 40 { 40 } else { 80 });
+        if known[0].is_none() {
+            metrics.contributions[0].min_content = units(40);
+        }
+        Ok(metrics)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Source {
     None,
     /// By its sizing, one of the leaves above or an image.
     Loaded,
+    /// A [`FallbackWord`].
+    Fallback,
     /// An image that has not loaded.
     Unloaded,
+    /// An SVG without a `viewBox`, 300 by 150: neither is a natural size, and it has no ratio.
+    Drawing,
 }
 struct Node(BoxStyle, Source, Vec<Node>);
 
@@ -184,13 +219,18 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
         let source: Rc<dyn MeasureLeaf> = match node.0.leaf_sizing {
             LeafSizing::Replaced { ratio_from_host } => {
                 let is_loaded = node.1 == Source::Loaded;
-                let size = if is_loaded { [40, 20] } else { [0; 2] };
+                let size = match node.1 {
+                    Source::Loaded => [40, 20],
+                    Source::Drawing => [300, 150],
+                    _ => [0; 2],
+                };
                 let mut image = LeafMetrics::fixed(size.map(units));
                 image.has_natural_size = is_loaded;
                 image.ratio = (is_loaded && ratio_from_host).then_some(2.);
                 Rc::new(image)
             }
             LeafSizing::Intrinsic => Rc::new(ShrinkingLine),
+            _ if node.1 == Source::Fallback => Rc::new(FallbackWord),
             _ => Rc::new(Words),
         };
         tree.set_measured_leaf(key, epoch, Some(source)).unwrap();

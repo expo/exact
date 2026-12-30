@@ -129,8 +129,13 @@ extension SessionView: UIScrollViewDelegate {
     let offset = Double(Float(bitPattern: kind ^ Float.infinity.bitPattern))
     let axis = mainAxis(scroll)
     guard offset.isFinite, axis.valid else { return }
-    let start = Double(axis.across ? rect.minX : rect.minY)
-    let origin = CGFloat(max(0, min(axis.maximum, start + offset)) - axis.inset)
+    let position: Double
+    if axis.across && listAcross(scroll) && scrollsLeft(self, UInt32(clamping: scroll.tag)) {
+      position = axis.maximum - Double(scroll.contentSize.width - rect.maxX) - offset
+    } else {
+      position = Double(axis.across ? rect.minX : rect.minY) + offset
+    }
+    let origin = CGFloat(max(0, min(axis.maximum, position)) - axis.inset)
     var next = scroll.contentOffset
     if axis.across { next.x = origin } else { next.y = origin }
     if next != scroll.contentOffset {
@@ -158,6 +163,7 @@ extension SessionView: UIScrollViewDelegate {
     guard let scroll = view as? UIScrollView else { return }
     let delegate = scroll.delegate
     scroll.delegate = nil
+    (scroll as? ReportingScroll)?.reportAxis = 0
     setScrollDrag(view, id, nil)
     resetPagePan(scroll)
     discardRevealTravel(scroll)
@@ -346,7 +352,10 @@ extension SessionView: UIScrollViewDelegate {
         completed = true
       }
     }
-    if allowQuiet, !completed, node.flags & SceneFlag.scrollChanges == 0, let session {
+    let predict =
+      allowQuiet && !reports.applying
+      && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
+    if allowQuiet, !completed, let session {
       var q = reports.quiet[id]
       if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
         var (lo, hi) = (0.0, 0.0)
@@ -354,7 +363,7 @@ extension SessionView: UIScrollViewDelegate {
         q = (header.revision, scroll.bounds.size, ok ? lo : 1, ok ? hi : -1)
         reports.quiet[id] = q
       }
-      let lead = abs(delta) > 40 ? delta * (abs(delta) > port * 0.25 ? 4.5 : 2.0) : 0
+      let lead = predict && abs(delta) > 40 ? delta * (abs(delta) > port * 0.25 ? 4.5 : 2.0) : 0
       let projected = offset + lead
       if let q, offset >= q.lo && offset <= q.hi && projected >= q.lo && projected <= q.hi,
         !listCoastHook(self, id, node.generation, offset, lead)
@@ -369,11 +378,8 @@ extension SessionView: UIScrollViewDelegate {
     // travel from its real origin. Other prefetches can still lead the port.
     let fast = abs(delta) > 120 && abs(delta) < port * 2.8
     let rawLead =
-      fast && (axis.across || !listGestureHook(self, id, node.generation)) ? delta * 1.15 : 0
+      fast && !listGestureHook(self, id, node.generation) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
-    let predict =
-      allowQuiet && !reports.applying
-      && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
     reports.settleWork.removeValue(forKey: id)?.cancel()
     reports.skipped.remove(id)
@@ -508,6 +514,8 @@ private func listMovementHook(_: some UIView, _: UIScrollView, _ active: Bool, _
 }
 private func boundListDragHook(_: some UIView, _: UIScrollView) {}
 private func revealListStartHook(_: some UIView, _: UIScrollView) -> Bool { true }
+private func listAcross(_: some UIView) -> Bool { false }
+private func scrollsLeft<T>(_: T, _: UInt32) -> Bool { false }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func resetPagePan(_: some UIScrollView) {}

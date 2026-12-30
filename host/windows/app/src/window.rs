@@ -20,6 +20,10 @@ fn claim(app: &App, page: &mut Standard) -> Result<bool, String> {
             page.keep(folder, |text| alert("Exact", text))?;
             return Ok(true);
         }
+        #[cfg(feature = "login-item")]
+        if exact_windows::launched_at_login() {
+            return Ok(false);
+        }
         let process = std::fs::read_to_string(&owner).ok();
         if process.is_some_and(|id| id.parse().is_ok_and(exact_windows::raise)) {
             return Ok(false);
@@ -74,7 +78,7 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
 fn run(
     runner: Runner,
     (request, package): Asked,
-    link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+    link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(), String> {
     if request == Request::Protocol {
         // The CLI does not put a debug build in a release.
@@ -82,7 +86,9 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
-    let (app, plan, _page) = load(runner, package, link)?;
+    let (app, plan, _page) = load(runner, package, |app, plan, page| {
+        link(request, app, plan, page)
+    })?;
     let dev = request == Request::Dev;
     match (request, runner) {
         (Request::Verify, _) => Ok(()),
@@ -105,7 +111,10 @@ fn run(
     }
 }
 
-pub fn main(runner: Runner, link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>) {
+pub fn main(
+    runner: Runner,
+    link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
+) {
     let request = request(std::env::args_os().skip(1));
     let person = request == Ok((Request::Open, None));
     if let Err(error) = request.and_then(|asked| run(runner, asked, link)) {

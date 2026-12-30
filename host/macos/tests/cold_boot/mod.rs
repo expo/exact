@@ -251,6 +251,7 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
     };
     for (declares, args) in [
         ("", &[][..]),
+        ("", &["--login-item"]),
         ("CFBundleURLTypes", &["--waits"]),
         ("CFBundleDocumentTypes", &["--waits"]),
         ("UTExportedTypeDeclarations", &["--waits"]),

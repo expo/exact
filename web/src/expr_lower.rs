@@ -11,25 +11,37 @@ pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
     lower_checked(plan, code, scope, None, &mut false, None).map(|v| v.js)
 }
 
-pub(crate) fn lower_with_literal_length_arms(
+/// Whether the numeric style `code` can be anything but a number.
+pub(crate) fn has_text(
     plan: &Plan,
     code: Code,
     scope: &Scope,
-) -> Checked<(String, bool)> {
-    fn has_non_number(value: &Entry) -> Option<bool> {
+    style: exact_kernel_style::StyleId,
+) -> Checked<bool> {
+    fn text(value: &Entry) -> bool {
         if let Some((_, yes, no)) = value.choice.as_deref() {
-            return Some(has_non_number(yes)? | has_non_number(no)?);
+            return text(yes) || text(no);
         }
-        let text = value.value.as_ref()?.as_str()?;
-        let mut input = cssparser::ParserInput::new(text);
-        let mut parser = cssparser::Parser::new(&mut input);
-        Some(parser.expect_number().is_err() || !parser.is_exhausted())
+        match &value.value {
+            Some(Value::Number(_)) => false,
+            // Bare numeric text takes the property's unit, as a number does.
+            Some(known) => known.as_str().is_none_or(|text| {
+                let mut input = cssparser::ParserInput::new(text);
+                let mut parser = cssparser::Parser::new(&mut input);
+                parser.expect_number().is_err() || !parser.is_exhausted()
+            }),
+            None => value.style_type == Some(StyleType::Text),
+        }
     }
 
-    let value = lower_checked(plan, code, scope, None, &mut false, None)?;
-    // Bare numeric text already takes pixels through the numeric style writer.
-    let literal_length_arms = value.choice.is_some() && has_non_number(&value) == Some(true);
-    Ok((value.js, literal_length_arms))
+    let mut scope = scope.clone().probe();
+    // The lowering records the type of each arm only for a numeric style.
+    scope.numeric_style = Some(style);
+    // The printed value selects its own helpers.
+    let helpers = plan.facts.expr_helpers.get();
+    let value = lower_checked(plan, code, &scope, None, &mut false, None)?;
+    plan.facts.expr_helpers.set(helpers);
+    Ok(text(&value))
 }
 
 /// Continue past refused values while retaining the compiled result shape.

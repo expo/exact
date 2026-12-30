@@ -28,7 +28,9 @@ pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
 use grower::{holds_zero_basis, lay_out_grower, lays_out_once, zero_is_content};
 use height_readers::{reads_incoming_percent, reads_main};
-use leaf_cross::{cut_leaf_baseline, measure_leaf_cross, share_baselines};
+use leaf_cross::{
+    column_baseline, cut_leaf_baseline, measure_leaf_cross, share_baselines, unwrap_leaf,
+};
 use patch::{resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
@@ -467,6 +469,7 @@ fn solve_simple_flex_items(
                     }
                     let child_id = resolve_flex_child_container(
                         it,
+                        &cinfo,
                         n,
                         &probe_space,
                         prev,
@@ -551,7 +554,7 @@ fn solve_simple_flex_items(
                 it.set_measured_constrained(true);
                 it.nat_w = known_w;
                 it.nat_h = nat_h;
-                it.baselines.first = bl;
+                it.baselines.first = column_baseline(tree, ch, cs, bl);
                 it.nat_block_cap = OptU::NONE;
                 if automatic_min {
                     min_content_main =
@@ -603,14 +606,14 @@ fn solve_simple_flex_items(
                     };
                     it.set_measured_constrained(true);
                     it.nat_h = height;
-                    it.baselines.first = baseline;
+                    it.baselines.first = column_baseline(tree, ch, cs, baseline);
                     it.nat_block_cap = OptU::NONE;
                 } else {
                     it.nat_min_w = min_w;
                     it.set_measured_unconstrained(true);
                     it.nat_w = max_w;
                     it.nat_h = nat_h;
-                    it.baselines.first = bl;
+                    it.baselines.first = column_baseline(tree, ch, cs, bl);
                     it.nat_block_cap = OptU::NONE;
                     // A maximum narrower than the text wraps it.
                     if max[0].is_some_and(|m| m < max_w + edges[0]) {
@@ -687,14 +690,13 @@ fn solve_simple_flex_items(
         n += 1;
     }
 
-    let mut settled = None;
     if let Some(idx) = grower {
         cold_path();
         let line = lines.last_mut().unwrap();
         let it = &mut items[idx];
         let env = space.env;
-        lay_out_grower(idx, it, line, guard, m, env, ctx, calc, cold, budget, depth)?
-            .then(|| settled = Some(idx));
+        line.settled =
+            lay_out_grower(idx, it, line, guard, m, env, ctx, calc, cold, budget, depth)?;
     }
 
     let first_hyp = lines[0].hyp_sum;
@@ -753,7 +755,7 @@ fn solve_simple_flex_items(
                     && it.prebuilt_size[a] == main_border
                     && stands_at_its_size(it, guard.ids[idx], a, m, ctx, cold)
                     && !reads_main(it, a, ctx, cold)
-                    || settled == Some(idx);
+                    || line.settled && tree.style(it.node).flex_grow > 0.;
                 if reuse {
                     it.cross_used = it.prebuilt_size[b];
                 } else {
@@ -788,6 +790,7 @@ fn solve_simple_flex_items(
                     let held = cold.hold_general(interim.is_some());
                     let child_id = resolve_flex_child_container(
                         it,
+                        &tree.node_info(it.node),
                         idx,
                         &child_space,
                         prev,
@@ -877,6 +880,11 @@ fn solve_simple_flex_items(
                 line.offset += line_packing.before(li, num_lines, free_lines);
             }
             cross_cursor += i64::from(line.cross.raw()) + i64::from(c_gap[b].raw());
+            if a == 1 {
+                for it in &mut items[line.start..line.end] {
+                    unwrap_leaf(it, line.cross, tree, space.env, cold.leaf_memos)?;
+                }
+            }
         }
     }
 
@@ -923,6 +931,7 @@ fn solve_simple_flex_items(
                 child_layout_space(space.env, m, it, !content_height, Some(final_cross));
             let child_id = resolve_flex_child_container(
                 it,
+                &tree.node_info(it.node),
                 idx,
                 &child_space,
                 prev,

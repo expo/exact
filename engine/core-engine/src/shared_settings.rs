@@ -15,7 +15,15 @@ use std::sync::{Arc, Mutex};
 pub(crate) struct Saves {
     epoch: AtomicU64,
     /// For each persisted root slot, the epoch and session of its last save.
-    last: Mutex<BTreeMap<u32, (u64, u64)>>,
+    last: Mutex<BTreeMap<u32, Save>>,
+}
+
+struct Save {
+    epoch: u64,
+    session: u64,
+    // Values contain thread-local references. Only a removal needs to carry one.
+    #[cfg(any(not(exact_core_product), exact_forget))]
+    initial: Option<Arc<[u8]>>,
 }
 
 /// One window's handle on the store its app shares.
@@ -37,18 +45,18 @@ impl RootSettings for Shared {
     }
 
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value) {
-        self.record(id, || self.store.save(plan, id, value));
+        self.record(id, None, || self.store.save(plan, id, value));
     }
 
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_forget))]
     fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
-        self.record(id, || self.store.forget(plan, id, initial));
+        self.record(id, Some(initial), || self.store.forget(plan, id, initial));
     }
 }
 
 impl Shared {
     // Saves run one at a time, so the last one recorded is the value the store holds.
-    fn record(&self, id: SlotsId, write: impl FnOnce()) {
+    fn record(&self, id: SlotsId, _initial: Option<&Value>, write: impl FnOnce()) {
         if self.adopting.lock().unwrap().contains(&id) {
             return;
         }
@@ -57,7 +65,15 @@ impl Shared {
             let mut last = saves.last.lock().unwrap();
             write();
             let epoch = saves.epoch.load(Ordering::Relaxed) + 1;
-            last.insert(id.0, (epoch, self.session));
+            last.insert(
+                id.0,
+                Save {
+                    epoch,
+                    session: self.session,
+                    #[cfg(any(not(exact_core_product), exact_forget))]
+                    initial: _initial.map(|value| value.to_bytes().into()),
+                },
+            );
             saves.epoch.store(epoch, Ordering::Release);
         }
         self.app.wake_siblings(self.session);
@@ -98,9 +114,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Read again each slot another window saved, and settle the values that
-    /// differ in one turn. An absent or invalid stored value and a refused
-    /// turn leave this window's value alone. The store gives the
-    /// initial value of a forgotten one, so an absent value is a save it did not keep.
+    /// differ in one turn. A removal carries the new default. An unreadable
+    /// save and a refused turn leave this window's value alone.
     pub(crate) fn adopt_saved_settings(&mut self) {
         let Some(shared) = &self.shared_settings else {
             return;
@@ -109,15 +124,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if saves.epoch.load(Ordering::Acquire) == seen {
             return;
         }
-        let slots: Vec<SlotsId> = {
+        struct Change {
+            id: SlotsId,
+            #[cfg(any(not(exact_core_product), exact_forget))]
+            initial: Option<Arc<[u8]>>,
+        }
+        let slots: Vec<Change> = {
             let last = saves.last.lock().unwrap();
             // A refused turn is not tried again: the same values would be
             // refused before every input. The slot's next save offers it again.
             let epoch = saves.epoch.load(Ordering::Relaxed);
             shared.seen.store(epoch, Ordering::Relaxed);
             last.iter()
-                .filter(|(_, &(epoch, by))| epoch > seen && by != shared.session)
-                .map(|(&slot, _)| SlotsId(slot))
+                .filter(|(_, save)| save.epoch > seen && save.session != shared.session)
+                .map(|(&slot, _save)| Change {
+                    id: SlotsId(slot),
+                    #[cfg(any(not(exact_core_product), exact_forget))]
+                    initial: _save.initial.clone(),
+                })
                 .collect()
         };
         // A session that has not opened reads the store when it boots.
@@ -127,7 +151,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let plan = &self.plan;
         let writes: Vec<(SlotsId, Value)> = slots
             .into_iter()
-            .filter_map(|id| {
+            .filter_map(|change| {
+                let id = change.id;
+                #[cfg(any(not(exact_core_product), exact_forget))]
+                if let Some(bytes) = change.initial {
+                    let initial = Value::from_bytes(&bytes).ok()?;
+                    return (session.slot(id) != Some(&initial)).then_some((id, initial));
+                }
                 let value = shared.store.load(plan, id)?;
                 // A chosen language holds when the system's changes, even if both name one table.
                 let differs = session.slot(id) != Some(&value) || plan.locale == Some(id);

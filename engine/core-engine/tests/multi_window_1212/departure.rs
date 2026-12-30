@@ -317,3 +317,59 @@ source loadItem() -> Item:
     assert_eq!(engine.resize(host(390.).viewport), Verdict::Accepted);
     assert_eq!(engine.departing_visits(), &[visit]);
 }
+
+#[cfg(feature = "app-modules")]
+#[test]
+fn reminder_show_does_not_start_a_user_move() {
+    // Picking another note by hand asks before leaving a draft. A timer or show
+    // follows the app's navigation without starting that user interaction.
+    let source = NOTES.replace(
+        "component App:",
+        r#"component App:
+  action arrived:
+    nav = open(nav, path("note", 2))"#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let index = plan
+        .actions
+        .iter()
+        .position(|a| plan.str(a.name) == "arrived")
+        .unwrap();
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(plan);
+    for fixture in ["clicks", "shows"] {
+        let entry = std::path::Path::new("../../modules/packages/notifications/tests")
+            .join(fixture)
+            .join("app.contract");
+        let contract::PortCompiled::Ordinary(reminder, _) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!()
+        };
+        let row = &reminder.module_events[0];
+        builder.module_event(
+            (reminder.str(row.extension), reminder.str(row.package)),
+            reminder.str(row.declared),
+            exact_plan::ActionsId(index as u32),
+            reminder.str(row.raised),
+            row.hold,
+            row.budget,
+        );
+    }
+    let plan = builder.finish().unwrap();
+    for row in &plan.module_events {
+        let package = plan.str(row.package);
+        let event = plan.str(row.declared);
+        let activated = event == "notificationclick";
+        let expected = if activated { "/notes/1" } else { "/notes/2" };
+        let mut engine = CoreEngine::new(&plan, 1, host(900.)).unwrap();
+        engine.open("/notes/1").unwrap();
+        take_and_ack(&mut engine);
+        edit(&mut engine, "Draft");
+        assert_eq!(
+            engine.module_delivery(package, event, activated, |_, _| None),
+            Verdict::Accepted
+        );
+        assert_eq!(engine.departing_visits().len(), usize::from(activated));
+        assert_eq!(engine.url(), expected);
+    }
+}

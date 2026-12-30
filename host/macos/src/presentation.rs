@@ -2,6 +2,7 @@
 #[derive(Debug)]
 pub enum BuildError {
     Admission(String),
+    Signing(String),
     Source(Vec<Diagnostic>),
     ExternalSigning,
     GroupIdentity(String),
@@ -49,7 +50,7 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::ExternalSigning => write!(
                 f,
-                "Sign in with Apple, CloudKit, iCloud Documents and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
+                "Sign in with Apple, CloudKit, iCloud Documents and passkeys need a provisioning profile. For a signed release, supply --sign-identity and --provisioning-profile. Otherwise run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
             ),
             Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
                 f,
@@ -62,7 +63,7 @@ impl std::fmt::Display for BuildError {
                 publish::digest_path(path).display(),
                 path.display()
             ),
-            Self::GroupIdentity(message) | Self::GroupProfile(message) | Self::Admission(message) | Self::Tool(message) => f.write_str(message),
+            Self::GroupIdentity(message) | Self::GroupProfile(message) | Self::Signing(message) | Self::Admission(message) | Self::Tool(message) => f.write_str(message),
             Self::Source(errors) => f.write_str(&errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>().join("\n")),
             Self::Presentation(failure) => {
                 for (idx, refusal) in failure.refusals.iter().enumerate() {
@@ -105,7 +106,11 @@ impl PresentedApp {
             views,
             self.packages.calls,
             self.account.is_some(),
+            self.packages
+                .declared_widgets()
+                .is_some_and(|w| w.saves_values()),
         );
+        selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;
         selected.protocol_handlers = self.packages.opens_window_routes();
@@ -123,6 +128,7 @@ impl PresentedApp {
         let mut selected = self.select_modules(config, release);
         if self.origin_envelope.is_some() {
             selected.origin = true;
+            selected.archive_plan.share_files = false;
             selected.archive_plan.ibex_carrier = false;
             selected.no_std = false;
             selected.styled_measure = true;
@@ -156,6 +162,13 @@ impl PresentedApp {
     }
 
     // Both builders write into a private bundle before signing and publication.
+    fn stage_sites(&self, contents: &Path) -> Result<(), String> {
+        let sites = self
+            .map
+            .development_table(&self.plan.encode(), self.map.compiled_app_root())?;
+        fs::write(contents.join("Resources/app.sites"), sites).map_err(|e| e.to_string())
+    }
+
     fn stage(&self, app: &Path, contents: &Path, config: &MacosAppConfig) -> Result<(), String> {
         let dir = contents.join("Resources");
         let write = |name: &str, bytes: &[u8]| {
@@ -180,15 +193,22 @@ impl PresentedApp {
         let manifest = contract::Manifest::read(app)?;
         copy_dir_recursive(&app.join("assets"), &dir.join("assets"))?;
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
-        exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
+        exact_apple_stamp::stamp::bake_svg_images(&dir, &self.plan, &self.map)
+            .map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
-        exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, None)?;
+        exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, Some("macos"))?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;
             write(crate::plist::ICON, &icns)?;
         }
         let mut config = config.clone();
+        if exact_core_plan::show_file_required(&self.plan) {
+            let reads = contract::file_commands::show_file(&self.plan, &manifest.json)?;
+            config
+                .info_keys
+                .insert("ExactShowFileReads".into(), reads.into());
+        }
         let languages = exact_apple_stamp::plist::languages(app, &manifest, &mut config.info_keys)?;
         let plist = render_plan_plist(
             &config,

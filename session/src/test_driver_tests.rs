@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/account_tests.rs"]
+mod account_tests;
 #[path = "test_driver_tests/activities_tests.rs"]
 mod activities_tests;
 #[path = "test_driver_tests/burst_tests.rs"]
@@ -89,6 +91,8 @@ mod back_guard_tests;
 mod reload_tests;
 #[path = "test_driver_tests/remember_layout_tests.rs"]
 mod remember_layout_tests;
+#[path = "test_driver_tests/reminder_tests.rs"]
+mod reminder_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
@@ -1261,7 +1265,7 @@ test "second"
     let build = crate::cli::AppBuilder {
         typescript: |input| build(input.app, input.declarations, input.sources),
         rust: |_, _| Ok(None),
-        web: |_| false,
+        web: |_, _, _| false,
     };
     let mode = CompileMode::Authored;
     let plan = crate::startup::suite_source(&dir.0, mode).unwrap();

@@ -118,7 +118,7 @@ fn run_presenter<const MOTION: bool>(
     options.entry = entry;
     options.hint_delays = app.hint_delays;
     if MOTION {
-        options.motion = Some(motion::install);
+        options.play(plan.plan());
     }
     #[cfg(feature = "surfaces")]
     {
@@ -407,11 +407,18 @@ impl Backend for Device {
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
     }
+    fn take_motions(&mut self) -> Vec<(u32, u32)> {
+        self.session.engine.0.take_awaited_motions()
+    }
     fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
         if facts.tell(&mut self.session.engine.0) {
             self.settle()?;
         }
         Ok(())
+    }
+
+    fn show_layers(&mut self, layers: Vec<exact_core_engine::ShownLayer>) {
+        self.session.engine.0.engine_mut().show_layers(layers);
     }
 
     fn stale(&self) -> bool {
@@ -481,13 +488,7 @@ impl Backend for Device {
         self.wall.as_ref().map_or(due, |wall| wall.deadline(due))
     }
     fn wake(&mut self, now: f64) -> Result<(), String> {
-        if let Some(wall) = &mut self.wall {
-            wall::refresh_collection(wall, now, Some(&mut self.session.engine.0))?;
-        }
-        let engine = &mut self.session.engine.0;
-        if engine.timer_deadline().is_some_and(|(due, _)| due <= now) {
-            engine.clock_to(now);
-        }
+        wall::run_timers(self.wall.as_mut(), now, &mut self.session.engine.0)?;
         self.settle()
     }
     fn finish(
@@ -521,20 +522,15 @@ impl Device {
         sent.retain(|call| !cancelled.contains(&Collecting::info(&call.capability).ticket));
         calls.retire(|capability| cancelled.contains(&Collecting::info(capability).ticket));
         let kind = |capability: &_| Some(Collecting::info(capability).kind);
-        #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
-        for (earlier, text) in engine.take_ordered_clipboard_writes(&mut sent) {
-            calls.dispatch(earlier, press, kind);
-            if press {
-                calls.write_text(&text);
-            }
+        #[cfg(feature = "providers")]
+        {
+            // Only a press copies a text.
+            let copied = script::copied(engine);
+            let copied = if press { copied } else { Vec::new() };
+            calls.send(copied, sent, |_| press, kind);
         }
-        #[cfg(all(feature = "clipboard", not(feature = "clipboard-read")))]
-        engine.take_clipboard_writes(|text| {
-            if press {
-                calls.write_text(text);
-            }
-        });
-        calls.dispatch(sent, press, kind);
+        #[cfg(not(feature = "providers"))]
+        calls.dispatch(sent, |_| press, kind);
     }
 }
 
@@ -865,7 +861,7 @@ impl Display {
         name: &str,
         release: Option<exact_engine_api::MouseRelease>,
     ) -> Result<(), String> {
-        let Some(dialog) = crate::paint::dialog(&self.companion, name) else {
+        let Some(dialog) = self.companion.dialog(name) else {
             return Ok(());
         };
         let generation = self
@@ -996,6 +992,10 @@ impl Display {
             }
             #[cfg(feature = "surfaces")]
             Action::Drawn(event) => return event.apply(engine),
+            Action::Moved(ended) => {
+                engine.post(ended.event());
+                return Ok(());
+            }
             Action::Back(_) => {
                 let core = engine.engine();
                 let modal = self.companion.open_modals.last();
@@ -1130,6 +1130,14 @@ impl Display {
                     return self.shown(engine, t.generation, event);
                 }
                 event
+            }
+            #[cfg(feature = "commands")]
+            Action::Check(t, release) => {
+                // Both inputs name the displayed mount. Core checks it again at delivery.
+                let toggle = FieldAction::Control(exact_engine_api::ControlEdit::Toggle);
+                self.shown_field(engine, t, toggle)?;
+                let press = release.map_or(Event::Press { node: t.node }, |r| r.press(t.node));
+                return self.shown(engine, t.generation, press);
             }
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {

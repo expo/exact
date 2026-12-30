@@ -62,6 +62,19 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     }
 }
 
+/// The arguments are part of the document identity. JSON occupies one line,
+/// even when an argument or the source contains a newline.
+#[cfg(exact_reader_fetch)]
+pub(super) fn reader_source(set: &dyn Set, src: &Text) -> Result<String, exact_core::CoreFault> {
+    let Some(args) = column_text(set, PropId::NativeViewProps) else {
+        return src.try_string();
+    };
+    let mut text = args.try_string()?;
+    text.push('\n');
+    text += &src.try_string()?;
+    Ok(text)
+}
+
 /// The finite number that a property holds.
 #[cfg(any(
     test,
@@ -366,6 +379,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
             .is_some_and(|word| word == &"continuesIfPossible");
     let stays = cfg!(any(test, exact_video_picture)) && enabled(PropId::Disablepictureinpicture);
     let stacked = cfg!(any(test, exact_video_alpha)) && column_text(set, PropId::Alpha).is_some();
+    let best = cfg!(any(test, exact_video_start)) && column_text(set, PropId::VideoStart).is_some();
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
@@ -375,6 +389,7 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         | (u32::from(continues) << 6)
         | (u32::from(stays) << 8)
         | (u32::from(stacked) << 9)
+        | (u32::from(best) << 11)
 }
 
 #[cfg(test)]
@@ -519,7 +534,19 @@ pub(super) fn transform_row(
         }
     }
     let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
+    #[cfg(exact_box_transforms)]
+    let list = paint.and_then(|p| {
+        p.matrix.or_else(|| {
+            p.animations
+                .iter()
+                .flat_map(|entries| entries.iter())
+                .any(|a| !a.transforms.is_empty())
+                .then_some([1., 0., 0., 1., 0., 0.])
+        })
+    });
     let pivot = paint.and_then(|p| p.scale_origin);
+    #[cfg(exact_box_transforms)]
+    let pivot = pivot.filter(|_| list.is_none());
     // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
     #[cfg(exact_android_canvas)]
     if let Some(pivot) = pivot {
@@ -557,13 +584,19 @@ pub(super) fn transform_row(
         .and_then(|p| p.rotation)
         .map(exact_core_plan::paint::Rotation::transform)
         .unwrap_or(exact_core_plan::paint::IDENTITY_ROTATION);
+    #[cfg(exact_box_transforms)]
+    let has_list = list.is_some();
+    #[cfg(not(exact_box_transforms))]
+    let has_list = false;
     if [tx, ty, tx_pct, ty_pct, tz, angle] == [0.0; 6]
         && [scale, scale_y] == [1.0; 2]
+        && !has_list
         && !policy.styled()
     {
         return None;
     }
-    Some(exact_scene::Transform::new(
+    #[cfg_attr(not(exact_box_transforms), allow(unused_mut))]
+    let mut row = exact_scene::Transform::new(
         node,
         tx,
         ty,
@@ -586,7 +619,14 @@ pub(super) fn transform_row(
         policy.layout,
         policy.rotate,
         policy.background,
-    ))
+    );
+    #[cfg(exact_box_transforms)]
+    if let Some(matrix) = list {
+        row.has_list = 1;
+        row.matrix = matrix;
+        [row.pivot_x, row.pivot_y] = paint.and_then(|p| p.scale_origin).unwrap_or_default().at;
+    }
+    Some(row)
 }
 
 /// Only non-default styles or hidden edges need a presenter (LLP 1172.002 E7).
@@ -670,21 +710,38 @@ pub(super) fn keyframe_anim_row(
     };
     let [enter, exit] = &paint.animations;
     let t = &paint.timeline;
-    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
-        .then(|| {
-            let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
-            WireTimeline {
-                source: t.source,
-                horizontal: t.horizontal,
-                drag: t.drag,
-                scope: t.scope.to_vec(),
-                consumer: t.consumer,
-                range,
-                percent_mask,
-            }
-        });
+    #[cfg(exact_view_timelines)]
+    let view = (t.view_name != 0).then(|| exact_scene::motion::WireViewSource {
+        name: t.view_name,
+        horizontal: t.view_horizontal,
+        inset: t.view_inset.0,
+        percent_mask: t.view_inset.1,
+    });
+    #[cfg(not(exact_view_timelines))]
+    let view: Option<exact_scene::motion::WireViewSource> = None;
+    let timeline = (view.is_some()
+        || t.source != 0
+        || !t.scope.is_empty()
+        || t.consumer != 0 && !enter.is_empty())
+    .then(|| {
+        let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+        WireTimeline {
+            #[cfg(exact_view_timelines)]
+            view,
+            source: t.source,
+            horizontal: t.horizontal,
+            drag: t.drag,
+            scope: t.scope.to_vec(),
+            consumer: t.consumer,
+            range,
+            percent_mask,
+        }
+    });
     if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
+    }
+    if !exact_scene::motion::KEYFRAME_WIRE {
+        return Err("KeyframeAnim needs keyframes or a timeline in the product links".into());
     }
     let map_easing = |e: &AnimEasing| match e {
         &AnimEasing::Steps { count, position } => WireEasing::Steps { count, position },
@@ -710,6 +767,14 @@ pub(super) fn keyframe_anim_row(
         slice
             .iter()
             .map(|e| WireAnim {
+                #[cfg(exact_box_transforms)]
+                transform_stops: e.transform_stops,
+                #[cfg(exact_box_transforms)]
+                transforms: e
+                    .samples(paint.transform_list)
+                    .iter()
+                    .map(|s| s.map(f32::from_bits))
+                    .collect(),
                 name: e.name.as_ref().into(),
                 duration_ms: f32::from_bits(e.duration_ms),
                 delay_ms: f32::from_bits(e.delay_ms),
@@ -1174,49 +1239,50 @@ mod material_tests;
 #[cfg(test)]
 mod meter_tests;
 
-/// The title of an element. AppKit also takes the description, which follows it after a NUL.
-#[cfg(any(
-    all(exact_native, not(exact_advisory)),
-    all(exact_advisory, exact_host_appkit)
-))]
-pub(super) fn advisory(
-    _: exact_scene::Kind,
-    _: u32,
-    set: Option<&dyn Set>,
-) -> Result<Option<String>, exact_core::CoreFault> {
-    let text = |id| -> Result<_, exact_core::CoreFault> {
-        let text = set.and_then(|s| column_text(s, id));
-        let text = text.map(|t| t.try_string()).transpose()?;
-        Ok(text.filter(|t| !t.is_empty()))
-    };
-    let title = text(PropId::Title)?;
-    #[cfg(exact_advisory)]
-    if let Some(hint) = text(PropId::AccessibilityHint)? {
-        return Ok(Some(title.unwrap_or_default() + "\0" + &hint));
-    }
-    Ok(title)
-}
-
-/// The description of an element. UIKit and Android show no title.
-#[cfg(all(exact_advisory, not(exact_host_appkit)))]
+/// Apple hosts that show a title and speak a description keep them in the same
+/// row, separated by a NUL. A description alone starts with the separator.
+#[cfg(any(exact_native, exact_advisory))]
 pub(super) fn advisory(
     kind: exact_scene::Kind,
     role: u32,
     set: Option<&dyn Set>,
 ) -> Result<Option<String>, exact_core::CoreFault> {
-    use exact_scene::{Kind, Role};
-    let Some(hint) = set.and_then(|s| column_text(s, PropId::AccessibilityHint)) else {
-        return Ok(None);
+    let text = |id| {
+        set.and_then(|s| column_text(s, id))
+            .filter(|value| !value.with_str(str::is_empty))
+            .map(|value| value.try_string())
+            .transpose()
     };
-    match kind {
-        Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
-        Kind::NativeView => return Ok(None),
-        _ if cfg!(exact_android_canvas) => {}
-        _ if role == Role::Link as u32 || role == Role::Image as u32 => {}
-        _ => return Ok(None),
+    let hint = if cfg!(exact_advisory) && speaks_hint(kind, role) {
+        text(PropId::AccessibilityHint)?
+    } else {
+        None
+    };
+    if cfg!(all(
+        exact_advisory,
+        not(any(exact_host_appkit, exact_pointer_titles))
+    )) {
+        return Ok(hint);
     }
-    let hint = hint.try_string()?;
-    Ok((!hint.is_empty()).then_some(hint))
+    let title = text(PropId::Title)?;
+    Ok(match hint {
+        Some(hint) => Some(title.unwrap_or_default() + "\0" + &hint),
+        None => title,
+    })
+}
+
+#[cfg(any(exact_native, exact_advisory))]
+fn speaks_hint(kind: exact_scene::Kind, role: u32) -> bool {
+    use exact_scene::{Kind, Role};
+    cfg!(exact_host_appkit)
+        || kind != Kind::NativeView
+            && (cfg!(exact_android_canvas)
+                || matches!(
+                    kind,
+                    Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch
+                )
+                || role == Role::Link as u32
+                || role == Role::Image as u32)
 }
 
 #[cfg(all(exact_access_options, not(exact_host_appkit)))]

@@ -6,6 +6,9 @@ license.workspace = true
 description = "Win32 carrier trial over the shared CPU painter"
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_tier2_text)'] }
+
 [lib]
 bench = false
 
@@ -98,11 +101,22 @@ post-attention = ["local-form", "display/post-attention"]
 local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_System_IO"]
 local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
+picture-cache = ["web-pictures", "display/picture-cache"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
 event-streams = ["reads", "display/event-streams", "windows-sys/Win32_System_IO"]
 # Those that open a WebSocket (LLP 1016.000 D14).
 socket-streams = ["event-streams", "display/socket-streams"]
+# The uniform renderer draws the page (LLP 1172.023.007 D19). The build sets `--cfg exact_tier2_text` and
+# the switches of the scene that it reads.
+uniform = [
+    "artwork",
+    "forms",
+    "display/drawn-elsewhere",
+    "dep:exact-core-engine",
+    "dep:exact-core-layout",
+    "dep:exact-uniform-windows",
+]
 web-pictures = ["reads", "picture-preview", "exact-linux-api/local-photos"]
 # Run the native modules that an app's own program links. A provider can call
 # these parts of `windows-sys` (LLP 1271.008).
@@ -141,16 +155,20 @@ modules = [
 ]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
 own-pictures = ["artwork", "dep:exact-fs"]
+# Boxes with a `scale` (LLP 1271.005 D5).
+scales = ["display/poses"]
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.
 storage = ["reads", "display/web-writes", "display/saved-state"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
-outside = ["shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
+outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
 artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
+dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Power", "windows-sys/Win32_System_SystemServices"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
+login-item = ["tray"]
 resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
 tray = ["artwork", "forms", "outside", "resident", "display/status-item", "windows-sys/Win32_Globalization"]
@@ -229,6 +247,7 @@ player = [
     "windows/Foundation",
 ]
 clipboard-write = ["windows/Win32_System_DataExchange", "windows/Win32_System_Memory", "windows/Win32_System_Ole"]
+clipboard-image = ["modules", "own-pictures", "clipboard-write", "exact-linux-api/photos", "windows/Win32_Graphics_Gdi"]
 clipboard-paste = ["clipboard-write"]
 text-drag = [
     "copy-text",
@@ -321,6 +340,8 @@ quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
 exact-core = { path = "../../engine/core", optional = true }
+exact-core-engine = { path = "../../engine/core-engine", optional = true }
+exact-core-layout = { path = "../../engine/core-layout", optional = true }
 base64 = { version = "0.23", optional = true }
 exact-linux-api = { path = "../linux/api", optional = true }
 image = { version = "0.25.10", default-features = false, optional = true }
@@ -354,6 +375,7 @@ base64 = "0.23"
 exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 tempfile = { version = "3", optional = true }
 webview2-com = { version = "0.39.1", optional = true }
+exact-uniform-windows = { path = "../../uniform/windows", optional = true }
 exact-windows-password = { path = "password", optional = true }
 windows-core = { version = "0.62.2", optional = true }
 windows-numerics = { version = "0.3.1", optional = true }
@@ -379,6 +401,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
 exact-schema = { path = "../../kernel/schema" }
 png = "0.18"

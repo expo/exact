@@ -91,6 +91,10 @@ pub(crate) fn style(tag: &str, attrs: &[Attr]) -> Result<Option<&'static str>, L
 
 /// [`style`] with the words after it.
 pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerError> {
+    looks_for(tag, attrs, true)
+}
+
+fn looks_for(tag: &str, attrs: &[Attr], ios: bool) -> Result<Option<Look>, LowerError> {
     if tag == "list" {
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "appearance") {
             let written = match &a.value {
@@ -134,7 +138,7 @@ pub(crate) fn looks(tag: &str, attrs: &[Attr]) -> Result<Option<Look>, LowerErro
             named.span,
         );
     }
-    look(named_style, named.span).map(Some)
+    look(named_style, named.span, ios).map(Some)
 }
 
 /// A sheet row's name mark: the lowering takes marked rows out before an
@@ -264,7 +268,11 @@ pub(crate) fn list_rows(
     attrs: &[Attr],
     children: &[Node],
 ) -> Vec<Attr> {
-    let style = list.look.style;
+    let style = if list.look.sidebar {
+        "sidebar"
+    } else {
+        list.look.style
+    };
     let ground = if style == "plain" {
         "ground-plain"
     } else {
@@ -485,9 +493,15 @@ pub(crate) fn sections(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // The other hosts have no readable width.
-    if list.look.readable && class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios") {
-        inset::widen(&mut sections);
+    if class.cx.and_then(|cx| cx.shortcut_platform) == Some("ios") {
+        if list.look.readable {
+            inset::align(
+                &mut sections,
+                exact_kernel_style::style::metrics::READABLE_ROW_INSET,
+            );
+        } else if list.look.style == "grouped" {
+            inset::align(&mut sections, &metric("label-inset-edge"));
+        }
     }
     Ok(sections)
 }

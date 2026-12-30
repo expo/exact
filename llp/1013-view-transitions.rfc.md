@@ -1,9 +1,9 @@
 # LLP 1013: View transitions
 
 **Type:** RFC
-**Status:** Accepted for Android and the web; iOS refuses the declarations
+**Status:** Accepted
 **Related:** LLP 1013.000, LLP 1172.007.000, LLP 1172.012
-**Governs:** `contract/lower/src/route_parts.rs`, `engine/core-plan/src/page_motion.rs`, `engine/core-engine/src/page_motion.rs`, `android/hybrid/src/page_motion.rs`, `android/hybrid/src/page_keyframes.rs`, `android/hybrid/app/src/main/java/exact/android/motion/PageKeyframes.kt`, `web/src/page_motion.rs`, `web/src/page-motion.js`, `web/src/page-motion.css`
+**Governs:** `apple/motion/RouteMotion.swift`, `contract/lower/src/route_parts.rs`, `engine/core-plan/src/page_motion.rs`, `engine/core-engine/src/page_motion.rs`, `android/hybrid/src/page_motion.rs`, `android/hybrid/src/page_keyframes.rs`, `android/hybrid/app/src/main/java/exact/android/motion/PageKeyframes.kt`, `web/src/page_motion.rs`, `web/src/page-motion.js`, `web/src/page-motion.css`
 
 ## Properties
 
@@ -11,6 +11,7 @@
 |---|---|---|---|
 | `1013/route-blocks` | A route says how it enters and leaves in two blocks that take a finite `animation` of `opacity`, `translate`, `scale` and `rotate`, and the check names anything else (D1, D2). | `cargo test -p contract --test it route_parts::` | holds |
 | `1013/android-pages` | On Android the upper page follows its keyframes on a push, on a pop and under a Back gesture, returns when the gesture is cancelled, and moves as the platform moves it if it has no block (D3). | `RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence --cfg exact_android_canvas --cfg exact_layout_motion' cargo test -p exact-android --test predictive_back -- --ignored --exact jvm::android_predictive_back_jvm_compile_and_regressions` | holds |
+| `1013/ios-pages` | A pushed or fullscreen page fades over a stationary page and a pushed page follows a cancellable edge swipe (D3). | `cargo test -p exact-apple-tool --test navigation_phase route_motion -- --ignored` | holds |
 | `1013/web-pages` | In one client stack on the web the arriving or leaving page follows its keyframes, before `web_routes.transition`, and an app without blocks has none of their code (D3, D5). | `bun test ./web/tests/list-maximum-browser.test.mjs -t 'route blocks'` | holds |
 
 ## D1. A route has two blocks
@@ -28,9 +29,10 @@ A route with one block changes at once in the other direction, as with `none`, b
 - On an element that is not a route: `sharedElement` moves an element between pages.
 - On a route that the system presents: `modal`, `popover` and `inspector`. A `fullscreen` route is a page, and takes blocks. A presentation that the app computes is accepted, and a sheet then moves as the system moves it.
 - On a route with `navigationSource`, which grows out of that element.
-- On iOS, until its transition plays the keyframes. The refusal says to choose the class by host.
 
 ## D3. How the hosts play them
+
+**iOS.** UIKit moves the upper controller on a push, a pop and a fullscreen presentation or dismissal. A swipe from the leading edge of a pushed page drives the exit through `UIPercentDrivenInteractiveTransition`, so cancelling reverses the same animation. The same Back guard applies to a custom swipe and a system swipe. On iOS 26, the content swipe stays off while a page with either block is on top. The controller follows changes to the blocks while its route is open and keeps the last exit after the route leaves the scene. UIKit keeps its own gestures and animator for pages without blocks and for the whole stack inside a sheet. Dismissing a fullscreen stack plays the visible page’s exit. Canvas hosts ignore the blocks. The embedded UIKit builder refuses them by name.
 
 **Android.** The mover of pages samples the keyframes by its clock and draws the upper page as a picture. A Back gesture holds the page at the part of `::view-transition-old` that the finger has reached. A cancelled gesture returns from there, and an accepted one goes on from there for the rest of the length. A view of the platform, such as a field or a video, is drawn above the pictures and cannot follow them. A page with one is in its place at once and the old page fades out over it by the same opacity, or evenly over the same length if the keyframes do not fade the page in. Its Back gesture has the platform's preview. So has the gesture on a page that shows the control that `navigationBack` names, because that control can refuse to leave.
 
@@ -44,4 +46,4 @@ Reduced motion changes the page at once on every host. A replaced route, another
 
 ## D5. An app without blocks
 
-The plan keeps the text of each block under a reserved key of the route's dataset. An app whose routes have none links no sampler on Android, sends no bytes for it and publishes no script or style for it on the web (LLP 1172 P9).
+The plan keeps the text of each block under a reserved key of the route's dataset. An app whose routes have none links no route animator on iOS or sampler on Android, sends no bytes for it and publishes no script or style for it on the web (LLP 1172 P9).

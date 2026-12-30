@@ -13,7 +13,7 @@ pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{watch_parent, Action, Ended, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, Pictures};
@@ -28,8 +28,30 @@ impl Control {
     }
 }
 
+/// The nearest elements that a fixed box is written in and that hear of the pointer over it. GTK
+/// tells only those whose widgets hold the box.
+#[cfg(feature = "context-menus")]
+pub(super) struct Around {
+    #[cfg(feature = "commands")]
+    pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    pub context: Option<Target>,
+}
+
+#[cfg(feature = "context-menus")]
+impl Around {
+    fn hears(&self) -> bool {
+        #[cfg(feature = "commands")]
+        if self.pointer.is_some() {
+            return true;
+        }
+        self.context.is_some()
+    }
+}
+
 pub(super) struct Control {
     pub palette: paint::Palette,
+    #[cfg(feature = "context-menus")]
+    pub around: Option<Box<Around>>,
     #[cfg(feature = "providers")]
     child: Option<String>,
     #[cfg(feature = "commands")]
@@ -66,6 +88,9 @@ pub(super) struct Control {
     pub enabled: bool,
     pub title: String,
     pub runs: Vec<text::Run>,
+    /// The lines of a text, as layout placed them.
+    #[cfg(feature = "uniform")]
+    pub words: String,
     pub name: String,
     /// The text of the elements in `aria-describedby`.
     pub description: String,
@@ -122,6 +147,8 @@ pub(super) struct Modal {
     pub title: String,
     pub rect: Rect,
     pub alert: bool,
+    /// What the dialog itself hears.
+    pub meta: Box<exact_core_engine::TerminalNodeMeta>,
 }
 
 pub(super) enum Background {
@@ -143,6 +170,7 @@ pub(super) struct Frame {
     pub expedite: bool,
     /// The first frame asks GTK to track input even before a focus style mounts.
     pub watch_focus: bool,
+    pub watch_keys: Option<bool>,
     /// The app asks when an element comes into view, or what is under a point.
     pub observed: bool,
     #[cfg(feature = "providers")]
@@ -163,6 +191,9 @@ pub(super) struct Frame {
     /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
     pub asked: Option<tray::Ask>,
+    /// The ticket and the element of each motion that an action awaits. The window shows the
+    /// revision that starts it. Such a frame carries nothing else.
+    pub motions: Vec<(u32, u32)>,
     /// An action called `close()`. Such a frame carries nothing else.
     pub closes: bool,
     /// Whether the window drops the selection of its paragraphs.
@@ -183,6 +214,8 @@ pub(super) struct Frame {
     pub live: Vec<(Target, bool, String)>,
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub background: Option<Background>,
+    #[cfg(feature = "uniform")]
+    pub sheets: Vec<uniform::Sheet>,
     pub size: (u32, u32),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub projections: Vec<canvas::Layer>,
@@ -259,7 +292,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     Channels {
         open_web,
         opening,
-        scale: _,
+        #[cfg(feature = "uniform")]
+        scale,
+        #[cfg(not(feature = "uniform"))]
+            scale: _,
         whole,
         drain_on_close,
         #[cfg(feature = "event-streams")]
@@ -293,7 +329,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let mut detailed = None;
     let mut grouped = None;
     let symbols = vector::symbols(&images.inputs)?;
+    let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
+    #[cfg(feature = "uniform")]
+    let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
@@ -387,11 +426,32 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
+            #[cfg(feature = "reader")]
+            host.take_links().into_iter().for_each(&open_web);
             if host.take_close() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     closes: true,
                     ..Default::default()
                 }));
+            }
+            let motions = host.take_motions();
+            if !motions.is_empty() {
+                if MOTION {
+                    let _ = frames.unbounded_send(Ok(Frame {
+                        motions,
+                        ..Default::default()
+                    }));
+                } else {
+                    // Nothing plays in this window.
+                    let revision = host.surface().view.snapshot.header.revision;
+                    for (ticket, _) in motions {
+                        let _ = ends.send(Action::Moved(Ended {
+                            ticket,
+                            finished: true,
+                            revision,
+                        }));
+                    }
+                }
             }
             host.follow_window(seen.facts())?;
             if let fill @ Some(_) = host.take_screen() {
@@ -681,6 +741,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                #[cfg(feature = "uniform")]
+                let sheets = {
+                    let dialog = dialog.as_ref().map(|modal| modal.target.node);
+                    let page = (scene, surface.view.companion);
+                    painter.read(page, (&controls, dialog), rows, &cache, palette)
+                };
                 if grouped == Some(lines::Rows::Computed) {
                     drawn_lines = lines;
                 }
@@ -707,6 +773,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     around_exits.extend(motions.filter_map(|m| m.around()));
                 }
                 receipt.id += 1;
+                receipt.revision = scene.header.revision;
                 *serial = receipt.id;
                 receipt.hold = hold.take();
                 #[cfg(feature = "surfaces")]
@@ -729,7 +796,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     expedite: receipt.id == 1 || activation,
                     watch_focus: shown.is_none()
                         && exact_core_plan::focus_looks(surface.engine.plan()),
-                    observed: observed || surface.engine.reads_points(),
+                    watch_keys: shown.is_none().then(|| api::keydown(plan)),
+                    observed: observed || surface.engine.reads_places(),
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "commands")]
@@ -740,6 +808,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     status,
                     #[cfg(feature = "tray")]
                     asked: None,
+                    motions: Vec::new(),
                     closes: false,
                     fill: None,
                     #[cfg(feature = "account")]
@@ -768,6 +837,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     live: live.changes(&controls),
                     layers: layers::Stack::read(&surface, active),
                     background,
+                    #[cfg(feature = "uniform")]
+                    sheets,
                     size: surface.view.size,
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     projections: host.projections(&controls)?,
@@ -887,6 +958,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                // It names the revision that it saw, so it need not wait for the next frame.
+                Action::Moved(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 Action::End => {
                     #[cfg(feature = "transfers")]
                     if transfers.active() {
@@ -930,6 +1006,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 action @ (Action::Appearance(_) | Action::Screen(_) | Action::Page(_)) => {
                     seen.hear(&action);
+                    continue;
+                }
+                Action::Layers(layers) => {
+                    host.show_layers(layers);
                     continue;
                 }
                 Action::Presented(id) => {
@@ -1054,6 +1134,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
+            // An element that is disabled or covered by now still hears the end of a press or a
+            // hover. A dialog has a later visit than its page.
+            let ends = |t: Target| {
+                let item = surface.view.snapshot.item(t.node);
+                t.visit >= visits.page && item.is_some_and(|i| i.node.generation == t.generation)
+            };
             match &action {
                 #[cfg(feature = "world-trial")]
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
@@ -1080,6 +1166,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
+                Action::Hover(t, None) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
@@ -1117,6 +1204,20 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
+                Action::Key(visit, focus, ..)
+                    if *visit == active
+                        && focus.is_none_or(|(node, generation)| {
+                            live(Target {
+                                visit: *visit,
+                                node,
+                                generation,
+                            }) && crate::host::displayed(surface.view.snapshot, node)
+                                && surface
+                                    .view
+                                    .snapshot
+                                    .item(node)
+                                    .is_some_and(|i| i.node.flags & flag::DISABLED == 0)
+                        }) => {}
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 Action::Link(t, _)
                     if surface.collection_modal.is_some()
@@ -1134,6 +1235,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(feature = "commands")]
+                Action::Check(t, _) if shown(*t) == Some(Kind::Checkbox) => {
+                    changed = true;
+                    let meta = surface.view.companion.nodes.get(&t.node);
+                    if !meta.is_some_and(|m| m.has_press) {
+                        use exact_core_engine::forms::ControlEdit;
+                        host.input(Action::Control(*t, ControlEdit::Toggle))?;
+                        continue;
+                    }
+                }
+                #[cfg(feature = "commands")]
                 Action::Control(t, edit)
                     if matches!(shown(*t), Some(Kind::Checkbox | Kind::Switch | Kind::Range)) =>
                 {
@@ -1144,14 +1255,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Contact(t, contact)
-                    if surface.view.snapshot.item(t.node).is_some_and(|i| {
-                        // A press also ends on an element that is disabled or covered by now.
-                        // A dialog has a later visit than its page.
-                        contact.edge.ends()
-                            && t.visit >= visits.page
-                            && i.node.generation == t.generation
-                            || live(*t) && i.node.flags & flag::DISABLED == 0
-                    }) => {}
+                    if contact.edge.ends() && ends(*t)
+                        || live(*t)
+                            && (surface.view.snapshot.item(t.node))
+                                .is_some_and(|i| i.node.flags & flag::DISABLED == 0) => {}
                 #[cfg(feature = "commands")]
                 Action::Select(t, _) if live(*t) => {}
                 #[cfg(feature = "commands")]

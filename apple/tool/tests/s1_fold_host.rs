@@ -88,6 +88,15 @@ use own_simulator::{acquire_duo_or_ios_simulator, SimulatorLease};
 
 #[test]
 fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245() {
+    fold_host_probe(false);
+}
+
+#[test]
+fn screen_turns_match_safari_on_phone_and_pad() {
+    fold_host_probe(true);
+}
+
+fn fold_host_probe(turns: bool) {
     let root = repo_root();
     let app_src = fs::read_to_string(root.join("apple/swift/App.swift"))
         .unwrap()
@@ -116,9 +125,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     use fold_seeds::{CLOCK, STRIPS};
     let reports = include_str!("../../swift/Reports.swift");
     let axis = &reports[reports.find("struct ScrollOrigins").unwrap()
-        ..reports
-            .find("extension SessionView: UIScrollViewDelegate")
-            .unwrap()];
+        ..reports.find("@MainActor func reportDirectOffset").unwrap()];
     let hooks = include_str!("../src/build/window_hooks.rs");
     let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()..];
     let clip = clip.split_once("\n\"#").unwrap().0;
@@ -127,6 +134,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         format!("typealias ReportingScrollBase = EndRevealScroll\n\n{completion}\n{clip}\n{axis}");
     let backing = axis.replace("stripClipWidth(s as UIView, port.width)", "port.width");
     assert_ne!(backing, axis);
+    let fitted = exact_apple_tool::build::emit_fitted_axis("entry.route == 3", true);
     let sheets = include_str!("navigation/SheetInsets.swift");
     let title = include_str!("navigation/TitleMotion.swift");
     let short = include_str!("navigation/ShortPages.swift");
@@ -179,9 +187,19 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     } else {
         ""
     };
+    let harness = if turns {
+        let probe = concat!(
+            include_str!("../../screen-turn/ScreenOrientation.swift"),
+            include_str!("../../screen-turn/SceneGeometry.swift"),
+            include_str!("navigation/ScreenTurnProbe.swift"),
+        );
+        FOLD_HOST_HARNESS.replacen("@main", probe, 1)
+    } else {
+        FOLD_HOST_HARNESS.to_owned()
+    };
     fs::write(
         &harness_path,
-        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{harness}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let visibility = exact_apple_tool::build::wakelock::visibility_sources();
@@ -211,6 +229,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         );
     };
     compile(&fold_path, &bin);
+    if turns {
+        return run_preference_probe(&bin, "Screen turns passed");
+    }
     let harness = fs::read_to_string(&harness_path).unwrap();
     fs::write(&harness_path, harness.replace(&axis, &backing)).unwrap();
     let backing_bin = tmp.path().join("backing_axis");
@@ -368,6 +389,12 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "super.frame = newValue\n        clearBar()",
             "super.frame = newValue",
             "a taller port left its page under the bar",
+        ),
+        (
+            "missing_fitted_bounce",
+            "return fittedAxis(host, route, id) == 2",
+            "return false",
+            "a painted fitted sheet swallowed upward drags",
         ),
         (
             "retired_bounce",
@@ -563,18 +590,25 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
         eprintln!("the resource usage trait requires the iOS 27 SDK");
         return;
     }
+    preference_probe(
+        &[
+            "swift/ViewportPreferences.swift",
+            "resource-usage/ResourceUsage.swift",
+            "tool/tests/navigation/ResourceUsageProbe.swift",
+        ],
+        "Reduced resource usage passed",
+    );
+}
+
+fn preference_probe(files: &[&str], expected: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    let binary = tmp.path().join("ResourceUsageProbe");
+    let binary = tmp.path().join("PreferenceProbe");
     let compiled = Command::new("xcrun")
         .current_dir(repo_root().join("apple"))
         .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
         .args(["-swift-version", "5", "-target", &sim_target()])
-        .args([
-            "swift/ViewportPreferences.swift",
-            "resource-usage/ResourceUsage.swift",
-            "tool/tests/navigation/ResourceUsageProbe.swift",
-            "-o",
-        ])
+        .args(files)
+        .arg("-o")
         .arg(&binary)
         .output()
         .unwrap();
@@ -583,6 +617,10 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
         "{}",
         String::from_utf8_lossy(&compiled.stderr)
     );
+    run_preference_probe(&binary, expected);
+}
+
+fn run_preference_probe(binary: &Path, expected: &str) {
     let owned;
     let id = match std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
         Ok(id) => id,
@@ -602,7 +640,7 @@ fn resource_preference_follows_trait_changes_at_fixed_size() {
     .unwrap();
     let stdout = String::from_utf8_lossy(&result.stdout);
     assert!(
-        result.status.success() && stdout.contains("Reduced resource usage passed"),
+        result.status.success() && stdout.contains(expected),
         "{stdout}\n{}",
         String::from_utf8_lossy(&result.stderr)
     );

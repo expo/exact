@@ -176,18 +176,16 @@ impl DeviceMonitorSession {
     }
 }
 
-/// Why a target serves only `core`, or nothing.
-fn refusal(target: Target) -> Option<&'static str> {
+/// Why a target excludes a slice or the whole package.
+fn refusal(target: Target) -> Option<String> {
     match target {
         Target::Android => None,
-        Target::Ios | Target::Macos => Some(
-            "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
-        ),
+        Target::Ios | Target::Macos => Some(pin_refusal(target.as_str())),
         Target::Web => {
-            Some("exitReasons works on Android. A browser keeps no such record for an app.")
+            Some("exitReasons works on Android, iOS and macOS. A browser keeps no such record for an app.".into())
         }
         Target::Linux | Target::Windows | Target::Tvos => {
-            Some("Read the device and its network on iOS, Android, macOS or the web.")
+            Some("Read the device and its network on iOS, Android, macOS or the web.".into())
         }
     }
 }
@@ -330,10 +328,14 @@ pub fn schema() -> ModuleSchema {
                 target,
                 supported: served,
                 min_os: None,
-                refusal_reason: refusal(target).map(String::from),
+                refusal_reason: refusal(target),
                 binding: served.then(|| format!("device_{}", target.as_str())),
                 predicates: match target {
-                    Target::Ios | Target::Macos | Target::Web => vec![SupportPredicate {
+                    Target::Ios | Target::Macos => vec![SupportPredicate {
+                        field: SLICE_PREDICATE.into(),
+                        allowed_values: vec![CORE.into(), EXITS.into()],
+                    }],
+                    Target::Web => vec![SupportPredicate {
                         field: SLICE_PREDICATE.into(),
                         allowed_values: vec![CORE.into()],
                     }],
@@ -451,10 +453,26 @@ pub fn schema() -> ModuleSchema {
                 shared_rust_core: None,
                 host_services: vec![],
                 grants: vec![],
-                contributions: vec![BundleContribution::AdapterSources {
-                    target: Target::Android,
-                    paths: vec!["android/ExitReasons.kt".into()],
-                }],
+                contributions: vec![
+                    BundleContribution::AdapterSources {
+                        target: Target::Android,
+                        paths: vec!["android/ExitReasons.kt".into()],
+                    },
+                    BundleContribution::AdapterSources {
+                        target: Target::Ios,
+                        paths: vec![
+                            "swift/DeviceModule.swift".into(),
+                            "swift/ExitReasons.swift".into(),
+                        ],
+                    },
+                    BundleContribution::AdapterSources {
+                        target: Target::Macos,
+                        paths: vec![
+                            "swift/DeviceModule.swift".into(),
+                            "swift/ExitReasons.swift".into(),
+                        ],
+                    },
+                ],
                 required_config_keys: vec![],
                 doc: "How earlier processes of the app ended.".into(),
             },
@@ -524,34 +542,36 @@ pub fn schema() -> ModuleSchema {
                 requires_foreground: false,
                 doc: "Read settled network state.".into(),
             },
-            OperationDecl {
-                doc: "Read how earlier processes ended, newest first.".into(),
-                ..OperationDecl::reading(
-                    EXIT_REASONS,
-                    EXITS,
-                    vec![],
-                    TypeRef::List {
-                        item: Box::new(TypeRef::Named {
-                            name: "ExitReason".into(),
-                        }),
-                        max_len: Some(16),
-                    },
-                )
-            },
             request_pin_widget(),
         ],
         published_values: vec![],
-        streams: vec![StreamDecl {
-            name: CHANGES.into(),
-            slice: "core".into(),
-            args: vec![],
-            item: TypeRef::Named {
-                name: "NetworkState".into(),
+        streams: vec![
+            StreamDecl {
+                name: EXIT_REASONS.into(),
+                slice: EXITS.into(),
+                args: vec![],
+                item: TypeRef::List {
+                    item: Box::new(TypeRef::Named {
+                        name: "ExitReason".into(),
+                    }),
+                    max_len: Some(16),
+                },
+                contract: StreamContract::LatestValue { window_ms: 16 },
+                grants: vec![],
+                doc: "System diagnostics, newest first.".into(),
             },
-            contract: StreamContract::LatestValue { window_ms: 16 },
-            grants: vec![],
-            doc: "Coalesced network state change stream.".into(),
-        }],
+            StreamDecl {
+                name: CHANGES.into(),
+                slice: "core".into(),
+                args: vec![],
+                item: TypeRef::Named {
+                    name: "NetworkState".into(),
+                },
+                contract: StreamContract::LatestValue { window_ms: 16 },
+                grants: vec![],
+                doc: "Coalesced network state change stream.".into(),
+            },
+        ],
         views: vec![],
         activation_roots: vec![],
     }
@@ -606,14 +626,10 @@ impl L1Reducer for DeviceReducer {
                     result: Ok(next.session.clone()),
                 });
             }
-            ReducerInput::Call {
-                request_id,
-                operation,
-                ..
-            } if operation == EXIT_REASONS => {
-                effects.push(ReducerEffect::Reply {
-                    request_id: *request_id,
-                    result: Ok(json!([])),
+            ReducerInput::Stimulus { kind, payload } if kind == EXIT_REASONS => {
+                effects.push(ReducerEffect::EmitStream {
+                    stream_name: EXIT_REASONS.into(),
+                    item: payload.clone(),
                 });
             }
             ReducerInput::Call {

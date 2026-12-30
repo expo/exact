@@ -81,6 +81,81 @@ impl State {
         let index = self.data.as_ref().unwrap().cell(i, ResourcePart::Value);
         &self.graph.slots[index].value
     }
+
+    // Rendering cells beyond the clock stand for record fields. Two resources of the
+    // same type can wake one another's field readers.
+    pub(super) fn changed_fields(
+        &self,
+        p: &Plan,
+        changes: &BTreeMap<usize, Value>,
+        changed: &mut BTreeSet<usize>,
+        observed: impl Fn(usize) -> bool,
+    ) {
+        let base = self.graph.clock_source() + 1;
+        for (&cell, current) in changes {
+            let Some(row) = exact_core_data::projection::resource_at(p.slots.len(), cell)
+                .and_then(|id| p.resources.get(id))
+            else {
+                continue;
+            };
+            let fields = p.type_(row.ty).fields;
+            if fields.len <= 1 {
+                continue;
+            }
+            let records = match (&self.graph.slots[cell].value, current) {
+                (Value::Record(old), Value::Record(new)) => Some((old, new)),
+                _ => None,
+            };
+            for (i, field) in fields.iter().enumerate() {
+                let id = base + field.0 as usize;
+                if let Some((a, b)) = records.and_then(|(old, new)| old.get(i).zip(new.get(i))) {
+                    // Newly mounted sites read the candidate value directly.
+                    // Check for existing readers before walking a rebuilt list.
+                    if exact_core_eval::same(a, b)
+                        || !observed(id)
+                        || exact_core_eval::equivalent(a, b)
+                    {
+                        continue;
+                    }
+                }
+                changed.insert(id);
+            }
+        }
+    }
+}
+
+impl<const DATA: bool, const SELECT: u32> Image<'_, DATA, SELECT> {
+    pub(super) fn read_projection(
+        &mut self,
+        id: u32,
+        field: u16,
+        pc: usize,
+    ) -> Result<Value, Trap> {
+        // Whole reads in the same scope must keep their subscription.
+        let Some(p) = self
+            .state
+            .plan
+            .as_ref()
+            .filter(|_| DATA && self.project_fields)
+        else {
+            return self.resource(id, ResourcePart::Value, pc);
+        };
+        let source = cell(p, id as usize, ResourcePart::Value);
+        let whole = self.reads.contains(&source);
+        let value = self.resource(id, ResourcePart::Value, pc)?;
+        if !whole && matches!(value, Value::Record(_)) {
+            let fields = p.type_(p.resources[id as usize].ty).fields;
+            // A sole field changes with its resource. Keep the resource cell so a
+            // second resource of the same type cannot wake this reader.
+            if fields.len > 1 && u32::from(field) < fields.len {
+                self.reads.remove(&source);
+                self.reads.insert(
+                    self.state.graph.clock_source() + 1 + fields.start as usize + field as usize,
+                );
+            }
+        }
+        Ok(value)
+    }
 }
 
 pub(super) fn root_reads<'a>(
@@ -303,6 +378,23 @@ pub(super) struct Staging<'a> {
 }
 
 impl Staging<'_> {
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub fn reset_actor_reads(
+        &mut self,
+        turn: &mut Turn<'_>,
+        demands: &mut BTreeMap<usize, Demand>,
+    ) -> Result<(), CoreFault> {
+        if let Some(data) = &self.state.data {
+            for resource in data.resources().actor_reads() {
+                demands.entry(resource).or_insert(Demand::Refresh);
+                self.affected.insert(data.binding(resource));
+                // A reset can change accounts even when the gate closes in this turn.
+                self.value(turn, resource, data.stand_in(resource).clone())?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn stage(
         &mut self,
         turn: &mut Turn<'_>,
@@ -465,23 +557,49 @@ impl Staging<'_> {
         Ok(())
     }
 
-    /// Settle an ended stream's flags and keep its last value.
-    #[cfg(all(
-        feature = "app-modules",
-        any(not(exact_core_product), exact_event_streams)
-    ))]
-    pub fn end(
+    #[cfg(feature = "app-modules")]
+    pub(super) fn sample(
         &mut self,
         turn: &mut Turn<'_>,
         resource: usize,
-        failure: Option<Failure>,
-        current: bool,
+        sample: Sample,
+        _settled: &mut guards::Settled,
     ) -> Result<(), CoreFault> {
-        self.flags(turn, resource, false, failure.is_some(), current)?;
-        if let Some(index) = self.state.failure_cell(resource) {
-            self.stage(turn, index, Failure::option(failure.as_ref()))?;
+        #[cfg(any(not(exact_core_product), exact_event_streams, exact_data_actor))]
+        let data = self.state.data.as_ref();
+        match sample {
+            Sample::Value(value) => {
+                // A guard can decide on an actor's answer while the ticket stays open.
+                #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                if !self.state.route_guards.is_empty()
+                    && !self.state.guards_ask
+                    && data.is_some_and(|d| d.resources().is_actor_read(resource))
+                {
+                    _settled.resources.insert(resource);
+                }
+                self.reply(turn, resource, Ok(value))
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::Clear => {
+                if let Some(book) = data {
+                    self.value(turn, resource, book.stand_in(resource).clone())?;
+                }
+                Ok(())
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::Lost => {
+                let current = data.is_some_and(|d| d.is_current(resource));
+                self.flags(turn, resource, true, false, current)
+            }
+            #[cfg(any(not(exact_core_product), exact_event_streams))]
+            Sample::End { failure, current } => {
+                self.flags(turn, resource, false, failure.is_some(), current)?;
+                if let Some(index) = self.state.failure_cell(resource) {
+                    self.stage(turn, index, Failure::option(failure.as_ref()))?;
+                }
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     pub fn reply(
@@ -588,20 +706,34 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             seed.remove_resource(&self.plan, index);
         }
     }
-    /// Another window called `reset`, so an answer here can be the last person's. Every resource
-    /// goes back to its first value and asks again. The app that signs out may still tell its server
-    /// so. An answer that is asked for now is therefore not kept, and a guard asks for its own later.
-    pub fn end_kept(&mut self) -> Result<Vec<SlotsId>, ActionError> {
-        if let Some(state) = self.state.as_mut() {
-            state.end_kept();
-            state.settled.clean = None;
-            state.settled.end_answers(&self.plan);
-        }
+    /// A sibling fence resets guard dependencies and live actor reads in the router turn.
+    /// Identify the other resources before that turn replaces the iterator tickets.
+    pub fn resources_to_restart(&self, _fenced: bool) -> Vec<usize> {
         let guards = self.state.as_ref().map_or(&[][..], |s| &s.route_guards[..]);
         let mut rows: Vec<_> = (0..self.plan.resources.len()).collect();
         rows.retain(|&i| {
             !exact_plan::host_owned_source(self.plan.str(self.plan.resources[i].source))
                 && !guards.iter().any(|g| g.resources.contains(&i))
+        });
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        if let (true, Some(data)) = (_fenced, self.data()) {
+            let resources = data.resources();
+            rows.retain(|&i| !resources.is_actor_read(i));
+        }
+        rows
+    }
+
+    /// Another window called `reset`. Clear and ask again for every resource that
+    /// the fence did not already reset. Sign-out may still be in flight, so do not
+    /// keep answers to these requests.
+    pub fn end_kept(&mut self, remaining: Option<Vec<usize>>) -> Result<Vec<SlotsId>, ActionError> {
+        let rows = remaining.unwrap_or_else(|| {
+            if let Some(state) = self.state.as_mut() {
+                state.end_kept();
+                state.settled.clean = None;
+                state.settled.end_answers(&self.plan);
+            }
+            self.resources_to_restart(false)
         });
         if !DATA || rows.is_empty() {
             return Ok(Vec::new());
@@ -615,6 +747,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             state.kept_from = next;
         }
         Ok(changed)
+    }
+    /// The ticket of the next request. Tickets count up.
+    pub fn next_ticket(&self) -> u64 {
+        self.data().map_or(0, |data| data.next_ticket())
     }
     /// Whether the answer to `cap` may be kept: no `reset` came after its request.
     pub fn keeps(&self, cap: Capability) -> bool {
@@ -770,6 +906,38 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             #[cfg(feature = "app-modules")]
             &mut core::iter::empty(),
         )
+    }
+
+    #[cfg(feature = "app-modules")]
+    pub fn retry_actor_read(&mut self, index: usize) -> bool {
+        self.settle_intents(super::turns::refresh_rows(&[index]))
+            .is_ok()
+    }
+
+    #[cfg(feature = "app-modules")]
+    pub fn open_actor_read(&mut self, cap: Capability) -> bool {
+        self.data_mut().is_some_and(|d| d.open_actor_read(cap))
+    }
+
+    /// A nonempty iterator already committed its last value and its settled flags.
+    #[cfg(feature = "app-modules")]
+    pub fn finish_actor_read(&mut self, cap: Capability) -> Result<(), ActionError> {
+        use exact_core::door::{CapabilityClass, Completion};
+        let Some(crate::WorkTarget::Resource(index)) = self.work_target(cap) else {
+            return Err(ActionError::MissingRouter);
+        };
+        if self.next_module_sequence(index).is_none_or(|n| n <= 1) {
+            return Err(ActionError::MissingRouter);
+        }
+        let completion = Completion {
+            class: CapabilityClass::Resource,
+            seq: None,
+        };
+        self.core
+            .deliver(cap.record(), completion, |_| Ok(()))
+            .map_err(ActionError::Core)?;
+        self.data_mut().unwrap().spent(cap, None, Ok(()));
+        Ok(())
     }
 
     #[cfg(feature = "app-modules")]

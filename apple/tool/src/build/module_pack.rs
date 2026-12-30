@@ -436,8 +436,17 @@ pub(super) fn compile_icon(
     plist: &mut exact_apple_stamp::plist::PlistOptions,
     archive: bool,
 ) -> Result<()> {
-    let launch = exact_apple_stamp::icons::launch_colour(&manifest.json);
-    let sets = exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?;
+    let watch = matches!(sdk, "watchos" | "watchsimulator");
+    let launch = if watch {
+        None
+    } else {
+        exact_apple_stamp::icons::launch_colour(&manifest.json)
+    };
+    let sets = if watch {
+        exact_apple_stamp::icons::watch_catalog(app, &manifest.json)?
+    } else {
+        exact_apple_stamp::icons::catalog(app, &manifest.json, archive)?
+    };
     if sets.is_empty() && launch.is_none() {
         return Ok(());
     }
@@ -452,10 +461,11 @@ pub(super) fn compile_icon(
     };
     fs::create_dir(&catalog)?;
     let metadata = serde_json::json!({
-        "images":[{"filename":"Icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],
+        "images":[{"filename":"Icon.png","idiom":"universal","platform":if watch { "watchos" } else { "ios" },"size":"1024x1024"}],
         "info":{"author":"xcode","version":1}
     });
     let mut args = icon_args(sdk, &plist.minimum_os, &plist.device_family);
+    let mut inputs = format!("{args:?}{launch:?}");
     if let Some(colours) = &launch {
         let name = exact_apple_stamp::icons::LAUNCH_COLOUR;
         let set = catalog.join(format!("{name}.colorset"));
@@ -472,6 +482,7 @@ pub(super) fn compile_icon(
             args.extend(strings(&["--alternate-app-icon", name]));
             plist.alternate_icons.push(name.into());
         }
+        inputs += &format!("{name}{}", sha256_hex(&png));
         let icons = catalog.join(format!("{name}.appiconset"));
         fs::create_dir(&icons)?;
         fs::write(icons.join("Icon.png"), png)?;
@@ -492,6 +503,9 @@ pub(super) fn compile_icon(
     run_in(app, "xcrun", &args)?;
     reject_if!(!compiled.join("Assets.car").is_file() =>
         "asset compiler did not produce an app icon or launch colour catalogue");
+    if sdk == "iphonesimulator" {
+        keep_first(app, &compiled.join("Assets.car"), &inputs)?;
+    }
     for file in fs::read_dir(compiled)? {
         let file = file?;
         let dest = bundle.join(file.file_name());
@@ -499,6 +513,21 @@ pub(super) fn compile_icon(
         fs::rename(file.path(), dest)?;
     }
     plist.asset_icon = app_icon.then(|| "AppIcon".into());
+    Ok(())
+}
+
+/// `actool` can write different bytes for the same catalog. `exact dev ios` compares bundles,
+/// so a catalog that did not change keeps the bytes of its first build.
+fn keep_first(app: &Path, car: &Path, inputs: &str) -> Result<()> {
+    let dir = app.join(".exact/ios-cache/icons");
+    let kept = dir.join(sha256_hex(inputs.as_bytes()));
+    if !kept.is_file() {
+        fs::create_dir_all(&dir)?;
+        let staged = tempfile::NamedTempFile::new_in(&dir)?;
+        fs::copy(car, staged.path())?;
+        staged.persist(&kept).map_err(|e| e.error)?;
+    }
+    fs::copy(kept, car)?;
     Ok(())
 }
 
@@ -514,7 +543,11 @@ pub(super) fn icon_args(sdk_name: &str, minimum_os: &str, families: &[u8]) -> Ve
     for family in families {
         args.extend(strings(&[
             "--target-device",
-            if *family == 2 { "ipad" } else { "iphone" },
+            match family {
+                4 => "watch",
+                2 => "ipad",
+                _ => "iphone",
+            },
         ]));
     }
     args

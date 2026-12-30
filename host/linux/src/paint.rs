@@ -36,7 +36,7 @@ pub use palette::{Contrast, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
 mod pages;
-#[cfg(feature = "frames")]
+#[cfg(feature = "poses")]
 mod posed;
 #[cfg(feature = "slider")]
 mod slider;
@@ -59,7 +59,7 @@ pub use native::{Label, Native};
 pub use offsets::Effects;
 #[cfg(feature = "pages")]
 pub use pages::PageBox;
-#[cfg(feature = "frames")]
+#[cfg(feature = "poses")]
 pub use posed::Pose;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
@@ -191,6 +191,28 @@ pub(crate) fn from_start(owner: &exact_scene::Node, across: f32, most: f32) -> f
 pub(crate) enum Target {
     Control(usize),
     Scroller(usize),
+    #[cfg(feature = "pointer-events")]
+    Pointer(usize),
+}
+
+/// The upper left corner of a box, and the pose that the frame shows it in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Corner {
+    at: (i32, i32),
+    #[cfg(feature = "poses")]
+    upright: Option<posed::Upright>,
+}
+
+impl Corner {
+    /// A point of the frame as a distance from this corner, without the pose, as `offsetX`
+    /// and `offsetY` give it.
+    pub fn offset(self, x: f32, y: f32) -> [f32; 2] {
+        #[cfg(feature = "poses")]
+        if let Some(upright) = self.upright {
+            return upright.offset(x, y);
+        }
+        [x - self.at.0 as f32, y - self.at.1 as f32]
+    }
 }
 
 /// One painted frame, with what input is aimed at while it is shown.
@@ -204,8 +226,8 @@ pub struct Painted {
     #[cfg(feature = "toggles")]
     pub(crate) labels: Vec<Control>,
     pub scrollers: Vec<Scroller>,
-    /// What each posed box around a control or a scroller lets through of it.
-    #[cfg(feature = "frames")]
+    /// What each posed box around a target lets through of it.
+    #[cfg(feature = "poses")]
     posed: Vec<(Target, posed::Upright)>,
     /// Nodes that listen for the pointer passing over them, in paint order.
     #[cfg(feature = "pointing")]
@@ -253,13 +275,26 @@ impl Painted {
     /// Whether the posed boxes around `_target` show it at this point of the frame. In a turned
     /// box, its rectangle holds more than what shows.
     pub(crate) fn shows(&self, _target: Target, _x: i32, _y: i32) -> bool {
-        #[cfg(feature = "frames")]
+        #[cfg(feature = "poses")]
         for (target, upright) in &self.posed {
             if *target == _target && !upright.contains(_x, _y) {
                 return false;
             }
         }
         true
+    }
+
+    /// The corner of a target whose rectangle is `rect`.
+    pub(crate) fn corner(&self, _target: Target, rect: Rect) -> Corner {
+        Corner {
+            at: (rect.x, rect.y),
+            // The innermost pose closes first.
+            #[cfg(feature = "poses")]
+            upright: self
+                .posed
+                .iter()
+                .find_map(|(target, upright)| (*target == _target).then_some(*upright)),
+        }
     }
 
     /// Keep the allocation of an earlier frame's control list.
@@ -384,13 +419,16 @@ pub struct View<'a> {
     pub size: (u32, u32),
 }
 
-/// The `::backdrop` colour of the dialog `id`, whose own palette is `own`. High contrast has none.
-pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette) -> Option<u32> {
+/// High contrast keeps the host's dimming and skips the filter.
+pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32)) -> Option<u32> {
     if own.contrast().is_some() {
         return None;
     }
     let dataset = view.companion.nodes.get(&id)?.dataset.as_deref()?;
     let backdrop = exact_core_plan::backdrops::backdrop(view.plan, dataset)?;
+    if backdrop.blur > 0. {
+        blur(backdrop.blur);
+    }
     Some(own.pick(backdrop.color?))
 }
 
@@ -562,7 +600,7 @@ pub struct Effect {
     #[cfg(feature = "frames")]
     pub opacity: Option<f32>,
     /// A place that whole layout pixels cannot give, in place of `dx` and `dy`.
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     pub pose: Option<Pose>,
 }
 
@@ -586,18 +624,10 @@ impl Effect {
 mod paint_scene;
 pub(crate) use paint_scene::*;
 
-/// The dialog with this `id`. Another element can have the same text as its `testId`.
-pub(crate) fn dialog(companion: &TerminalCompanion, id: &str) -> Option<u32> {
-    companion.nodes.iter().find_map(|(&node, m)| {
-        let dialog = m.semantic_tag.as_deref() == Some("dialog");
-        (dialog && m.id.as_deref() == Some(id)).then_some(node)
-    })
-}
-
 /// The open dialogs' nodes, in the order they were opened.
 pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
     let open = companion.open_modals.iter();
-    open.filter_map(|id| dialog(companion, id))
+    open.filter_map(|id| companion.dialog(id))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -620,19 +650,25 @@ fn node<'scene, const HARDWARE: bool>(
     let meta = view.companion.node(id);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));
-    if snapshot.display_none(id)
-        || navigation.covered(snapshot, id)
-        || (!top_root && (dialog || menu))
-    {
+    // The paint walk stops at hidden ancestors. A lifted layer starts a new walk.
+    let hidden = if top_root {
+        navigation.covered(snapshot, id)
+    } else {
+        navigation.hidden.contains(&id)
+    };
+    if snapshot.display_none(id) || hidden || (!top_root && (dialog || menu)) {
         return;
     }
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     let mut from = from;
-    #[cfg(feature = "frames")]
-    let layer = (change.pose).map(|pose| posed::open(pose, &record, &mut from, out, native));
+    #[cfg(feature = "poses")]
+    let layer = (change.pose).map(|pose| {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
+        posed::open(pose, &record, &mut from, out, native)
+    });
     #[cfg(feature = "frames")]
     let blank = Paint::default();
     // A background can fade in on a box that has no paint of its own.
@@ -706,15 +742,26 @@ fn node<'scene, const HARDWARE: bool>(
     let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
     #[cfg(feature = "app-surfaces")]
     let source = canvas.as_deref().or(source);
-    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0));
+    // A delegate that shows the boxes shows the pictures that it takes too.
+    let elsewhere = cfg!(feature = "artwork") && delegated && moving;
+    let drawn = alpha != 0 && !elsewhere;
+    let picture = source.and_then(|key| view.pictures.get(key).filter(|_| drawn));
     let mut background = 0;
-    if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
+    // A box that is drawn elsewhere still clips what is in it. That of a control is drawn here.
+    let clips = cfg!(feature = "drawn-elsewhere") && native.composes();
+    let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
+    if let Some(p) = own {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
         widths = [paint.top, paint.right, paint.bottom, paint.left].map(pixel);
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
+        } else if moving && !(clips && kind.drawn_by_role()) {
+            #[cfg(feature = "drawn-elsewhere")]
+            if alpha == 255 && paint.background_light & 255 == 255 {
+                hide::<HARDWARE>(&mut out.frame, (rect, radii), from.clip, batch, native);
+            }
         } else {
             boxed::<HARDWARE>(
                 &mut out.frame,
@@ -779,7 +826,7 @@ fn node<'scene, const HARDWARE: bool>(
         );
     }
     #[cfg(feature = "artwork")]
-    if alpha != 0 && (source.is_some() || kind == Kind::Svg) {
+    if drawn && (source.is_some() || kind == Kind::Svg) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
         let (inside, at) = (rect.inset(widths), (grid, from.clip));
         artwork::draw(
@@ -1161,8 +1208,9 @@ fn node<'scene, const HARDWARE: bool>(
             native.focus(&mut out.frame, rect, radii, clip, palette);
         }
     }
-    #[cfg(feature = "frames")]
+    #[cfg(feature = "poses")]
     if let Some(layer) = layer {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         posed::close(layer, out, native);
     }
 }
@@ -1228,6 +1276,31 @@ fn caption<const HARDWARE: bool>(
         flush::<HARDWARE>(frame, batch);
     }
     frame.text(line, x, y, scale, clip, rgba);
+}
+
+/// Takes away what is under a box that is drawn elsewhere, below the frame.
+#[cfg(feature = "drawn-elsewhere")]
+fn hide<const HARDWARE: bool>(
+    frame: &mut Frame,
+    (rect, radii): (Rect, Radii),
+    clip: Clip,
+    batch: &mut Option<&mut Vec<Quad>>,
+    native: &mut impl Native,
+) {
+    let grid = native.grid();
+    let (area, clip) = (grid.rect(rect), grid.clip(clip));
+    let seen = area.intersect(clip.rect).intersect(frame.bounds());
+    if seen.is_empty() {
+        return;
+    }
+    let mut quads = batch.iter().flat_map(|quads| quads.iter());
+    let waits = quads.any(|quad| !quad.rect.intersect(quad.clip).intersect(seen).is_empty());
+    if waits || native.waits(seen) {
+        finish::<HARDWARE>(frame, batch, native);
+    }
+    if frame.drawn.has(seen) {
+        frame.clear(area, grid.radii(radii), clip);
+    }
 }
 
 fn boxed<const HARDWARE: bool>(

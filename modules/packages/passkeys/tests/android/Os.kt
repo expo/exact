@@ -24,6 +24,7 @@ class Bundle() {
     val values = sortedMapOf<String, Any?>()
     constructor(from: Bundle) : this() { values.putAll(from.values) }
     fun putString(key: String, value: String?) { values[key] = value }
+    fun putBoolean(key: String, value: Boolean) { values[key] = value }
     fun putCharSequence(key: String, value: CharSequence?) { values[key] = value }
     fun putBundle(key: String, value: Bundle?) { values[key] = value }
     fun putInt(key: String, value: Int) { values[key] = value }

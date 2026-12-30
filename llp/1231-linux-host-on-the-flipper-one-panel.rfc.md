@@ -11,24 +11,24 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1231/pixels` | Where exact2's CPU painter drew a flat colour this host draws that colour, and where it blended an edge this host draws a flat colour beside it (D3). | `cargo test -p exact-linux --test pixels frames_agree_with_exact2s_cpu_painter` | holds |
-| `1231/corner-cut` | The first and last pixel centres on each rounded row are inside the ellipse even when the visible corner is a small part of the box (D3). | `cargo test -p exact-linux --test pixels seeded_corner_cuts` | holds |
-| `1231/compact-fill` | A desktop ground stored in one word agrees with a full image on reads, export, scaling and subsequent drawing (D3). | `cargo test -p exact-linux --test pixels seeded_compact_fill` | holds |
+| `1231/pixels` | Where exact2's CPU painter drew a flat colour this host draws that colour, and where it blended an edge this host draws a flat colour beside it (D3). | `cargo test -p exact-linux --test all pixels::frames_agree_with_exact2s_cpu_painter` | holds |
+| `1231/corner-cut` | The first and last pixel centres on each rounded row are inside the ellipse even when the visible corner is a small part of the box (D3). | `cargo test -p exact-linux --test all pixels::seeded_corner_cuts` | holds |
+| `1231/compact-fill` | A desktop ground stored in one word agrees with a full image on reads, export, scaling and subsequent drawing (D3). | `cargo test -p exact-linux --test all pixels::seeded_compact_fill` | holds |
 | `1231/repeat-wake` | Disabling repeat cancels the held key’s wake deadline until another press (D4). | `cargo test -p exact-linux --lib seeded_disabled_repeat_removes_the_wake_deadline` | holds |
-| `1231/remote` | The arrows move the focus by the rules of LLP 1115.001.003 D4, on the cases exact2 holds its own remote to (D4). | `cargo test -p exact-linux --test remote` | holds |
-| `1231/shown` | A key reaches only what the presented frame shows (D2). | `cargo test -p exact-linux --test session a_button_not_yet_shown_takes_no_key` | holds |
-| `1231/acknowledged` | A revision is acknowledged when its frame is presented, and what changes before that arrives as one revision afterwards (D2). | `cargo test -p exact-linux --test session changes_made_while_a_frame_is_on_its_way_arrive_after_it` | holds |
+| `1231/remote` | The arrows move the focus by the rules of LLP 1115.001.003 D4, on the cases exact2 holds its own remote to (D4). | `cargo test -p exact-linux --test all remote::` | holds |
+| `1231/shown` | A key reaches only what the presented frame shows (D2). | `cargo test -p exact-linux --test all session::a_button_not_yet_shown_takes_no_key` | holds |
+| `1231/acknowledged` | A revision is acknowledged when its frame is presented, and what changes before that arrives as one revision afterwards (D2). | `cargo test -p exact-linux --test all session::changes_made_while_a_frame_is_on_its_way_arrive_after_it` | holds |
 | `1231/headless` | An exported frame pairs CPU pixels with the requested revision’s accessibility tree even when the opening frame still awaits presentation (D2). | `cargo test -p exact-linux --features headless --test headless` | holds |
 | `1231/frames` | An app drawn into another program's picture keeps the alpha it declares, blends its round corners, hands over the links to other sites, follows only the clock, the time of day, the colour scheme and the motion preference it is given, reports what changed, and shares no state with a second one (D2). | `cargo test -p exact-linux --features frames --test frames` | holds |
-| `1231/frame-work` | A frame walks each node of the scene once, and one is due only when the session changed (D3, W10). | `cargo test -p exact-linux --test session a_frame_visits_each_node_once` | holds |
-| `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test answers` | holds |
-| `1231/keyboard` | On a keypad, Ok on a field asks the system's keyboard and types what it gives (D8). | `cargo test -p exact-linux --test keyboard` | holds |
-| `1231/leave` | A keypad's Back with no step left asks the system to take the app to the background, and the app keeps running only where it did; a keyboard's Back asks nothing (D4). | `cargo test -p exact-linux --test session back_with_no_step_left_asks_the_system_to_leave` | holds |
-| `1231/pictures` | An image shows the picture the app gives for its source, a new one replaces it, and the app is not asked for an image that is gone (D9). | `cargo test -p exact-linux --test pictures` | holds |
-| `1231/typing` | A keyboard's keys type into the focused field, move the focus with Tab, press with Enter and Space, and answer a button's chord with exactly its modifiers, on exact2's keyboard cases (D10). | `cargo test -p exact-linux --test typing` | holds |
-| `1231/pointer` | A click presses the topmost control it went down and came up on, a tap may drift within the slop, a pan scrolls and presses nothing, and the wheel moves the innermost scroller that can move, on exact2's touch cases (D11). | `cargo test -p exact-linux --test pointer` | holds |
+| `1231/frame-work` | A frame walks each node of the scene once, and one is due only when the session changed (D3, W10). | `cargo test -p exact-linux --test all session::a_frame_visits_each_node_once` | holds |
+| `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test all answers::` | holds |
+| `1231/keyboard` | On a keypad, Ok on a field asks the system's keyboard and types what it gives (D8). | `cargo test -p exact-linux --test all keyboard::` | holds |
+| `1231/leave` | A keypad's Back with no step left asks the system to take the app to the background, and the app keeps running only where it did; a keyboard's Back asks nothing (D4). | `cargo test -p exact-linux --test all session::back_with_no_step_left_asks_the_system_to_leave` | holds |
+| `1231/pictures` | An image shows the picture the app gives for its source, a new one replaces it, and the app is not asked for an image that is gone (D9). | `cargo test -p exact-linux --test all pictures::` | holds |
+| `1231/typing` | A keyboard's keys type into the focused field, move the focus with Tab, press with Enter and Space, and answer a button's chord with exactly its modifiers, on exact2's keyboard cases (D10). | `cargo test -p exact-linux --test all typing::` | holds |
+| `1231/pointer` | A click presses the topmost control it went down and came up on, a tap may drift within the slop, a pan scrolls and presses nothing, and the wheel moves the innermost scroller that can move, on exact2's touch cases (D11). | `cargo test -p exact-linux --test all pointer::` | holds |
 | `1231/pointer-image` | Without cursor shapes the host gives the pointer a committed image on every entry and reuses it across entries (D12). | `cargo test -p exact-linux --lib seeded_pointer_without_shapes_gets_a_cursor_on_each_entry` | holds |
-| `1231/scale` | A denser display is given each pixel of the frame as a square of its own pixels (D12). | `cargo test -p exact-linux --test pixels a_denser_display_shows_each_pixel_as_a_square` | holds |
+| `1231/scale` | A denser display is given each pixel of the frame as a square of its own pixels (D12). | `cargo test -p exact-linux --test all pixels::a_denser_display_shows_each_pixel_as_a_square` | holds |
 | `1231/monitor` | The System Monitor runs on the panel from Contract source and the machine's own files, takes the panel's buttons by their key codes, and asks the system interface in its own form (D7, D8). | `cargo test -p panel-monitor` | holds |
 
 ## Summary
@@ -200,6 +200,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
     roles. Check a covering panel's opacity in its active colour scheme.
     A translucent panel keeps the pixels and input targets beneath it
     (`seeded_dark_panel_keeps_ink_and_targets_visible_over_the_backdrop`).
+    Stop painting at a hidden root. A dialog or menu starts a separate
+    walk, so check its ancestors too. For a fixed box, check the ancestors
+    skipped on the way to its holder
+    (`covered_ancestors_hide_fixed_and_dialog_controls`).
     A session can [change its colour scheme](../host/linux/src/host/stage.rs)
     without a layout change. Recheck covering panels and stage CPU
     pixels and hardware commands with the same palette. A duplicate

@@ -37,8 +37,11 @@ impl MeasureLeaf for Text {
             return Ok(m);
         };
         let fit = self.word.max(w.raw() / 64 / self.word * self.word);
-        let lines = (self.natural + fit - 1) / fit;
-        let mut m = LeafMetrics::fixed([w, px(16 * lines.max(1))]);
+        let lines = match w < px(self.natural) {
+            true => (self.natural + fit - 1) / fit,
+            false => 1,
+        };
+        let mut m = LeafMetrics::fixed([w, px(16 * lines)]);
         m.contributions[1] = MinMaxSizes::fixed(m.size[1]);
         m.size[1] = known[1].unwrap_or(m.size[1]);
         m.baseline = Some(px(12).min(m.size[1]));
@@ -254,7 +257,8 @@ fn wide(width: i32) -> Node {
 }
 
 /// Two columns share a row from a zero basis. Only the texts wider than their column are asked,
-/// and a column stays at its minimum where its share is less.
+/// and a column stays at its minimum where its share is less. A text as wide as a longest word before
+/// it is never asked.
 #[test]
 fn a_column_that_grows_asks_only_the_texts_that_wrap() {
     let zero = || LengthValue::Px(0.);
@@ -264,7 +268,7 @@ fn a_column_that_grows_asks_only_the_texts_that_wrap() {
         vec![column([60, 210, 90]), column([30, 120, 30])],
     );
     let asked = [460, 420, 300, 160, 100, 40].map(|width| minimums_asked(&root, width));
-    assert_eq!(asked, [0, 0, 1, 3, 4, 6]);
+    assert_eq!(asked, [0, 0, 1, 3, 4, 5]);
 }
 
 /// The same where the items shrink from the widths of their content.
@@ -276,7 +280,59 @@ fn a_column_that_shrinks_asks_only_the_texts_that_wrap() {
         vec![column([60, 210, 90]), column([30, 120, 30])],
     );
     let asked = [330, 260, 100, 40].map(|width| minimums_asked(&root, width));
-    assert_eq!(asked, [0, 2, 3, 6]);
+    assert_eq!(asked, [0, 2, 3, 5]);
+}
+
+/// A column is as narrow as the widest minimum in it, so a text no wider than one before it is not
+/// asked for its longest word, 30 px here (CSS Flexbox 1 §9.9.2, CSS Sizing 3 §5.1).
+#[test]
+fn a_text_no_wider_than_a_minimum_before_it_is_not_asked_for_its_own() {
+    // A box around the children that has no room, so that its width is its minimum.
+    let asked = |display, direction, first: Node, limit: fn(&mut BoxStyle), natural| {
+        let mut style = text();
+        limit(&mut style);
+        let mut inner = row(None);
+        (inner.display, inner.flex_direction) = (display, direction);
+        let inner = Node::Box(inner, vec![first, Node::Text(style, natural)]);
+        let narrow = item([0., 1.], LengthValue::Auto, vec![inner]);
+        minimums_asked(&Node::Box(row(None), vec![narrow]), 10)
+    };
+    use FlexDirection::{Column, Row};
+    let plain = |_: &mut BoxStyle| ();
+    let padded = |s: &mut BoxStyle| s.padding[1] = LengthValue::Px(10.);
+    let shifted = |s: &mut BoxStyle| s.margin[3] = LengthValue::Px(10.);
+    let pulled = |s: &mut BoxStyle| s.margin[3] = LengthValue::Px(-10.);
+    type Limit = fn(&mut BoxStyle);
+    // The least length more than 10 px.
+    let more = |s: &mut BoxStyle| s.padding[1] = LengthValue::Px(10. + 1. / 64.);
+    let cases: [(Limit, i32); 5] = [
+        (plain, 60),
+        (padded, 50),
+        (more, 49),
+        (shifted, 50),
+        (pulled, 70),
+    ];
+    for (display, direction) in [(Display::Flex, Column), (Display::Block, Row)] {
+        for (limit, widest) in cases {
+            let count = |natural| asked(display, direction, wide(60), limit, natural);
+            assert_eq!(
+                [count(widest), count(widest + 1)],
+                [0, 1],
+                "{display:?} {widest}"
+            );
+        }
+        // The longest word of a text before it counts too, and that text itself is asked.
+        let count = |natural| asked(display, direction, words(90), plain, natural);
+        assert_eq!([count(30), count(31)], [1, 2], "{display:?}");
+        assert_eq!(asked(display, direction, wide(0), plain, 40), 1);
+        // A maximum keeps a wider text from deciding.
+        let held = |s: &mut BoxStyle| s.max_size[0] = LengthValue::Px(60.);
+        let looser = |s: &mut BoxStyle| s.max_size[0] = LengthValue::Px(61.);
+        let count = |limit| asked(display, direction, wide(60), limit, 200);
+        assert_eq!([count(held), count(looser)], [0, 1], "{display:?}");
+    }
+    // The minimums of a row add up.
+    assert_eq!(asked(Display::Flex, Row, wide(60), plain, 40), 1);
 }
 
 /// Texts in a row fit a column together, and a text that fits in one round of the line is asked
@@ -536,6 +592,154 @@ fn a_box_that_shrinks_to_fit_asks_no_text_that_fits_its_room() {
     }
 }
 
+/// A positioned text in a room of 50px. One that fits its box's own least width unwrapped makes the
+/// box that wide whatever its longest word is.
+#[test]
+fn a_text_that_fits_the_least_width_of_its_box_is_not_asked_for_its_minimum() {
+    let px = LengthValue::Px;
+    let asked = |natural, least, limit: fn(&mut BoxStyle)| {
+        let mut style = text();
+        (style.position, style.min_size[0]) = (Position::Absolute, least);
+        limit(&mut style);
+        let mut around = row(Some(50));
+        around.position = Position::Relative;
+        let badge = Node::Text(style, natural);
+        minimums_asked(&Node::Box(around, vec![badge]), 400)
+    };
+    let padded = |s: &mut BoxStyle| s.padding = [LengthValue::Px(10.); 4];
+    let bordered = |s: &mut BoxStyle| {
+        s.padding = [LengthValue::Px(10.); 4];
+        s.box_sizing = BoxSizing::BorderBox;
+    };
+    let cases: [(i32, LengthValue, fn(&mut BoxStyle), usize); 9] = [
+        (90, LengthValue::Auto, |_| (), 1),
+        (90, px(60.), |_| (), 1),
+        (90, px(90.), |_| (), 0),
+        (120, px(100.), |_| (), 1),
+        (90, LengthValue::Percent(2.), |_| (), 0),
+        (90, px(90.), padded, 0),
+        // The padding leaves 80px of the least width.
+        (90, px(100.), bordered, 1),
+        (60, px(100.), bordered, 0),
+        // A minimum is over a maximum.
+        (90, px(90.), |s| s.max_size[0] = LengthValue::Px(40.), 0),
+    ];
+    for (natural, least, limit, count) in cases {
+        assert_eq!(asked(natural, least, limit), count, "{natural} {least:?}");
+    }
+}
+
+/// `width: max-content` is as wide as the text on one line (CSS Sizing 3 §3.2). A limit narrows it
+/// as it does a length.
+#[test]
+fn a_text_as_wide_as_its_one_line_is_not_asked_for_its_minimum() {
+    let asked = |position, width, limit: fn(&mut BoxStyle)| {
+        let mut style = text();
+        (style.position, style.size[0]) = (position, LengthValue::Keyword(width));
+        limit(&mut style);
+        let (mut counts, mut widths) = (vec![], vec![]);
+        for (display, direction) in [
+            (Display::Block, FlexDirection::Row),
+            (Display::Flex, FlexDirection::Row),
+            (Display::Flex, FlexDirection::Column),
+            (Display::Grid, FlexDirection::Row),
+        ] {
+            let mut around = row(Some(70));
+            (around.display, around.flex_direction) = (display, direction);
+            around.position = Position::Relative;
+            let root = Node::Box(around, vec![Node::Text(style.clone(), 150)]);
+            counts.push(minimums_asked(&root, 400));
+            widths.push(lay_out_tree(FAST, &root, 400, true).0[0][2]);
+        }
+        (counts, widths)
+    };
+    let absolute = Position::Absolute;
+    let widest = SizeKeyword::MaxContent;
+    type Case = (
+        Position,
+        SizeKeyword,
+        fn(&mut BoxStyle),
+        [usize; 4],
+        [i32; 4],
+    );
+    let cases: [Case; 8] = [
+        (absolute, widest, |_| (), [0; 4], [150; 4]),
+        (
+            absolute,
+            widest,
+            |s| s.max_size[0] = LengthValue::Px(40.),
+            [0; 4],
+            [40; 4],
+        ),
+        (
+            absolute,
+            widest,
+            |s| s.min_size[0] = LengthValue::Px(200.),
+            [0; 4],
+            [200; 4],
+        ),
+        (
+            absolute,
+            widest,
+            |s| s.padding = [LengthValue::Px(5.); 4],
+            [0; 4],
+            [160; 4],
+        ),
+        // An item of a row or of an `auto` column can be narrower (CSS Flexbox 1 §4.5, CSS Grid 2
+        // §6.6).
+        (
+            Position::Static,
+            widest,
+            |_| (),
+            [0, 1, 0, 1],
+            [150, 70, 150, 150],
+        ),
+        (absolute, SizeKeyword::MinContent, |_| (), [1; 4], [30; 4]),
+        (absolute, SizeKeyword::FitContent, |_| (), [1; 4], [70; 4]),
+        (
+            absolute,
+            widest,
+            |s| s.max_size[0] = LengthValue::Keyword(SizeKeyword::MinContent),
+            [1; 4],
+            [30; 4],
+        ),
+    ];
+    for (position, width, limit, counts, widths) in cases {
+        assert_eq!(
+            asked(position, width, limit),
+            (counts.to_vec(), widths.map(px).to_vec()),
+            "{position:?} {width:?}"
+        );
+    }
+}
+
+/// A `max-content` column is as wide as its items on one line, which is over every minimum
+/// (CSS Grid 2 §12.5).
+#[test]
+fn a_max_content_column_asks_no_minimum() {
+    use GridTrackSize::{Fr, MaxContent, MinContent};
+    let free = || GridTrackSize::MinMax(Box::new((MaxContent, Fr(1.))));
+    let to = |min, max| GridTrackSize::MinMax(Box::new((min, max)));
+    for (first, count) in [
+        (MaxContent, 0),
+        (free(), 0),
+        (to(MaxContent, GridTrackSize::Auto), 0),
+        (to(MinContent, MaxContent), 2),
+        (MinContent, 2),
+    ] {
+        let grid = columns(vec![first, length(50.)], Some(400), &[60, 40, 150, 40]);
+        assert_eq!(minimums_asked(&grid, 400), count);
+    }
+    // Over two columns an item's minimum can go to one of them alone.
+    let mut grid = columns(vec![MaxContent, MaxContent], Some(400), &[150]);
+    let Node::Box(_, items) = &mut grid else {
+        unreachable!()
+    };
+    let (Node::Box(style, _) | Node::Text(style, _)) = &mut items[0];
+    style.grid_item.placement[0] = [GridLine::Auto, GridLine::Span(2)];
+    assert_eq!(minimums_asked(&grid, 400), 1);
+}
+
 /// Only the first row of a grid that does not fit is asked a second time, and none where one
 /// column takes the room.
 #[test]
@@ -630,11 +834,12 @@ fn a_minimum_that_is_not_exact_does_not_widen_a_wrapping_row() {
 
 /// The grid asks again for the width of an item whose content reads a height, once the rows
 /// are sized. The two answers differ only in a minimum that nobody asked for, so the column
-/// did not change, and the rows keep their sizes at the grid's maximum height, as in Firefox.
-/// Where the item itself is the column that wraps, the rows shrink, as in Chromium.
+/// did not change, and the rows keep their sizes at the grid's maximum height. They shrink where
+/// the item is the column that wraps, or a row that stretches it. The heights are Chromium's.
 #[test]
 fn a_minimum_that_was_not_asked_for_does_not_size_the_rows_again() {
-    for (deeper, height) in [(true, 32), (false, 28)] {
+    let (stretch, start) = (Some(AlignSelf::Stretch), Some(AlignSelf::Start));
+    for (in_row, height) in [(None, 28), (stretch, 28), (start, 32)] {
         let mut grid = columns(
             vec![GridTrackSize::MinMax(Box::new((
                 length(48.),
@@ -655,11 +860,12 @@ fn a_minimum_that_was_not_asked_for_does_not_size_the_rows_again() {
         column.flex_direction = FlexDirection::Column;
         column.flex_wrap = FlexWrap::Wrap;
         items.push(Node::Text(short, 150));
-        let mut item = Node::Box(column, vec![Node::Text(narrow, 150)]);
-        if deeper {
-            item = Node::Box(row(None), vec![item]);
-        }
-        items.push(item);
+        column.align_self = in_row.unwrap_or_default();
+        let wrapping = Node::Box(column, vec![Node::Text(narrow, 150)]);
+        items.push(match in_row {
+            Some(_) => Node::Box(row(None), vec![wrapping]),
+            None => wrapping,
+        });
         minimums_asked(&grid, 120);
         let (boxes, _) = lay_out_tree(FAST, &grid, 120, true);
         assert_eq!(boxes[0], [px(0), px(0), px(120), px(height)]);

@@ -160,10 +160,13 @@ fn viewport_paint_guard_is_a_standalone_script() {
     let compiled =
         contract::compile(include_str!("../tests/fixtures/viewport/data.contract")).unwrap();
     let plan = Plan::new(&compiled);
-    let guarded = paint_guard(true, plan.viewport_reads(), false).unwrap();
+    let guarded = paint_guard(true, plan.viewport_reads(), false, false).unwrap();
     assert!(guarded.starts_with("<script>"));
     assert!(guarded.ends_with("</script>"));
-    let seed = paint_guard(false, plan.viewport_reads(), false).unwrap_err();
+    assert!(!guarded.contains("content-visibility"));
+    let large = paint_guard(true, plan.viewport_reads(), false, true).unwrap();
+    assert!(large.contains("content-visibility:hidden"));
+    let seed = paint_guard(false, plan.viewport_reads(), false, false).unwrap_err();
     assert!(seed.contains("publish a standalone document"));
 }
 #[test]
@@ -187,4 +190,25 @@ component App:
             "{row}"
         );
     }
+}
+#[test]
+fn a_frame_reader_keeps_its_condition() {
+    let source = r#"type Frames = { updates: number, late: number }
+component App:
+  state enabled = false
+  resource frames = exactFrames() when enabled as shape Frames
+  action toggle:
+    enabled = !enabled
+  view:
+    column:
+      text `current ${current(frames)}`
+      button "Toggle" press=toggle
+"#;
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let manifest = r#"{"app":{"id":"org.example.gate","name":"Gate"}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let page = crate::tests::publish(app.path(), &app.path().join("site"));
+    assert!(page.contains("enabled:false,pending:false"));
+    assert!(!page.contains("gate:()=>true"));
 }

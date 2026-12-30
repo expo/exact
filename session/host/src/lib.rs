@@ -29,7 +29,7 @@ pub use build::BuildPublication;
 pub use build::{splice_range, BuildInput, BuildRecord, BuildStatus, BuildStep};
 pub use launch::{
     revision, revision_of, superseded_edit, CandidateStyle, CheckedStyle, CheckedToken,
-    CompiledStyle, Copy, HostWake, HostedCalls, Hosts, InPlaceStyle, JournalDisposition,
+    CompiledStyle, Connect, Copy, HostWake, HostedCalls, Hosts, InPlaceStyle, JournalDisposition,
     JournalReceipt, Launch, Launched, Reopened, ReplayCheck, ReplayHost, ReplayPoint, ScopedStyle,
     SourceSplice, StagedStyle, StagedStyleAt, StyleAccepted,
 };
@@ -213,6 +213,9 @@ pub enum Record {
     Drag {
         test_id: String,
         by: f64,
+        /// An authored gesture names an axis. Interactive scroll follows the view's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        horizontal: Option<bool>,
         duration_ms: u32,
     },
     FinishDrag,

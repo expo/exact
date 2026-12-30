@@ -807,3 +807,51 @@ fn goal_gauge_tracks_the_committed_count() {
         false,
     );
 }
+
+#[test]
+#[ignore = "places live Contract rows in an AppKit box"]
+fn native_slot_card() {
+    let ws = workspace_root();
+    let fixture = ws.join("apple/tool/tests/native_views/slots");
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    assert!(Command::new("/bin/cp")
+        .arg("-R")
+        .arg(fixture.join("modules"))
+        .arg(root)
+        .status()
+        .unwrap()
+        .success());
+    // A virtualized list selects the AppKit worker for the queue test.
+    let mut source = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    source.push_str(
+        r#"      list virtualized=true height=80 estimated-item-height=40:
+        for i in range(8) key=i:
+          text `row ${i}` height=40
+"#,
+    );
+    fs::write(root.join("app.contract"), source).unwrap();
+    exercise_window(
+        root,
+        &ws.join("target/macos-d2-native-children"),
+        "Slots",
+        include_str!("SlotWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "switches Swift stores in an AppKit window"]
+fn restart_words() {
+    let ws = workspace_root();
+    let app = ws.join("apple/tool/tests/native_views/restart");
+    let steps = fs::read_to_string(app.join("steps.swift")).unwrap();
+    exercise_window(
+        &app,
+        &ws.join("target/macos-restart"),
+        "RestartWords",
+        &include_str!("StreamsWindow.swift").replace("STEPS", &steps),
+        true,
+    );
+}

@@ -1,5 +1,8 @@
 test "A crash is new until it is read":
-  answer call "exitReasons" with [{"at":2000,"reason":"crash","foreground":true,"version":"1.2.0","detail":"REASON_CRASH"},{"at":1000,"reason":"user","foreground":null,"version":"","detail":"REASON_USER_REQUESTED"}]
+  answer events "exits" with [at 0 [], at 100 [{"at":2000,"reason":"native-crash","foreground":null,"version":"1.2.0","detail":"SIGABRT"},{"at":2000,"reason":"not-responding","foreground":null,"version":"1.2.0","detail":"MXHangDiagnostic"}]]
+  clock +50
+  expect text "crashes" == "New crashes: 0"
+  clock +100
   expect text "crashes" == "New crashes: 1"
   tap "done"
   expect text "crashes" == "New crashes: 0"

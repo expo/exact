@@ -23,6 +23,23 @@ pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func resumeListPlacementsHook(_ view: SessionView, _ scroll: UIScrollView) { view.resumeListPlacements(scroll) }
 ";
 
+pub(super) fn check_unlinked(plan: &exact_plan::Plan) -> crate::Result<()> {
+    use exact_apple_stamp::classify;
+    let errors = [
+        classify::unlinked_list_strip(plan),
+        classify::unlinked_list_placement(plan),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|(key, message)| format!("{key}: {message}"))
+    .collect::<Vec<_>>();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n").into())
+    }
+}
+
 /// A per-app captured session can answer a placement request.
 pub(super) fn select(
     plan: &exact_plan::Plan,
@@ -31,9 +48,7 @@ pub(super) fn select(
     sources: &mut Vec<PathBuf>,
 ) -> crate::Result<bool> {
     if !captured || resident {
-        if let Some((key, message)) = exact_apple_stamp::classify::unlinked_list_placement(plan) {
-            return Err(format!("{key}: {message}").into());
-        }
+        check_unlinked(plan)?;
         return Ok(false);
     }
     let selected = exact_core_plan::lists::places(plan);

@@ -2,6 +2,25 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
+fn only_a_translated_account_uses_the_session_clock_for_collection_languages() {
+    for piece in ["origin", "account-origin"] {
+        for localized in [false, true] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host: true,
+                localized,
+                piece: piece.into(),
+                catalogue: "rust-native".into(),
+                ..Default::default()
+            });
+            assert_eq!(
+                flags.contains(&"exact_wall_clock"),
+                localized && piece == "account-origin"
+            );
+        }
+    }
+}
+
+#[test]
 fn only_a_persisted_state_selects_the_preference_store() {
     for (root_settings, piece, kept) in [
         (true, "origin", true),
@@ -21,7 +40,8 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 16] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 19] = [
+        (|p| p.uikit.widget_values = true, "exact_widget_values"),
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
@@ -35,7 +55,9 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.suggestions = true, "exact_suggestions"),
         (|p| p.box_edges = true, "exact_box_edges"),
         (|p| p.scroll_clip = true, "exact_scroll_clip"),
+        (|p| p.hover_look = true, "exact_hover_look"),
         (|p| p.scroll_zoom = true, "exact_scroll_zoom"),
+        (|p| p.image_fade = true, "exact_image_fade"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
@@ -78,11 +100,21 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
     let out = tempfile::tempdir()?;
     let source = out.path().join("app.contract");
     let editor = include_str!("../../tests/origin/outbox.contract");
-    for (app, runs, subtitle) in [
-        (editor.to_string(), false, false),
+    for (app, runs, subtitle, lines) in [
+        (editor.to_string(), false, false, false),
+        (
+            editor.replace(
+                "text n.body",
+                r##"text n.body text-decoration-color="#245c46""##,
+            ),
+            false,
+            false,
+            true,
+        ),
         (
             editor.replace("text n.body", r#"text n.body markup="markdown""#),
             true,
+            false,
             false,
         ),
         (
@@ -94,11 +126,21 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
             ),
             false,
             true,
+            false,
         ),
     ] {
         fs::write(&source, app)?;
         let app = contract::compile_path_collection_mapped(&source).unwrap();
         let archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
+        if lines {
+            assert!(origin_product::command(
+                out.path(),
+                (catalogue::target(true), false),
+                ("rust", "shown"),
+                (false, archive, &Default::default()),
+            )
+            .is_err());
+        }
         let (_, args) = origin_product::command(
             out.path(),
             (catalogue::target(true), false),
@@ -109,6 +151,7 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
         for (flag, suffix, enabled) in [
             ("exact_apple_markdown", "-markdown", runs),
             ("exact_button_subtitles", "-subtitles", subtitle),
+            ("exact_text_line_ink", "-line-ink", lines),
         ] {
             assert_eq!(args.iter().any(|arg| arg.contains(flag)), enabled, "{flag}");
             assert_eq!(
@@ -192,11 +235,13 @@ fn origin_archive_matches_the_swift_readers() {
             pointer_samples: context_events,
             context_events,
             access_focus,
+            focus_pairs: access_focus,
             background_layers,
             alerts: true,
             apple_backdrop,
             popover_side: popover,
             popover_anchor: popover,
+            popover_rect: popover,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -211,17 +256,22 @@ fn origin_archive_matches_the_swift_readers() {
             code: Default::default(),
             localized: false,
             bundle_version: false,
+            update_refusals: false,
             wall_clock: false,
             page: false,
+            frame_counts: false,
             root_settings: false,
             system_spacing: false,
             text_language: false,
             box_edges: false,
             scroll_clip: false,
+            hover_look: false,
             scroll_zoom: false,
+            image_fade: false,
             inset_clip: false,
             button_subtitles: false,
             text_size_limit: false,
+            text_line_ink: false,
             conditional_pan: false,
             slider_limits: false,
             keyboard_context: false,
@@ -287,6 +337,8 @@ fn origin_archive_matches_the_swift_readers() {
             ("-context", context_events),
             ("exact_access_focus", access_focus),
             ("-access-focus", access_focus),
+            ("exact_focus_pairs", access_focus),
+            ("-focus-pairs", access_focus),
             ("exact_background_layers", background_layers),
             ("-background-layers", background_layers),
             ("exact_apple_backdrop", apple_backdrop),
@@ -294,6 +346,7 @@ fn origin_archive_matches_the_swift_readers() {
             ("exact_popover_side", popover),
             ("-popover-side", popover),
             ("exact_popover_anchor", popover),
+            ("exact_popover_rect", popover),
             ("-popover-anchor", popover),
             ("exact_native", native),
             ("exact_typography", native),
@@ -740,6 +793,8 @@ fn clock_setup_entries_are_refused_when_their_facts_are_unused() -> Result<()> {
     Ok(())
 }
 
+const HELLO_FILES: [&str; 3] = ["Hello.app/hello.plan", "Links.h", "Links.swift"];
+
 fn check_ordinary(app: &str, product: &Product, controls: &Path) -> Result<()> {
     check_map(app, &ledger::product_link_map(product)?, None)?;
     let control = controls.join(format!("simulator-{app}-release"));
@@ -762,7 +817,7 @@ fn check_ordinary(app: &str, product: &Product, controls: &Path) -> Result<()> {
             .parse()
             .map_err(|error| format!("read Hello's recorded bundle byte total: {error}"))?;
         same_bundle_bytes(product.bundle_bytes, expected)?;
-        for artifact in ["Hello.app/hello.plan", "Links.h", "Links.swift"] {
+        for artifact in HELLO_FILES {
             same_bytes(app, artifact, out, &control)?;
         }
     }
@@ -986,12 +1041,34 @@ fn the_origin_carrier_links_scrolling_input() -> Result<()> {
 #[test]
 #[ignore = "links simulator SDK products against recorded same-path control builds"]
 fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<()> {
-    // Save ordinary release products built on main at these same output paths, with Hello's
-    // Product.bundle_bytes as bundle-bytes beside the saved bundle.
-    // A different path can change the Mach-O UUID and simulator signature.
-    let controls = PathBuf::from(std::env::var_os("EXACT_ORIGIN_CONTROL_PRODUCTS").ok_or(
-        "set EXACT_ORIGIN_CONTROL_PRODUCTS to the directory of recorded simulator control products",
-    )?);
+    const APPS: [&str; 3] = ["hello", "apple-list", "notes"];
+    // Capture the controls before linking Notebook. A different link path
+    // can change the Mach-O UUID and simulator signature.
+    let saved = std::env::var_os("EXACT_ORIGIN_CONTROL_PRODUCTS").map(PathBuf::from);
+    let local;
+    let controls = if let Some(saved) = saved {
+        saved
+    } else {
+        local = tempfile::tempdir()?;
+        for app in APPS {
+            let product = build_app(RELEASE, app)?;
+            let out = product.bundle.parent().unwrap();
+            let control = local.path().join(format!("simulator-{app}-release"));
+            let binary = product.executable.strip_prefix(out).unwrap();
+            fs::create_dir_all(control.join(binary).parent().unwrap())?;
+            fs::copy(&product.executable, control.join(binary))?;
+            if app == "hello" {
+                fs::write(
+                    control.join("bundle-bytes"),
+                    product.bundle_bytes.to_string(),
+                )?;
+                for file in HELLO_FILES {
+                    fs::copy(out.join(file), control.join(file))?;
+                }
+            }
+        }
+        local.path().to_path_buf()
+    };
     let origin = build_origin_product(RELEASE)?;
     check_origin(&origin)?;
     let out = origin
@@ -1013,30 +1090,50 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let seed = SeedDirectory::new("wrong-archive")?;
     let control = build_seed("notes", false, &seed.0, &|_| Ok(()))?;
     let revision = artifact(&control.executable)?.revision;
-    let wrong = build_seed("notes", false, &seed.0, &|args| {
-        let matches: Vec<_> = args
-            .iter_mut()
-            .filter(|arg| arg.ends_with("/libexact_apple_shown.a"))
-            .collect();
-        let [arg]: [_; 1] = matches
-            .try_into()
-            .map_err(|_| "the Notes seed needs one shown archive argument")?;
-        *arg = archive.display().to_string();
-        Ok(())
-    })?;
-    check_map("notes", &ledger::product_link_map(&wrong)?, None)?;
-    refuse(
-        same_digest(
-            "notes",
-            "Notes.app/Notes",
-            &artifact(&wrong.executable)?.revision,
-            &revision,
-        ),
-        "notes: Notes.app/Notes differs from its recorded bytes",
-    );
+    check_map("notes", &ledger::product_link_map(&control)?, None)?;
+    let plain = catalogue_archive(RELEASE.simulator, "rust", "shown")?;
+    // The origin and ordinary request selectors can share one address.
+    // Force the origin symbol for the map check. The plain archive omits
+    // Notes' field defaults and leaves the map clean, so only its bytes differ.
+    for (replacement, origin) in [(&archive, true), (&plain, false)] {
+        let wrong = build_seed("notes", false, &seed.0, &|args| {
+            let matches: Vec<_> = args
+                .iter_mut()
+                .filter(|arg| arg.ends_with("/libexact_apple_shown.a"))
+                .collect();
+            let [arg]: [_; 1] = matches
+                .try_into()
+                .map_err(|_| "the Notes seed needs one shown archive argument")?;
+            *arg = replacement.display().to_string();
+            if origin {
+                args.extend(strings(&[
+                    "-Xlinker",
+                    "-u",
+                    "-Xlinker",
+                    "_exact_origin_links_requests",
+                ]));
+            }
+            Ok(())
+        })?;
+        let map = check_map("notes", &ledger::product_link_map(&wrong)?, None);
+        if origin {
+            refuse(map, "notes: 1 live _exact_origin_links_requests entries");
+        } else {
+            map?;
+        }
+        refuse(
+            same_digest(
+                "notes",
+                "Notes.app/Notes",
+                &artifact(&wrong.executable)?.revision,
+                &revision,
+            ),
+            "notes: Notes.app/Notes differs from its recorded bytes",
+        );
+    }
     drop(seed);
 
-    for app in ["hello", "apple-list", "notes"] {
+    for app in APPS {
         check_ordinary(app, &build_app(RELEASE, app)?, &controls)?;
     }
     Ok(())
@@ -1140,17 +1237,11 @@ fn only_a_declared_order_links_the_projected_fold() -> Result<()> {
         timed_dir.join("app.json"),
     )
     .map_err(|e| e.to_string())?;
-    let view_anchor = "  view\n";
+    let view_anchor = "  view:\n";
     assert_eq!(source.matches(view_anchor).count(), 1);
     let timed_path = timed_dir.join("app.contract");
-    fs::write(
-        &timed_path,
-        source.replace(
-            view_anchor,
-            "  task closeSoon when opened != \"\" key=opened\n    after(250, done)\n  view\n",
-        ),
-    )
-    .map_err(|e| e.to_string())?;
+    let timer = "  task closeSoon when opened != \"\" key=opened:\n    after(250, done)\n  view:\n";
+    fs::write(&timed_path, source.replace(view_anchor, timer))?;
     let timed_archive = std::cell::OnceCell::new();
     let timed = build_seed_of("notebook", &timed_path, true, &out, &|args| {
         let archive = PathBuf::from(archive_argument(args)?.as_str());
@@ -1178,7 +1269,6 @@ fn only_a_declared_order_links_the_projected_fold() -> Result<()> {
     )
     .map_err(|e| e.to_string())?;
     let timer_only_path = timer_only_dir.join("app.contract");
-    let timer = "  task closeSoon when opened != \"\" key=opened\n    after(250, done)\n  view\n";
     fs::write(
         &timer_only_path,
         source.replace(elapsed, "").replace(view_anchor, timer),

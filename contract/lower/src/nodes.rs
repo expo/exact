@@ -13,6 +13,7 @@ const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) control_size: Option<Box<Attr>>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
     pub(super) tag: &'n str,
@@ -157,7 +158,7 @@ impl Lowerer<'_> {
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
         let first = parent_tag.is_none() && arm.is_none() && order == 0;
-        let accent = (first && self.needs_root_accent()).then_some(&(StyleId::AccentColor, "auto"));
+        let accent = first.then(|| self.root_accent()).flatten();
         // A choice between a colour and bare `none` can infer as a string. Its empty
         // arm still reveals the accent underneath, just as an option does.
         if accent.is_some()
@@ -348,15 +349,26 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
-        if accent.is_some() && expanded.iter().any(|a| a.name == "accent-color") {
+        if let Some((_, design)) =
+            accent.filter(|_| expanded.iter().any(|a| a.name == "accent-color"))
+        {
             let rows = expanded.to_mut().iter_mut();
             rows.filter(|a| a.name == "accent-color")
-                .for_each(|a| crate::theme::dials::root_accent(&mut a.value));
+                .for_each(|a| crate::theme::dials::inherit_accent(&mut a.value, design));
         }
         self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
-        let actions = swipe_rows::actions(tag, &mut expanded, children)?;
+        let mut class_len = class_len;
+        let actions = swipe_rows::actions(
+            tag,
+            &mut expanded,
+            children,
+            (self.row_depth == 1 && parent_tag == Some("list")).then_some((&*self, &mut class_len)),
+            self.swipe_items(*span, *instance),
+        )?;
+        let control_size =
+            self.apply_control_size(tag, native_button, &mut expanded, &mut class_len)?;
         let expanded = &*expanded;
         if matches!(tag.as_str(), "column" | "row" | "view" | "box") {
             if let Some(attr) = expanded.iter().find(|a| a.name == "disabled") {
@@ -533,11 +545,28 @@ impl Lowerer<'_> {
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
         // author's rows, and its sections' shape.
-        let grouped = grouped::sheet(tag, expanded)?;
+        let grouped = grouped::sheet(
+            tag,
+            expanded,
+            self.cx.shortcut_platform.is_none_or(|p| p == "ios"),
+        )?;
         let listed;
         let mut sections = None;
         let (expanded, children) = match grouped {
             Some(list) => {
+                if list.look.sidebar {
+                    let split = self
+                        .route_arm_name
+                        .as_ref()
+                        .is_some_and(|route| self.types.shapes.route_splits.contains_key(route));
+                    if !split {
+                        return err(
+                            "lower-grouped-list",
+                            r#"Use `listStyle="sidebar"` on the list named by an iOS split primary's `navigationScroll`. Elsewhere use `listStyle="inset-grouped"`."#,
+                            *span,
+                        );
+                    }
+                }
                 let reorder = self.reorder_sections(expanded, children, scope)?;
                 let given = reorder.as_deref().unwrap_or(children);
                 listed = grouped::list_rows(list, *span, cover, expanded, given);
@@ -625,6 +654,8 @@ impl Lowerer<'_> {
         let expanded = relative.as_deref().unwrap_or(expanded);
         let back = self.nav_place.unnamed(first, expanded, *span);
         let expanded = back.as_deref().unwrap_or(expanded);
+        let keyed = self.keyed_by_visit(first, expanded, scope)?;
+        let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
         let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
         if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
@@ -786,6 +817,21 @@ impl Lowerer<'_> {
         }
         for (prop, value) in t.fixed_props {
             bindings.push(prop_row(*prop, self.fixed(false, value), IMPLIED));
+        }
+        // A window without routes still needs a native bar owner.
+        if parent.is_none()
+            && !expanded
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "navigationBar" | "navigationKey"))
+            && children
+                .iter()
+                .any(|n| button_spinner::toolbar(n, "window"))
+        {
+            bindings.push(prop_row(
+                exact_kernel_style::PropId::NavigationBar,
+                self.fixed(false, "auto"),
+                IMPLIED,
+            ));
         }
         if tag == "text" && parent_tag == Some("button") {
             if let Some(titles) = self.sizing_titles(scope, locals)? {
@@ -1205,6 +1251,7 @@ impl Lowerer<'_> {
         }
         crate::attrs::check_owner_clearance(expanded)?;
         crate::attrs::check_layout_pan(expanded)?;
+        crate::attrs::check_gesture_offset(expanded)?;
         self.check_gesture_handlers(expanded, span, &handlers);
         // @ref LLP 1069.001 D8 — rows a control derives.
         if control.is_some() && controls::derived_rows(&mut bindings) {
@@ -1248,6 +1295,16 @@ impl Lowerer<'_> {
             .map(|(e, a, c)| (*e, *a, c.as_slice()))
             .collect();
         let listed = t.node_type == NodeType::Video && children.iter().all(media::is_source);
+        if !children.is_empty()
+            && t.node_type == NodeType::NativeView
+            && !self.cx.declared_views.get(tag).is_some_and(|v| v.slot)
+        {
+            return err(
+                "lower-leaf-children",
+                format!("`{tag}` cannot hold children. Add a bare `slot` line under its `view` in module.contract or put the children in a column beside it"),
+                children[0].span(),
+            );
+        }
         if !children.is_empty() && !t.node_type.can_hold_children() && !listed {
             return err(
                 "lower-leaf-children",
@@ -1256,7 +1313,14 @@ impl Lowerer<'_> {
             );
         }
         if t.node_type.is_text_leaf() {
-            text_children::check(tag, positional, expanded, vertical, children)?;
+            text_children::check(
+                tag,
+                positional,
+                expanded,
+                vertical,
+                children,
+                &self.components,
+            )?;
         }
         self.record_text_style(tag, native_font, expanded, *span, *instance);
         // Before the node is made: a refusal leaves no node behind.
@@ -1393,6 +1457,7 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            control_size,
             group,
             children,
             tag,

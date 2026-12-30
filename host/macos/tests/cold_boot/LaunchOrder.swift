@@ -27,6 +27,7 @@ extension ExactMacAppDelegate {
   func watchMacActivation() { fatalError() }
   func updateMacActivation() { fatalError() }
 }
+let macosCanHideButtons = true
 let macosHasHiddenTitle = false
 let macosHasWindowBackground = false
 let macosUsesOrigin = false
@@ -34,6 +35,7 @@ let macosHasMultiWindow = false
 let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
+let readsOrientation = false
 let readsNativeChain = false
 let readsFullscreen = false
 let readsScreenReader = false
@@ -95,6 +97,11 @@ struct ExactSceneMeasureParagraph {
     field: UInt32 = 0
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLineInk: Hashable {
+  init() {}
+  init<T>(_: T, _: UInt32) {}
+  func mark(_: inout [NSAttributedString.Key: Any], dark: Bool) {}
+}
 struct TextLanguage: Hashable {}
 struct MacInlineRuns: Hashable {
   static let enabled = false
@@ -179,6 +186,14 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 
 @MainActor var lifecycleEvents: [String] = []
 
+@MainActor func waitsForLoginItem(_: ExactMacAppDelegate) -> Bool {
+  CommandLine.arguments.contains("--login-item")
+}
+
+@MainActor func captureLoginItemLaunch(_ app: ExactMacAppDelegate) {
+  if waitsForLoginItem(app) { lifecycleEvents.append("login") }
+}
+
 @MainActor func openingViewportCover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
@@ -197,6 +212,7 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   paste.keyEquivalentModifierMask = [.command, .option]
 }
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
+@MainActor func finishMacStreams() {}
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
   -> NSApplication.TerminateReply
 { .terminateNow }
@@ -300,7 +316,8 @@ extension ExactMacAppDelegate {
     }
     precondition(menuGlyphs.wait(timeout: .now() + 30) == .success, "missing menu glyph")
     let spotlight = args.contains("--spotlight")
-    let waits = args.contains("--waits") || spotlight
+    let login = args.contains("--login-item")
+    let waits = args.contains("--waits") || spotlight || login
     let saved = "a:7/notes?x=%20#café"
     func send(_ id: Any, type: String = CSSearchableItemActionType) -> Bool {
       let activity = NSUserActivity(activityType: type)
@@ -321,6 +338,7 @@ extension ExactMacAppDelegate {
       applicationDidFinishLaunching(
         Notification(name: NSApplication.didFinishLaunchingNotification))
     }
+    if login { precondition(lifecycleEvents.first == "login") }
     precondition(started, "delegate did not start")
     // Verify the first occurrence order: start -> layout -> draw -> show.
     // (AppKit's `displayIfNeeded` and `CATransaction.flush` can re-invoke layout/display passes.)

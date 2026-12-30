@@ -6,6 +6,67 @@ use exact_macos::{
 use std::path::Path;
 
 #[test]
+fn only_window_commands_select_customization_even_without_a_router() {
+    let config = MacosAppConfig::defaults_for("toolbar");
+    let source = r#"component App:
+  state count = 0
+  action archive:
+    count = count + 1
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="mail":
+        button "Archive" id="archive" press=archive
+"#;
+    for window in [false, true] {
+        let placement = if window {
+            " toolbarPlacement=\"window\""
+        } else {
+            ""
+        };
+        let plan =
+            contract::compile(&source.replace(" toolbarPlacement=\"window\"", placement)).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.bar_placement, window);
+        assert_eq!(swift.contains("bar.autosavesConfiguration = true"), window);
+    }
+}
+
+#[test]
+fn bar_priority_selects_chrome_without_uikit_placement() {
+    let config = MacosAppConfig::defaults_for("toolbar");
+    for priority in [false, true] {
+        let attr = if priority {
+            r#"-exact-visibility-priority="high""#
+        } else {
+            ""
+        };
+        let source = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  action undo:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Edit"
+            button "Undo" ATTR press=undo
+"#
+        .replace("ATTR", attr);
+        let selected = select_for_plan(&contract::compile(&source).unwrap(), &config, true);
+        assert!(selected.nav_chrome);
+        assert_eq!(selected.archive_plan.bar_priority, priority);
+        assert!(!selected.archive_plan.bar_placement);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("item.visibilityPriority ="), priority);
+        assert!(!swift.contains("installBarPlacements"));
+    }
+}
+
+#[test]
 fn page_zoom_selects_only_the_window_that_can_present_it() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
     let config = MacosAppConfig::load(&app).unwrap();
@@ -79,6 +140,11 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         ..placed
             .find("  @discardableResult\n  func reorderSubviews")
             .unwrap()];
+    // An app without slots takes this fallback.
+    let slot = placed
+        .lines()
+        .find(|line| line.contains("func nativeSlot<T>("))
+        .unwrap();
     let route = include_str!("../../swift/RoutePlacement.swift");
     let attach = &route[route.find("  func attachRoute(").unwrap()..];
     let cached = &applier[applier.find("    var parentCache:").unwrap()
@@ -106,7 +172,7 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         include_str!("../../swift/GeometryOnly.swift"),
         fields, "  }", sample,
         include_str!("../PageZoom.swift"),
-        grid, document_grid,
+        grid, document_grid, slot,
         "extension SessionView { func swiped(_ frame: CGRect, _: UInt32, _: Snapshot) -> CGRect { frame } }",
         "extension SessionView {", placement, attach,
         "extension SessionView { func appliedFrame(_ id: UInt32, _ snapshot: Snapshot) -> CGRect {",
@@ -160,7 +226,7 @@ fn toolbar_scopes_follow_the_value_and_replacement_generation() {
         &source,
         [
             &rules[rules.find("struct MacProjectionIndex").unwrap()..],
-            &chrome[..chrome.find("    let icon = spec.symbolName").unwrap()],
+            &chrome[..chrome.find("    configureAction(item, spec)").unwrap()],
             "return nil\n}\n@objc func handleBack(_ sender: Any?) {}\n}",
             factory,
             include_str!("../../../../apple/scene/SearchOptions.swift"),

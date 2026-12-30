@@ -15,6 +15,7 @@ use alloc::{
 #[doc(hidden)]
 pub mod reply_authority;
 
+use alloc::collections::VecDeque;
 use core::num::NonZeroU64;
 pub use exact_location::{location_of, Refusal};
 pub use exact_model::{
@@ -236,6 +237,14 @@ pub enum Event {
         node: Node,
         release: MouseRelease,
     },
+    /// The motion of `motion("id", then=action)` with this ticket ended while the host showed
+    /// `revision`. Another motion or a removal can stop it before it has finished.
+    #[cfg(feature = "motion-results")]
+    MotionEnd {
+        revision: u64,
+        ticket: u32,
+        finished: bool,
+    },
     /// A complete key press addressed to the focused control in an authored test.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Key {
@@ -258,6 +267,13 @@ pub enum Event {
     /// An event that an authored test sends as a native view.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     View(ViewEvent),
+    /// An event of a package that the root component hears, as an authored test sends it.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Module {
+        event: String,
+        /// The event's argument as JSON text, a record as its fields in order.
+        payload: String,
+    },
     /// A platform Back selection on the stack shown at this revision.
     #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
     Traverse {
@@ -377,6 +393,8 @@ impl Contact {
         matches!(self.edge, ContactEdge::Move | ContactEdge::Over)
             && (self.edge, self.pointer, self.at.modifiers)
                 == (next.edge, next.pointer, next.at.modifiers)
+            // The move that starts a drag still names what it is over.
+            && self.aim.is_none() == next.aim.is_none()
     }
 }
 
@@ -415,6 +433,9 @@ pub struct Contact {
     pub pressure: f32,
     /// How far it is from its last event.
     pub moved: [f32; 2],
+    /// The point of the border box over the event's target. Without one, the target is the
+    /// element that holds the pointer.
+    pub aim: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1095,6 +1116,74 @@ impl Event {
             _ => None,
         }
     }
+
+    /// The input that a displayed target carries, or this one.
+    fn shown_input(&self) -> &Self {
+        match self {
+            Self::Shown { input, .. } => input,
+            input => input,
+        }
+    }
+
+    /// Whether this edit makes `held`, an earlier edit of the same field, unnecessary. An edit
+    /// carries the whole text. An app can tell a provisional IME edit from a committed one, so
+    /// neither replaces the other.
+    pub fn replaces_edit(&self, held: &Self) -> bool {
+        if let (Self::Shown { generation: a, .. }, Self::Shown { generation: b, .. }) = (self, held)
+        {
+            if a != b {
+                return false;
+            }
+        }
+        let (edit, held) = (self.shown_input(), held.shown_input());
+        edit.text_edit_node().is_some()
+            && edit.text_edit_node() == held.text_edit_node()
+            && core::mem::discriminant(edit) == core::mem::discriminant(held)
+    }
+
+    /// The field whose next edit has this selection. UIKit posts the two one after the other.
+    fn edit_selection_node(&self) -> Option<Node> {
+        #[cfg(exact_native)]
+        if let Self::Native {
+            target,
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request: 0,
+            ..
+        } = self
+        {
+            return Some(target.node);
+        }
+        None
+    }
+}
+
+/// Waiting inputs from which a newer edit of a field takes the place of the one before it. The
+/// rest of a host's queue is for what follows the text, such as a press on Save.
+pub const WAITING_EDITS: usize = 8;
+
+/// Remove the edit that `edit` replaces, with its selection. Any other input after the waiting
+/// edit keeps it, because that input must see it.
+pub fn retire_waiting_edit<T>(
+    waiting: &mut VecDeque<T>,
+    edit: &Event,
+    event: impl Fn(&T) -> &Event,
+) {
+    let field = edit.shown_input().text_edit_node();
+    if field.is_none() || waiting.len() < WAITING_EDITS {
+        return;
+    }
+    let selects = |waiting: &VecDeque<T>, i: usize| {
+        event(&waiting[i]).shown_input().edit_selection_node() == field
+    };
+    let newest = waiting.len() - 1;
+    let held = newest - usize::from(selects(waiting, newest));
+    if !edit.replaces_edit(event(&waiting[held])) {
+        return;
+    }
+    waiting.remove(held);
+    if selects(waiting, held - 1) {
+        waiting.remove(held - 1);
+    }
 }
 
 /// Input posted by the trusted host against a displayed target.
@@ -1304,8 +1393,8 @@ pub struct WindowInsets {
 
 impl WindowInsets {
     /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
-    /// Without Color and Show Borders.
-    pub const DISPLAY: u32 = 0b111 | (0b11 << 19);
+    /// Without Color, Show Borders and the screen orientation.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21);
 }
 
 /// A native host reports all four insets with the viewport before opening the

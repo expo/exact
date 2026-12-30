@@ -65,3 +65,40 @@ impl Windows {
         (entries, self.readers[cell].clone())
     }
 }
+
+#[test]
+fn window_readers_skip_field_cells_for_lists_and_single_field_records() {
+    for (shape, subject) in [("Catalog", "stock.items"), ("Product[]", "stock")] {
+        let p = contract::compile(&format!(
+            r#"type Product = {{
+  id: number,
+}}
+type Catalog = {{
+  items: Product[],
+}}
+component App:
+  state shown = true
+  resource stock = read() as shape {shape}
+  view:
+    column:
+      if shown:
+        list virtualized=true height=100:
+          for product in {subject} key=product.id:
+            text product.id.toString() testId="product" height=20
+"#
+        ))
+        .unwrap();
+        let mut s = crate::boot(&p, 1, Constraints::new(120 * 64, 120 * 64)).unwrap();
+        let state = s.state.as_ref().unwrap();
+        let windows = state.region.as_ref().unwrap().windows().unwrap();
+        assert_eq!(windows.readers.len(), state.graph.clock_source() + 1);
+        let items = Value::list(vec![Value::record(vec![Value::Number(1.)])]);
+        let value = if shape == "Catalog" {
+            Value::record(vec![items])
+        } else {
+            items
+        };
+        s.overlay_resources(vec![(0, value)]).unwrap();
+        assert!(s.target("product").is_some());
+    }
+}

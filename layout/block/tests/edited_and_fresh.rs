@@ -8,10 +8,14 @@ use std::rc::Rc;
 mod after_resizes;
 #[path = "edited_and_fresh/another_display.rs"]
 mod another_display;
+#[path = "edited_and_fresh/app_shells.rs"]
+mod app_shells;
 #[path = "edited_and_fresh/asked_widths.rs"]
 mod asked_widths;
 #[path = "edited_and_fresh/baseline_rows.rs"]
 mod baseline_rows;
+#[path = "edited_and_fresh/begins_to_count.rs"]
+mod begins_to_count;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
 #[path = "edited_and_fresh/content_heights.rs"]
@@ -22,6 +26,10 @@ mod declined;
 mod edges;
 #[path = "edited_and_fresh/empty_containers.rs"]
 mod empty_containers;
+#[path = "edited_and_fresh/environments.rs"]
+mod environments;
+#[path = "edited_and_fresh/filled_columns.rs"]
+mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
 mod fitted_boxes;
 #[path = "edited_and_fresh/fitted_positioned.rs"]
@@ -32,10 +40,14 @@ mod grid_tracks;
 mod grids_in_rows;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
+#[path = "edited_and_fresh/heights_in_grids.rs"]
+mod heights_in_grids;
 #[path = "edited_and_fresh/heights_in_rows.rs"]
 mod heights_in_rows;
 #[path = "edited_and_fresh/held_items.rs"]
 mod held_items;
+#[path = "edited_and_fresh/held_widths.rs"]
+mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
 #[path = "edited_and_fresh/least_sizes.rs"]
@@ -44,6 +56,10 @@ mod least_sizes;
 mod left_waiting;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/natural_heights.rs"]
+mod natural_heights;
+#[path = "edited_and_fresh/new_heights.rs"]
+mod new_heights;
 #[path = "edited_and_fresh/order.rs"]
 mod order;
 #[path = "edited_and_fresh/percent_of_vertical_text.rs"]
@@ -60,6 +76,8 @@ mod scene;
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
 mod shown_items;
+#[path = "edited_and_fresh/sidebars.rs"]
+mod sidebars;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/unloaded_images.rs"]

@@ -436,9 +436,21 @@ pub(super) fn name_node(widget: &Widget, target: Target) {
     unsafe { widget.set_data(NODE, (target.node, target.generation)) }
 }
 
+/// The widget of an element, in or below `widget`.
+#[cfg(feature = "commands")]
+pub(in crate::desktop) fn named(widget: &Widget, target: Target) -> Option<Widget> {
+    // SAFETY: As in `name_node`. The value is copied before GTK can drop it.
+    let node = unsafe { widget.data::<(u32, u32)>(NODE).map(|node| *node.as_ref()) };
+    if node == Some((target.node, target.generation)) {
+        return Some(widget.clone());
+    }
+    std::iter::successors(widget.first_child(), WidgetExt::next_sibling)
+        .find_map(|child| named(&child, target))
+}
+
 /// The node of the widget with the window's focus, or of the nearest one around it, with its
 /// generation.
-fn focused_node(window: &Window) -> Option<(u32, u32)> {
+pub(in crate::desktop) fn focused_node(window: &Window) -> Option<(u32, u32)> {
     std::iter::successors(
         gtk4::prelude::GtkWindowExt::focus(window),
         WidgetExt::parent,

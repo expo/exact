@@ -26,12 +26,66 @@ fn turn(widget: &Widget, direction: gtk4::TextDirection) {
 pub(super) struct DialogSlot {
     root: gtk4::Overlay,
     widgets: std::cell::OnceCell<DialogWidgets>,
+    /// The dialog of the last frame.
+    pub shown: Cell<Option<Target>>,
 }
 
 pub(super) struct DialogWidgets {
     pub card: gtk4::Frame,
     pub content: gtk4::Overlay,
     popup: Fixed,
+    heard: Cell<Option<Heard>>,
+}
+
+/// The dialog whose events the content reports.
+struct Heard {
+    target: Target,
+    unmap: Option<glib::SignalHandlerId>,
+}
+
+impl DialogWidgets {
+    /// Report what the dialog itself hears. All dialogs share these widgets.
+    pub(super) fn listen(&self, modal: &worker::Modal, tx: &Sender<Action>) {
+        let (target, meta) = (modal.target, &modal.meta);
+        let last = self.heard.take();
+        if last.as_ref().is_some_and(|last| last.target == target) {
+            return self.heard.set(last);
+        }
+        if let Some(last) = last {
+            let old = self.content.observe_controllers();
+            let old: Vec<_> = old.iter::<glib::Object>().flatten().collect();
+            for controller in old {
+                let controller = controller.downcast::<gtk4::EventController>().unwrap();
+                // This ends a press.
+                controller.reset();
+                self.content.remove_controller(&controller);
+            }
+            last.unmap.map(|unmap| self.content.disconnect(unmap));
+        }
+        let content = self.content.upcast_ref();
+        if meta.has_hover {
+            watch_hover(content, target, tx.clone());
+        }
+        #[cfg(feature = "context-menus")]
+        if layers::asks_context(meta) {
+            layers::watch_context(content, target, false, tx);
+        }
+        #[cfg(feature = "commands")]
+        let unmap = (meta.pointer.any())
+            .then(|| {
+                contacts::attach(
+                    content,
+                    target,
+                    meta.pointer,
+                    contacts::Over::Own,
+                    tx.clone(),
+                )
+            })
+            .flatten();
+        #[cfg(not(feature = "commands"))]
+        let unmap = None;
+        self.heard.set(Some(Heard { target, unmap }));
+    }
 }
 
 impl DialogSlot {
@@ -39,6 +93,7 @@ impl DialogSlot {
         Self {
             root: root.clone(),
             widgets: Default::default(),
+            shown: Default::default(),
         }
     }
 
@@ -66,10 +121,15 @@ impl DialogSlot {
                 self.root.add_overlay(&card);
                 // Menus and notices can already be above the page.
                 card.insert_after(&self.root, Some(page));
+                let over = card.downgrade();
+                keep_unread(page.upcast_ref(), move || {
+                    over.upgrade().is_some_and(|card| card.get_visible())
+                });
                 DialogWidgets {
                     card,
                     content,
                     popup,
+                    heard: Cell::default(),
                 }
             })
         } else {
@@ -103,6 +163,24 @@ pub(super) fn wheel_step(
 ) -> bool {
     // A shifted document still needs its rows from the worker.
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
+}
+
+/// Tell `target` when the pointer comes over the widget and leaves it.
+fn watch_hover(widget: &Widget, target: Target, tx: Sender<Action>) {
+    let controller = gtk4::EventControllerMotion::new();
+    let enter = tx.clone();
+    controller.connect_enter(move |controller, _, _| {
+        if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
+            let _ = enter.send(Action::Hover(
+                target,
+                Some([r.x(), r.y(), r.width(), r.height()]),
+            ));
+        }
+    });
+    controller.connect_leave(move |_| {
+        let _ = tx.send(Action::Hover(target, None));
+    });
+    widget.add_controller(controller);
 }
 
 #[derive(Default)]
@@ -234,17 +312,51 @@ pub(super) struct Native {
     handle: Option<Box<height::Mount>>,
     dataset: Option<String>,
     pub kind: Kind,
-    role: Role,
+    pub role: Role,
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    /// What the player shows of its `visibility` hides it.
+    pub unseen: bool,
+    /// Whether the app hides it from a screen reader, from the first time that it does.
+    unread: Option<Rc<Cell<bool>>>,
     widget_facts: Option<Box<exact_core_engine::WidgetFacts>>,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
+}
+
+/// The widget that a screen reader reads: the label of a paragraph, whose own text has its spacers,
+/// and the editor of a text area, which is in a scroller.
+pub(super) fn spoken(widget: &Widget) -> Widget {
+    let text = || Some(inline::label(widget)?.clone().upcast());
+    let field = editor(widget).map(|field| field.upcast());
+    field.or_else(text).unwrap_or_else(|| widget.clone())
+}
+
+/// GTK takes the hidden state away from a widget right after its `map` signal. Set it again before
+/// the frame is drawn.
+fn keep_unread(widget: &Widget, unread: impl Fn() -> bool + 'static) {
+    let unread = Rc::new(unread);
+    widget.connect_map(move |widget| {
+        let (widget, unread) = (widget.downgrade(), unread.clone());
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(widget) = widget.upgrade().filter(|_| unread()) {
+                spoken(&widget).update_state(&[State::Hidden(true)]);
+            }
+            glib::ControlFlow::Break
+        });
+    });
+}
+
+/// Whether the player hides this widget or a box around it now. It takes `can-focus` away for that
+/// time.
+pub(super) fn concealed(widget: &Widget) -> bool {
+    let mut around = std::iter::successors(Some(widget.clone()), |w| w.parent());
+    around.any(|w| !w.can_focus())
 }
 
 fn label(halign: gtk4::Align) -> Label {
@@ -510,7 +622,9 @@ mod sets;
 pub(super) mod veil;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
-pub(super) use fields::{editor, keep_language, Editors};
+#[cfg(feature = "commands")]
+pub(super) use fields::named;
+pub(super) use fields::{editor, focused_node, keep_language, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use pressable::{plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
@@ -522,12 +636,24 @@ pub(super) use rows::{plain as plain_row, Mounts};
 pub(super) mod history;
 
 impl Native {
+    pub(super) fn hidden(&self) -> bool {
+        self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
+    }
+
     pub fn container(&self) -> &Fixed {
         self.scroll
             .as_ref()
             .map(|scroll| &scroll.content)
             .or(self.content.as_ref())
             .unwrap_or_else(|| self.widget.downcast_ref().unwrap())
+    }
+
+    fn is_picture(&self) -> bool {
+        #[cfg(feature = "uniform")]
+        if self.widget.is::<uniform::Quiet>() {
+            return true;
+        }
+        self.widget.is::<DrawingArea>()
     }
 
     pub fn holds_text(&self) -> bool {
@@ -560,8 +686,9 @@ impl Native {
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
             && self.kind == c.kind
             && self.role == c.role
-            && (!canvas && standalone_image(c)) == self.widget.is::<DrawingArea>()
-            && self.parent == c.parent
+            && (!canvas && standalone_image(c)) == self.is_picture()
+            // A field holds a selection and its undo steps, so it moves to its new parent.
+            && (self.parent == c.parent || self.holds_text())
             && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
             && lined::fits(&self.widget, c.row.is_some())
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
@@ -649,11 +776,11 @@ impl Native {
             #[cfg(feature = "commands")]
             Kind::Select | Kind::Range => kept.as_ref().unwrap().widget(),
             #[cfg(feature = "commands")]
-            Kind::Checkbox | Kind::Switch => {
-                forms::input(c.kind, target, tx.clone(), applying.clone())
-            }
+            Kind::Checkbox | Kind::Switch => forms::input(c, tx.clone(), applying.clone())?,
             #[cfg(feature = "reader")]
             Kind::WebView => reader.as_ref().unwrap().widget(),
+            #[cfg(feature = "uniform")]
+            _ if uniform::draws(c) && standalone_image(c) => uniform::quiet(),
             _ if standalone_image(c) => DrawingArea::new().upcast(),
             Kind::Scroll => scroll.as_ref().unwrap().window.clone().upcast(),
             Kind::Field if c.multiline => {
@@ -716,6 +843,8 @@ impl Native {
 
                 field.upcast()
             }
+            #[cfg(feature = "uniform")]
+            Kind::Text if !inline::needs_paragraph(c) => uniform::Words::new().upcast(),
             Kind::Text => {
                 let text = label(gtk4::Align::Fill);
                 text.set_xalign(0.);
@@ -756,11 +885,7 @@ impl Native {
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&button);
                 }
-                let release = c
-                    .meta
-                    .mouse_press
-                    .then(|| aim::button_release(&button))
-                    .transpose()?;
+                let release = aim::button_release(&button, c)?;
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
@@ -790,28 +915,15 @@ impl Native {
             forms::label_click(&widget);
         }
         if c.meta.has_hover {
-            let controller = gtk4::EventControllerMotion::new();
-            let enter = motion.clone();
-            controller.connect_enter(move |controller, _, _| {
-                if let Some(r) = controller.widget().and_then(|w| aim::bounds(&w)) {
-                    let _ = enter.send(Action::Hover(
-                        target,
-                        Some([r.x(), r.y(), r.width(), r.height()]),
-                    ));
-                }
-            });
-            controller.connect_leave(move |_| {
-                let _ = motion.send(Action::Hover(target, None));
-            });
-            widget.add_controller(controller);
+            watch_hover(&widget, target, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
-            let slider = match &kept {
-                Some(forms::Kept::Range(slide)) => Some(slide.trail.clone()),
-                _ => None,
+            let over = match &kept {
+                Some(forms::Kept::Range(slide)) => contacts::Over::Slider(slide.trail.clone()),
+                _ => contacts::Over::Own,
             };
-            contacts::attach(&widget, target, c.meta.pointer, slider, contacts.clone());
+            contacts::attach(&widget, target, c.meta.pointer, over, contacts.clone());
         }
         #[cfg(feature = "commands")]
         if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
@@ -822,6 +934,38 @@ impl Native {
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
             layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+        }
+        #[cfg(feature = "context-menus")]
+        if let Some(around) = &c.around {
+            #[cfg(feature = "commands")]
+            if let Some((owner, hears)) = around.pointer {
+                contacts::attach(
+                    &widget,
+                    owner,
+                    hears,
+                    contacts::Over::Fixed,
+                    context.clone(),
+                );
+            }
+            if let Some(owner) = around.context {
+                layers::watch_context(&widget, owner, false, &context);
+            }
+        }
+        if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
+            mounts.focus_ring(&widget);
+            let click = gtk4::GestureClick::new();
+            click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+            click.connect_pressed(|click, _, x, y| {
+                let Some(group) = click.widget() else { return };
+                let hit = group.pick(x, y, gtk4::PickFlags::DEFAULT);
+                // A selectable label reports focusable even when it cannot take focus.
+                let mut path = std::iter::successors(hit, WidgetExt::parent);
+                let owner = path.find(|w| w.can_focus() && w.is_focusable());
+                if owner.as_ref() == Some(&group) {
+                    group.grab_focus();
+                }
+            });
+            widget.add_controller(click);
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
@@ -863,6 +1007,8 @@ impl Native {
             pressed_state: false,
             expanded_state: None,
             described: false,
+            unseen: false,
+            unread: None,
             widget_facts: None,
             applying,
             edit,
@@ -885,8 +1031,15 @@ impl Native {
             if !rows::plain(c) {
                 group.imp().bound.set(true);
             }
-            // What such an element holds can still tell it of the pointer.
-            let ignored = c.meta.pointer_ignored && layers::hears_pointer(&c.meta);
+            if c.meta.tab_index == Some(0) {
+                group.set_focusable(!c.hidden);
+            }
+            // What such an element holds can still tell it, or the element around a fixed box, of
+            // the pointer.
+            let hears = layers::hears_pointer(&c.meta);
+            #[cfg(feature = "context-menus")]
+            let hears = hears || c.around.is_some();
+            let ignored = c.meta.pointer_ignored && hears;
             group.imp().passive.set(c.passive || ignored);
             group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
@@ -941,6 +1094,15 @@ impl Native {
                 write!(properties, "font-size: {size}px;").unwrap();
             }
             text::from_meta(&c.meta, 0, None, c.language).push_face(&mut properties);
+            if let Some(inner) = c.inner.as_ref().filter(|_| !c.multiline) {
+                let [top, right, bottom, left] = inner.text.map(|edge| edge.round() as i32);
+                // Layout has the padding in the height, so the theme's least height goes.
+                write!(
+                    properties,
+                    "padding: {top}px {right}px {bottom}px {left}px; min-height: 0;"
+                )
+                .unwrap();
+            }
             if let Some(pair) = c.palette.caret {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }
@@ -991,8 +1153,12 @@ impl Native {
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
             ));
         }
-        let solid = pressable.is_some_and(|button| button.update_face(c));
-        if let Some(p) = c.background.filter(|_| !solid) {
+        #[cfg(feature = "uniform")]
+        let drawn = uniform::draws(c);
+        #[cfg(not(feature = "uniform"))]
+        let drawn = false;
+        let solid = !drawn && pressable.is_some_and(|button| button.update_face(c));
+        if let Some(p) = c.background.filter(|_| !solid && !drawn) {
             if p.background_light & 255 != 0 {
                 push_fill(&mut properties, c.kind, p.background_light);
             }
@@ -1004,7 +1170,14 @@ impl Native {
             }
             push_insets(&mut properties, &p);
         }
-        hover::apply(&mut self.background, w, c, properties, tinted);
+        if !drawn {
+            hover::apply(&mut self.background, w, c, properties, tinted);
+        } else if let Some(p) = c.background.filter(|_| w.is::<Button>()) {
+            // The ring around the focus has the box's corners.
+            let mut corners = String::new();
+            push_radii(&mut corners, &p);
+            self.background.apply(w, corners);
+        }
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
@@ -1015,7 +1188,7 @@ impl Native {
                 w.remove_css_class(name)
             }
         };
-        class("background", c.sticky.is_some());
+        class("background", c.sticky.is_some() && !drawn);
         w.set_size_request(c.rect.w, c.rect.h);
         #[cfg(feature = "reader")]
         if let Some(reader) = &mut self.reader {
@@ -1025,18 +1198,27 @@ impl Native {
         if let Some(view) = w.downcast_ref::<surface::View>() {
             view.apply(c);
         }
-        w.set_opacity(hover::widget_opacity(c));
+        #[cfg(feature = "uniform")]
+        class(uniform::DRAWN, drawn);
+        w.set_opacity(match drawn {
+            // A paragraph with links has them in what it draws.
+            true if w.is::<inline::Paragraph>() => 0.,
+            true => 1.,
+            false => hover::widget_opacity(c),
+        });
         let use_title = c.name.is_empty() && c.kind != Kind::Field;
         let name = if use_title { &c.title } else { &c.name };
-        // A screen reader reads the label of a paragraph, whose own text has its spacers.
-        let text = inline::label(w).map(|text| text.upcast_ref::<Widget>());
-        let accessible = text.unwrap_or(w).upcast_ref::<gtk4::Accessible>();
-        content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
+        if let Some(unread) = &self.unread {
+            unread.set(c.hidden);
+        } else if c.hidden {
+            let unread = Rc::new(Cell::new(true));
+            self.unread = Some(unread.clone());
+            keep_unread(w, move || unread.get());
+        }
+        let hidden = c.hidden || self.unseen;
+        let spoken = &spoken(w);
+        content::set_flags(spoken.upcast_ref(), hidden, c.state & state::BUSY != 0);
         let described = c.meta.described_by.is_some();
-        // A text area is an editor in a scroller. A screen reader reads the editor.
-        let area = editor(w);
-        let field = area.as_ref().map(|field| field.upcast_ref());
-        let spoken = field.or(text).unwrap_or(w);
         if std::mem::replace(&mut self.described, described) && !described {
             spoken.reset_property(gtk4::AccessibleProperty::Description);
         }
@@ -1117,7 +1299,13 @@ impl Native {
             forms::apply(w, form, c.rect.w, self.kept.as_ref());
             self.applying.set(false);
         }
-        if pressable.is_some_and(|button| button.update_caption(c, sources)) {
+        if drawn && !w.is::<inline::Paragraph>() {
+            // The renderer shows its text and pictures.
+            #[cfg(feature = "uniform")]
+            if let Some(words) = w.downcast_ref::<uniform::Words>() {
+                words.update(&c.words, text::links(c));
+            }
+        } else if pressable.is_some_and(|button| button.update_caption(c, sources)) {
             // The button draws this caption itself. It still needs its name below.
         } else if c.kind == Kind::Button
             && !c.title.is_empty()
@@ -1178,12 +1366,12 @@ impl Native {
                     self.tint = Some(css);
                 }
             }
-        } else if let Some(field) = &area {
+        } else if let Some(field) = &editor(w) {
             field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
-            field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
+            field.update_property(&[Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
             edit.limit.set(c.meta.maxlength());
             #[cfg(feature = "commands")]
@@ -1237,6 +1425,6 @@ impl Native {
             }
         }
         // Setting a label's text can replace its accessible name.
-        content::set_name(accessible, name);
+        content::set_name(spoken.upcast_ref(), name);
     }
 }

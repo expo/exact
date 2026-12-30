@@ -1,5 +1,7 @@
 import AppKit
 
+let macCoreOffMain = false
+
 struct ExactSceneDropTarget {
   let node: UInt32
   let type_end: Int

@@ -1,0 +1,307 @@
+//! Isolated JNI shim tests covering global-ref balance, TLS/detach lifecycle, concurrent direct
+//! calls, `take_platform` write-once behavior, and `JniBridge` visibility (LLP 1279, step 1).
+//!
+//! Kept in its own process so process-wide JNI shim counters (`g_open_global_refs`,
+//! `g_class_loader`) never race with parallel tests in `tests/kotlin.rs`.
+#![cfg(exact_kotlin_jvm)]
+
+use exact_js_value::slab::{encode_rows, ColumnKind, SlabLayout, StringOffsetUnit};
+use exact_library_abi as abi;
+use exact_library_carrier::{Carrier, Failure, Library, Request, Services, Table, Token};
+use exact_library_kotlin_fixture::{
+    ensure_jvm, exact_library_notes_kotlin, kotlin_best_direct, kotlin_best_primitive,
+    kotlin_best_reused, kotlin_shim_open_global_refs, kotlin_test_check_jni_bridge_private,
+    kotlin_test_counting_loader_hits, kotlin_test_get_java_vm, kotlin_test_make_counting_loader,
+    Best,
+};
+use exact_plan::Value;
+use std::{
+    ffi::c_void,
+    sync::{mpsc::channel, Arc, Barrier},
+    time::Duration,
+};
+
+const LONG: Duration = Duration::from_secs(10);
+
+struct Offline;
+
+impl Services for Offline {
+    fn send(&mut self, _: Token, _: Request) {}
+    fn stop(&mut self, _: Token) {}
+}
+
+fn orders(rows: u32) -> (Table, Best) {
+    let layout = SlabLayout::from_fields(
+        None,
+        vec![
+            ("price".into(), ColumnKind::F64, false),
+            ("quantity".into(), ColumnKind::F64, false),
+            ("active".into(), ColumnKind::Bool, false),
+            ("name".into(), ColumnKind::String, false),
+        ],
+    )
+    .unwrap();
+    let mut best = Best::default();
+    let mut most = 0.0;
+    let mut random = 1u32;
+    let row = |row| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let price = f64::from(random >> 16);
+        let quantity = f64::from(random >> 8 & 0xff);
+        let active = random >> 31 == 1;
+        if active {
+            best.total += price * quantity;
+            if best.active == 0 || price * quantity > most {
+                (most, best.row) = (price * quantity, row);
+            }
+            best.active += 1;
+        }
+        Value::record(vec![
+            Value::Number(price),
+            Value::Number(quantity),
+            Value::Bool(active),
+            Value::str(&format!("order {row}")),
+        ])
+    };
+    let rows: Vec<_> = (0..rows).map(row).collect();
+    let bytes = encode_rows(&rows, &layout, StringOffsetUnit::Utf8Bytes).unwrap();
+    (Table::new(&bytes), best)
+}
+
+fn ask_sync(
+    carrier: &Carrier,
+    source: &str,
+    args: Vec<Value>,
+    tables: Vec<Table>,
+) -> Result<Value, Failure> {
+    let (tx, rx) = channel();
+    carrier.ask(source, Value::list(args).to_bytes(), tables, move |ans| {
+        let _ = tx.send(ans);
+    });
+    rx.recv_timeout(LONG)
+        .expect("call answered")
+        .map(|bytes| Value::from_bytes(&bytes).unwrap())
+}
+
+/// Runs all isolated JNI shim assertions sequentially in one process so process-wide JNI state
+/// (`g_open_global_refs`, `g_class_loader`, first-call direct cache init) is deterministic.
+#[test]
+fn jni_shim_lifecycle_visibility_concurrency_and_platform() {
+    ensure_jvm();
+
+    // 1. Finding 4.1: JniBridge.nativeWake and JNI entry methods must be private.
+    let mut failures = Vec::new();
+    let vis = unsafe { kotlin_test_check_jni_bridge_private() };
+    if vis != 0 {
+        failures.push(format!("4.1 JniBridge visibility check returned {vis}"));
+    }
+
+    // 2. Finding 2.5: concurrent first-time direct calls from 8 threads share no data race.
+    let (table, expected) = orders(128);
+    let table = Arc::new(table);
+    let barrier = Arc::new(Barrier::new(8));
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let table = table.clone();
+        let barrier = barrier.clone();
+        handles.push(std::thread::spawn(move || {
+            let bytes = table.bytes();
+            let view = abi::View {
+                handle: 1,
+                bytes: abi::Bytes {
+                    data: bytes.as_ptr(),
+                    length: bytes.len(),
+                },
+            };
+            barrier.wait();
+            for _ in 0..50 {
+                let mut d1 = Best::default();
+                let mut d2 = Best::default();
+                let mut d3 = Best::default();
+                assert_eq!(unsafe { kotlin_best_direct(&view, &mut d1) }, 0);
+                assert_eq!(unsafe { kotlin_best_reused(&view, &mut d2) }, 0);
+                assert_eq!(unsafe { kotlin_best_primitive(&view, &mut d3) }, 0);
+                assert_eq!(d1, expected);
+                assert_eq!(d2, expected);
+                assert_eq!(d3, expected);
+            }
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(
+        unsafe { kotlin_shim_open_global_refs() },
+        0,
+        "direct-call TLS global refs must be freed when threads exit"
+    );
+
+    // 3. Finding 2.7: calling `kotlin_best_direct` after `kotlin_close` detaches the thread must
+    //    re-attach cleanly, and `destroy_direct_tls` must free `out_bb`/`in_bb` even if detached.
+    unsafe extern "C" fn noop_wake(_: *mut c_void, _: u64) {}
+    let lib: &'static abi::Library = unsafe { &*exact_library_notes_kotlin(&abi::Platform::NONE) };
+    let table_for_tls = table.clone();
+    let after_close_rc = std::thread::spawn(move || {
+        let host = abi::Host {
+            opening: 1,
+            context: std::ptr::null_mut(),
+            wake: noop_wake,
+        };
+        let app = unsafe { (lib.open)(&host) };
+        assert!(!app.is_null());
+
+        let bytes = table_for_tls.bytes();
+        let view = abi::View {
+            handle: 1,
+            bytes: abi::Bytes {
+                data: bytes.as_ptr(),
+                length: bytes.len(),
+            },
+        };
+        let mut out = Best::default();
+        assert_eq!(unsafe { kotlin_best_direct(&view, &mut out) }, 0);
+        assert_eq!(unsafe { kotlin_best_reused(&view, &mut out) }, 0);
+
+        // `close` detaches this thread because `open` attached it.
+        unsafe { (lib.close)(app) };
+
+        // A later direct call on this same thread must still succeed by re-attaching.
+        let mut after_close = Best::default();
+        let rc = unsafe { kotlin_best_direct(&view, &mut after_close) };
+        if rc == 0 {
+            assert_eq!(after_close, expected);
+        }
+        rc
+    })
+    .join()
+    .unwrap();
+    if after_close_rc != 0 {
+        failures.push(format!(
+            "2.7 kotlin_best_direct after kotlin_close detached thread returned {after_close_rc}"
+        ));
+    }
+    let refs_after_1 = unsafe { kotlin_shim_open_global_refs() };
+    if refs_after_1 != 0 {
+        failures.push(format!(
+            "2.7 global refs after close+direct+exit: {refs_after_1}"
+        ));
+    }
+
+    // Also verify a thread that exits immediately after `open` + `best_direct` + `close` (while
+    // detached) still frees its TLS global refs in `destroy_direct_tls`.
+    let table_for_tls2 = table.clone();
+    std::thread::spawn(move || {
+        let host = abi::Host {
+            opening: 2,
+            context: std::ptr::null_mut(),
+            wake: noop_wake,
+        };
+        let app = unsafe { (lib.open)(&host) };
+        assert!(!app.is_null());
+        let bytes = table_for_tls2.bytes();
+        let view = abi::View {
+            handle: 1,
+            bytes: abi::Bytes {
+                data: bytes.as_ptr(),
+                length: bytes.len(),
+            },
+        };
+        let mut out = Best::default();
+        assert_eq!(unsafe { kotlin_best_direct(&view, &mut out) }, 0);
+        assert_eq!(unsafe { kotlin_best_reused(&view, &mut out) }, 0);
+        unsafe { (lib.close)(app) };
+        // Thread exits while detached: `destroy_direct_tls` must temporarily attach to free refs.
+    })
+    .join()
+    .unwrap();
+    let refs_after_2 = unsafe { kotlin_shim_open_global_refs() };
+    if refs_after_2 != 0 {
+        failures.push(format!(
+            "2.7 destroy_direct_tls leaked global refs when thread exited detached: {refs_after_2}"
+        ));
+    }
+
+    // 4. Finding 5.1b: isolated 10,000-turn local-ref check and 20 open/crash/close global-ref check.
+    let library = unsafe { Library::new(lib) }.unwrap();
+    let carrier = Carrier::start(library.clone(), |_| Offline);
+    let (small_table, small_expected) = orders(16);
+    for round in 1..=5_000u32 {
+        assert_eq!(
+            ask_sync(&carrier, "count", vec![], vec![]),
+            Ok(Value::record(vec![
+                Value::Number(f64::from(round)),
+                Value::Bool(false),
+            ]))
+        );
+    }
+    assert_eq!(
+        ask_sync(&carrier, "sum", vec![Value::Number(1.0)], vec![small_table],),
+        Ok(Value::Number(small_expected.total))
+    );
+    for round in 5_001..=10_000u32 {
+        assert_eq!(
+            ask_sync(&carrier, "count", vec![], vec![]),
+            Ok(Value::record(vec![
+                Value::Number(f64::from(round)),
+                Value::Bool(false),
+            ]))
+        );
+    }
+    carrier.close();
+
+    for _ in 0..20 {
+        let c = Carrier::start(library.clone(), |_| Offline);
+        assert!(ask_sync(&c, "count", vec![], vec![]).is_ok());
+        assert!(matches!(
+            ask_sync(&c, "crash", vec![], vec![]),
+            Err(Failure::Unavailable(_))
+        ));
+        assert_eq!(
+            ask_sync(&c, "count", vec![], vec![]),
+            Ok(Value::record(vec![Value::Number(1.0), Value::Bool(true)]))
+        );
+        c.close();
+    }
+    let refs_after_sessions = unsafe { kotlin_shim_open_global_refs() };
+    if refs_after_sessions != 0 {
+        failures.push(format!(
+            "5.1b closed libraries left {refs_after_sessions} open global refs"
+        ));
+    }
+
+    // 5. Finding 2.8: `take_platform` must accept `{ NULL, loader }` and never overwrite
+    //    `g_class_loader` with `NULL` on a later `{ vm, NULL }` call.
+    let loader = unsafe { kotlin_test_make_counting_loader() };
+    assert!(!loader.is_null());
+    let vm = unsafe { kotlin_test_get_java_vm() };
+    assert!(!vm.is_null());
+    let p_loader_only = abi::Platform {
+        java_vm: std::ptr::null_mut(),
+        class_loader: loader,
+    };
+    let p_vm_only = abi::Platform {
+        java_vm: vm,
+        class_loader: std::ptr::null_mut(),
+    };
+    let lib_after = unsafe {
+        let _ = exact_library_notes_kotlin(&p_loader_only);
+        exact_library_notes_kotlin(&p_vm_only)
+    };
+    let c = Carrier::start(unsafe { Library::new(lib_after) }.unwrap(), |_| Offline);
+    assert_eq!(
+        ask_sync(&c, "count", vec![], vec![]),
+        Ok(Value::record(vec![Value::Number(1.0), Value::Bool(false)]))
+    );
+    c.close();
+    let hits = unsafe { kotlin_test_counting_loader_hits() };
+    if hits <= 0 {
+        failures.push(format!(
+            "2.8 take_platform failed to keep counting class loader (hits={hits})"
+        ));
+    }
+    assert!(
+        failures.is_empty(),
+        "JNI shim failures:\n{}",
+        failures.join("\n")
+    );
+}

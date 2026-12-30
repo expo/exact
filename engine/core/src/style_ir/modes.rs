@@ -74,11 +74,35 @@ impl Modes {
             style.inherits = inherits;
             style.text.presence = (style.text.presence & !2) | own;
         }
+        // A box inside takes the colour of the line, not its token, so it keeps this mode's.
+        #[cfg(exact_decoration_ink)]
+        for line in super::typography::LINE_INKS {
+            if let Some(StyleValue::ModeColor(token, _)) = style.extension(line) {
+                let ink = match self.ink(token, style.mode) {
+                    Some(StyleValue::Color(ink)) => [ink; 2],
+                    Some(StyleValue::ColorPair(ink)) => ink,
+                    _ => return Err(MalformedStyle),
+                };
+                style.set_extension(line, StyleValue::ColorPair(ink))?;
+            }
+        }
         Ok(())
     }
 }
 
 impl ComputedStyle {
+    /// The token that the box names for the colour of its lines, or zero.
+    #[cfg(exact_dials)]
+    pub(crate) fn line_token(&self) -> u16 {
+        #[cfg(exact_decoration_ink)]
+        if let Some(StyleValue::ModeColor(token, _)) =
+            self.extension(StylePropId::TEXT_DECORATION_COLOR)
+        {
+            return token;
+        }
+        0
+    }
+
     pub(super) fn mode_changes(&self, other: &Self) -> u16 {
         u16::from(self.mode != other.mode) * INHERITS_MODE
             | u16::from(self.ink != other.ink) * super::INHERITS_COLOR

@@ -66,7 +66,7 @@ fn an_admission_reuses_only_the_program_that_was_just_checked() {
     let api = |origin: &str| std::fs::write(dir.join(".env"), format!("TEST_API_BASE={origin}"));
     api("https://one.example").unwrap();
     let mut session = contract::CompileSession::new();
-    let mut admit = |session: &mut contract::CompileSession| match session.check_target(
+    let admit = |session: &mut contract::CompileSession| match session.check_target(
         &path,
         Some("ios"),
         &mut Default::default(),
@@ -135,5 +135,45 @@ component App:
         matches!(chosen, contract_syntax::Expr::Typed(_, ty, _) if ty.to_string() == "option<string>"),
         "{chosen:?}"
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_helper_selects_only_for_a_known_device() {
+    let dir = std::env::temp_dir().join(format!("exact-helper-arms-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("helpers.contract"),
+        r#"type Page = { platform: string }
+fn web(p: Page) -> bool = p.platform == "web"
+fn onWeb(p: Page) -> bool = web(p)
+"#,
+    )
+    .unwrap();
+    let source = r#"use Page, onWeb as isWeb from "./helpers.contract"
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if isWeb(page):
+        text "Web"
+      else:
+        text "Other"
+"#;
+    let path = dir.join("app.contract");
+    let mut session = contract::CompileSession::new();
+    std::fs::write(&path, source).unwrap();
+    for (target, expected) in [("ios", "Other"), ("web", "Web")] {
+        let contract::PortCompiled::Ordinary(plan, _) = session
+            .check_target(&path, Some(target), &mut Default::default())
+            .unwrap()
+        else {
+            panic!("expected an ordinary plan")
+        };
+        assert_eq!(texts(&plan), [expected]);
+    }
+    std::fs::write(&path, source.replace("isWeb(page)", "onWeb(page)")).unwrap();
+    let error = contract::compile_path(&path).unwrap_err();
+    assert_eq!(error.id, "contract-use-missing", "{error}");
     std::fs::remove_dir_all(dir).unwrap();
 }

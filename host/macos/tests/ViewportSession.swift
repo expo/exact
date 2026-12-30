@@ -1,4 +1,5 @@
 extension NSWindow {
+  var hasHiddenWindowButtons: Bool { titleVisibility == .hidden }
   var reservesWindowButtons: Bool { false }
 }
 

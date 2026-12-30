@@ -3,7 +3,23 @@ use std::path::{Path, PathBuf};
 
 /// Changes to a layout's publication that the probe must refuse.
 /// Each seed targets its own case when an earlier check would fail first.
-const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 23] = [
+const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 25] = [
+    (
+        "late_replacement",
+        "ContentOwners.swift",
+        "if replacement { host.publishLayout() }",
+        "",
+        "replacement waited for the next turn",
+        Some("replacement"),
+    ),
+    (
+        "early_replacement",
+        "ContentOwners.swift",
+        "replacement = report.pending && report.lastLayout == nil",
+        "if report.pending && report.lastLayout == nil { host.publishLayout(); return false }",
+        "replacement skipped a pushing owner",
+        Some("replacement"),
+    ),
     (
         "field_revision",
         "Viewport.swift",

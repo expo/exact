@@ -184,6 +184,32 @@ fn shipping_ios_no_std_session_and_apple_tool_compile_without_warnings() {
     );
 }
 
+/// The archives behind an iPhone app's window, for an app without native controls. The constructors
+/// of a product are absent from the archives that the workspace checks.
+#[test]
+fn the_input_archives_of_an_iphone_app_compile() {
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args([
+            "check",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--target",
+            "aarch64-apple-ios",
+            "-p",
+            "exact-apple-inputs",
+            "-p",
+            "exact-apple-shown",
+            "--target-dir",
+        ])
+        .arg(check_target_dir("ios-inputs"))
+        .env("RUSTFLAGS", "--cfg exact_core_product --cfg exact_core_dynamic")
+        .output()
+        .expect("check the input archives");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// The engine that `android/hybrid/build.sh` selects for an app with a `select`, a `checkbox`, a
 /// `switch` or a range. The code that only a desktop window calls does not compile for Android.
 #[test]
@@ -289,13 +315,21 @@ fn seeded_std_leak_in_ios_no_std_crate_is_refused() {
 fn fixed_products_refuse_unlinked_readers() {
     use exact_plan::code_links::*;
     // The tests compile their input plans, so keep the compiler’s
-    // plan tables while omitting the request, time, transition and grid code.
+    // plan tables while omitting individual readers.
     let dir = check_target_dir("readers");
     fs::create_dir_all(&dir).unwrap();
     let links = dir.join("fixed.links");
     let plan = contract::compile("component App\n  view\n    view\n").unwrap();
     let mut selection = exact_core_link::emit_module_development(&plan, false, false).unwrap();
-    for marker in [REQUEST_BODIES, LIVE_TIME, TRANSITIONS] {
+    for marker in [
+        REQUEST_BODIES,
+        LIVE_TIME,
+        TRANSITIONS,
+        OUT_OF_FLOW,
+        DIALOG_ROWS,
+        LAYOUT_READS,
+        KEYFRAME_WIRE,
+    ] {
         selection = selection.replace(marker, "");
     }
     selection = selection.replace("grid: true", "grid: false");
@@ -316,29 +350,61 @@ fn fixed_products_refuse_unlinked_readers() {
     if fs::read_to_string(&links).ok().as_deref() != Some(&selection) {
         fs::write(&links, selection).unwrap();
     }
+    for (packages, flags, count) in [
+        (&["exact-core-plan", "exact-core-fetch", "exact-core-layout"][..], "", 8),
+        (&["exact-core-engine", "exact-scene"][..], "--cfg exact_native --cfg exact_dialogs", 3),
+    ] {
+        let out = Command::new("cargo")
+            .current_dir(repo_root())
+            .args(["test", "--offline", "--lib"])
+            .args(packages.iter().flat_map(|&name| ["-p", name]))
+            .arg("--target-dir")
+            .arg(&dir)
+            .args(["--", "fixed_reader", "snapshot_apply_refuses_invalid_press_feedback"])
+            .env("RUSTFLAGS", flags)
+            .env("EXACT_CORE_LINKS", &links)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.matches(" ... ok").count() == count,
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn a_fixed_line_colour_compiles_without_theme_modes() {
     let out = Command::new("cargo")
         .current_dir(repo_root())
-        .args([
-            "test",
-            "--offline",
-            "--lib",
-            "-p",
-            "exact-core-plan",
-            "-p",
-            "exact-core-fetch",
-            "-p",
-            "exact-core-layout",
-            "--target-dir",
-        ])
-        .arg(dir)
-        .arg("fixed_reader")
-        .env("EXACT_CORE_LINKS", links)
+        .args(["check", "--offline", "--lib", "-p", "exact-core", "--target-dir"])
+        .arg(check_target_dir("fixed-line-colour"))
+        .env_remove("EXACT_CORE_LINKS")
+        .env("EXACT_ORIGIN_CODE", "flat+decoration-ink")
+        .env("RUSTFLAGS", "--cfg exact_typography")
         .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.matches("::fixed_reader_").count() == 5,
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+        .expect("check an archive with line colours and no theme modes");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// A game with a world compiles the linker beside the engine of its own plan.
+#[test]
+fn a_linker_compiles_beside_a_plan_without_view_timelines() {
+    let plan = contract::compile_path(&repo_root().join("apps/hello/app.contract"))
+        .expect("compile apps/hello");
+    let dir = check_target_dir("linker-of-a-product");
+    fs::create_dir_all(&dir).expect("make the target directory");
+    let links = dir.join("core-links.rs");
+    let source = exact_core_link::emit(&plan).expect("emit the links");
+    assert!(!source.contains("named view timelines"), "Hello has no view timeline");
+    fs::write(&links, source).expect("write the links");
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args(["check", "--offline", "--lib", "-p", "exact-core-link", "--target-dir"])
+        .arg(&dir)
+        .env("EXACT_CORE_LINKS", &links)
+        .output()
+        .expect("check the linker beside a plan");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

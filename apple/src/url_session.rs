@@ -48,7 +48,7 @@ pub(crate) struct Sender<C> {
     pub(crate) download: Option<download::Download>,
 }
 
-#[cfg(feature = "data-actor")]
+#[cfg(any(feature = "data-actor", exact_app_library))]
 impl<C> Sender<C> {
     /// The same callbacks for another cancellation table.
     pub(crate) fn owned_by<D>(&self, owner: std::sync::Weak<HttpCalls<D>>) -> Sender<D> {
@@ -197,6 +197,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
             .map_err(|e| e.to_string())
     }
 
+    #[cfg(any(feature = "ibex-carrier", test))]
     fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
         #[cfg(any(exact_app_upload, test))]
         return Ok(exact_js_ibex::upload::read);
@@ -210,6 +211,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
     }
 
+    #[cfg(any(feature = "ibex-carrier", test))]
     fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
         #[cfg(any(exact_app_download, test))]
         return Ok(exact_js_ibex::download::read);
@@ -427,6 +429,6 @@ fn copy_then_close(mut from: TcpStream, mut to: TcpStream) {
     let _ = to.shutdown(Shutdown::Both);
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ibex-carrier"))]
 #[path = "url_session_tests.rs"]
 mod tests;

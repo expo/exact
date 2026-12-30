@@ -21,6 +21,7 @@ pub(super) fn rebuild_provider(app: &Path) {
   public let id: Int64
   public let spelling = "oak"
   public let reading: String? = nil
+  public let example: String? = "an oak"
   private let note = "private"
 }
 public func words(_ id: Int64) -> [WordSummary] { [WordSummary(id: id)] }
@@ -30,7 +31,7 @@ public func words(_ id: Int64) -> [WordSummary] { [WordSummary(id: id)] }
     fs::write(dir.join("app.json"), r#"{"packages":["local/words"]}"#).unwrap();
     fs::write(
         dir.join("modules/words/module.contract"),
-        "type WordReply = { id: int, spelling: string, reading: string? }
+        "type WordReply = { id: int, spelling: string, reading: string?, example: string? }
 type LeftResult = { items: WordReply[], tag: string }
 module:
   async left(id: int) -> LeftResult
@@ -53,18 +54,20 @@ module:
     )
     .unwrap();
     let inputs = ["-I", ".", "-I", "..", "Bindings.swift", "Adapter.swift"];
-    let mut expected = serde_json::json!({"items":[{"id":7,"spelling":"oak","reading":null}]});
+    let mut expected =
+        serde_json::json!({"items":[{"id":7,"spelling":"oak","reading":null,"example":"an oak"}]});
+    let generate = |schema: &exact_module_schema::ModuleSchema| {
+        let mut bindings = String::new();
+        packages::swift_bindings(schema, &[dir.join("Adapter.swift")], &mut bindings).unwrap();
+        calls::adapter(schema, "LocalWords", "WordsModule", &mut bindings);
+        fs::write(dir.join("Bindings.swift"), bindings).unwrap();
+    };
     for version in ["original", "extended"] {
         if version == "extended" {
             schema.shapes[result].fields.push(tag.clone());
             expected["tag"] = serde_json::Value::Null;
         }
-        let mut bindings = codegen::generate_swift6(&schema, "core", "ExactModules")
-            .unwrap()
-            .content;
-        bindings.push_str("import Foundation\nimport ExactAppModules\n");
-        calls::adapter(&schema, "LocalWords", "WordsModule", &mut bindings);
-        fs::write(dir.join("Bindings.swift"), bindings).unwrap();
+        generate(&schema);
         let mut args = inputs.to_vec();
         args.extend([
             "-L",
@@ -85,16 +88,40 @@ module:
         );
     }
 
-    fs::write(
-        dir.join("Lexicon.swift"),
-        library.replace("spelling", "headword"),
-    )
-    .unwrap();
-    swift(&["-emit-module", "Lexicon.swift"]).unwrap();
     let mut args = inputs.to_vec();
     args.push("-typecheck");
-    let error = swift(&args).unwrap_err().to_string();
-    assert!(error.contains("has no member 'spelling'"), "{error}");
+    let refuses = |field: &str| {
+        let error = swift(&args).unwrap_err().to_string();
+        assert!(
+            error.contains("does not conform") && error.contains(&format!("'{field}'")),
+            "{error}"
+        );
+    };
+    for (field, changed) in [
+        ("spelling", library.replace("spelling", "headword")),
+        (
+            "reading",
+            library.replace("reading: String?", "reading: Int64?"),
+        ),
+        (
+            "example",
+            library.replace("public let example: String? = \"an oak\"", ""),
+        ),
+    ] {
+        fs::write(dir.join("Lexicon.swift"), changed).unwrap();
+        swift(&["-emit-module", "Lexicon.swift"]).unwrap();
+        refuses(field);
+    }
+    fs::write(dir.join("Lexicon.swift"), library).unwrap();
+    swift(&["-emit-module", "Lexicon.swift"]).unwrap();
+    let word = schema
+        .shapes
+        .iter_mut()
+        .find(|s| s.name == "WordReply")
+        .unwrap();
+    word.fields.push(tag);
+    generate(&schema);
+    refuses("tag");
 }
 
 #[test]
@@ -137,7 +164,7 @@ fn a_method_that_the_module_lacks_is_an_error_in_its_class() {
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(
         &source,
-        "import ExactAppModules\n\n@MainActor final class MeterModule: ExactModule {}\n",
+        "import ExactAppModules\n// class Example: ExactModule {}\n@MainActor final class MeterModule: ExactModule {}\n",
     )
     .unwrap();
     let provider = Provider {

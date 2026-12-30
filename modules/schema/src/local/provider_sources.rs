@@ -4,6 +4,7 @@ fn tree_inputs(
     dir: &Path,
     name: &str,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
     depth: u8,
     target: Target,
 ) -> Result<(), String> {
@@ -47,7 +48,13 @@ fn tree_inputs(
             return Ok(());
         }
     }
-    let path = child(dir, name)?;
+    let path = if target.is_apple() && depth == 1 && dir.ends_with("SDK") && candidate.is_symlink()
+    {
+        linked::swift_package(&candidate, bound)?;
+        candidate
+    } else {
+        child(dir, name)?
+    };
     if path.is_file() {
         consulted.insert(path);
         return Ok(());
@@ -58,7 +65,7 @@ fn tree_inputs(
             .file_name()
             .into_string()
             .map_err(|_| "non-UTF-8 provider file")?;
-        tree_inputs(&path, &name, consulted, depth + 1, target)?;
+        tree_inputs(&path, &name, consulted, bound, depth + 1, target)?;
     }
     Ok(())
 }
@@ -67,10 +74,11 @@ fn source_files(
     root: &Path,
     target: Target,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
 ) -> Result<Vec<String>, String> {
-    let mut paths = provider_files(root, target, target.as_str(), consulted)?;
+    let mut paths = provider_files(root, target, target.as_str(), consulted, bound)?;
     if matches!(target, Target::Ios | Target::Macos) {
-        paths.extend(provider_files(root, target, "apple", consulted)?);
+        paths.extend(provider_files(root, target, "apple", consulted, bound)?);
         let mut names = BTreeSet::new();
         for source in &paths {
             if !names.insert(Path::new(source).file_name()) {
@@ -92,6 +100,10 @@ fn source_files(
             paths.push(rust::ENTRY.into());
         }
     }
+    if target == Target::Web && rust::web::imported(root)? {
+        let library = rust::inputs(root)?;
+        consulted.extend(library.into_iter().filter(|path| path.is_file()));
+    }
     paths.sort();
     Ok(paths)
 }
@@ -101,6 +113,7 @@ fn provider_files(
     target: Target,
     folder: &str,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
 ) -> Result<Vec<String>, String> {
     if !root.join(folder).try_exists().map_err(|e| e.to_string())? {
         return Ok(vec![]);
@@ -138,7 +151,7 @@ fn provider_files(
             || target == Target::Web
             || (target == Target::Android && name == "SDK")
         {
-            tree_inputs(&dir, &name, consulted, 0, target)?;
+            tree_inputs(&dir, &name, consulted, bound, 0, target)?;
         }
         if target.is_apple() && (name.ends_with(".metal") || name.ends_with(".h")) {
             let path = child(&dir, &name)?;
@@ -169,25 +182,19 @@ fn provider_files(
     Ok(paths)
 }
 
-/// Why a module that requires `process.run` has no provider for `target`. Only the Linux host
-/// compares a call with the programs that the app grants.
-fn starts_no_program(id: &str, grants: &[GrantSpec], target: Target) -> Option<String> {
-    let requires =
-        |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
-    if target == Target::Linux || !grants.iter().any(requires) {
+/// Why a module that requires `process.run` has no provider for `target`.
+fn starts_no_program(id: &str, runs: bool, target: Target) -> Option<String> {
+    if matches!(target, Target::Linux | Target::Macos) || !runs {
         return None;
     }
     let instead = match target {
-        Target::Macos => {
-            "On macOS, start the program from Swift in a module of your own, with `Process`."
-        }
         Target::Windows => {
             "On Windows, start the program from Rust in a module of your own, with `std::process::Command`."
         }
         _ => "This host cannot start a command-line tool. Run the tool on a server and request its output.",
     };
     Some(format!(
-        "`{id}` runs programs on Linux and not on {}. {instead}",
+        "`{id}` runs programs on macOS and Linux. It cannot run on {}. {instead}",
         target.as_str()
     ))
 }
@@ -212,7 +219,9 @@ fn command_refusal(views: &[ViewDecl], target: Target) -> Option<String> {
                 _ if !command.args.is_empty() => false,
                 "destroy" | "view" => true,
                 "keyView" => target == Target::Macos,
-                "contentScrollView" | "containerAutoresizingMask" => target == Target::Ios,
+                "viewController" | "contentScrollView" | "containerAutoresizingMask" => {
+                    target == Target::Ios
+                }
                 _ => view.events.iter().any(|event| {
                     event.payload == TypeRef::Unit && codegen::swift_event(&event.name) == name
                 }),
@@ -234,7 +243,16 @@ pub(super) fn add_sources(
     targets: &[Target],
     schema: &mut ModuleSchema,
     consulted: &mut BTreeSet<PathBuf>,
+    bound: Option<&Path>,
 ) -> Result<(), String> {
+    let runs = runs_programs(schema);
+    let push = schema.slices[0]
+        .grants
+        .iter()
+        .any(|g| matches!(g, GrantSpec::Capability { name } if name == PUSH_REGISTRATION));
+    let mac_error = runs
+        .then(|| check_program_arguments(schema).err())
+        .flatten();
     let provider = &mut schema.providers[0];
     for target in Target::ALL {
         let mut refusal = None;
@@ -269,9 +287,7 @@ pub(super) fn add_sources(
                 target.as_str()
             ));
             vec![]
-        } else if let Some(reason) =
-            starts_no_program(&schema.package_id, &schema.slices[0].grants, target)
-        {
+        } else if let Some(reason) = starts_no_program(&schema.package_id, runs, target) {
             refusal = Some(reason);
             vec![]
         } else if let Some(reason) = command_refusal(&schema.views, target) {
@@ -279,7 +295,7 @@ pub(super) fn add_sources(
             vec![]
         } else if targets.contains(&target) {
             match apple::check_provider_requirements(&schema.slices[0].grants, target)
-                .and_then(|_| source_files(root, target, consulted))
+                .and_then(|_| source_files(root, target, consulted, bound))
             {
                 Ok(files)
                     if target != Target::Windows
@@ -291,6 +307,23 @@ pub(super) fn add_sources(
                         "The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.",
                         target.as_str()
                     ));
+                    vec![]
+                }
+                Ok(files) if push && target == Target::Ios && files == [rust::ENTRY] => {
+                    refusal = Some(format!(
+                        "{PUSH_REQUIREMENT} needs a Swift provider. Implement pushRegistration(_:) in ios/ or remove the requirement."
+                    ));
+                    vec![]
+                }
+                Ok(files) if runs && target == Target::Macos && files != [rust::ENTRY] => {
+                    refusal = Some(format!(
+                        "On macOS, {PROCESS_RUN} requires a Rust provider. Put it in {}.",
+                        rust::ENTRY
+                    ));
+                    vec![]
+                }
+                Ok(_) if target == Target::Macos && mac_error.is_some() => {
+                    refusal = mac_error.clone();
                     vec![]
                 }
                 Ok(files) => files,
@@ -313,6 +346,14 @@ pub(super) fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    if slug == "global-pointer" && schema.streams.iter().any(|s| s.name == "presses") {
+                        let why = match target {
+                            Target::Linux => "Wayland does not let an app observe clicks outside its windows.",
+                            Target::Windows => "The installed module has no Windows provider.",
+                            _ => "This host cannot report clicks outside the app.",
+                        };
+                        return format!("{why} Use pointerdown and pointerup inside your own window.");
+                    }
                     let places = schema.operations.iter().any(|op| op.name == "setBounds");
                     if slug == "desktop-window" && places && target == Target::Linux {
                         return "Wayland does not let an app place its window.".into();
@@ -321,6 +362,11 @@ pub(super) fn add_sources(
                         return "The installed windowResize stream works in standalone apps on macOS and iOS 26 or later. For the size alone, read exactViewport().".into();
                     }
                     let file = match target {
+                        Target::Web if root.join(rust::ENTRY).is_file() => format!(
+                            "index.ts. To run modules/{slug}/{} there, write `export * from \"{}\"` in it",
+                            rust::ENTRY,
+                            rust::web::IMPORT
+                        ),
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
                             format!("lib.rs or modules/{slug}/{}", rust::ENTRY)

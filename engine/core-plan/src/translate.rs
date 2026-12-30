@@ -20,6 +20,14 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Opcode, Plan, Stdl
 /// its inset (LLP 1263.004 D5).
 pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 
+/// A full-width label or card that follows the controller's side margins.
+pub fn grouped_margin(value: &str) -> bool {
+    matches!(
+        value,
+        "-exact-grouped-card-inset" | "-exact-grouped-label-inset-edge"
+    )
+}
+
 #[derive(PartialEq)]
 pub(super) enum Binding {
     Text(StrId),
@@ -71,6 +79,15 @@ pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
     })
     .is_some()
         && fixed
+}
+
+/// A position can come from a binding or from a menu or page that leaves the flow.
+pub fn out_of_flow_binding(b: &BindingsRow) -> bool {
+    use crate::vocab::{PropId, StyleId};
+    b.is_style(StyleId::PositionType)
+        || b.is_prop(PropId::MenuPlacement)
+        || b.is_prop(PropId::NavigationSplit)
+        || b.is_prop(PropId::NavigationKey)
 }
 
 /// The registry writer inspects plans even when its own host cannot draw fixed boxes.
@@ -302,7 +319,7 @@ fn binding_in<const SELECT: u32>(
                 | Declaration::Paint(_) => Binding::Paint,
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(_) => Binding::Paint,
-                #[cfg(not(exact_core_product))]
+                #[cfg(any(not(exact_core_product), exact_box_transforms))]
                 Declaration::TransformList(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
                 Declaration::Transition(_) => Binding::NoLayout,
@@ -408,12 +425,27 @@ fn binding_in<const SELECT: u32>(
                 {
                     Declaration::Set(StyleValue::OverlayWidth(width))
                 }
-                (Declaration::Set(value), Some(inner))
+                (Declaration::Set(value), Some(insets))
+                    if !binding.written && original.as_str().is_some_and(grouped_margin) =>
+                {
+                    let outer = i32::from(insets.outer);
+                    Declaration::Set(match (id, value) {
+                        (StylePropId::PAD_LEFT | StylePropId::PAD_RIGHT, _) => {
+                            StyleValue::ControllerPadding(outer, 0)
+                        }
+                        (StylePropId::MARGIN_LEFT | StylePropId::MARGIN_RIGHT, _) => {
+                            StyleValue::ControllerMargin(outer)
+                        }
+                        _ => value,
+                    })
+                }
+                (Declaration::Set(value), Some(insets))
                     if grouped && column == Some(StyleColumn::Ios) =>
                 {
+                    let inner = i32::from(insets.inner);
                     Declaration::Set(match value {
-                        StyleValue::ControllerPadding(outer, _) => {
-                            StyleValue::ControllerPadding(outer, inner)
+                        StyleValue::ControllerPadding(_, _) => {
+                            StyleValue::ControllerPadding(i32::from(insets.outer), inner)
                         }
                         StyleValue::ReadableInset(_) => StyleValue::ReadableInset(inner),
                         _ => {
@@ -527,7 +559,10 @@ pub(super) fn scene<'a, const SELECT: u32>(
         }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);
-            if defer_properties || SELECT & crate::LISTS != 0 && crate::implicit_control_size(&b) {
+            if defer_properties
+                || crate::support::browser_only(&b)
+                || SELECT & crate::LISTS != 0 && crate::implicit_control_size(&b)
+            {
                 continue;
             }
             let key = binding_name(&b);
@@ -566,7 +601,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
         }
         let kind = if let Some(progress) = crate::sites::progress(p, &n) {
             progress
-        } else if let Some(control) = crate::sites::form_control(p, &n) {
+        } else if let Some(control) = crate::sites::control_box(p, &n) {
             control
         } else if let Some(view) = crate::sites::view_kind(p, &n) {
             view

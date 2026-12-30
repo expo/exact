@@ -113,11 +113,12 @@ func inlineParagraph(
       host.platformFont(styled), height, label.textAlignment, label.lineBreakMode,
       spacing, direction, hyphenate: hyphenate,
       tightening: label.allowsDefaultTighteningForTruncation)
-    attributes.merge(textDecoration(symbol ? 0 : run?.decoration ?? 0)) { _, new in new }
+    attributes.merge(textDecoration(symbol ? 0 : (run?.decoration ?? 0) & 3)) { _, new in new }
     attributes[.foregroundColor] = ink(child, linked)
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
+    if !symbol { markLineInk(&attributes, host, child) }
     markLanguage(&attributes, snapshot, child)
     markRoom(&attributes, snapshot, child)
     markHover(&attributes, snapshot, child, in: id)
@@ -160,3 +161,5 @@ let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
 // A paragraph with padding inside it links the concrete overloads.
 @inline(__always) private func markRoom<T>(_: inout T, _: Snapshot, _: UInt32) {}
 @inline(__always) private func placeRooms<T>(_ text: T) -> T { text }
+
+@inline(__always) private func markLineInk<T, U>(_: inout T, _: U, _: UInt32) {}

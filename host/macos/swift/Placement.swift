@@ -48,7 +48,7 @@ extension SessionView {
     var parent: NSView?
     while let pid = UInt32(exactly: at), let pn = snapshot.node(pid) {
       if parent == nil {
-        parent = views[pid].map(containerView)
+        parent = views[pid].map { nativeSlot(self, id, $0, &frame) ?? containerView($0) }
         if parent == nil { frame = frame.offsetBy(dx: CGFloat(pn.x), dy: CGFloat(pn.y)) }
       }
       // New containers mount bottom-up. Their window may still be nil.
@@ -171,3 +171,5 @@ extension SessionView {
     return out
   }
 }
+
+@inline(__always) func nativeSlot<T>(_: T, _: UInt32, _: NSView, _: inout CGRect) -> NSView? { nil }

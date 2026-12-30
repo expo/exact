@@ -134,6 +134,7 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
             (CallFailureKind::Unavailable, std::str::from_utf8(body).ok())
         }
         b"PermissionDenied"
+        | b"OverflowError"
         | b"Cancelled"
         | b"MissingEntitlement"
         | b"AccountUnavailable"
@@ -537,4 +538,75 @@ pub unsafe extern "C" fn exact_app_modules_reply(
         let _ = pending.complete(engine, ticket, reply);
         before != engine.next_turn_index()
     })
+}
+
+/// # Safety
+/// The caller exclusively owns the session. Non-null names are C strings.
+/// A non-null body points to len readable bytes until the call returns.
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_module_activation(
+    raw: *mut c_void,
+    package: *const std::ffi::c_char,
+    name: *const std::ffi::c_char,
+    body: *const u8,
+    len: usize,
+) -> bool {
+    deliver_module(raw, package, name, body, len, true)
+}
+
+/// # Safety
+/// The caller owns the session and supplies valid names and bytes as for exact_app_module_activation.
+#[cfg(any(not(exact_core_product), exact_module_emissions))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_module_emit(
+    raw: *mut c_void,
+    package: *const std::ffi::c_char,
+    name: *const std::ffi::c_char,
+    body: *const u8,
+    len: usize,
+) -> bool {
+    deliver_module(raw, package, name, body, len, false)
+}
+
+unsafe fn deliver_module(
+    raw: *mut c_void,
+    package: *const std::ffi::c_char,
+    name: *const std::ffi::c_char,
+    body: *const u8,
+    len: usize,
+    activation: bool,
+) -> bool {
+    use std::ffi::CStr;
+    return_if!(package.is_null() || name.is_null() || (body.is_null() && len != 0) => false);
+    let_or_return!(Some(session) = raw.cast::<Session>().as_mut() => false);
+    let settle = session.settler();
+    let_or_return!(Some(loaded) = session.engine.as_mut() => false);
+    let_or_return!(Ok(package) = CStr::from_ptr(package).to_str() => false);
+    let_or_return!(Ok(name) = CStr::from_ptr(name).to_str() => false);
+    let result = loaded
+        .engine
+        .module_delivery(package, name, activation, |plan, ty| {
+            let shape = Shape::from_plan(plan, ty).ok()?;
+            let bytes = if len == 0 {
+                &[]
+            } else {
+                std::slice::from_raw_parts(body, len)
+            };
+            let text = std::str::from_utf8(bytes).ok()?;
+            exact_js_value::from_json_text(text, &shape).ok()
+        });
+    settle(loaded);
+    result == Verdict::Accepted
+}
+
+#[test]
+fn stream_overflow_has_a_public_code_but_no_provider_message() {
+    for (body, code) in [
+        (b"OverflowError".as_slice(), "OverflowError"),
+        (b"OverflowError: private", "error"),
+    ] {
+        let error = provider_reply(false, body).unwrap_err();
+        assert_eq!(error.failure_code(), code);
+        assert!(!error.message.contains("private"));
+    }
 }

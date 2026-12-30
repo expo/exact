@@ -1,5 +1,7 @@
 [package]
 name = "exact-session"
+# Add new suites to tests/all.rs. Keep self-re-executing CLI, fd/thread-counting, listener-drop and timing suites separate.
+autotests = false
 description = "The resident session: one engine per app and worktree, reached over a transport (LLP 1172.025 A2)."
 version.workspace = true
 edition.workspace = true
@@ -23,7 +25,7 @@ contract-syntax = { path = "../contract/syntax" }
 exact-diag = { path = "../diag" }
 exact-forma = { path = "../forma" }
 exact-engine-api = { path = "../engine/api" }
-exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
+exact-engine-carrier = { path = "../engine/carrier", features = ["build", "files"] }
 exact-js-value = { path = "../js/value" }
 exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex", features = ["test-zone"] }
@@ -71,3 +73,56 @@ exact-store-sqlite = { path = "../store/sqlite" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 libc = "0.2"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "calls_cli"
+path = "tests/calls_cli.rs"
+
+[[test]]
+name = "descriptors"
+path = "tests/descriptors.rs"
+
+[[test]]
+name = "hosts_cli"
+path = "tests/hosts_cli.rs"
+
+[[test]]
+name = "leases"
+path = "tests/leases.rs"
+
+[[test]]
+name = "notebook"
+path = "tests/notebook.rs"
+
+[[test]]
+name = "origin_module"
+path = "tests/origin_module.rs"
+
+[[test]]
+name = "origin_plain"
+path = "tests/origin_plain.rs"
+
+[[test]]
+name = "origin_session"
+path = "tests/origin_session.rs"
+
+# Each launches its own test binary with --exact carrier.
+[[test]]
+name = "secrets"
+path = "tests/secrets.rs"
+
+[[test]]
+name = "storage"
+path = "tests/storage.rs"
+
+[[test]]
+name = "streaming"
+path = "tests/streaming.rs"
+
+[[test]]
+name = "style_cost"
+path = "tests/style_cost.rs"

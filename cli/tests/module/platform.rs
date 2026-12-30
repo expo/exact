@@ -210,3 +210,105 @@ component App:
         }
     }
 }
+
+#[test]
+fn reading_editor_links_only_when_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let path = app.join("app.contract");
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.readings","name":"Readings"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        &path,
+        "component App:\n  view:\n    textarea aria-label=\"Sentence\"\n",
+    )
+    .unwrap();
+    let before = release(app, "ios");
+    let result = run(app, "module install reading-editor");
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    assert_eq!(release(app, "ios"), before);
+    let manifest = app.join("app.json");
+    let installed = fs::read(&manifest).unwrap();
+    let mut seeded: Value = serde_json::from_slice(&installed).unwrap();
+    seeded["link"] = json!(["local/reading-editor"]);
+    fs::write(&manifest, seeded.to_string()).unwrap();
+    assert_ne!(release(app, "ios"), before);
+    fs::write(&manifest, installed).unwrap();
+    fs::write(
+        &path,
+        include_str!("../../../modules/schema/src/local/install/reading-editor/readings.contract"),
+    )
+    .unwrap();
+    let selected = release(app, "ios");
+    assert_eq!(selected.surface.entries.len(), 1);
+    assert_eq!(
+        selected.surface.entries.first().unwrap().symbol_name,
+        "reading-editor"
+    );
+    for host in ["macos", "android", "linux", "windows", "web"] {
+        let out = run(app, &format!("check {host}"));
+        assert!(
+            out.findings.iter().any(|finding| {
+                (finding.id == "contract-module-target-unsupported"
+                    || finding
+                        .message
+                        .contains("contract-module-target-unsupported"))
+                    && finding.message.contains("local/reading-editor")
+            }),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn screenshots_need_both_grants_and_a_windows_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    let manifest = app.join("app.json");
+    let read = "fs.read app:/data/shot.png";
+    let create = "fs.write screenshots:/";
+    let mut config = json!({
+        "app":{"id":"dev.exact.shot","name":"Shot"}, "grants":[read, create]
+    });
+    fs::write(&manifest, config.to_string()).unwrap();
+    let out = run(app, "module install screenshots");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let guide = include_str!("../../../docs/site/pages/platforms/windows.md");
+    let page = guide
+        .split("```contract\n")
+        .find(|block| block.starts_with("use saveScreenshot "))
+        .unwrap();
+    fs::write(app.join("app.contract"), page.split_once("```").unwrap().0).unwrap();
+    let out = run(app, "check windows");
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    let out = run(app, "check linux");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("screenshots")),
+        "{out:?}"
+    );
+    config["packages"] = json!(["local/screenshots"]);
+    for (grant, missing) in [(read, create), (create, "fs.read")] {
+        config["grants"] = json!([grant]);
+        fs::write(&manifest, config.to_string()).unwrap();
+        let out = run(app, "check windows");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(missing)),
+            "{out:?}"
+        );
+    }
+
+    // A local module can have the same name and serve another purpose.
+    for file in ["app.contract", "modules/screenshots/module.contract"] {
+        let file = app.join(file);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(file, text.replace("saveScreenshot", "exportImage")).unwrap();
+    }
+    let out = run(app, "check windows");
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+}

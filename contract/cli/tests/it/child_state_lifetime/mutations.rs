@@ -84,7 +84,7 @@ fn a_lifted_child_timer_cannot_send_an_arm_owned_mutation() {
     );
     let err = contract::compile(&source).expect_err("timer has no editor frame");
     assert_eq!(err.id, "syntax-child-request-state", "{err}");
-    assert!(err.message.contains("saved"));
+    assert!(err.message.contains("Move `saved`"), "{err}");
 }
 
 fn editor_panel(body: &str, plain_uses: usize) -> String {

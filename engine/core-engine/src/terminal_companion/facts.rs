@@ -1,5 +1,12 @@
 //! What a host reads of one node beside the scene, and how it is read from the row.
 use super::*;
+use exact_core::scene_delta::columns::Set;
+
+type Columns<'a> = Option<&'a dyn Set>;
+
+pub(super) fn text(columns: Columns<'_>, key: PropId) -> Option<String> {
+    carried::column_text(columns?, key)?.try_string().ok()
+}
 
 /// Optional settings carried alongside a control’s value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,35 +43,38 @@ pub fn fit_field<'a>(limit: Option<u32>, kept: [&str; 2], inserted: &'a str) -> 
 }
 
 pub(super) fn preferences(
-    row: &TextNode,
+    columns: Columns<'_>,
     control: Option<&str>,
     colour: Option<[u32; 2]>,
 ) -> Option<Box<FieldPreferences>> {
+    let flag = |prop: PropId| match columns?.get(prop as u16)? {
+        Column::Bool(value) => Some(*value),
+        _ => None,
+    };
     let prefs = FieldPreferences {
         #[cfg(feature = "painted-range")]
         radio_group: if control == Some("radio") {
-            carried_str(row, PropId::Name).filter(|name| !name.is_empty())
+            text(columns, PropId::Name).filter(|name| !name.is_empty())
         } else {
             None
         },
-        autofocus: carried_bool(row, PropId::Autofocus),
-        autocorrect: carried_str(row, PropId::Autocorrect),
-        spellcheck: carried_str(row, PropId::Spellcheck).and_then(|v| v.parse().ok()),
-        writing_suggestions: carried_str(row, PropId::WritingSuggestions)
-            .and_then(|v| v.parse().ok()),
-        text_replacement: row.properties.flag(PropId::TextReplacement as u16),
-        input_mode: carried_str(row, PropId::InputMode),
-        max_length: carried_int(row, PropId::Maxlength).and_then(|n| {
-            let bound = carried_str(row, PropId::Type);
+        autofocus: carried_bool(columns, PropId::Autofocus),
+        autocorrect: text(columns, PropId::Autocorrect),
+        spellcheck: text(columns, PropId::Spellcheck).and_then(|v| v.parse().ok()),
+        writing_suggestions: text(columns, PropId::WritingSuggestions).and_then(|v| v.parse().ok()),
+        text_replacement: flag(PropId::TextReplacement),
+        input_mode: text(columns, PropId::InputMode),
+        max_length: carried_int(columns, PropId::Maxlength).and_then(|n| {
+            let bound = text(columns, PropId::Type);
             let ty = bound.as_deref().or(control).unwrap_or("text");
             let limit = exact_schema::control::text_maxlength(&ty.to_ascii_lowercase(), n)?;
             u32::try_from(limit).ok()
         }),
-        capitalization: carried_str(row, PropId::Autocapitalize),
-        completion: carried_str(row, PropId::Autocomplete),
-        enter_key: carried_str(row, PropId::EnterKeyHint),
-        read_only: row.properties.flag(PropId::Editable as u16) == Some(false),
-        invalid: carried_str(row, PropId::AccessibilityInvalid),
+        capitalization: text(columns, PropId::Autocapitalize),
+        completion: text(columns, PropId::Autocomplete),
+        enter_key: text(columns, PropId::EnterKeyHint),
+        read_only: flag(PropId::Editable) == Some(false),
+        invalid: text(columns, PropId::AccessibilityInvalid),
         placeholder_colour: colour,
     };
     (prefs != FieldPreferences::default()).then(|| Box::new(prefs))
@@ -409,6 +419,7 @@ pub enum AudioEvent {
 pub struct MarkdownText {
     source: String,
     transform: u8,
+    hyphens: exact_schema::Hyphens,
 }
 
 #[cfg(feature = "markdown-pieces")]
@@ -417,12 +428,18 @@ impl MarkdownText {
         Self {
             source: row.text.with_str(|text| text.into()),
             transform: style.text_transform(),
+            hyphens: viewport::paragraph_hyphens(style.typography().hyphens),
         }
     }
 
     /// The styled runs that the text shows.
     pub fn pieces(&self) -> Vec<exact_markdown::Piece> {
-        carried::markdown_pieces(&self.source, self.transform)
+        let mut pieces = carried::markdown_pieces(&self.source, self.transform);
+        for piece in &mut pieces {
+            let text = std::mem::take(&mut piece.text);
+            piece.text = self.hyphens.shown(text.into()).into_owned();
+        }
+        pieces
     }
 
     /// The runs in a text of this face, as [`measure_points`](crate::viewport) measures them.
@@ -526,6 +543,8 @@ pub struct TerminalCompanion {
     /// Each Markdown text. Its `Text` row holds the words it shows without their looks.
     #[cfg(feature = "markdown-pieces")]
     pub markdown: BTreeMap<u32, MarkdownText>,
+    /// The top, right, bottom and left distances from a box to its text. A field that has none
+    /// gets the host's own margins.
     pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: Option<Box<BTreeMap<u32, exact_core_plan::paint::ColourScope>>>,
 }
@@ -546,6 +565,14 @@ impl TerminalCompanion {
 
     pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
         self.nodes.get(&id).map(Arc::as_ref)
+    }
+
+    /// The dialog with this `id`. Another element can have the same `id` or `testId`.
+    pub fn dialog(&self, id: &str) -> Option<u32> {
+        self.nodes.iter().find_map(|(&node, m)| {
+            let dialog = m.semantic_tag.as_deref() == Some("dialog");
+            (dialog && m.id.as_deref() == Some(id)).then_some(node)
+        })
     }
 
     #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
@@ -599,18 +626,13 @@ pub(super) fn carried_str(row: &TextNode, prop: PropId) -> Option<String> {
     carried::owned_text(&row.properties, prop)
 }
 
-pub(super) fn button_style(row: &TextNode) -> u8 {
-    let set = row.properties.carried();
-    carried::style_index(
-        set.as_deref(),
-        PropId::ButtonStyle,
-        exact_schema::BUTTON_STYLES,
-    ) as u8
+pub(super) fn button_style(set: Columns<'_>) -> u8 {
+    carried::style_index(set, PropId::ButtonStyle, exact_schema::BUTTON_STYLES) as u8
 }
 
-pub(super) fn menu_action(row: &TextNode) -> Option<(Option<String>, bool)> {
-    let set = row.properties.carried()?;
-    let text = |key| carried::column_text(set.as_ref(), key);
+pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {
+    let set = columns?;
+    let text = |key| carried::column_text(set, key);
     let target = text(PropId::Popovertarget).and_then(|s| s.try_string().ok());
     if target.is_none() {
         text(PropId::Popover)?;
@@ -619,8 +641,8 @@ pub(super) fn menu_action(row: &TextNode) -> Option<(Option<String>, bool)> {
     Some((target, hide))
 }
 
-pub(super) fn carried_int(row: &TextNode, prop: PropId) -> Option<i64> {
-    match row.properties.carried()?.get(prop as u16)? {
+pub(super) fn carried_int(columns: Columns<'_>, prop: PropId) -> Option<i64> {
+    match columns?.get(prop as u16)? {
         Column::Int(n) => Some(*n),
         _ => None,
     }
@@ -645,7 +667,7 @@ pub(super) fn audio_rate(row: &TextNode) -> Option<f64> {
 pub(super) fn audio_volume(row: &TextNode) -> Option<f64> {
     use exact_core::scene_delta::columns::Value;
     let set = row.properties.carried()?;
-    if carried_bool(row, PropId::Muted) {
+    if carried_bool(Some(set.as_ref()), PropId::Muted) {
         return Some(0.);
     }
     let level = match set.get(PropId::Volume as u16) {
@@ -661,9 +683,8 @@ pub(super) fn audio_volume(row: &TextNode) -> Option<f64> {
     })
 }
 
-pub(super) fn carried_bool(row: &TextNode, prop: PropId) -> bool {
-    let columns = row.properties.carried();
-    match columns.as_ref().and_then(|set| set.get(prop as u16)) {
+pub(super) fn carried_bool(columns: Columns<'_>, prop: PropId) -> bool {
+    match columns.and_then(|set| set.get(prop as u16)) {
         Some(Column::Bool(value)) => *value,
         Some(Column::Str(text)) => text.with_str(|s| s.eq_ignore_ascii_case("true")),
         _ => false,
@@ -672,22 +693,26 @@ pub(super) fn carried_bool(row: &TextNode, prop: PropId) -> bool {
 
 /// The authored facts. The engine writes those of a virtualized list's own rows, whose
 /// numbers a host reads with `widget_facts`.
-pub(super) fn widget(row: &TextNode) -> Option<Box<carried::WidgetFacts>> {
-    let set = row.properties.carried()?;
+pub(super) fn widget(columns: Columns<'_>) -> Option<Box<carried::WidgetFacts>> {
+    let set = columns?;
     if set.get(PropId::ListItemKey as u16).is_some() {
         return None;
     }
-    carried::WidgetFacts::read(set.as_ref()).map(Box::new)
+    carried::WidgetFacts::read(set).map(Box::new)
 }
 
 // List identity and accessibility ordinals belong to the scene. They do
 // not carry extra companion fields. Unknown columns take the full path.
-pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
+pub(super) fn carried_metadata(
+    #[cfg(feature = "shortcut-menu")] row: &TextNode,
+    columns: Columns<'_>,
+    meta: &mut TerminalNodeMeta,
+) -> bool {
     use PropId::{AccessibilityPosInSet, AccessibilitySetSize, ListItemKey};
-    let Some(set) = row.properties.carried() else {
+    let Some(set) = columns else {
         return false;
     };
-    meta.widget = widget(row);
+    meta.widget = widget(columns);
     if set.rows().iter().all(|(id, _)| {
         matches!(
             PropId::from_wire(*id),
@@ -696,30 +721,29 @@ pub(super) fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> b
     }) {
         return false;
     }
-    meta.controls = carried_str(row, PropId::AccessibilityControls);
-    meta.interest = carried_str(row, PropId::Interestfor);
-    meta.described_by = carried_str(row, PropId::AccessibilityDescribedBy);
+    meta.controls = text(columns, PropId::AccessibilityControls);
+    meta.interest = text(columns, PropId::Interestfor);
+    meta.described_by = text(columns, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]
     {
-        meta.context_popover = carried_str(row, PropId::ContextPopover);
+        meta.context_popover = text(columns, PropId::ContextPopover);
         meta.auto_menu = row.properties.has_role_token("menu")
-            && carried_str(row, PropId::Popover).as_deref() == Some("auto");
+            && text(columns, PropId::Popover).as_deref() == Some("auto");
     }
-    meta.live = carried_str(row, PropId::AccessibilityLive);
-    meta.dataset = carried_str(row, PropId::Dataset);
-    meta.height_drag = carried_str(row, PropId::HeightDragFor).is_some();
-    meta.head_title = carried_str(row, PropId::HeadTitle);
-    meta.aria_keyshortcuts = carried_str(row, PropId::AccessibilityKeyShortcuts);
-    meta.tab_index = carried_int(row, PropId::TabIndex);
-    meta.retain_focus = carried_bool(row, PropId::RetainFocus);
-    meta.aria_busy = carried_bool(row, PropId::AccessibilityBusy);
-    meta.markup_markdown = carried::markdown_in(Some(set.as_ref()));
-    meta.background_material = carried_str(row, PropId::BackgroundMaterial);
-    meta.dialog_command =
-        carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
-    meta.destructive = carried_bool(row, PropId::Destructive);
-    meta.button_style = button_style(row);
-    meta.disabled_styled = carried_bool(row, PropId::DisabledStyled);
+    meta.live = text(columns, PropId::AccessibilityLive);
+    meta.dataset = text(columns, PropId::Dataset);
+    meta.height_drag = text(columns, PropId::HeightDragFor).is_some();
+    meta.head_title = text(columns, PropId::HeadTitle);
+    meta.aria_keyshortcuts = text(columns, PropId::AccessibilityKeyShortcuts);
+    meta.tab_index = carried_int(columns, PropId::TabIndex);
+    meta.retain_focus = carried_bool(columns, PropId::RetainFocus);
+    meta.aria_busy = carried_bool(columns, PropId::AccessibilityBusy);
+    meta.markup_markdown = carried::markdown_in(columns);
+    meta.background_material = text(columns, PropId::BackgroundMaterial);
+    meta.dialog_command = text(columns, PropId::Command).zip(text(columns, PropId::Commandfor));
+    meta.destructive = carried_bool(columns, PropId::Destructive);
+    meta.button_style = button_style(columns);
+    meta.disabled_styled = carried_bool(columns, PropId::DisabledStyled);
     meta.toggle = set.get(PropId::AccessibilityPressed as u16).is_some();
     true
 }

@@ -57,6 +57,7 @@ fn every_generated_event_has_one_disposition() {
         let kind = E::from_wire(wire as u8).unwrap();
         match disposition(kind) {
             Disposition::Lowered(row) => assert!(!row.dom.is_empty()),
+            Disposition::Inert => assert!(matches!(kind, E::Scrolldragstart | E::Scrolldragend)),
             Disposition::Refused(reason) => assert!(
                 reason.to_lowercase().contains(name.as_str().unwrap()),
                 "{kind:?}: {reason}"
@@ -253,6 +254,47 @@ fn a_rows_delete_is_refused_where_it_is_written() {
 }
 
 #[test]
+fn native_scroll_drags_leave_no_script_or_listeners_on_the_web() {
+    let source = r#"component App:
+  state moving = false
+  action grab:
+    moving = true
+  action release(e: ScrollDragEvent):
+    moving = e.settling
+  view:
+    scroll height=100 scrolldragstart=grab scrolldragend=release:
+      text (moving ? "Moving" : "Still")
+"#;
+    let html = published_html(source);
+    assert!(html.contains("Still"));
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn a_refusal_after_native_scroll_drags_names_its_own_element() {
+    let source = r#"component App:
+  state moving = false
+  action grab:
+    moving = true
+  action heard(within: bool):
+    moving = within
+  view:
+    scroll height=100 scrolldragstart=grab scrolldragend=grab:
+      text (moving ? "Moving" : "Still")
+      column accessibilityfocuschange=heard:
+        text "Refused"
+"#;
+    let (_site, result) = build_source(source);
+    let refused = (result.findings.iter())
+        .find(|d| d.message.contains("screen reader focus"))
+        .unwrap_or_else(|| panic!("{:?}", result.findings));
+    let range = refused.range.as_ref().expect("a place in the source");
+    let place = &source[range.start..range.end];
+    assert!(place.contains("accessibilityfocuschange"), "{place}");
+    assert!(!place.contains("scrolldragstart"), "{place}");
+}
+
+#[test]
 fn wheel_observer_publishes_without_commands_or_resources() {
     let html = published_html(
         r#"component App:
@@ -306,7 +348,8 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
         false,
         false,
         false,
-        Default::default()
+        Default::default(),
+        false,
     )
     .is_ok());
     for replacement in [String::new(), anchor.repeat(2)] {
@@ -320,7 +363,8 @@ fn seeded_missing_or_duplicate_event_hook_is_refused() {
             false,
             false,
             false,
-            Default::default()
+            Default::default(),
+            false,
         )
         .is_err());
     }
@@ -977,6 +1021,7 @@ fn check_mechanism_costs(html: &str, plan: &exact_plan::Plan) {
             false,
             false,
             Default::default(),
+            false,
         );
         let (raw, brotli) = bytes(helper.as_bytes());
         assert!(
@@ -1037,7 +1082,7 @@ fn events_recorded_app_census() {
             let count = row["count"].as_u64().unwrap();
             was += count;
             match disposition(E::from_wire(wire as u8).unwrap()) {
-                Disposition::Lowered(_) => {}
+                Disposition::Lowered(_) | Disposition::Inert => {}
                 Disposition::Refused(_) => now += count,
             }
         }

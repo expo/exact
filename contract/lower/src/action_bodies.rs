@@ -129,6 +129,7 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
             renumber(calls, &ids);
         }
         renumber(&mut sites.dialog_commands, &ids);
+        renumber(&mut sites.shown_files, &ids);
         renumber(&mut sites.share_files, &ids);
         renumber(&mut sites.share_previews, &ids);
     }
@@ -143,11 +144,12 @@ fn renumber<T>(calls: &mut BTreeMap<(ActionsId, usize), T>, ids: &[Option<Action
 }
 
 fn compact(plan: &mut Plan, ids: &[Option<ActionsId>]) {
-    // Parameters and code can be shared with a retained row. Copy each
-    // referenced range once, in order of first use.
+    // Parameters, writes and code can be shared with a retained row. Copy
+    // each referenced range once, in order of first use.
     let params = std::mem::take(&mut plan.params);
     let writes = std::mem::take(&mut plan.writes);
     let mut starts = HashMap::new();
+    let mut write_starts = HashMap::new();
     for action in &mut plan.actions {
         let p = &mut action.params;
         p.start = *starts.entry(*p).or_insert_with(|| {
@@ -157,10 +159,12 @@ fn compact(plan: &mut Plan, ids: &[Option<ActionsId>]) {
             start
         });
         let w = &mut action.writes;
-        let start = plan.writes.len() as u32;
-        plan.writes
-            .extend_from_slice(&writes[w.start as usize..(w.start + w.len) as usize]);
-        w.start = start;
+        w.start = *write_starts.entry(*w).or_insert_with(|| {
+            let start = plan.writes.len() as u32;
+            plan.writes
+                .extend_from_slice(&writes[w.start as usize..(w.start + w.len) as usize]);
+            start
+        });
     }
     let code = std::mem::take(plan.code_mut());
     let mut bytes = Vec::new();

@@ -164,9 +164,15 @@ impl HybridGestureSession {
             .unwrap_or(0)
     }
 
-    /// Gives the swipes of `node` the cues of `to`, if it differs from `from` in nothing else.
-    pub fn retune(&mut self, node: u64, from: &str, to: &str) -> bool {
-        self.runtime.retune(node, from, to)
+    /// Update a swipe if its recognizer and the held direction still apply.
+    pub fn retune(&mut self, node: u64, from: &str, to: &str, contact_width: f64) -> bool {
+        self.runtime.retune_at_width(
+            node,
+            from,
+            to,
+            exact_motion::gesture::program::SwipeHaptic::Outward,
+            Some(contact_width),
+        )
     }
 
     /// Gives the layout width of `node` before a contact begins on it.
@@ -958,6 +964,9 @@ fn decode_reorder_sync(bytes: &[u8]) -> Option<(Vec<ReorderListDesc>, Vec<Reorde
     }
     Some((lists, handles))
 }
+
+#[cfg(any(test, exact_motion_tracks))]
+mod tracks;
 
 #[cfg(test)]
 #[path = "gestures_tests.rs"]

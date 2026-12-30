@@ -23,6 +23,10 @@ const INPUTS: &[(&str, &[&str])] = &[
             "Field",
             "Key",
             "KeyboardHeight",
+            // Only an authored test sends an event of a package.
+            "Module",
+            // Only a painted desktop reports the end of a motion, and the explorer has no such host.
+            "MotionEnd",
             "MousePress",
             "Native",
             "Observed",

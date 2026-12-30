@@ -1,9 +1,13 @@
 package exact.android
 
+import exact.android.images.SOURCE_PICTURES
+import exact.android.images.readPicture
+
 /** Take the answers of workers, and a sign-out or a saved setting of other windows. */
 internal fun ExactActivity.wakeSession(h: Long): Boolean {
     val answered = APP_HTTP && wakeAppHttp(h, nowMs())
-    return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered
+    val coded = APP_CODE && wakeAppCode(h, nowMs())
+    return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h, nowMs())) || answered || coded
 }
 
 internal fun ExactActivity.syncAuthFenceAsync() {
@@ -96,7 +100,27 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
             if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
         }
     }
-    val preloaded = preloadCache.take(r.method, r.url, r.headers, r.body)
+    fun refuse() {
+        Native.failHttp(sessionHandle, r.id, HTTP_FAIL_REFUSED,
+            "Sign in and check the API origin in auth.resource", nowMs())
+        scheduleOnOwner { drainOwner() }
+    }
+    // A marker left after the session checked its seal belongs to an earlier login.
+    if (EXACT_LOCAL_CALLS && r.headers.any { '\u0001' in it.second || "{secret:" in it.second }) return refuse()
+    val url = preloadCache.rewriteOrigin(r.url)
+    val needsBearer = EXACT_LOCAL_CALLS && r.headers.any { it.second.startsWith('\u0000') }
+    val headers = if (needsBearer) {
+        r.headers.map { (key, value) ->
+            if (!value.startsWith('\u0000')) return@map key to value
+            val bearer = if (key.equals("Authorization", true)) {
+                localCalls?.authorization(value.substring(1), url)
+            } else null
+            if (bearer == null) return refuse()
+            key to bearer
+        }
+    } else r.headers
+    val picture = SOURCE_PICTURES && r.picture
+    val preloaded = if (picture || needsBearer) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
         HTTP_PRIORITY_NORMAL
     } else {
@@ -105,14 +129,15 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
     httpCoordinator.dispatch(
         id = r.id,
         method = r.method,
-        url = preloadCache.rewriteOrigin(r.url),
-        headers = r.headers,
+        url = url,
+        headers = headers,
         body = r.body,
-        maxBytes = API_BODY_CEILING_BYTES,
+        maxBytes = if (picture) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
         priority = priority,
         limitMs = r.limitMs,
         scheduleOwner = scheduleOnOwner,
         preload = preloaded,
         onAfterReply = { drainOwner() },
+        read = if (SOURCE_PICTURES && picture) readPicture(r.id) else null,
     )
 }

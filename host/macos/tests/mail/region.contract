@@ -13,14 +13,15 @@ component App:
     still = !still
   view:
     main width="100%" height="100%" pointermove=mark("") pointerdown=mark("m"):
-      row height=24 testId="library":
+      row height="calc(env(titlebar-area-height, 11px) + 24px)" width="env(titlebar-area-width, 1px)" testId="library":
         text "Library"
       column gesture="swipe(left)" swipeleft=mark("S"):
         column app-region=(still ? "no-drag" : "drag") pointerdown=mark("r") dblclick=mark("R") tabindex=0 testId="player" padding=8 gap=4:
           row height=24 testId="gap"
+          row role="button" aria-label="Strip" height=20 app-region="drag" press=mark("a") dblclick=mark("b") testId="strip"
           text "Episode one" testId="title"
           row gap=8 testId="controls":
-            button "Play" press=mark("p") testId="play"
+            button "Play" app-region="no-drag" press=mark("p") testId="play"
             button "Next" press=mark("n") disabled=true testId="next"
             button "Hold" press=hold testId="hold"
           input type="range" min=0 max=100 bind=volume width=200 aria-label="Volume" testId="volume"

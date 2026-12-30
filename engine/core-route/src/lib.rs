@@ -14,10 +14,10 @@ use core::cell::{Cell, RefCell};
 use core::ops::Deref;
 use exact_plan::{Items, Plan, RoutePresentation, Value};
 pub use exact_route::{
-    active_split_layout, back, compute_column_rects, encode_uri_component, go, open,
-    project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
-    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, PaneRequest, ProjectedVisit, Router,
-    SplitPanes, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass, PANES,
+    active_split_layout, back, compute_column_rects, covered_visits, encode_uri_component, go,
+    open, project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity,
+    reset, top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, PaneRequest, ProjectedVisit,
+    Router, SplitPanes, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass, PANES,
     PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
@@ -927,6 +927,11 @@ impl Routes {
     /// The entry that can issue a result-bearing navigation.
     pub fn top_entry<'a>(&self, value: &'a Value) -> Option<&'a Value> {
         Self::current_stack(value)?.last()
+    }
+
+    /// Name of the selected visit after routing and guards.
+    pub fn top_name<'a>(&self, value: &'a Value) -> Option<&'a str> {
+        fields(self.top_entry(value)?)?.get(1)?.as_str()
     }
 
     /// Adjacent visits still on the same stack, including retained tabs.

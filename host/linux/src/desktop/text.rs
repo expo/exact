@@ -305,7 +305,7 @@ fn placed(label: &Label, c: &Control, cut: pango::EllipsizeMode, alignment: u32)
     (c.rect.w, if cut { alignment } else { 0 })
 }
 
-fn links(c: &Control) -> &[(std::ops::Range<usize>, String)] {
+pub(super) fn links(c: &Control) -> &[(std::ops::Range<usize>, String)] {
     c.inner.as_ref().map_or(&[], |inner| &inner.parts.links)
 }
 

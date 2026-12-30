@@ -250,6 +250,8 @@ pub struct LayoutEnv {
     /// The largest corner radius of the display, `None` where the host reports none and
     /// `env(-exact-display-corner-radius)` is undefined.
     pub display_corner: Option<f32>,
+    /// UIKit root margin in points, or zero before the first window report.
+    pub grouped_margin: u8,
 }
 
 impl LayoutEnv {

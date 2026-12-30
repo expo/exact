@@ -61,7 +61,22 @@ fn compiled_app(port: u16, local: bool) -> contract::CompiledCollection {
 }
 
 fn compiled_source(port: u16, source: String) -> contract::CompiledCollection {
+    compile_with_strings(port, source, &[])
+}
+
+pub fn compile_with_strings(
+    port: u16,
+    source: String,
+    tables: &[(&str, &str)],
+) -> contract::CompiledCollection {
     let dir = tempfile::tempdir().unwrap();
+    if !tables.is_empty() {
+        let strings = dir.path().join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for (tag, text) in tables {
+            std::fs::write(strings.join(format!("{tag}.json")), text).unwrap();
+        }
+    }
     let manifest = root().join("apps/notes/release/app.json");
     let manifest = std::fs::read_to_string(manifest).unwrap();
     let manifest = manifest.replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"));

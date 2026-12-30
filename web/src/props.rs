@@ -138,7 +138,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             NotYet("link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"),
         P::Springload =>
             Inert("the browser owns drag navigation for ordinary links"),
-        P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
+        P::SearchBarPlacement | P::SearchScopeActivation | P::HidesNavigationBar =>
+            Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
@@ -147,6 +148,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
+        P::VideoStart => NotYet("Remove `-exact-video-start` outside iOS and macOS."),
+        P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
@@ -158,7 +161,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Screencapture =>
             NotYet("only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"),
         P::Screenbrightness =>
-            NotYet("only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"),
+            NotYet("only Android and standalone iOS apps set the brightness with `screenbrightness`; put the element under `if page.platform == \"android\":` or `if page.platform == \"ios\":`, and here show the code large, dark on white"),
         P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),
@@ -374,6 +377,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
                 || binding.id == PropId::GlassGroup as u16
                 || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
+                || binding.id == PropId::HidesNavigationBar as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
                 || binding.id == PropId::ScrollStart as u16
@@ -894,8 +898,10 @@ pub(crate) fn expression_scoped(
     tag: &str,
     ns: &str,
     scope: &crate::expr::Scope,
-    retained: impl FnOnce() -> Result<String, String>,
+    census: &mut crate::census::Census,
+    keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
+    let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
         return Ok(format!("'{}':{}", id.name(), retained()?));
     }
@@ -956,7 +962,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::ImageSource && tag == "svg" {
         plan.facts.live_rows.borrow_mut().artwork = true;
-        let attributes = |source: &str| artwork::live(plan, site, source, scope);
+        let mut attributes = |source: &str| artwork::live(plan, site, source, scope, census);
         if let Ok(source) = serde_json::from_str::<String>(value) {
             return attributes(&source);
         }

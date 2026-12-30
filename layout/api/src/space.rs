@@ -210,7 +210,6 @@ impl ConstraintSpace {
             | (self.adjoining_floats != 0)
             | (self.auto_inline != AutoInline::Normal)
             | self.orthogonal_flow
-            | self.late_block
             | self.bfc_offset.is_some()
             | self.clearance_floor.is_some()
             | self.exclusions.is_some()
@@ -234,7 +233,6 @@ impl ConstraintSpace {
             && self.incoming_break == other.incoming_break
             && self.auto_inline == other.auto_inline
             && self.orthogonal_flow == other.orthogonal_flow
-            && self.late_block == other.late_block
             && self.stretch_fit == other.stretch_fit
     }
 
@@ -252,7 +250,6 @@ impl ConstraintSpace {
         self.incoming_break.hash(state);
         self.auto_inline.hash(state);
         self.orthogonal_flow.hash(state);
-        self.late_block.hash(state);
         self.stretch_fit.hash(state);
     }
 
@@ -268,7 +265,7 @@ impl ConstraintSpace {
         if self.fixed[0].is_some() {
             hints.node_no_inline_basis_at_given_width()
         } else {
-            hints.node_fixed_px_inline() && !self.ignore_own_size[0]
+            hints.node_px_inline() && !self.ignore_own_size[0]
         }
     }
 
@@ -284,8 +281,35 @@ impl ConstraintSpace {
         }
     }
 
+    /// Whether [`Self::narrow_to`] changes what stays of the space. A box with a held width reads no
+    /// basis for its own width where that is given.
+    #[inline(always)]
+    fn reaches_past(&self, held: LayoutUnit) -> bool {
+        let given = self.fixed[0].is_some() && self.writing.mode == WritingMode::HorizontalTb;
+        matches!(self.available[0], Available::Definite(width) if width > held)
+            || !given && self.percent_basis[0].is_some_and(|basis| basis > held)
+    }
+
+    /// Narrows the space to `held`, the greatest width of a box that has it in every wider space.
+    #[cold]
+    #[inline(never)]
+    fn narrow_to(&mut self, held: LayoutUnit) {
+        if let Available::Definite(width) = self.available[0] {
+            debug_assert!(
+                !self.ignore_own_bounds[0] || self.fixed[0].is_some(),
+                "a box is not offered a width without its greatest width"
+            );
+            self.available[0] = Available::Definite(width.min(held));
+        }
+        self.percent_basis[0] = self.percent_basis[0].map(|basis| basis.min(held));
+    }
+
     #[inline]
-    pub fn normalize_in_place(&mut self, deps: &SubtreeDeps, hints: SubtreeHints) {
+    pub fn normalize_in_place(&mut self, deps: &SubtreeDeps, mut hints: SubtreeHints) {
+        if let Some(held) = hints.held_width() {
+            self.narrow_to(held);
+            hints.let_go();
+        }
         if !deps.reads_basis(0, self.orthogonal_flow)
             || (self.own_box_reads_no_inline_basis(hints)
                 && self.fragmentainer.is_none()
@@ -301,7 +325,7 @@ impl ConstraintSpace {
         {
             self.percent_basis[1] = None;
         }
-        if hints.node_fixed_px_inline()
+        if hints.node_px_inline()
             && matches!(self.available[0], Available::Definite(_))
             && self.fixed[0].is_none()
             && !self.ignore_own_size[0]
@@ -325,13 +349,15 @@ impl ConstraintSpace {
         self.same_width(asked, info) && self.is_normal_form_of(asked, info)
     }
 
-    /// Normalizing keeps every fixed size and can only change `available[0]` to max-content,
-    /// so in a resize the width alone mostly tells that a space is not `asked` normalized.
+    /// Normalizing keeps every fixed size and can only change `available[0]` to max-content or to
+    /// a held width, so in a resize the width alone mostly tells that a space is not `asked`
+    /// normalized.
     #[inline(always)]
     fn same_width(&self, asked: &Self, info: &crate::style::NodeInfo<'_>) -> bool {
         let same = self.fixed[0] == asked.fixed[0]
             && (self.available[0] == asked.available[0]
-                || self.available[0] == Available::MaxContent);
+                || self.available[0] == Available::MaxContent
+                || info.hints.held_width().is_some());
         debug_assert!(same || !self.is_normal_form_of(asked, info));
         same
     }
@@ -363,6 +389,7 @@ impl PartialEq for ConstraintSpace {
             || self.ignore_own_size != other.ignore_own_size
             || self.ignore_own_bounds != other.ignore_own_bounds
             || self.layout_root != other.layout_root
+            || self.late_block != other.late_block
             || self.writing != other.writing
         {
             return false;
@@ -385,7 +412,7 @@ impl PartialEq for ConstraintSpace {
 pub struct SpaceId([u64; 4]);
 
 /// A bit of the first word that no field takes.
-const NAMED: u64 = 1 << 20;
+const NAMED: u64 = 1 << 22;
 
 impl Default for SpaceId {
     #[inline(always)]
@@ -419,6 +446,24 @@ fn pack_opt_unit(u: Option<LayoutUnit>) -> (u64, u32) {
     }
 }
 
+/// A bit for each flag, from the lowest up. The multiplication moves the lowest bit of byte `i` to
+/// bit `56 + i`.
+#[inline(always)]
+fn pack_flags(space: &ConstraintSpace) -> u64 {
+    let bytes = [
+        space.ignore_own_size[0],
+        space.ignore_own_size[1],
+        space.ignore_own_bounds[0],
+        space.ignore_own_bounds[1],
+        space.layout_root,
+        space.new_formatting_context,
+        space.late_block,
+        false,
+    ]
+    .map(u8::from);
+    u64::from_le_bytes(bytes).wrapping_mul(0x0102_0408_1020_4080) >> 56
+}
+
 #[inline(always)]
 fn pack_fields(
     a0: Available,
@@ -441,14 +486,9 @@ fn pack_fields(
         | (tf1 << 6)
         | (tp0 << 8)
         | (tp1 << 9)
-        | (u64::from(space.ignore_own_size[0]) << 10)
-        | (u64::from(space.ignore_own_size[1]) << 11)
-        | (u64::from(space.ignore_own_bounds[0]) << 12)
-        | (u64::from(space.ignore_own_bounds[1]) << 13)
-        | (u64::from(space.layout_root) << 14)
-        | (u64::from(space.new_formatting_context) << 15)
-        | (u64::from(space.writing.mode as u8) << 16)
-        | (u64::from(space.writing.direction as u8) << 19)
+        | (pack_flags(space) << 10)
+        | (u64::from(space.writing.mode as u8) << 18)
+        | (u64::from(space.writing.direction as u8) << 21)
         | (space.env.0 << 32);
     SpaceId([
         w0,
@@ -492,17 +532,57 @@ impl SpaceId {
     pub(crate) fn of(normalized: &ConstraintSpace) -> Option<Self> {
         normalized.packs().then(|| normalized.pack())
     }
-    /// `space` normalized; `None` where that needs a name.
+    /// [`Self::of_normal_form`] for a box with a held width, of which there are few.
+    #[cold]
+    pub(crate) fn of_held(
+        space: &ConstraintSpace,
+        deps: &SubtreeDeps,
+        mut hints: SubtreeHints,
+    ) -> Option<Self> {
+        let held = hints.held_width()?;
+        hints.let_go();
+        let mut packed = Self::of_normal_form(space, deps, hints)?;
+        let [w0, available, _, basis] = &mut packed.0;
+        let at_most = |field: &mut u64| {
+            let width = LayoutUnit::from_raw(*field as u32 as i32).min(held);
+            *field = *field >> 32 << 32 | u64::from(width.raw() as u32);
+        };
+        if *w0 & 3 == 0 {
+            at_most(available);
+        }
+        if *w0 >> 8 & 1 != 0 {
+            at_most(basis);
+        }
+        Some(packed)
+    }
+    /// `space` normalized; `None` where that needs a name, or is narrower for a held width.
     #[inline(always)]
     pub(crate) fn of_normal_form(
         space: &ConstraintSpace,
         deps: &SubtreeDeps,
-        hints: SubtreeHints,
+        mut hints: SubtreeHints,
     ) -> Option<Self> {
         if !space.packs() {
             return None;
         }
         let horiz = space.writing.mode == WritingMode::HorizontalTb;
+        let a0 = if !hints.node_px_inline() {
+            space.available[0]
+        } else if let Some(held) = hints.held_width() {
+            if space.reaches_past(held) {
+                return None;
+            }
+            hints.let_go();
+            space.available[0]
+        } else if matches!(space.available[0], Available::Definite(_))
+            && space.fixed[0].is_none()
+            && !space.ignore_own_size[0]
+            && horiz
+        {
+            Available::MaxContent
+        } else {
+            space.available[0]
+        };
         let p0 = if !deps.reads_basis(0, false)
             || (space.own_box_reads_no_inline_basis(hints) && horiz)
         {
@@ -514,16 +594,6 @@ impl SpaceId {
             None
         } else {
             space.percent_basis[1]
-        };
-        let a0 = if hints.node_fixed_px_inline()
-            && matches!(space.available[0], Available::Definite(_))
-            && space.fixed[0].is_none()
-            && !space.ignore_own_size[0]
-            && horiz
-        {
-            Available::MaxContent
-        } else {
-            space.available[0]
         };
         let a1 = if space.reads_block_offer(deps, hints) {
             space.available[1]
@@ -549,12 +619,17 @@ impl SpaceId {
         named: &Interner<ConstraintSpace>,
     ) -> bool {
         // In a resize the width mostly tells, and a name holds none.
-        let same = (self.name().is_some() || self.same_width(asked))
+        let same = (self.name().is_some()
+            || self.same_width(asked)
+            || (info.hints.held_width()).is_some_and(|held| asked.reaches_past(held)))
             && match Self::of_normal_form(asked, info.deps, info.hints) {
                 Some(asked) => *self == asked,
                 None => {
                     core::hint::cold_path();
-                    self.unpacked_answers(asked, info, named)
+                    match Self::of_held(asked, info.deps, info.hints) {
+                        Some(asked) => *self == asked,
+                        None => self.unpacked_answers(asked, info, named),
+                    }
                 }
             };
         debug_assert_eq!(same, self.unpacked_answers(asked, info, named));
@@ -620,19 +695,20 @@ impl SpaceId {
             layout_root: bit(14),
             new_formatting_context: bit(15),
             writing: Writing {
-                mode: match w0 >> 16 & 7 {
+                mode: match w0 >> 18 & 7 {
                     0 => WritingMode::HorizontalTb,
                     1 => WritingMode::VerticalRl,
                     2 => WritingMode::VerticalLr,
                     3 => WritingMode::SidewaysRl,
                     _ => WritingMode::SidewaysLr,
                 },
-                direction: if bit(19) {
+                direction: if bit(21) {
                     Direction::Rtl
                 } else {
                     Direction::Ltr
                 },
             },
+            late_block: bit(16),
             env: EnvRevision(w0 >> 32),
             ..Default::default()
         }

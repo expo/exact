@@ -35,6 +35,8 @@ mod info_keys;
 mod materials;
 #[path = "stamp_tests/module_link.rs"]
 mod module_link;
+#[path = "stamp_tests/music.rs"]
+mod music;
 #[path = "stamp_tests/popovers.rs"]
 mod popovers;
 #[path = "stamp_tests/rotation.rs"]
@@ -164,6 +166,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
                 .then(|| exact_apple_stamp::manifest_impact::CORE_ADMISSION_DIGEST.to_string()),
             materials: false,
             scroll_policy: false,
+            split_presenter: false,
             view_margins: false,
             system_bars: false,
             clipboard_writer: false,
@@ -171,6 +174,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             show_picker: false,
             url_results: false,
             scroll_phase_and_flash: false,
+            vertical_text: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
@@ -275,6 +279,61 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
 }
 
 #[test]
+fn only_hatches_handled_on_ios_require_a_native_host() {
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    column hatch=\"swatch\" data-color=\"red\":\n      text \"Hi\"\n",
+    )
+    .unwrap();
+    for platform in ["android", "linux", "windows", "web"] {
+        fs::create_dir_all(root.join("modules").join(platform)).unwrap();
+    }
+    for (hatches, native) in [
+        (serde_json::json!({"swatch":["ios"]}), true),
+        (serde_json::json!({"swatch":["android","ios"]}), true),
+        (serde_json::json!(["swatch"]), true),
+        (serde_json::json!({"swatch":["android"]}), false),
+    ] {
+        let meta = serde_json::json!({
+            "app": {"id":"org.example.swatch","name":"Swatch"},
+            "hatches": hatches,
+            "data": ["color"],
+        });
+        fs::write(root.join("app.json"), meta.to_string()).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(root, sdk, &HostPackManifest::default_for(sdk));
+            assert_eq!(plan.stampable, !native, "{sdk:?} {meta} {plan:?}");
+            assert!(!plan.module_link);
+            assert_eq!(
+                plan.native_reasons
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("/data")),
+                native
+            );
+            assert_eq!(
+                plan.native_reasons
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("/hatches")),
+                native
+            );
+            assert_eq!(
+                plan.native_reasons.iter().any(|r| r.kind == "native_hatch"),
+                native
+            );
+        }
+    }
+    fs::create_dir(root.join("modules/apple")).unwrap();
+    let sdk = SdkTarget::Simulator;
+    let plan = classify_template(root, sdk, &HostPackManifest::default_for(sdk));
+    assert!(plan
+        .native_reasons
+        .iter()
+        .any(|r| r.kind == "native_module_dir"));
+}
+
+#[test]
 fn seeded_native_blockers_and_raw_entitlements_refused() {
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let cases = [
@@ -321,6 +380,36 @@ fn seeded_native_blockers_and_raw_entitlements_refused() {
             res.native_reasons.iter().any(|r| r.kind == want_kind),
             "expected {want_kind}, got {:?}",
             res.native_reasons
+        );
+    }
+}
+
+#[test]
+fn only_a_date_button_needs_a_date_snapshot() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}),
+    );
+    let host = HostPackManifest::default_for(SdkTarget::Device);
+    for (attributes, needs_metrics) in [
+        (r#"type="date""#, true),
+        (r#"type="date" multiple=true"#, false),
+        (r#"type="time""#, false),
+    ] {
+        fs::write(
+            app.path().join("app.contract"),
+            format!("component App:\n  view:\n    input {attributes} aria-label=\"When\"\n"),
+        )
+        .unwrap();
+        let report = classify_template(app.path(), SdkTarget::Device, &host);
+        assert_eq!(
+            report
+                .native_reasons
+                .iter()
+                .any(|r| r.kind == "date_metrics_required"),
+            needs_metrics,
+            "{attributes}"
         );
     }
 }
@@ -515,32 +604,52 @@ fn loaded_scroll_policies_require_a_capable_template() {
 }
 
 #[test]
-fn shared_hosts_refuse_sequences_transport_and_midi() {
+fn a_split_and_hello_share_the_template_but_only_a_split_needs_its_presenter() {
     let app = TempDir::new().unwrap();
     write_hello_app(
         app.path(),
-        serde_json::json!({"app":{"id":"org.example.click","name":"Click"}}),
+        serde_json::json!({"app":{"id":"com.example.mail","name":"Mail"}}),
     );
-    for (name, source) in [
-        ("sendMIDI", "component App:\n  action hit:\n    sendMIDI(\"\", [144, 60, 100])\n  view:\n    button \"Hit\" press=hit\n"),
-        ("exactTransport", "type Status = { state: string }\ncomponent App:\n  resource status = exactTransport() as shape Status\n  view:\n    text status.state\n"),
-        ("exactMIDI", "type Status = { state: string }\ncomponent App:\n  resource status = exactMIDI() as shape Status\n  view:\n    text status.state\n"),
-        ("requestMIDIAccess", "component App:\n  action connect:\n    requestMIDIAccess()\n  view:\n    button \"Connect\" press=connect\n"),
-        ("sequence", "component App:\n  sequence click when true:\n    play([], bpm=120)\n  view:\n    text \"Ready\"\n"),
+    let entry = app.path().join("app.contract");
+    let hello = fs::read_to_string(&entry).unwrap();
+    let reader = include_str!("../../../host/linux/tests/split.contract");
+    let plain = reader.replace(r#"splitCollapsed(nav, "home")"#, "true");
+    for (sdk, id) in [
+        (SdkTarget::Device, "dev-device"),
+        (SdkTarget::Simulator, "dev-sim"),
     ] {
-        fs::write(app.path().join("app.contract"), source).unwrap();
-        for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
-            let plan =
-                classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
-            assert!(!plan.stampable && !plan.module_link, "{sdk:?}: {source}");
-            let expected = match sdk {
-                SdkTarget::Simulator => "music_unlinked",
-                SdkTarget::Device => "core_engine_unsupported",
-            };
-            let reason = plan.native_reasons.iter().find(|r| r.kind == expected)
-                .unwrap_or_else(|| panic!("{sdk:?} {name}: {:?}", plan.native_reasons));
-            if sdk == SdkTarget::Simulator {
-                assert!(reason.detail.contains(name), "{}", reason.detail);
+        let current = HostPackManifest::default_for(sdk);
+        let mut json = serde_json::to_value(&current).unwrap();
+        json["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("split_presenter");
+        let old = serde_json::from_value(json).unwrap();
+        for (source, split, reads) in [
+            (hello.as_str(), false, false),
+            (plain.as_str(), true, false),
+            (reader, true, true),
+        ] {
+            fs::write(&entry, source).unwrap();
+            for (manifest, missing) in [(&current, false), (&old, true)] {
+                let result = classify_template(app.path(), sdk, manifest);
+                let host = result.host.unwrap();
+                assert_eq!(host.host_id, id);
+                assert_eq!(host.omits_split, split && missing);
+                assert_eq!(
+                    result.stampable,
+                    !(missing && reads),
+                    "{:?}",
+                    result.native_reasons
+                );
+                assert_eq!(
+                    result
+                        .native_reasons
+                        .iter()
+                        .any(|r| r.kind == "split_reader_unlinked"
+                            && r.detail.contains("splitCollapsed")),
+                    missing && reads
+                );
             }
         }
     }
@@ -555,17 +664,42 @@ fn development_hosts_refuse_unlinked_features() {
     );
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let manifest = HostPackManifest::default_for(sdk);
-        fs::write(
-            app.path().join("app.contract"),
-            include_str!("../../../host/linux/tests/split.contract"),
-        )
-        .unwrap();
-        let split = classify_template(app.path(), sdk, &manifest);
-        assert!(!split.stampable, "{sdk:?}");
-        assert!(split
-            .native_reasons
-            .iter()
-            .any(|r| r.kind == "split_reader_unlinked" && r.detail.contains("splitCollapsed")));
+        let split = r#"routes nav:
+  library "/" split Library:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    column navigationScroll="decks":
+      list id="decks" listStyle="sidebar":
+        section:
+          link "Study" href="/deck"
+component Deck:
+  view:
+    text "Study"
+"#;
+        for (style, allowed) in [("sidebar", false), ("inset-grouped", true)] {
+            fs::write(
+                app.path().join("app.contract"),
+                split.replace("sidebar", style),
+            )
+            .unwrap();
+            let result = classify_template(app.path(), sdk, &manifest);
+            assert_eq!(
+                result.stampable, allowed,
+                "{sdk:?} {:?}",
+                result.native_reasons
+            );
+            if !allowed {
+                assert!(result
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "sidebar_unlinked" && r.detail.contains("standalone")));
+            }
+        }
         for (start, extra, refusal) in [
             ("start", "", None),
             ("end", "", Some("list_placement_unlinked")),
@@ -615,6 +749,16 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            (
+                "paused = true",
+                r#"poster="assets/cover.jpg""#,
+                Some("video_poster_unlinked"),
+            ),
+            (
+                "paused = true",
+                r#"-exact-video-start="best""#,
+                Some("video_start_unlinked"),
+            ),
             ("paused = true", "startTime=2", Some("video_part_unlinked")),
             ("paused = true", "endTime=2", Some("video_part_unlinked")),
             (

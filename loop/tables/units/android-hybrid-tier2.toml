@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_markdown_labels --cfg exact_tier2_text --cfg exact_typography' cargo test -p exact-android --features tier2-text,inline-text --test atoms --test tier2_text"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_markdown_labels --cfg exact_tier2_text --cfg exact_typography' cargo test -p exact-android --features tier2-text,inline-text --test all -- atoms:: tier2_text::"
 gate = false
 package = "exact-android"
 paths = [

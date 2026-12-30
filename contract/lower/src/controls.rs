@@ -19,6 +19,31 @@ use contract_syntax::{Expr, Span};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Value};
 
+pub(crate) fn check_title_editor(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+    placement: &contract_syntax::Attr,
+) -> Result<(), LowerError> {
+    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
+    if tag == "input"
+        && parent == Some("header")
+        && matches!(value("type"), Some(Expr::Str(t, _)) if t == "text")
+        && matches!(placement.value, Expr::Str(..))
+        && value("value").is_some()
+        && value("change").is_some()
+        && value("aria-label")
+            .is_some_and(|label| !matches!(label, Expr::Str(s, _) if s.trim().is_empty()))
+    {
+        return Ok(());
+    }
+    err(
+        "lower-attr-tag",
+        r#"Use toolbarPlacement="title" on an input type="text" with value, change and a nonblank aria-label directly in a route header, or remove toolbarPlacement and put the input in the page."#,
+        placement.span,
+    )
+}
+
 pub(crate) fn labelable(tag: &str) -> bool {
     matches!(tag, "input" | "textarea" | "select")
 }
@@ -409,6 +434,14 @@ pub(crate) fn separate_tab(
     Ok(Some(a))
 }
 
+pub(crate) fn sized_input(tag: &str, attrs: &[contract_syntax::Attr]) -> bool {
+    tag == "select"
+        || tag == "input"
+            && contract_syntax::input_control(tag, attrs).is_none()
+            && !crate::menu_rows::literal(attrs, "type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("color"))
+}
+
 /// The form control an element is (LLP 1069.001 D1), refusing a bound
 /// `type` that could name a control: the node type is chosen when the view
 /// compiles, from the literal. A choice between text fields' types stays a
@@ -449,13 +482,7 @@ pub(crate) fn control(
     if let Some(a) = attrs.iter().find(|a| {
         a.written
             && match a.name.as_str() {
-                "-exact-control-size" => {
-                    !(tag == "select"
-                        || tag == "input"
-                            && contract_syntax::input_control(tag, attrs).is_none()
-                            && !crate::menu_rows::literal(attrs, "type")
-                                .is_some_and(|kind| kind.eq_ignore_ascii_case("color")))
-                }
+                "-exact-control-size" => !sized_input(tag, attrs),
                 "-exact-corner-style" | "-exact-sizing-titles" => true,
                 _ => false,
             }
@@ -463,7 +490,7 @@ pub(crate) fn control(
         if a.name == "-exact-control-size" {
             return err(
                 "lower-button-style-attr",
-                "Set `-exact-control-size` on a native button, a single-line text input or a select.",
+                "Set `-exact-control-size` on a container, a native button, a single-line text input or a select.",
                 a.span,
             );
         }

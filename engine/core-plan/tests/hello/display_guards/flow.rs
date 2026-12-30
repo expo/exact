@@ -127,7 +127,7 @@ fn display_length_guard_reads_locals_only_while_bound() {
     let row = include_str!("../../fixtures/display-length-row.contract");
     for (guard, op, index) in [
         ("visible(query)", Opcode::LoadLocal, 1u16),
-        ("query.length > 0 && query.length < 3", Opcode::LoadLocal, 1),
+        ("visible(query) && query.length < 3", Opcode::LoadLocal, 1),
         (
             r#"[query].filter((v, i) => v != "" && i == 0).length > 0"#,
             Opcode::LoadLocal,

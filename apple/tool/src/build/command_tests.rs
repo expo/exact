@@ -346,6 +346,60 @@ fn only_a_selection_that_names_an_action_links_its_answer() {
 }
 
 #[test]
+fn only_an_app_file_selects_the_share_reader() {
+    for (call, files) in [
+        (r#"share(text="Words")"#, false),
+        (r##"share(files=["#card"])"##, false),
+        (r#"share(files=["app:/data/words.csv"])"#, true),
+        (r#"send outcome = share(files=[path])"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"type Page = {{ canShareFiles: bool }}
+component App:
+  resource page = exactPage() as shape Page
+  state path = "app:/data/words.csv"
+  mutation outcome as shape string
+  action send:
+    if page.canShareFiles:
+      {call}
+  view:
+    button "Share" id="card" press=send
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut archive = super::super::CoreArchivePlan::default();
+        commands.configure_archive(&mut archive);
+        assert_eq!(archive.share_files, files, "{call}");
+        assert_eq!(
+            super::super::delivery::ios_needs(&plan).contains("host.ios.v1.share_files"),
+            files,
+            "{call}"
+        );
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        for name in [
+            "ShareCopies.swift",
+            "ShareFiles.swift",
+            "ActivityFile.swift",
+            "Sheet.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(name)),
+                files,
+                "{call}: {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     let plan = contract::compile(
         r#"component App:
@@ -381,6 +435,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
         &[
             "FieldCommands.swift",
             "MountedPicture.swift",
+            "NoFiles.swift",
             "ShareRequest.swift",
             "Share.swift",
             "Excerpt.swift",
@@ -421,6 +476,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
             &[
                 "FieldCommands.swift",
                 "MountedPicture.swift",
+                "NoFiles.swift",
                 "ShareRequest.swift",
                 "Share.swift",
                 "Plain.swift",
@@ -838,5 +894,110 @@ fn only_motion_with_an_action_links_completion_even_without_fields() {
         } else {
             assert!(sources.is_empty());
         }
+    }
+}
+
+#[test]
+fn quick_look_selects_its_own_drain_without_a_share_sheet() {
+    let plan = contract::compile(include_str!(
+        "../../../../contract/corpus/show-file.contract"
+    ))
+    .unwrap();
+    exact_core_link::admit_ios(&plan, false).unwrap();
+    let commands = select(&plan, false, false, false).unwrap();
+    let mut archive = crate::build::CoreArchivePlan::default();
+    commands.configure_archive(&mut archive);
+    assert!(archive.uikit.show_file);
+    let mut sources = Vec::new();
+    emit(
+        None,
+        commands,
+        &mut sources,
+        &mut String::new(),
+        &mut String::new(),
+    );
+    assert_sources(
+        &sources,
+        &[
+            "FieldCommands.swift",
+            "ShareCopies.swift",
+            "ShownFile.swift",
+            "ShowFile.swift",
+        ],
+    );
+}
+
+#[test]
+fn only_a_canvas_capture_links_the_png_writer() {
+    for save in [false, true] {
+        let command = if save {
+            r#"    captureScreenshot("ink", "app:/tmp/picture.png")"#
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state level = 0
+  action draw:
+    level = 1
+{command}
+  task launch mount:
+    after(500, draw)
+  view:
+    canvas surface=board(level=level) id="ink" width=40 height=20
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut archive = crate::build::CoreArchivePlan::default();
+        commands.configure_archive(&mut archive);
+        assert_eq!(archive.canvas_capture, save);
+        let hooks = crate::build::swift_hooks::SwiftHooks {
+            canvas_capture: commands.canvas_capture,
+            ..Default::default()
+        };
+        let inputs =
+            CapturedInputs::for_plan(&plan, true, false, false, hooks.needs_shown_input(false))
+                .unwrap();
+        assert_eq!(inputs.shown, save);
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        if save {
+            assert_sources(&sources, &["FieldCommands.swift", "CanvasCapture.swift"]);
+            for (canvas, origin) in [(true, false), (false, true)] {
+                assert_eq!(
+                    command_refusal(&plan, canvas, origin).unwrap().0,
+                    "command.captureScreenshot"
+                );
+            }
+        } else {
+            assert!(sources.is_empty());
+        }
+    }
+}
+
+#[test]
+fn page_scroll_requires_a_session_that_delivers_reveals() {
+    let plan = contract::compile(
+        r#"component App:
+  action down:
+    scrollBy(0, 120)
+  view:
+    button "Down" press=down
+"#,
+    )
+    .unwrap();
+    assert_eq!(command_refusal(&plan, false, false), None);
+    for (canvas, origin) in [(true, false), (false, true)] {
+        let refusal = command_refusal(&plan, canvas, origin).unwrap();
+        assert_eq!(refusal.0, "command.scrollBy.page");
+        assert!(refusal.1.contains("scrollBy(x, y)"));
+        assert_eq!(select(&plan, canvas, origin, true).err(), Some(refusal));
     }
 }

@@ -122,13 +122,14 @@ fn a_canvas_draws_when_something_asks() {
             precise: true,
             phase: None,
             momentum: false,
+            modifiers: Modifiers::default(),
         });
         canvas.input(at, wheel).unwrap();
     }
     let mut press = Pointer::new(Phase::Down, [3.0, 1.0]);
     press.button = 2;
     canvas.input(at, Input::Pointer(press)).unwrap();
-    let key = |code, down| Input::Key(Key { code, down });
+    let key = |code, down| Input::Key(Key::new(code, down));
     canvas.input(at, key("KeyA", true)).unwrap();
     assert_eq!(red(&mut canvas, at), (Some(51), Again::Rest));
     let heard = ["wheel 20 true", "Down [3.0, 1.0] 2", "KeyA true"];

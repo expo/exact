@@ -245,10 +245,13 @@ fn asked() -> bool {
     std::env::var_os("EXACT_VULKAN_VALIDATION").is_some()
 }
 
+/// `rule` separates the names that different validation layers give it by `|`.
 fn seeded(seed: Seed, rule: &str, validation: bool) {
     let failures = compare(validation, &(0..24).collect::<Vec<_>>(), false, seed);
     assert!(
-        failures.keys().any(|k| k.contains(rule)),
+        failures
+            .keys()
+            .any(|k| rule.split('|').any(|r| k.contains(r))),
         "{seed:?} must be refused by {rule}: {failures:?}"
     );
 }
@@ -256,7 +259,8 @@ fn seeded(seed: Seed, rule: &str, validation: bool) {
 #[test]
 #[ignore = "needs the Khronos validation layer"]
 fn validated_seeded_missing_transition_is_refused() {
-    seeded(Seed::Transition, "InvalidImageLayout", true);
+    let rule = "InvalidImageLayout|VUID-vkCmdDraw-None-09600";
+    seeded(Seed::Transition, rule, true);
 }
 
 #[test]

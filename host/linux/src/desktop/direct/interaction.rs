@@ -194,6 +194,14 @@ fn word(text: &str, i: usize) -> (usize, usize) {
 }
 
 impl Control {
+    // This display does not scroll sideways. Leftward content starts at its right end.
+    pub(in crate::desktop) fn content_left(&self, left: i32) -> i32 {
+        match &self.port {
+            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
+            _ => left,
+        }
+    }
+
     pub(super) fn interactive(&self) -> bool {
         matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable)
     }
@@ -267,21 +275,27 @@ impl Model {
         // A button that survives a change of page or tab keeps the keyboard.
         let focused = self.focused;
         self.focused = self.focused.and_then(|hit| match hit {
-            Hit::Control(t) => controls
-                .iter()
-                .find(|c| {
+            Hit::Control(t) => {
+                let kept = controls.iter().find(|c| {
                     (c.target.node, c.target.generation) == (t.node, t.generation)
                         && c.enabled
                         && (c.target == t || c.kind != Kind::Field)
-                })
-                .or_else(|| {
+                });
+                let survivor = kept.or_else(|| {
                     // Content that closes gives the focus to the button that opens it again.
                     let opener = self.frame.folded.get(&t.node)?;
                     controls
                         .iter()
                         .find(|c| c.target.node == *opener && c.enabled)
-                })
-                .map(|c| Hit::Control(c.target)),
+                });
+                let recover = survivor.is_none_or(|c| c.hidden)
+                    && recovery::allowed(self.window_active, &self.frame.aim, controls);
+                recover
+                    .then(|| recovery::direct(&old.controls, t, controls))
+                    .flatten()
+                    .or(survivor.map(|c| c.target))
+                    .map(Hit::Control)
+            }
             hit => Some(hit).filter(retained),
         });
         for c in controls {
@@ -344,7 +358,19 @@ impl Model {
         if let Some(Hit::Control(t)) = self.focused.filter(|_| self.focused != focused) {
             self.reveal(t);
         }
+        self.tell_page();
         self.follow_handlers();
+    }
+    /// Tell an app that reads places how far its page has scrolled, when that changes.
+    fn tell_page(&mut self) {
+        let root = self.frame.controls.first();
+        let Some(root) = root.filter(|c| self.frame.observed && c.kind != Kind::Scroll) else {
+            return;
+        };
+        let top = self.top(root.target);
+        if std::mem::replace(&mut self.told_top, top) != top {
+            let _ = self.input.send(Action::Page([0., top as f32]));
+        }
     }
     /// A page taller than its window scrolls as a whole.
     fn hold_page(&mut self) {
@@ -398,6 +424,13 @@ impl Model {
                 self.scroll_to(target, to + f64::from(f32::from_bits(y)));
                 continue;
             }
+            if let Aimed::ScrollWithin(span) = aim {
+                self.stop_fling(target);
+                let [least, greatest] = span.map(f64::from_bits);
+                let at = self.offsets.get(&target).copied().unwrap_or(0.);
+                self.scroll_to(target, at.clamp(least, greatest));
+                continue;
+            }
             if takes_focus && matches!(aim, Aimed::Focus) {
                 self.focus(Some(Hit::Control(target)));
             }
@@ -445,11 +478,10 @@ impl Model {
             if let Some(at) = under {
                 let parent: &Placed = &self.placed[at];
                 let owner = &self.frame.controls[parent.index];
-                origin = (parent.rect.x, parent.rect.y - parent.top);
-                // This display does not scroll sideways. Such content starts at its right end.
-                if let Some(port) = owner.port.as_ref().filter(|port| port.leftward) {
-                    origin.0 -= (port.extent.0 - owner.rect.w).max(0);
-                }
+                origin = (
+                    owner.content_left(parent.rect.x),
+                    parent.rect.y - parent.top,
+                );
                 (within, round) = (parent.within, parent.round);
                 let edges = owner.inner.as_ref().and_then(|i| i.clip);
                 if let Some(edges) = edges.or(owner.port.as_ref().map(|_| [0; 4])) {
@@ -939,6 +971,7 @@ impl Model {
                 let _ = self.input.send(Action::Scroll(t, pos));
             }
         }
+        self.tell_page();
         self.moved = true;
         self.show_bar(t);
     }

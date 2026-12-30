@@ -4,6 +4,52 @@ use super::*;
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
 {
+    /// GTK keeps the live offset and reports only travel the engine observes.
+    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
+        self.engine.scroll_quiet_interval(node)
+    }
+
+    pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
+        if self.has_scroller(node) && self.post_scroll(node, position) {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn has_scroller(&self, node: u32) -> bool {
+        self.presented
+            .as_ref()
+            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
+    }
+
+    fn moves_observers(&self, _node: u32) -> bool {
+        #[cfg(feature = "desktop")]
+        return self.engine.scroll_moves_observers(_node);
+        #[cfg(not(feature = "desktop"))]
+        false
+    }
+
+    pub(super) fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
+        // A queued offset can already be covered by the latest refill.
+        // A second, shorter step could otherwise retire visible rows.
+        if self
+            .scroll_quiet_interval(node)
+            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
+        {
+            // The rows stay, and what reads the offset still follows it.
+            let moved = self.engine.move_quiet_window(node, position.offset);
+            if moved || !self.moves_observers(node) {
+                return false;
+            }
+        }
+        self.engine.post(Event::Scroll {
+            node,
+            motion: ScrollMotion::Offset(position.offset),
+            position: Some(position),
+        });
+        true
+    }
+
     /// Scroll each scroller above `node` the least that brings `node` into its port. Of a
     /// node longer than the port, the start is shown.
     pub(super) fn reveal(&mut self, node: u32) {
@@ -127,7 +173,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         })
     }
 
-    /// The engine lays out no window over this axis, so it takes no report.
+    /// How far the content of a scroller is moved left and up on display.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn scrolled(&self, scroller: u32) -> [f32; 2] {
+        [self.offset_across(scroller), self.offset(scroller)].map(f32::round)
+    }
+
     #[cfg(feature = "pointing")]
     pub(super) fn pan_to(&mut self, scroller: u32, wanted: f32) {
         let Some(item) = self.snapshot.item(scroller) else {
@@ -138,6 +189,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if next != self.offset_across(scroller) {
             let saved = crate::paint::from_start(&item.node, next, most);
             self.across.insert(scroller, saved);
+            if self.engine.reports_scroll_x(scroller) {
+                self.report_offset(scroller, next, most);
+            }
             self.stale = true;
         }
     }
@@ -165,6 +219,10 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         {
             return false;
         }
+        self.report_offset(scroller, next, most)
+    }
+
+    fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
         self.posted = true;
         self.engine.post(Event::Scroll {
             node: scroller,

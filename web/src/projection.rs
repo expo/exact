@@ -57,7 +57,7 @@ pub(crate) struct Page {
     /// The script `past-page.js`, before anything that the document requests.
     pub(crate) past_page: String,
     pub app_head: String,
-    pub activation: String,
+    pub activation: std::sync::Arc<String>,
     pub activation_view: Option<std::ops::Range<usize>>,
     /// The data split passes the document root to the route module.
     pub activation_module: bool,
@@ -447,6 +447,7 @@ pub(crate) fn project_plan<'p>(
             page.request_head =
                 crate::routes::requests::document(plan, runner, &set, keep_headers, answers)
                     .map_err(unsupported)?;
+            page.cold.launch = !page.request_head.sources.is_empty();
             page.initial_read = crate::routes::requests::initial_read(plan, runner, &set);
         }
         if !context.census.emitted_live || context.census.refusals.is_empty() {
@@ -470,8 +471,10 @@ pub(crate) fn project_plan<'p>(
                 && plan.facts.cold_region.is_none()
             {
                 let entry = crate::regions::fixed_reads(plan, runner).map_err(unsupported)?;
-                page.activation
-                    .insert_str(crate::expr::SCRIPT_START.len(), &entry);
+                if !entry.is_empty() {
+                    std::sync::Arc::make_mut(&mut page.activation)
+                        .insert_str(crate::expr::SCRIPT_START.len(), &entry);
+                }
                 page.shift_activation_view(entry.len());
             }
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
@@ -481,14 +484,16 @@ pub(crate) fn project_plan<'p>(
         page.activation = page
             .active
             .script(plan, page.cold, context.census)
-            .map_err(unsupported)?;
+            .map_err(unsupported)?
+            .into();
     }
     if page.activation.is_empty() {
         plan.facts.motion.drop_layout_marks(&mut page.html);
     }
     page.sides |= context.census.sides;
     if context.census.fragment.is_some() {
-        crate::embed_build::fragment_focus(&mut page.activation).map_err(unsupported)?;
+        crate::embed_build::fragment_focus(std::sync::Arc::make_mut(&mut page.activation))
+            .map_err(unsupported)?;
     }
     let before = page.html.len();
     let active = !page.activation.is_empty() || page.inline_press;
@@ -589,9 +594,6 @@ pub(crate) fn project_plan<'p>(
     page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
     page.tail = page.html.len() - tail;
-    if !context.census.defer_activation() {
-        page.html.push_str(&page.activation);
-    }
     if let Some((map, app)) = sources {
         page.control_needs = crate::control::needs(plan, map, app);
         if active && !context.census.development && !context.census.split_regions {

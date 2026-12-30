@@ -164,7 +164,7 @@ pub unsafe extern "C" fn exact_linux_surface_pass_v1(
         1 => canvas.post(at, utf8(bytes)?),
         _ => {
             let (code, down) = (utf8(bytes)?, kind == 2);
-            canvas.input(at, Input::Key(Key { code, down }))
+            canvas.input(at, Input::Key(Key::new(code, down)))
         }
     });
 }
@@ -224,6 +224,7 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
             precise: flag(4),
             phase,
             momentum: false,
+            modifiers: Modifiers::default(),
         }),
         (2, Some(phase)) => Input::Pinch(Pinch {
             at: place,

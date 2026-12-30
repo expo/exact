@@ -76,6 +76,11 @@ pub(crate) fn from_manifest(
             if !exact_core_plan::app_source_names(plan).any(|s| s == name)
                 || !app_root.join("app.ts").is_file()
             {
+                if app_root.join("app.rs").is_file() && !app_root.join("app.ts").is_file() {
+                    return Err(error(
+                        "Remove dataActor from app.json, or move its sources to app.ts; a data actor cannot use app.rs.".into(),
+                    ));
+                }
                 return Err(error(format!(
                     "Declare `{name}` as an app source in Contract and export it from app.ts."
                 )));

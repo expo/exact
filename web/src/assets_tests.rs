@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn branch_join_keeps_shared_values_and_isolates_changes() {
+    let slot = |n| AssetFlow::source(Source::Slot(n));
+    let before = vec![slot(1), slot(2)];
+    let mut merged = before.clone();
+    let incoming = [before[0].clone(), slot(3), slot(4)];
+    join_flow_vec(&mut merged, &incoming);
+    assert!(Rc::ptr_eq(&merged[0], &before[0]));
+    assert_eq!(before[1].sources.len(), 1);
+    assert_eq!(merged[1].sources.len(), 2);
+    assert_eq!(merged.len(), 3);
+    assert!(merged[2].sources == incoming[2].sources);
+}
+
+#[test]
 fn conditional_photos_visit_each_instruction_once() {
     let compiled = contract::compile(
         r#"component App:
@@ -350,7 +364,7 @@ fn seeded_template_names_keep_the_image_checks() {
         r#"{"app":{"name":"Badges","id":"dev.exact.badges"},"web_image_templates":{"stamp":"assets/badge.svg","assets/seal":"assets/badge.svg","assets/badge":"assets/badge.svg","assets/plain":"assets/badge.svg"}}"#,
     )
     .unwrap();
-    let mut write = |image: &str| {
+    let write = |image: &str| {
         let source = format!(
             r#"component App:
   state on = false
@@ -463,6 +477,19 @@ component Badge(source: string):
         }
         options.fragment = None;
     }
+
+    write("image \"stamp\"\n        image \"stamp\"");
+    let release = crate::Build {
+        out: dir.path().join("release"),
+        development: false,
+        ..options.clone()
+    };
+    let result = crate::build_unmeasured(&release);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(release.out.join("index.html")).unwrap();
+    let page = crate::component_factories::component_dom::extract_scripts(&page);
+    assert_eq!(page.matches(r"\u003cimage href=").count(), 1);
+    assert_eq!(page.matches("center/var(--exact-mask-size)").count(), 1);
 
     // An icon lets the page check a name from live data. A URL written in the choice is known now.
     fs::create_dir_all(app.join("assets/icons")).unwrap();
@@ -615,6 +642,39 @@ fn an_edit_leaves_the_fonts_that_it_did_not_change_unread() {
     build("second", &mut request);
 }
 
+/// The second build reads no font, and links the files of the first.
+#[test]
+fn an_edit_keeps_every_piece_of_a_font() {
+    let (temp, mut request) = with_fonts(EXCLUDED);
+    let inter = include_bytes!("../tests/fixtures/InterVariable.ttf");
+    fs::write(request.app.join("assets/One.ttf"), inter).unwrap();
+    let mut session = crate::DevSession::default();
+    let mut build = |out: &str| {
+        request.out = temp.path().join(out);
+        let result = crate::build_dev(&request, &mut session);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let files = fs::read_dir(request.out.join("assets")).unwrap();
+        let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let names: BTreeSet<_> = names.filter(|name| name.starts_with("One.")).collect();
+        let page = fs::read_to_string(request.out.join("index.html")).unwrap();
+        for name in &names {
+            assert!(page.contains(&format!("url(\"/assets/{name}\")")), "{name}");
+        }
+        names
+    };
+    let first = build("first");
+    let pieces = ["cyrillic", "greek", "other"];
+    for piece in pieces {
+        let start = format!("One.{piece}.");
+        assert!(first.iter().any(|name| name.starts_with(&start)), "{piece}");
+    }
+    assert_eq!(first.len(), pieces.len() + 1);
+    let entry = temp.path().join("app/app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, source.replace("Large", "Larger")).unwrap();
+    assert_eq!(build("second"), first);
+}
+
 #[test]
 fn an_icon_role_draws_from_a_literal_and_a_record() {
     let (_temp, request) = crate::regressions_tests::fixture(
@@ -644,5 +704,83 @@ icons
     assert_eq!(page.matches(&path).count(), 2, "{page}");
     for label in ["Direct", "Gestures"] {
         assert!(page.contains(&format!(r#"aria-label="{label}""#)));
+    }
+}
+
+/// Two rows can read their items with the same code. The list around each one gives the choices,
+/// so an answer kept for one image must not reach another.
+#[test]
+fn images_keep_their_own_choices() {
+    use crate::projection::props::artwork::{dynamic, template, templated};
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for item in ["stamp", "seal"] key=item:
+        image item alt="Badge"
+      for item in ["/a.png", "/b.png"] key=item:
+        image item alt="Photo"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.data_symbols = true;
+    let badge = template("assets/badge.svg", (8, 8));
+    let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
+    plan.facts.templates = std::sync::Arc::new(names.into());
+    let images: Vec<_> = plan
+        .view_nodes()
+        .filter(|(_, node)| node.node_type == exact_kernel_style::NodeType::Image as u8)
+        .map(|(_, node)| node)
+        .collect();
+    let code = |node| {
+        crate::plan::first_prop(&plan, node, PropId::ImageSource)
+            .unwrap()
+            .expr
+    };
+    assert_eq!(code(&images[0]), code(&images[1]));
+    for _ in 0..2 {
+        assert!(templated(&plan, &images[0]));
+        assert!(!templated(&plan, &images[1]));
+        assert!(dynamic(&plan, &images[1]));
+    }
+    assert_eq!(plan.facts.publication_work.live_image_proofs.get(), 1);
+    assert_eq!(plan.facts.publication_work.argument_plans.get(), 1);
+}
+
+#[test]
+fn image_sources_share_one_arithmetic_scan() {
+    for (sum, guarded) in [("count + 1", true), ("count", false)] {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  derive next = {sum}
+  action advance:
+    count = 3
+  view:
+    column:
+      button "Next" press=advance
+      image (next > 1 ? "/a.png" : "/b.png") alt="First"
+      image (next > 2 ? "/c.png" : "/d.png") alt="Second"
+      image (next > 3 ? "/e.png" : "/f.png") alt="Third"
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let mut route = Plan::for_projection(&plan, &compiled);
+        (route.facts.publication_work).clone_from(&plan.facts.publication_work);
+        for plan in [&plan, &route] {
+            for (site, node) in plan.view_nodes() {
+                if node.node_type == exact_kernel_style::NodeType::Image as u8 {
+                    let code = crate::plan::first_prop(plan, &node, PropId::ImageSource).unwrap();
+                    assert!(crate::projection::props::artwork::address(
+                        plan, site, code.expr
+                    ));
+                }
+            }
+        }
+        assert_eq!(plan.facts.publication_work.arithmetic_scans.get(), 1);
+        assert_eq!(plan.facts.artwork_guarded.get(), Some(&guarded));
+        assert_eq!(plan.facts.guarded.get(), None);
     }
 }

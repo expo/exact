@@ -4,6 +4,8 @@
 use super::{open, Faults, HttpRequest, HttpTransport, Local, Reply, Step, Transport};
 use exact_js_api::{EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::http::{Fetch, FetchReply};
+use exact_js_ibex::actor::sockets::{SocketEvent, SocketRequest};
+use exact_js_ibex::actor::{ActorRead, ActorTicket};
 use exact_js_ibex::{actor::ActorOperation, IbexActorRuntime, IbexAppCarrier, LocalRequest};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, SyncSender};
@@ -15,9 +17,15 @@ pub(super) enum Input {
         source: String,
         args: Vec<u8>,
     },
+    Read(u64, ActorTicket),
+    Cancel(ActorTicket),
     Fetched(FetchReply),
     /// Answer an operation of a module.
     Operation(ActorOperation, LocalRequest),
+    /// Run the first timer that is due.
+    Timer,
+    /// Hear what the server of a socket did.
+    Socket(u64, SocketEvent),
     /// Forget the module, and fail the calls that wait.
     Reset,
 }
@@ -26,11 +34,15 @@ pub(super) enum Input {
 #[derive(Default)]
 pub(super) struct Turn {
     /// The answers, by the keys of their calls.
+    pub reads: Vec<(u64, ActorTicket, ActorRead)>,
     pub replies: Vec<(u64, Reply)>,
     pub fetches: Vec<Fetch>,
     pub operations: Vec<(ActorOperation, LocalRequest)>,
+    pub sockets: Vec<(u64, SocketRequest)>,
     /// Errors that belong to no call.
     pub faults: Vec<String>,
+    /// The test's time at which the next timer is due.
+    pub timer: Option<f64>,
     /// The module is gone, and with it every request.
     pub ended: bool,
 }
@@ -53,8 +65,14 @@ impl Actor {
         }
     }
 
-    pub fn run(&mut self, app: &IbexAppCarrier, input: Input, local: Option<&Local>) -> Turn {
+    pub fn run(
+        &mut self,
+        app: &IbexAppCarrier,
+        (now_ms, input): (f64, Input),
+        local: Option<&Local>,
+    ) -> Turn {
         let mut turn = Turn::default();
+        self.vm.drive_timers(now_ms);
         let instance = self.vm.instance();
         match input {
             Input::Call { key, source, args } => {
@@ -66,22 +84,45 @@ impl Actor {
                     }
                 }
             }
+            Input::Read(_, ticket) => self.vm.resume_read(&ticket, false),
+            Input::Cancel(ticket) => {
+                self.vm.resume_read(&ticket, true);
+                self.calls.remove(&ticket.id);
+            }
             Input::Fetched(reply) => self.vm.complete_fetch(reply),
             Input::Operation(operation, request) => {
                 let answer = local.expect("the plan declares each operation")(request);
                 self.vm.complete_reply(&operation, answer);
             }
+            Input::Timer => drop(self.vm.run_timer()),
+            Input::Socket(id, event) => drop(self.vm.hear_socket(id, event)),
             Input::Reset => self.vm.retire(),
         }
+        turn.timer = self.vm.next_timer_ms().map(|wait| now_ms + wait);
+        turn.sockets = self.vm.take_sockets();
         turn.operations = self.vm.take_requests();
         turn.fetches = std::iter::from_fn(|| self.vm.take_fetch()).collect();
         turn.ended = self.vm.instance() != instance;
+        for (ticket, read) in self.vm.take_reads() {
+            if let Some(&key) = self.calls.get(&ticket.id) {
+                if matches!(read, ActorRead::End) {
+                    self.calls.remove(&ticket.id);
+                }
+                turn.reads.push((key, ticket, read));
+            }
+        }
         let answered = self.vm.take_replies().into_iter();
         let answered = answered.filter_map(|(t, reply)| Some((self.calls.remove(&t.id)?, reply)));
         turn.replies.extend(answered);
         let faults = self.vm.take_diagnostics().into_iter();
         turn.faults = faults.map(|(_, fault)| fault.to_string()).collect();
         turn
+    }
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        self.vm.begin_shutdown();
     }
 }
 

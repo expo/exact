@@ -2,6 +2,34 @@ use super::*;
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_collection_checkbox_saves_the_click_before_close() {
+    for request in [false, true] {
+        let saved = saved_by_controls(
+            r#"  state marked = false
+  action mark(value: bool):
+    marked = value
+  action keep(e: MouseEvent):
+    write notes.add(Note(title=`${marked} ${e.shiftKey}`, updatedAt=1))"#,
+            r#"input type="checkbox" checked=marked change=mark press=keep aria-label="Mark""#,
+            |list, input| {
+                let shift = crate::Held {
+                    shift: true,
+                    ..Default::default()
+                };
+                let release = shift.release([10., 12.], Some([2., 4.]), 1);
+                let mark = target(list, "Mark").unwrap();
+                input.send(Action::Check(mark, Some(release))).unwrap();
+                if request {
+                    input.send(Action::RequestClose).unwrap();
+                }
+            },
+        );
+        assert_eq!(saved, ["true true"], "request close: {request}");
+    }
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
     let saved = saved_by_controls(
         r#"  state trace = ""
@@ -121,6 +149,7 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
                     pointer: PointerType::Touch,
                     pressure: 0.,
                     moved: [0.; 2],
+                    aim: None,
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }
@@ -169,6 +198,7 @@ fn seeded_collection_elements_hear_the_pointer() {
                     pointer: PointerType::Mouse,
                     pressure: 0.5,
                     moved: [way, 0.],
+                    aim: None,
                 };
                 input.send(Action::Contact(t, Box::new(contact))).unwrap();
             }

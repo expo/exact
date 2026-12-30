@@ -6,7 +6,7 @@ use skrifa::{
 };
 
 /// All that a glyph's coverage depends on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GlyphKey {
     pub face: Face,
     pub glyph: u16,
@@ -15,6 +15,16 @@ pub struct GlyphKey {
     pub scale: u32,
     /// Quarters of a device pixel that the glyph stands right of a whole one.
     pub quarter: u8,
+}
+
+/// In two words, because a page looks up each of its letters.
+impl std::hash::Hash for GlyphKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let glyph = u64::from(self.glyph) | u64::from(self.quarter) << 16;
+        state.write_u64(u64::from(self.face.index()) | u64::from(self.size) << 32);
+        state.write_u64(u64::from(self.scale) | glyph << 32);
+    }
 }
 
 /// The part of each device pixel that a glyph covers, in steps of 1/255. The mask's left and
@@ -59,6 +69,7 @@ impl Line {
         }
     }
 
+    #[inline]
     fn x(&self, y: f64) -> f64 {
         let part = (y - self.from[1]) / (self.to[1] - self.from[1]);
         self.from[0] + (self.to[0] - self.from[0]) * part
@@ -186,36 +197,60 @@ pub fn fill(lines: &[Line], rule: Rule, within: [f64; 4]) -> Option<Mask> {
     let mut coverage = Vec::with_capacity(width * height);
     let mut coming = lines.to_vec();
     coming.sort_by(|a, b| a.from[1].total_cmp(&b.from[1]));
-    let mut coming = coming.into_iter().peekable();
-    let mut inside: Vec<Line> = vec![];
+    let mut next_coming = 0;
+    let mut inside: Vec<Line> = Vec::with_capacity(16);
+    let mut cuts: Vec<f64> = Vec::with_capacity(32);
+    let mut bands: Vec<(f64, f64)> = Vec::with_capacity(32);
+    let mut across: Vec<(f64, f64, i32)> = Vec::with_capacity(16);
+    let (mut area, mut onward) = (vec![0f64; width], vec![0f64; width + 1]);
     for row in 0..height {
         let (from, to) = (top + row as f64, top + (row + 1) as f64);
-        inside.extend(std::iter::from_fn(|| {
-            coming.next_if(|line| line.from[1] < to)
-        }));
+        while next_coming < coming.len() && coming[next_coming].from[1] < to {
+            inside.push(coming[next_coming]);
+            next_coming += 1;
+        }
         inside.retain(|line| line.to[1] > from);
+        if inside.is_empty() {
+            coverage.resize(coverage.len() + width, 0);
+            continue;
+        }
         // Between these heights no line starts or ends.
-        let mut cuts = vec![from, to];
-        cuts.extend(
-            inside
-                .iter()
-                .flat_map(|line| [line.from[1], line.to[1]])
-                .filter(|y| (from..to).contains(y)),
-        );
-        cuts.sort_by(f64::total_cmp);
+        cuts.clear();
+        cuts.push(from);
+        cuts.push(to);
+        for line in &inside {
+            if line.from[1] > from && line.from[1] < to {
+                cuts.push(line.from[1]);
+            }
+            if line.to[1] > from && line.to[1] < to {
+                cuts.push(line.to[1]);
+            }
+        }
+        cuts.sort_unstable_by(f64::total_cmp);
         cuts.dedup();
-        let mut bands: Vec<_> = cuts.windows(2).map(|pair| (pair[0], pair[1])).collect();
+        bands.clear();
+        for pair in cuts.windows(2) {
+            bands.push((pair[0], pair[1]));
+        }
         // What edges cover of the pixels they cross, and of every pixel from one on.
-        let (mut area, mut onward) = (vec![0f64; width], vec![0f64; width + 1]);
+        area.fill(0.0);
+        onward.fill(0.0);
         while let Some((from, to)) = bands.pop() {
-            let mut across: Vec<_> = inside
-                .iter()
-                .filter(|line| line.from[1] <= from && line.to[1] >= to)
-                .map(|line| (line.x(from), line.x(to), line.winding))
-                .collect();
+            across.clear();
+            for line in &inside {
+                if line.from[1] <= from && line.to[1] >= to {
+                    across.push((line.x(from), line.x(to), line.winding));
+                }
+            }
             // Between crossings the lines are in their order halfway down. At a crossing itself
-            // rounding decides it.
-            across.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
+            // rounding decides it. There are few of them.
+            for i in 1..across.len() {
+                let mut j = i;
+                while j > 0 && (across[j - 1].0 + across[j - 1].1) > (across[j].0 + across[j].1) {
+                    across.swap(j - 1, j);
+                    j -= 1;
+                }
+            }
             // Lines that cross are taken above and below the crossing.
             let crossing = across.windows(2).find_map(|pair| {
                 let (above, below) = (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1);
@@ -223,7 +258,8 @@ pub fn fill(lines: &[Line], rule: Rule, within: [f64; 4]) -> Option<Mask> {
                 (above.min(below) < -1e-9 && y > from && y < to).then_some(y)
             });
             if let Some(y) = crossing {
-                bands.extend([(from, y), (y, to)]);
+                bands.push((from, y));
+                bands.push((y, to));
                 continue;
             }
             let mut winding = 0;
@@ -231,7 +267,7 @@ pub fn fill(lines: &[Line], rule: Rule, within: [f64; 4]) -> Option<Mask> {
                 Rule::NonZero => winding != 0,
                 Rule::EvenOdd => winding % 2 != 0,
             };
-            for (above, below, turn) in across {
+            for &(above, below, turn) in &across {
                 let before = winding;
                 winding += turn;
                 let sign = match (is_inside(before), is_inside(winding)) {
@@ -242,8 +278,20 @@ pub fn fill(lines: &[Line], rule: Rule, within: [f64; 4]) -> Option<Mask> {
                 let (near, far) = (above.min(below) - left, above.max(below) - left);
                 let height = sign * (to - from);
                 let past = (far.max(-1.) + 1.) as usize;
-                for (x, area) in area.iter_mut().enumerate().take(past).skip(near as usize) {
-                    *area += height * right_of(near, far, x as f64 + 1.);
+                let start = near as usize;
+                if start < past {
+                    let end = past.min(width);
+                    if far - near < 1e-9 {
+                        for (x, slot) in area.iter_mut().enumerate().take(end).skip(start) {
+                            *slot += height * (x as f64 + 1. - near).clamp(0., 1.);
+                        }
+                    } else {
+                        let width_x = far - near;
+                        for (x, slot) in area.iter_mut().enumerate().take(end).skip(start) {
+                            let e = x as f64 + 1.;
+                            *slot += height * ((held(e - near) - held(e - far)) / width_x);
+                        }
+                    }
                 }
                 onward[past.min(width)] += height;
             }
@@ -271,23 +319,16 @@ pub const ANYWHERE: [f64; 4] = [
     f64::INFINITY,
 ];
 
-/// The part of the pixel ending at `end` that is right of an edge running evenly from `near`
-/// to `far`.
-fn right_of(near: f64, far: f64, end: f64) -> f64 {
-    // The integral of a value held between 0 and 1.
-    let held = |x: f64| {
-        if x <= 0. {
-            0.
-        } else if x < 1. {
-            x * x / 2.
-        } else {
-            x - 0.5
-        }
-    };
-    if far - near < 1e-9 {
-        return (end - near).clamp(0., 1.);
+/// The integral of a value held between 0 and 1.
+#[inline]
+fn held(x: f64) -> f64 {
+    if x <= 0. {
+        0.
+    } else if x < 1. {
+        x * x / 2.
+    } else {
+        x - 0.5
     }
-    (held(end - near) - held(end - far)) / (far - near)
 }
 
 #[cfg(test)]

@@ -42,9 +42,7 @@ impl CoreLayoutDriver {
             StyleValue::Auto => LengthValue::Auto,
             StyleValue::Length(n) => LengthValue::Px(n as f32 / 64.),
             StyleValue::Points(bits) => LengthValue::Px(f32::from_bits(bits)),
-            StyleValue::Percent(bp) => {
-                LengthValue::AuthoredPercent(AuthoredPercentage::from_basis_points(bp))
-            }
+            StyleValue::Percent(bp) => LengthValue::from_basis_points(bp),
             StyleValue::Calc(c) => LengthValue::Calc(self.job.intern_calc(CalcExpression {
                 px: f64::from(c.length) / 64.,
                 fraction: 0.,
@@ -66,7 +64,8 @@ impl CoreLayoutDriver {
         id: exact_core::SlotId,
         style: &ComputedStyle,
     ) -> Result<Option<(Rc<ComputedStyle>, Rc<BoxStyle>)>, CoreFault> {
-        if self.tables.as_deref().is_some_and(|t| t.affects(id))
+        if !OUT_OF_FLOW
+            || cfg!(exact_grid_solver) && self.tables.as_deref().is_some_and(|t| t.affects(id))
             || self.observations.as_deref().is_some_and(|o| o.affects(id))
         {
             return Ok(None);
@@ -125,6 +124,9 @@ impl CoreLayoutDriver {
         from: &ComputedStyle,
         to: &ComputedStyle,
     ) -> Option<(NodeKey, BoxStyle)> {
+        if !OUT_OF_FLOW {
+            return None;
+        }
         let meta = self.nodes.find(&super::slot_key(id))?;
         let key = meta.key?;
         let pixels = |(a, b): (StyleValue, StyleValue)| a == b || a.is_pixels() && b.is_pixels();
@@ -133,7 +135,7 @@ impl CoreLayoutDriver {
             || !core::ptr::eq(&*meta.style, from)
             || to.position != 2
             || !from.insets.into_iter().zip(to.insets).all(pixels)
-            || self.tables.as_deref().is_some_and(|t| t.affects(id))
+            || cfg!(exact_grid_solver) && self.tables.as_deref().is_some_and(|t| t.affects(id))
             || self.observations.as_deref().is_some_and(|o| o.affects(id))
         {
             return None;
@@ -148,6 +150,7 @@ impl CoreLayoutDriver {
     fn grouped_length(
         &mut self,
         value: StyleValue,
+        horizontal: bool,
         mounted: impl FnOnce([i32; 3]) -> i32,
     ) -> Result<LengthValue, CoreFault> {
         let (fallback, inset) = match value {
@@ -164,8 +167,14 @@ impl CoreLayoutDriver {
         };
         let (slot, _) = self.math_slot.ok_or(CoreFault::MalformedStyle)?;
         self.observe_query(slot);
-        let minimum = self.observations.as_ref().unwrap().queries[&slot].minimum_margins;
-        let units = minimum
+        let query = &self.observations.as_ref().unwrap().queries[&slot];
+        let fallback = if horizontal && query.grouped_margin != 0 {
+            i32::from(query.grouped_margin) * 64
+        } else {
+            fallback
+        };
+        let units = query
+            .minimum_margins
             .map_or(fallback, mounted)
             .checked_add(inset)
             .ok_or(CoreFault::IntegerOverflow)?;
@@ -190,8 +199,8 @@ impl CoreLayoutDriver {
             } else if let StyleValue::ControllerMargin(part) = value {
                 // A compact section takes its share of the opening gap first.
                 // The list supplies the rest, even when the controller clears both.
-                padding[edge] = self.grouped_length(value, |[_, _, top]| {
-                    if kind == LayoutKind::Scroll {
+                padding[edge] = self.grouped_length(value, false, |[_, _, top]| {
+                    if kind.is_scroll() {
                         (top - (exact_core::layout_seam::OwnerBlock::GROUPED_GAP - part)).max(0)
                     } else {
                         top.min(part)
@@ -201,7 +210,7 @@ impl CoreLayoutDriver {
                 value,
                 StyleValue::ControllerPadding(..) | StyleValue::ReadableInset(_)
             ) {
-                padding[edge] = self.grouped_length(value, |m| m[usize::from(edge == 1)])?;
+                padding[edge] = self.grouped_length(value, true, |m| m[usize::from(edge == 1)])?;
             } else {
                 padding[edge] = self.box_length(value, false, initial)?;
             }
@@ -232,7 +241,7 @@ impl CoreLayoutDriver {
                 left: border_side(3)?,
             }
         };
-        if kind == LayoutKind::Scroll && style.flex_direction.reversed() {
+        if kind.is_scroll() && style.flex_direction.reversed() {
             return Err(CoreFault::LayoutRefused(
                 exact_core::layout_seam::LayoutRefusalKey::ReverseScroll,
             ));
@@ -243,7 +252,7 @@ impl CoreLayoutDriver {
         if style.typography().clamp > 0 && ov == [0, 0] {
             ov = [1, 1];
         }
-        if kind == LayoutKind::Scroll && !style.written(StylePropId::OVERFLOW_Y) {
+        if kind.is_scroll() && !style.written(StylePropId::OVERFLOW_Y) {
             ov[1] = 3;
         }
         let display = match style.display {
@@ -399,10 +408,10 @@ impl CoreLayoutDriver {
         }
         if style.margin != [StyleValue::Length(0); 4] {
             out.margin = [
-                self.grouped_length(style.margin[0], |m| m[2])?,
-                self.grouped_length(style.margin[1], |m| m[1])?,
+                self.grouped_length(style.margin[0], false, |m| m[2])?,
+                self.grouped_length(style.margin[1], true, |m| m[1])?,
                 self.box_length(style.margin[2], true, LengthValue::Px(0.))?,
-                self.grouped_length(style.margin[3], |m| m[0])?,
+                self.grouped_length(style.margin[3], true, |m| m[0])?,
             ];
         }
         if style.gap != [StyleValue::Length(0); 2] {
@@ -488,20 +497,18 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_form_control() {
-            let native = style.appearance != 1;
-            match kind {
+            match kind.control_kind() {
                 LayoutKind::Checkbox | LayoutKind::Switch => {
                     out.box_sizing = BoxSizing::BorderBox;
-                    if native {
-                        out.padding = [LengthValue::Px(0.); 4];
-                    }
+                    out.padding = [LengthValue::Px(0.); 4];
                 }
                 LayoutKind::Select
                 | LayoutKind::Time
                 | LayoutKind::Date
+                | LayoutKind::Dates
                 | LayoutKind::DateTimeLocal
                 | LayoutKind::Color
-                    if native && !style.written(StylePropId::BOX_SIZING) =>
+                    if !style.written(StylePropId::BOX_SIZING) =>
                 {
                     out.box_sizing = BoxSizing::BorderBox;
                 }

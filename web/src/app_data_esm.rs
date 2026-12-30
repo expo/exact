@@ -1,15 +1,19 @@
 //! Publish named TypeScript sources as browser ES modules (LLP 1208 D1/D5).
+use super::client::Client;
 use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
-use exact_js_ts_build::{GrantExport, GrantedCapabilities, MapWriter};
+use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+#[path = "app_data_erase.rs"]
+mod erase;
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
@@ -50,25 +54,34 @@ const FORBIDDEN_GLOBALS: &[&str] = &[
     "frames",
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
-    /// Local names backed by app.ts or a typed package operation.
+    /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
-    assets: BTreeMap<String, Vec<u8>>,
+    pub(super) assets: BTreeMap<String, Vec<u8>>,
     pub(crate) local_imports: bool,
+    pub(crate) client: Option<Client>,
+    pub(crate) wasm_path: Option<String>,
+    pub(crate) extra_modules: Vec<String>,
+    pub(crate) fetch_origins: Vec<String>,
 }
 
 const APP_SOURCES: &str = "exact-app-modules/index.mjs";
 
 impl AppModule {
-    pub(super) fn owned(names: Vec<String>) -> Self {
+    pub(super) fn owned(names: Vec<String>, client: Option<Client>) -> Self {
         Self {
             asset_path: APP_SOURCES.into(),
             exports: names.into_iter().collect(),
+            client,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn links_wasm(&self) -> bool {
+        self.wasm_path.is_some()
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
@@ -169,6 +182,7 @@ pub(crate) fn prepare(
     entry: &Path,
     entry_bytes: Vec<u8>,
     required_exports: &[String],
+    client: Option<Client>,
     plan: &exact_plan::Plan,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
@@ -245,15 +259,20 @@ pub(crate) fn prepare(
         };
         if !type_only {
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
-            let module =
-                transpile_and_admit(&semantic, (grants, granted), link, positions.as_mut())
-                    .map_err(|reason| {
-                        if modules.is_empty() {
-                            reason
-                        } else {
-                            format!("{name}: {reason}")
-                        }
-                    })?;
+            let module = transpile_and_admit(
+                &semantic,
+                (grants, granted),
+                client.is_some(),
+                link,
+                positions.as_mut(),
+            )
+            .map_err(|reason| {
+                if modules.is_empty() {
+                    reason
+                } else {
+                    format!("{name}: {reason}")
+                }
+            })?;
             if let (Some(maps), Some(positions)) = (&mut maps, positions) {
                 maps.push(positions.finish(&name));
             }
@@ -275,7 +294,7 @@ pub(crate) fn prepare(
         inputs.insert(name, bytes);
     }
     let account = crate::admission::auth::declared(plan);
-    let grouped = !local && !account && required.len() > 1;
+    let grouped = !local && !account && client.is_none() && required.len() > 1;
     for (index, names) in required {
         for name in names {
             if !modules[index].1.contains(&name) {
@@ -286,6 +305,11 @@ pub(crate) fn prepare(
                 .into());
             }
         }
+    }
+    if local && client.is_some() {
+        return Err(
+            "dataActor on the web cannot call a package from app.ts. Call it from Contract".into(),
+        );
     }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
@@ -306,7 +330,7 @@ pub(crate) fn prepare(
         let bundle = bundle_local_esm(&tools, &req, &linked, maps.as_mut())?;
         modules.truncate(1);
         modules[0].0 = bundle;
-    } else if account {
+    } else if account || client.is_some() {
         let paths = (0..modules.len())
             .map(|i| format!("m{i}.mjs"))
             .collect::<Vec<_>>();
@@ -315,7 +339,12 @@ pub(crate) fn prepare(
             .zip(&modules)
             .map(|(path, (js, _))| (path.as_str(), js.as_bytes()));
         let tools = super::types::required(root)?;
-        let bundle = exact_js_ts_build::account_esm(&tools, "m0.mjs", graph, maps.as_mut())?;
+        let factory = match client {
+            Some(_) => Factory::Client,
+            None => Factory::Login,
+        };
+        let bundle =
+            exact_js_ts_build::factory_esm(&tools, factory, "m0.mjs", graph, maps.as_mut())?;
         modules.truncate(1);
         modules[0].0 = String::from_utf8(bundle).map_err(|e| e.to_string())?;
     }
@@ -348,12 +377,14 @@ pub(crate) fn prepare(
         AppModule {
             asset_path: path(0),
             local_imports: local,
+            client,
             exports: required_exports.iter().cloned().collect(),
             assets: modules
                 .into_iter()
                 .enumerate()
                 .map(|(i, (js, _))| (path(i), js.into_bytes()))
                 .collect(),
+            ..AppModule::default()
         },
     ))
 }
@@ -534,6 +565,8 @@ fn check_object_pattern_purity(
 fn transpile_and_admit(
     semantic: &oxc_semantic::Semantic<'_>,
     (grants, granted): (GrantedCapabilities, Option<GrantExport>),
+    // The module keeps its state, and has the names that the build binds to its host.
+    client: bool,
     mut resolve_import: impl FnMut(&str, Vec<String>) -> Result<String, String>,
     positions: Option<&mut MapWriter>,
 ) -> Result<(String, BTreeSet<String>), String> {
@@ -590,6 +623,7 @@ fn transpile_and_admit(
             ast::Statement::ExportDefaultDeclaration(_) => {
                 return Err("app.ts must use named exports matching Contract resources".into());
             }
+            ast::Statement::VariableDeclaration(_) if client => {}
             ast::Statement::VariableDeclaration(decl) => {
                 check_top_const_decls(decl, &mut consts)?;
             }
@@ -597,6 +631,9 @@ fn transpile_and_admit(
                 ast::Declaration::TSTypeAliasDeclaration(_)
                 | ast::Declaration::TSInterfaceDeclaration(_) => {
                     edits.push((decl.span, String::new()));
+                }
+                ast::Declaration::FunctionDeclaration(f) if f.body.is_none() => {
+                    edits.push((decl.span, ";".into()));
                 }
                 ast::Declaration::FunctionDeclaration(f) => {
                     if let Some(id) = &f.id {
@@ -608,7 +645,7 @@ fn transpile_and_admit(
                     if granted.as_ref().is_some_and(|g| g.range.start == start) {
                         // Its value has been read, so it is constant.
                         consts.insert("grants".to_owned());
-                    } else {
+                    } else if !client {
                         check_top_const_decls(v, &mut consts)?;
                     }
                     for d in &v.declarations {
@@ -649,10 +686,8 @@ fn transpile_and_admit(
                 }
             }
             ast::Statement::TSTypeAliasDeclaration(_)
-            | ast::Statement::TSInterfaceDeclaration(_) => {
-                edits.push((stmt.span(), String::new()));
-            }
-            ast::Statement::FunctionDeclaration(_)
+            | ast::Statement::TSInterfaceDeclaration(_)
+            | ast::Statement::FunctionDeclaration(_)
             | ast::Statement::ClassDeclaration(_)
             | ast::Statement::EmptyStatement(_) => {}
             ast::Statement::TSEnumDeclaration(_)
@@ -663,6 +698,7 @@ fn transpile_and_admit(
             | ast::Statement::TSNamespaceExportDeclaration(_) => {
                 return Err("unsupported TypeScript declaration in app.ts".into());
             }
+            _ if client => {}
             _ => {
                 return Err(
                     "top-level executable statements are forbidden in pure app.ts modules".into(),
@@ -675,7 +711,9 @@ fn transpile_and_admit(
 
     for (name, refs) in scoping.root_unresolved_references() {
         let ident = name.as_str();
-        if !FORBIDDEN_GLOBALS.contains(&ident) {
+        if !FORBIDDEN_GLOBALS.contains(&ident)
+            || client && matches!(ident, "WebSocket" | "setTimeout" | "setInterval")
+        {
             continue;
         }
         let granted = |&id| {
@@ -713,6 +751,7 @@ fn transpile_and_admit(
     }
 
     for node in semantic.nodes().iter() {
+        erase::types(&mut edits, semantic, node);
         match node.kind() {
             AstKind::StaticMemberExpression(m) => {
                 if is_math_ident(&m.object) && m.property.name == "random" {
@@ -830,29 +869,6 @@ fn transpile_and_admit(
             AstKind::ImportExpression(_) => {
                 return Err("dynamic import is forbidden in app.ts".into());
             }
-            AstKind::TSTypeAnnotation(_)
-            | AstKind::TSTypeParameterDeclaration(_)
-            | AstKind::TSTypeParameterInstantiation(_) => edits.push((node.span(), String::new())),
-            AstKind::TSAsExpression(e) => erase_suffix(&mut edits, e.expression.span(), e.span),
-            AstKind::TSSatisfiesExpression(e) => {
-                erase_suffix(&mut edits, e.expression.span(), e.span)
-            }
-            AstKind::TSNonNullExpression(e) => {
-                erase_suffix(&mut edits, e.expression.span(), e.span)
-            }
-            AstKind::TSTypeAssertion(e) => {
-                edits.push((
-                    Span::new(e.span.start, e.expression.span().start),
-                    String::new(),
-                ));
-            }
-            AstKind::FormalParameter(param) if param.optional => {
-                let tail = Span::new(param.pattern.span().end, param.span.end);
-                if let Some(offset) = tail.source_text(source).find('?') {
-                    let at = tail.start + offset as u32;
-                    edits.push((Span::new(at, at + 1), String::new()));
-                }
-            }
             _ => {}
         }
     }
@@ -863,13 +879,9 @@ fn transpile_and_admit(
     let js_alloc = oxc_allocator::Allocator::default();
     let check = oxc_parser::Parser::new(&js_alloc, &js, SourceType::mjs()).parse();
     if let Some(error) = check.diagnostics.first() {
-        return Err(format!("transpiled app.ts is not valid ESM: {error}"));
+        return Err(format!("app.ts has syntax that the web cannot turn into JavaScript, such as an enum or a parameter property: {error}"));
     }
     Ok((js, exports))
-}
-
-fn erase_suffix(edits: &mut Vec<(Span, String)>, inner: Span, outer: Span) {
-    edits.push((Span::new(inner.end, outer.end), String::new()));
 }
 
 fn apply_edits(
@@ -1029,6 +1041,25 @@ pub(crate) fn request_id(plan: &Plan) -> &'static str {
     )
 }
 
+// An owned source gets a private copy of each list, including those inside
+// records. Compare only the immutable Contract inputs, never the module's copy.
+fn reuse_inputs(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.facts.app_module.has_owned_sources()
+        && !crate::admission::auth::declared(plan)
+        && plan.resource_pages.is_empty()
+        && row.each.is_empty()
+        && resource(plan, row)
+        && plan.sources.iter().any(|s| {
+            s.name == row.source
+                && s.params.iter().any(|p| {
+                    matches!(
+                        plan.type_(plan.source_params[p.0 as usize].ty).kind,
+                        TypeKind::List | TypeKind::Record
+                    )
+                })
+        })
+}
+
 /// Emit the `resources[i]` table entry for a resource backed by `app.ts` ESM.
 pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
     if !row.each.is_empty() {
@@ -1036,7 +1067,17 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     }
     let initial = crate::resource::sources::resource(plan, row)?;
     let source_name = plan.str(row.source);
-    let encoded_args = arguments(plan, row)?;
+    let args = if reuse_inputs(plan, row) {
+        let raw = request_arguments(plan, row, false)?;
+        let indexed = request_arguments(plan, row, true)?;
+        let encoded = source_arguments(plan, source_name, &indexed)?;
+        format!(
+            "rawArgs:()=>[{}],args(args=this.rawArgs()){{return [{encoded}]}}",
+            raw.join(",")
+        )
+    } else {
+        format!("args:()=>[{}]", arguments(plan, row)?)
+    };
     let gates = crate::resource::sources::gates(plan, row)?;
     let app = crate::resource::sources::app_reply(plan, row);
     let decode = crate::resource::sources::decode_app(plan, row.ty, plan.str(row.name), app)?;
@@ -1058,7 +1099,7 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     };
     let gate = crate::mutation::resource_gate(&gates, &initial);
     Ok(format!(
-        "{{appEsm:{},{deferred}value:{initial},pending:false,failed:false,failure:null,active:null,args:()=>[{encoded_args}],lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
+        "{{appEsm:{},{deferred}value:{initial},pending:false,failed:false,failure:null,active:null,{args},lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
         quote(source_name),
         gate,
         quote(source_name),
@@ -1145,14 +1186,16 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned {
+    let (stream, retire_stream, start) = if owned || module.client.is_some() {
+        let stream =
+            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
         (
-            include_str!("source-stream.js"),
+            crate::routes::select_template(&stream, "client", module.client.is_some()),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
     } else {
-        ("", "", "settle(true,v)")
+        (String::new(), "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
@@ -1197,14 +1240,18 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     } else {
         (
-            if owned {
+            if module.client.is_some() {
+                "false"
+            } else if owned {
                 "$appMod&&$appMod[fnName]?.pure===true"
             } else if has_provider || !plan.resource_pages.is_empty() {
                 "$appMod&&!row.afterPages"
             } else {
                 "$appMod"
             },
-            if account {
+            if let Some(client) = &module.client {
+                client.runtime(plan, owned, loader, &load)
+            } else if account {
                 format!("function {loader}(){{\
                   const gen=accountGen;\
                   return $appModP??={load}.then(m=>{{accountStill(gen);return $appMod=m}}).catch(e=>{{if(gen===accountGen)$appModP=null;throw e;}});\
@@ -1213,7 +1260,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                 format!("function {loader}(){{return $appMod?Promise.resolve($appMod):($appModP??={load}.then(m=>($appMod=m)).catch(e=>{{$appModP=null;throw e;}}));}}")
             },
             "",
-            String::new(),
+            pick(module.client.is_some(), ",true").to_owned(),
         )
     };
     let keeps_records = plan.facts.keeps_records.get()
@@ -1230,6 +1277,17 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let fields = optional(crate::resource::sources::app_records(plan), || {
         crate::resource::sources::engine_words(plan, crate::resource::sources::APP_FIELDS.into())
     });
+    // The snapshot restores the inputs with lastKey on a refused turn.
+    let (forget, prepare) = if plan.resources.iter().any(|r| reuse_inputs(plan, r)) {
+        ("row.previousArgs=null;", concat!(
+            "const raw=row.rawArgs?.();",
+            "if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;",
+            "const args=row.args(raw),key=JSON.stringify(args);",
+            "if(raw)row.previousArgs=raw;"
+        ))
+    } else {
+        ("", "const args=row.args(),key=JSON.stringify(args);")
+    };
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
@@ -1243,8 +1301,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              const row=resources[i];\
              if(!row.appEsm)continue;\
              const enabled=row.gate();\
-             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;row.seq={retired};continue;}}\
-             const args=row.args(),key=JSON.stringify(args);\
+             if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;{forget}row.seq={retired};continue;}}\
+             {prepare}\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
              esmChanged=true;row.enabled=true;row.lastKey=key;\
              const seq=row.seq={id},fnName=row.appEsm;\
@@ -1380,7 +1438,13 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         } else if runtime.contains("forced.clear();}") {
             runtime = runtime.replacen("forced.clear();}", "appEsmSync();forced.clear();}", 1);
         }
+        let resets = plan.facts.app_module.client.is_some() && super::client::resets(plan);
         runtime.after("function release(){", "appEsmRelease();")?;
+        if resets {
+            runtime.after("function release(){", "$clientTurn();")?;
+            runtime.after("function snapshot(){return {", "client:$clientReset,")?;
+            runtime.after("function putBack(saved){", "$clientReset=saved.client;")?;
+        }
         // Each gate pass starts a fresh queue. A synchronous turn during commit
         // must return the enclosing turn's jobs after releasing its own. A routed
         // blur skips release and joins its jobs to the enclosing turn instead.

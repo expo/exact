@@ -190,6 +190,10 @@ pub fn posted(event: AndroidEvent) -> Posted<DeviceEvent> {
             at,
             event: DeviceEvent::Pad(device as u32, Pad::Left),
         },
+        AndroidEvent::Shake { at } => Posted::Device {
+            at,
+            event: DeviceEvent::Shake,
+        },
         AndroidEvent::Key { at, code, down } => Posted::Device {
             at,
             event: DeviceEvent::Key(code.into(), down),

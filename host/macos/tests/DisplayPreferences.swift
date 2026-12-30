@@ -1,6 +1,7 @@
 // The app reads four of the settings and no colour scheme.
 private let readsWindowContent = false
 private let readsScreen = false
+private let readsOrientation = false
 private let readsNativeChain = false
 private let readsFullscreen = false
 private let readsScreenReader = false

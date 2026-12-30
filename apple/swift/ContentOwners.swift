@@ -123,12 +123,23 @@ extension OwnerReport {
 }
 
 @MainActor func flushOwnerLayout(_ host: SessionView, _ revision: Revision) -> Bool {
+  var replacement = false
   for entry in revision.entries {
-    guard let page = host.controllers[entry.visit], host.isPushing(page),
+    guard let page = host.controllers[entry.visit],
       let content = page.viewIfLoaded as? SceneContent
     else { continue }
-    OwnerReport.forContent(content).deliver(content)
+    if host.isPushing(page) {
+      OwnerReport.forContent(content).deliver(content)
+    } else if !replacement, entry.modal_group == 0, host.snapshot?.header.whole == 0,
+      let nav = page.navigationController, nav.topViewController === page,
+      nav.transitionCoordinator == nil, content.window != nil
+    {
+      let report = OwnerReport.forContent(content)
+      replacement = report.pending && report.lastLayout == nil
+    }
   }
+  // Publishing can acknowledge this revision. Deliver every push before measuring the new page.
+  if replacement { host.publishLayout() }
   return host.pendingPushOwner != nil
 }
 

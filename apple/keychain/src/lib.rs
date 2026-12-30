@@ -6,6 +6,8 @@
 mod guard;
 mod kept;
 mod lease;
+#[cfg(feature = "live-queries")]
+mod queries;
 #[cfg(target_vendor = "apple")]
 mod security;
 mod unlocks;
@@ -17,6 +19,8 @@ pub use lease::keep_readable_with;
 pub use lease::{
     create_private, identity, keep_readable, open_directory, open_lease_directory, open_lease_file,
 };
+#[cfg(feature = "live-queries")]
+pub use queries::KeptQueries;
 #[cfg(target_vendor = "apple")]
 pub use security::Security;
 pub use unlocks::Unlocks;

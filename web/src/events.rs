@@ -5,8 +5,8 @@ use crate::control_emission::{
 };
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[path = "events/selection.rs"]
-mod selection;
-pub(crate) use selection::{selects_formats, selects_source, selects_tables, source_selection};
+pub(crate) mod selection;
+pub(crate) use selection::{selects_formats, selects_source, selects_tables};
 pub(crate) use wanted::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -67,6 +67,8 @@ pub(crate) struct Lowered {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
     Lowered(Lowered),
+    /// Native drag boundaries have no browser event. Drop these bindings before selecting script.
+    Inert,
     Refused(&'static str),
 }
 
@@ -235,12 +237,34 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::ExactDetentChange => Disposition::Refused("Remove -exact-detent-change and use responsive layout or display the requested stop."),
         E::Accessibilityfocuschange => Disposition::Refused("The web does not expose screen reader focus to a page. Remove `accessibilityfocuschange` and keep the controls on screen."),
-        E::Scrolldragstart => Disposition::Refused("The web does not send `scrolldragstart`. Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag."),
-        E::Scrolldragend => Disposition::Refused("The web does not send `scrolldragend`. Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation."),
+        E::Scrolldragstart | E::Scrolldragend => Disposition::Inert,
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
         E::Longpress => Disposition::Lowered(Lowered { dom: "longpress", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
     }
 }
+pub(crate) fn omit_inert(plan: &mut Plan) {
+    let inert = |h: &HandlersRow| matches!(disposition(h.event), Disposition::Inert);
+    if !plan.handlers.iter().any(inert) {
+        return;
+    }
+    // Map both ends of each node's handler range into the compacted table.
+    let mut offsets = Vec::with_capacity(plan.handlers.len() + 1);
+    let mut kept = 0;
+    plan.handlers.retain(|h| {
+        offsets.push(kept);
+        let keep = !inert(h);
+        kept += u32::from(keep);
+        keep
+    });
+    offsets.push(kept);
+    for node in plan.nodes.to_mut() {
+        let range = &mut node.handlers;
+        let start = offsets[range.start as usize];
+        range.len = offsets[(range.start + range.len) as usize] - start;
+        range.start = start;
+    }
+}
+
 pub(crate) fn admit(kind: EventKind) -> Result<Lowered, String> {
     admit_for(kind, false)
 }
@@ -250,6 +274,7 @@ pub(crate) fn admit_for(kind: EventKind, window: bool) -> Result<Lowered, String
     }
     match disposition(kind) {
         Disposition::Lowered(row) => Ok(row),
+        Disposition::Inert => Err(format!("{kind:?} has no browser listener")),
         Disposition::Refused(reason) => Err(reason.into()),
     }
 }
@@ -322,6 +347,20 @@ pub(crate) fn on_node(
     mut row: Lowered,
 ) -> Result<Lowered, String> {
     let node = plan.node(id);
+    if kind == EventKind::Hover
+        && node
+            .handlers
+            .iter()
+            .any(|id| plan.hover_pointer(plan.handler(id)))
+    {
+        row.carried = if node.node_type == exact_kernel_style::NodeType::Text as u8
+            && plan.names_character()
+        {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e,true)"])
+        } else {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e)"])
+        };
+    }
     let html = || exact_core_plan::paste_html_required(plan);
     if kind == EventKind::Paste {
         row.carried = Carried::Paste(html());
@@ -659,6 +698,7 @@ pub(crate) fn runtime_for_plan(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
+    hosted: bool,
 ) -> String {
     runtime_for(
         &kinds(plan),
@@ -680,6 +720,7 @@ pub(crate) fn runtime_for_plan(
             pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
+            hosted,
             formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
@@ -693,6 +734,7 @@ pub(crate) fn runtime_for_plan(
             paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
             drop_tokens: DropTokens::of(plan),
+            hover_pointer: plan.handlers.iter().any(|h| plan.hover_pointer(h)),
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -736,7 +778,9 @@ fn runtime_for(
     let mut removal = String::new();
     removal.push_if(kinds.contains(&EventKind::Wheel), include_str!("wheel.js"));
     let resize = kinds.contains(&EventKind::Resize);
-    removal.push_if(resize, include_str!("resize.js"));
+    if resize {
+        removal.push_str(&compact_script(include_str!("resize.js")));
+    }
     let truncation = kinds.contains(&EventKind::Truncationchange);
     if truncation {
         removal.push_str(&compact_script(include_str!("truncation.js")));
@@ -747,12 +791,17 @@ fn runtime_for(
         let intersect = select_template(intersect, "windows", hooks.window_rows);
         removal.push_str(&compact_script(&intersect));
     }
-    if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
+    if pointers
+        || (hover && hooks.hover_pointer)
+        || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu))
+    {
         let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
+        let payload = payload.replace("/*optional*/", &hooks.pointer_fields);
+        let payload = select_template(&payload, "hover", hover && hooks.hover_pointer);
         let payload = select_template(&payload, "character", hooks.character);
         let payload = select_template(&payload, "primary", hooks.primary);
-        removal.push_str(&payload.replace("/*optional*/", &hooks.pointer_fields));
+        removal.push_str(&payload);
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     if pointers {
@@ -1048,6 +1097,7 @@ fn runtime_for(
             hooks.source_selection,
         );
         let selection = select_template(&selection, "range", hooks.ranges);
+        let selection = select_template(&selection, "hosted", hooks.hosted);
         removal.push_str(&select_template(&selection, "formats", hooks.formats));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
@@ -1091,7 +1141,12 @@ fn runtime_for(
         out.push_str("});return;}");
     }
     if kinds.contains(&EventKind::Scrollsnapchange) {
-        removal.push_str(&compact_script(include_str!("snap-change.js")));
+        let script = include_str!("snap-change.js");
+        removal.push_str(&compact_script(&select_template(
+            script,
+            "marks",
+            hooks.window_snaps,
+        )));
         out.push_str("if(row.event[0]==='scrollsnapchange'){attachSnap(n,run);return;}");
     }
     if kinds.contains(&EventKind::Refresh) {
@@ -1163,11 +1218,12 @@ fn runtime_for(
         out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
     }
     let drag = drags(kinds);
-    removal.push_str(
-        &hooks
-            .drop_tokens
-            .scripts(hooks.drag_record, drag, hooks.inert),
-    );
+    removal.push_str(&hooks.drop_tokens.scripts(
+        hooks.drag_record,
+        drag,
+        hooks.cancel_drag_entry,
+        hooks.inert,
+    ));
     if drag {
         out.push_str("if(row.event[0]==='dragenter'||row.event[0]==='dragleave'){(n._drag??={})[row.event[0]]=run;return;}");
     }
@@ -1325,6 +1381,7 @@ pub(crate) fn wire(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
+    hosted: bool,
 ) -> Result<String, String> {
     let helper = runtime_for_plan(
         plan,
@@ -1335,6 +1392,7 @@ pub(crate) fn wire(
         fieldset,
         popover_toggles,
         inert,
+        hosted,
     );
     if helper.is_empty() {
         return Ok(runtime.into());
@@ -1365,11 +1423,11 @@ pub(crate) fn row_wire(
 ) -> Result<(String, String), String> {
     let helper = runtime_for(kinds, multi, false, cold, routed, rows);
     let mut click = rows.click.to_owned();
+    click.push_if(rows.native_views, "if(!row.nativeView)");
     click.push_if(
-        rows.retain_events,
+        rows.retain_events || rows.native_views,
         "if(node.onclick!==(row.press?node._door:null))",
     );
-    click.push_if(rows.native_views, "if(!row.nativeView)");
     click.push_str("node.onclick=row.press?node._door:null;");
     if rows.native_views || rows.file_input || kinds.iter().any(|kind| multi || extended(*kind)) {
         click = attachment(multi, &click, rows.retain_events, rows.native_views);

@@ -380,7 +380,13 @@ has_native_views=0
 has_local_calls=0
 has_app_http=0
 rust_queries=0
+has_motion_results=1
+gestures=0
 {flags}
+if grep -q MotionResultsNative "$stage/jni.map" || echo "$rustflags" | grep -q exact_motion_tracks; then
+    echo "a motion with no gesture player exported its track reader" >&2
+    exit 1
+fi
 set -u
 android_lock="$storage/android.lock"
 world_lock="$storage/world.lock"
@@ -404,7 +410,7 @@ if "build-queries" in sys.argv:
     assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
     # Cargo runs in the data crate, but the target belongs to the caller.
     assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
-    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
+    assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-motion-results-queries.map"]
     assert "exact_rust_sources" in flags
     assert "link-arg=-Wl,--icf=all" in flags
     assert "link-arg=-Wl,--pack-dyn-relocs=android+relr" in flags
@@ -434,8 +440,11 @@ chmod +x probe.py
 (
 export CARGO_TARGET_DIR="target/custom build"
 rust_queries=1
+gestures=1
 set +u
 {flags}
+grep -q MotionResultsNative "$stage/jni.map"
+echo "$rustflags" | grep -q exact_motion_tracks
 set -u
 query_library
 )
@@ -950,9 +959,12 @@ rust_queries=0
 has_pan=0
 has_route_sheets=0
 has_native_views=0
+has_native_slots=0
 has_local_calls=0
 has_quiet_push=0
 has_uniform=0
+installed=0
+export_kit=
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0
@@ -960,6 +972,7 @@ has_accent_color=0
 has_head=0
 has_caret_color=0
 has_images=0
+has_source_pictures=0
 has_image_events=0
 case "$3" in
     image) has_images=1 ;;
@@ -967,6 +980,10 @@ case "$3" in
     general) use_core=0 ;;
     routed) has_route_sheets=1 ;;
     image-events) has_images=1; has_image_events=1 ;;
+    view-signed) has_native_views=1; has_delivery=1 ;;
+    view-collection) has_native_views=1; has_collection=1 ;;
+    view-kit) has_native_views=1; export_kit=kit ;;
+    children-signed) has_native_views=1; has_native_slots=1; has_delivery=1 ;;
 esac
 case "$3" in
     chart) bound="bound_shapes=1 bound_dashes=0 bound_outlines=1 vector_loops=1" ;;
@@ -1015,7 +1032,7 @@ esac
 links=""
 stub_gestures=0
 {selection}
-echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets $rustflags"
+echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data route_sheets=$has_route_sheets native_slots=$has_native_slots $rustflags"
 "#
     );
     let select = |profile, root, gestures, assets, backdrop| {
@@ -1139,6 +1156,19 @@ echo "$stub_gestures tap_positions=$tap_positions image_data=$has_image_data rou
             "{assets}"
         );
     }
+    // The check of the APK asks only the plan whether the host places children in native views.
+    for (assets, profile, children) in [
+        ("view-signed", "release", false),
+        ("view-collection", "release", false),
+        ("view-kit", "host-dev", false),
+        ("children-signed", "release", true),
+    ] {
+        let out = select(profile, "text_root=0", "gestures=0", assets, plain);
+        assert!(out.status.success(), "{out:?}");
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert!(!flags.contains("--cfg exact_core_product "), "{assets}");
+        assert_eq!(flags.contains("native_slots=1"), children, "{assets}");
+    }
     for (assets, shapes, dashes, outlines, loops) in [
         ("chart", true, false, true, true),
         ("gauge", true, true, false, false),
@@ -1255,7 +1285,17 @@ echo "$f"
             "has_reveal_results",
             "lists/RevealResults.kt",
         ),
+        (
+            "MotionResultsStub.kt",
+            "has_motion_results",
+            "motion/MotionResults.kt",
+        ),
         ("ImageFadeStub.kt", "has_image_fade", "paint/ImageFade.kt"),
+        (
+            "SourcePicturesStub.kt",
+            "has_source_pictures",
+            "images/SourcePictures.kt",
+        ),
         (
             "ScrollZoomStub.kt",
             "has_scroll_zoom",
@@ -1307,6 +1347,11 @@ echo "$f"
             "dialogs/SheetStops.kt",
         ),
         (
+            "NativeSlotsStub.kt",
+            "has_native_slots",
+            "slots/NativeSlots.kt",
+        ),
+        (
             "PageKeyframesStub.kt",
             "has_page_keyframes",
             "motion/PageKeyframes.kt",
@@ -1316,6 +1361,11 @@ echo "$f"
             "has_route_sheets",
             "dialogs/RouteSheets.kt",
         ),
+        (
+            "LayerPlacesStub.kt",
+            "has_point_reads",
+            "dialogs/LayerPlaces.kt",
+        ),
         ("NodeViewsStub.kt", "has_keyboard", "order/NodeViews.kt"),
         ("NodeViewsStub.kt", "has_frames", "order/NodeViews.kt"),
     ] {
@@ -1324,6 +1374,7 @@ echo "$f"
                 .args(["-c", &select])
                 .env("base", base)
                 .envs(["has_keyboard", "has_frames"].map(|f| (f, "0")))
+                .env("has_dialogs", "1")
                 .env(flag, value)
                 .output()
                 .unwrap();

@@ -208,7 +208,9 @@ pub(super) fn standalone(
     page: bool,
 ) -> Result<(), String> {
     let allowed = |name: &str| {
-        name == "exactViewport" || (page && name == "exactPage") || status(name, timed)
+        matches!(name, "exactViewport" | "exactGeometry" | exact_plan::FRAMES)
+            || (page && name == "exactPage")
+            || status(name, timed)
     };
     let sources = p.sources.iter().map(|s| p.str(s.name));
     let read = sources.chain(p.resources.iter().map(|r| p.str(r.source)));

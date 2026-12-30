@@ -4,7 +4,7 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 113] = [
+const SEEDS: [(&str, &str, &str); 127] = [
     ("mid_selection", "anchor = boundary(start)", "anchor = start"),
     ("mid_mark", "val high = boundary(maxOf(start, end))", "val high = maxOf(start, end)"),
     ("mid_replace", "commitRange(boundary(minOf(start, end)),", "commitRange(minOf(start, end),"),
@@ -33,6 +33,20 @@ const SEEDS: [(&str, &str, &str); 113] = [
     ("wrong_units", "delete(before, after, true)", "delete(after, before, false)"),
     ("lost_enter", "commitText(\"\\n\", 1)", "true"),
     ("lost_exit", "hovered = at", "hovered = null"),
+    ("lost_layout", "surface.key(code, key, meta, true)", "surface.key(code, code, meta, true)"),
+    ("lost_modifiers", "surface.key(old.code, old.key, meta, false)", "surface.key(old.code, old.key, 0, false)"),
+    ("alt_stays", "event.unicodeChar != 0", "false"),
+    ("takes_meta", "val claims = !event.isMetaPressed", "val claims = true"),
+    ("unnamed_key", "if (code.isEmpty()) null else reader.keyOf(event)", "reader.keyOf(event) ?: \"\""),
+    ("lost_release", " || event.repeatCount == 0)", ")"),
+    ("lost_accent", "accent = character and", "accent = 0 and"),
+    ("chord_takes_accent", "if (chord) return String(Character.toChars(character))", ""),
+    ("refused_key_takes_accent", "            reader.accent = accent\n", ""),
+    ("tab_stays", "event.keyCode == KeyEvent.KEYCODE_TAB && event.isCtrlPressed", "false"),
+    ("button_and_canvas", "if (page.isFocused) blur(0)", "Unit"),
+    ("wheel_modifiers", "/ page.density, event.metaState)", "/ page.density, 0)"),
+    ("late_key", "!event.isMetaPressed && page.surfaces.any { it.input.key(event) } || super", "super"),
+    ("chord_twice", "!event.isMetaPressed && page.surfaces", "page.surfaces"),
     ("page_key", "!focused || !page.isFocused", "!page.isFocused"),
     ("back_touch", "page.predictiveBackTakes(event)", "false"),
     ("page_hears_all", "page.handleTouch(event, hit.scrolling())", "page.handleTouch(event, null)"),
@@ -250,6 +264,7 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         "Context",
         "Graphics",
         "Json",
+        "KeyEvent",
         "Keyboard",
         "Layout",
         "Log",
@@ -260,6 +275,7 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
     let sources = [
         hybrid.join(HOST),
         hybrid.join("app/src/main/java/exact/android/world/SurfaceKeyboard.kt"),
+        hybrid.join("app/src/main/java/exact/android/keyboard/KeyNames.kt"),
         hybrid.join("app/src/main/java/exact/android/texture/TextureHolder.kt"),
         doubles.join("Host.kt"),
         doubles.join("SurfaceHostTest.kt"),
@@ -284,7 +300,7 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
             .args(sources.iter().map(|(path, _)| path));
         for &(name, from, to) in seeds {
             assert_eq!(
-                sources[..3]
+                sources[..4]
                     .iter()
                     .map(|(_, s)| s.matches(from).count())
                     .sum::<usize>(),
@@ -296,7 +312,7 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
             fs::create_dir(&copies).unwrap();
             for (index, (path, source)) in sources.iter().enumerate() {
                 let package = format!("package exact.android.{name}\n");
-                let to = if index < 3 { to } else { from };
+                let to = if index < 4 { to } else { from };
                 let seeded = source.replacen(from, to, 1);
                 let staged = copies.join(path.file_name().unwrap());
                 let seeded = seeded.replacen("package exact.android\n", &package, 1);
@@ -351,6 +367,7 @@ fn surface_glyphs_use_the_page_fonts_and_encode_the_bitmap() {
                     "Android",
                     "Context",
                     "Graphics",
+                    "KeyEvent",
                     "Keyboard",
                     "Log",
                     "Surface",

@@ -10,6 +10,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     let dialogs_path = tmp.path().join("Dialogs.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("dialog_anchor");
+    fs::write(tmp.path().join("ExactShareReads.json"), r#"["app:/data"]"#).unwrap();
 
     fs::write(
         &anim_path,
@@ -18,7 +19,11 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     .unwrap();
     fs::write(&dialogs_path, &dialogs_src).unwrap();
     let excerpt = include_str!("../ExcerptShare.swift");
-    let harness = [DIALOG_TYPES, ALERT_ANCHOR_HARNESS, excerpt].concat();
+    let paint = include_str!("../../../appearance/SessionAppearance.swift")
+        .lines()
+        .find(|line| line.contains("func shareLayer("))
+        .unwrap();
+    let harness = [DIALOG_TYPES, ALERT_ANCHOR_HARNESS, excerpt, paint].concat();
     fs::write(&harness_path, harness).unwrap();
 
     // Verify Dialogs.swift never attaches popoverPresentationController to `.alert` (`r.kind == 0`),

@@ -127,7 +127,7 @@ pub(crate) fn frame(plan: &Plan, code: Code, scope: &Scope) -> Option<u64> {
     enabled(plan).then_some(())?;
     let depth = entry_depth(plan, code)?;
     entries(plan, scope.frame_region(depth)?, true)?;
-    Some(depth + u64::from(scope.shift()))
+    Some(scope.frame_offset(plan, depth) as u64)
 }
 
 pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
@@ -399,57 +399,70 @@ pub(crate) fn capture_nodes(
 }
 
 fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
-    let repeated = |id| {
-        plan.region(id).kind == RegionKind::Each
-            && !router_tabs(plan, id)
-            && entry_tabs(plan, id).is_none()
-    };
+    let ordinary = |id| !router_tabs(plan, id) && entry_tabs(plan, id).is_none();
     if places.iter().any(|&(_, arm)| plan.in_keyed_fill(arm)) {
         return true;
     }
     if shown == 1 {
-        let mut regions = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
-        return regions.any(|(_, id)| repeated(id));
+        let mut regions = places.iter().flat_map(|&(_, arm)| plan.repeat_regions(arm));
+        return regions.any(ordinary);
     }
     // With several paths, also check repeated siblings under any shared parent.
-    let mut parents = std::collections::HashSet::new();
-    for &(at, _) in places {
-        let path = crate::mode::ancestry(plan, at);
-        for parent in path.map(Some).chain([None]) {
-            if !parents.insert(parent) {
-                break;
-            }
-        }
-    }
+    let path = |&(at, _): &Place| crate::mode::ancestry(plan, at).map(Some).chain([None]);
+    let parents: std::collections::HashSet<_> = places.iter().flat_map(path).collect();
     !parents.is_empty()
         && plan.regions.iter().enumerate().any(|(i, row)| {
-            repeated(RegionsId(i as u32))
+            row.kind == RegionKind::Each
+                && ordinary(RegionsId(i as u32))
                 && parents.contains(&dom_parent(plan, row.parent, row.arm))
         })
 }
 
-pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
+const MIN_SCROLL_GROUP: usize = 5;
+
+// Test a common prefix before the alternatives that imply it. The browser
+// can then reject a branch without trying every scroll box in that branch.
+fn scroll_keys(keys: &[(String, String)], depth: usize) -> String {
     let mut selectors = Vec::new();
+    for group in keys.chunk_by(|a, b| a.0.get(..depth) == b.0.get(..depth)) {
+        match group[0].0.get(..depth) {
+            Some(prefix) if group.len() >= MIN_SCROLL_GROUP => {
+                let inner = scroll_keys(group, depth + 1);
+                selectors.push(format!("[data-k^={prefix}]:is({inner})"));
+            }
+            _ => selectors.extend(group.iter().map(|(_, selector)| selector.clone())),
+        }
+    }
+    selectors.join(",")
+}
+
+pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> String {
+    let mut keys = Vec::new();
     for &id in kinds {
-        if id == 0 || id * 10 >= plan.nodes.len() {
-            selectors.push(format!("[data-k^=n{id}]"));
+        let selector = if id == 0 || id * 10 >= plan.nodes.len() {
+            format!("[data-k^=n{id}]")
         } else {
-            selectors.push(format!(r#"[data-k=n{id}],[data-k^="n{id}["]"#));
             // A slot's content belongs to the component that wrote it.
             let arms = plan.lexical_arms(plan.nodes.get(id).unwrap().arm);
             let shared = |arm| plan.component_defs.iter().any(|def| def.arm == arm);
-            if arms.iter().any(|(arm, _)| shared(*arm)) {
-                selectors.push(format!(r#"[data-k^="n{id}:"]"#));
-            }
-        }
+            let slot = optional(arms.iter().any(|(arm, _)| shared(*arm)), || {
+                format!(r#",[data-k^="n{id}:"]"#)
+            });
+            format!(r#"[data-k=n{id}],[data-k^="n{id}["]{slot}"#)
+        };
+        keys.push((format!("n{id}"), selector));
         if crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Markup) {
-            selectors.push(format!("[data-k^=m{id}-]"));
+            keys.push((format!("m{id}"), format!("[data-k^=m{id}-]")));
         }
     }
-    if selectors.is_empty() {
-        selectors.push(":not(*)".to_owned());
+    if keys.len() >= MIN_SCROLL_GROUP {
+        keys.sort_unstable();
     }
-    let selector = selectors.join(",");
+    let selector = if keys.is_empty() {
+        ":not(*)".to_owned()
+    } else {
+        scroll_keys(&keys, 2)
+    };
     if literal {
         format!(":is({selector}):not([hidden],[inert],:scope :is([hidden],[inert]) *)")
     } else {
@@ -469,8 +482,9 @@ pub(crate) fn scroll_session(
     use crate::projection::nodes::{disposition, Disposition::Element, SVG};
     use crate::routes::select_template;
     const FOCUS: &str = "{focus,focusVisit:routeTop()[0],focusFrame:/*frame-record{*/routeOwner(node)/*}else{*/null/*}frame-record*/}";
-    let split = crate::routes::split::selected(plan);
-    let columns = !plan.route_splits.is_empty();
+    // A fragment has no split runtime, also when its routes declare a split.
+    let split = plan.facts.split_navigation;
+    let columns = split && !plan.route_splits.is_empty();
     const SAVE: &str = "/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/";
     let svg = plan.nodes.iter().enumerate().any(|(site, node)| {
         crate::routes::split::pane(plan, site)

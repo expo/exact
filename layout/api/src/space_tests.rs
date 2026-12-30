@@ -100,10 +100,17 @@ fn a_packed_space_is_the_normalized_one_and_unpacks_to_it() {
             ..Default::default()
         },
     ];
+    let at_most = |width| SubtreeHints {
+        node_flags: SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS
+            | SubtreeHints::hold(LayoutUnit::from_raw(width)),
+        ..Default::default()
+    };
     let hints_list = [
         SubtreeHints::UNPROVEN,
+        at_most(64),
+        at_most(256),
         SubtreeHints {
-            node_flags: SubtreeHints::NODE_NO_OWN_INLINE_BASIS | SubtreeHints::NODE_FIXED_PX_INLINE,
+            node_flags: SubtreeHints::NODE_NO_OWN_INLINE_BASIS | SubtreeHints::NODE_PX_INLINE,
             ..Default::default()
         },
         SubtreeHints {
@@ -123,20 +130,26 @@ fn a_packed_space_is_the_normalized_one_and_unpacks_to_it() {
         WritingMode::SidewaysLr,
     ] {
         for direction in [Direction::Ltr, Direction::Rtl] {
-            let sp = ConstraintSpace {
-                available: [Available::Definite(u), Available::Definite(u)],
-                fixed: [Some((u, Definite(true))), None],
-                percent_basis: [Some(u), Some(u)],
-                writing: Writing { mode, direction },
-                env: EnvRevision(3),
-                ..Default::default()
-            };
-            for deps in &deps_list {
-                for &hints in &hints_list {
-                    let norm = sp.normalize_for(deps, hints);
-                    let packed = SpaceId::of_normal_form(&sp, deps, hints).unwrap();
-                    assert_eq!(Some(packed), SpaceId::of(&norm));
-                    assert_eq!(packed.unpack(), norm);
+            let fixed = Some((u, Definite(true)));
+            let narrow = LayoutUnit::from_raw(32);
+            for (offer, fixed) in [(u, None), (u, fixed), (narrow, None), (narrow, fixed)] {
+                let sp = ConstraintSpace {
+                    available: [offer, u].map(Available::Definite),
+                    fixed: [fixed, None],
+                    percent_basis: [Some(u), Some(u)],
+                    writing: Writing { mode, direction },
+                    env: EnvRevision(3),
+                    ..Default::default()
+                };
+                for deps in &deps_list {
+                    for &hints in &hints_list {
+                        let norm = sp.normalize_for(deps, hints);
+                        let packed = SpaceId::of_normal_form(&sp, deps, hints)
+                            .or_else(|| SpaceId::of_held(&sp, deps, hints))
+                            .unwrap();
+                        assert_eq!(Some(packed), SpaceId::of(&norm));
+                        assert_eq!(packed.unpack(), norm);
+                    }
                 }
             }
         }
@@ -168,6 +181,10 @@ fn every_packed_field_unpacks() {
     spaces.extend([
         ConstraintSpace {
             layout_root: true,
+            ..base
+        },
+        ConstraintSpace {
+            late_block: true,
             ..base
         },
         ConstraintSpace {

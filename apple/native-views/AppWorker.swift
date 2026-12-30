@@ -42,6 +42,11 @@ class AppWorker {
         })
     }
     guard let raw = handle.flatMap(installIbexHTTP) else { return nil }
+    guard installAppCode(raw) else {
+      exact_mac_calls_close(raw)
+      return nil
+    }
+    installIbexSockets(raw)
     self.raw = raw
   }
 

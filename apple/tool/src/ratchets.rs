@@ -181,6 +181,11 @@ fn byte_debt(
 
 /// Check the named products and retain the verdict alongside qualification evidence.
 pub fn check(evidence: &mut Value, products: &[&str]) -> Result<()> {
+    let files = swift_files_of_host(&root().join("apple"))?;
+    check_with_sources(evidence, products, &files)
+}
+
+fn check_with_sources(evidence: &mut Value, products: &[&str], files: &SwiftFiles) -> Result<()> {
     let limits: Ratchets = toml::from_str(include_str!("../../ratchets.toml"))
         .map_err(|error| format!("read apple/ratchets.toml: {error}"))?;
     let recorded = device_limits()?;
@@ -226,9 +231,8 @@ pub fn check(evidence: &mut Value, products: &[&str]) -> Result<()> {
             Err(error) => failures.push(error.to_string()),
         }
     }
-    let files = swift_files_of_host(&root().join("apple"))?;
     failures.extend(swift_lines_over(
-        &files,
+        files,
         [limits.applier_lines, limits.swift_lines],
     ));
     for message in &advice {

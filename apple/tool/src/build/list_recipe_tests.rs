@@ -171,3 +171,92 @@ fn only_pinned_lists_link_keyed_realization() {
         assert!(!args.iter().any(|a| a.contains("exact_list_selection")));
     }
 }
+
+#[test]
+fn only_a_sideways_window_links_the_gap_index() {
+    let app = root().join("apple/tool/tests/list/cards");
+    for strip in [false, true] {
+        let attrs = if strip {
+            r#"display="flex" estimated-item-width=w gap=14"#
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"component App
+  state w = 100
+  view
+    list virtualized=true height=(w * 1.3) {attrs}
+      for i in range(2000) key=i
+        text `${{i}}` width=w
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        crate::admit::admit_ios_plan(&plan, &app, false).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+        let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(args.iter().any(|a| a.contains("exact_list_strip")), strip);
+    }
+}
+
+#[test]
+fn vertical_grips_omit_the_strip_lookup() {
+    use crate::build::swift_hooks::{owner_policy, SwiftHooks};
+    for (attrs, strip) in [
+        ("", false),
+        (r#"display="flex" estimated-item-width=90"#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action moved(item: string, before: string?):
+    last = item
+  view:
+    list id="clips" virtualized=true height=72 width=220 {attrs} reorderdrop=moved:
+      for clip in ["A", "B"] key=clip:
+        box width=90 height=72 reorderFor="clips" touch-action="none"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        assert_eq!(own.config.list_strip, strip);
+        let mut links = String::new();
+        SwiftHooks {
+            gestures: true,
+            owner: owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert!(links.contains(&format!("func reorderStrips() -> Bool {{ {strip} }}")));
+    }
+}
+
+#[test]
+fn a_world_refuses_a_strip_at_check_and_build() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.json"), r#"{"app":{"id":"dev.exact.rows","name":"Rows"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let plan = contract::compile(
+        r#"component App
+  view
+    list virtualized=true display="flex" height=96 estimated-item-width=96
+      for i in range(2000) key=i
+        text `${i}` width=96
+"#,
+    )
+    .unwrap();
+    let mut selected = Selected::of(&BuildAction::Link);
+    selected.set_worlds(true);
+    let failure = selected
+        .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+        .unwrap_err();
+    let errors = crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+    let refusal = errors
+        .iter()
+        .find(|e| e.key.as_deref() == Some("list.window-axis"))
+        .unwrap();
+    assert_eq!(refusal.message, failure.to_string());
+}
