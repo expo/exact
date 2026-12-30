@@ -802,6 +802,7 @@ func groupedMargin(_ view: SessionView) -> UInt32 {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
+        live || insets.glass => [&inset_reader("readsGlassAvailability", "glass", true)];
         live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
         hooks.snap && policy.snap_changes => [

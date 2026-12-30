@@ -465,6 +465,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles.as_deref(),
             state.theme.as_ref(),
             region.descriptions,
+            state.no_grid,
             &refused,
         );
         let program = rows::Program::new::<SELECT>(
@@ -1283,6 +1284,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles.as_deref(),
             state.theme.as_ref(),
             region.descriptions,
+            state.no_grid,
             &refused_style,
         );
         let program = rows::Program::new::<SELECT>(
@@ -1365,6 +1367,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if let Some(columns) = state.columns::<SELECT>() {
                         (columns.store.lines)(turn, &mut journal);
                     }
+                    refused_style.report(&mut journal);
                     // A scroll mounts rows outside ordinary settlement. Commit their labels
                     // and next deadlines only if the same turn accepts the window.
                     if let Some(live) = state.live_times.as_deref().filter(|_| !confirmed) {

@@ -171,7 +171,7 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
-        super::wakelock::reject_unlinked_orientation(plan).map_err(Failure::check)?;
+        super::wakelock::reject_unlinked_screen_readers(plan).map_err(Failure::check)?;
         if exact_core_plan::page_motion::has_page_motion(plan) {
             return Err(Failure::check(
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
