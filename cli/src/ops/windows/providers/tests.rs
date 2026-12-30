@@ -144,6 +144,11 @@ fn seeded_a_shared_rust_provider_brings_its_crates() {
 
     let first = compiled(&action, READ, &[lock("version = 4\n")]).unwrap();
     assert!(first.is_some());
+    let picture = format!("{action}        image \"app:/data/modules/meter/a\" alt=\"Meter\"\n");
+    assert_ne!(
+        first,
+        compiled(&picture, READ, &[lock("version = 4\n")]).unwrap()
+    );
     let other = compiled(&action, READ, &[lock("version = 3\n")]).unwrap();
     assert_ne!(first, other);
     // A provider for Windows alone comes first, and reads no lock.
@@ -556,11 +561,12 @@ fn windows_test_links_the_picture_cache_runner() {
 
 #[test]
 fn portable_program_includes_only_its_own_package_and_libraries() {
-    let stage = super::Stage::default();
     let source = contract::root::checkout();
-    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
-    let main = |portable| {
-        let (files, _) = super::program(
+    let main = |portable, images, decoder| {
+        let mut stage = super::Stage::default();
+        stage.provider_images = images;
+        let libraries = [("exact_module_meter.dll".into(), [2; 32], decoder)];
+        let (files, manifest) = super::program(
             (&stage, false, portable),
             &source,
             super::api::Runner::Standard,
@@ -569,10 +575,17 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             Some(([1; 32], true)),
         )
         .unwrap();
-        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+        assert_eq!(
+            manifest.contains("provider-images"),
+            images && decoder.is_some()
+        );
+        let code = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+        assert_eq!(code.contains(r#"&["meter"]"#), images && decoder.is_some());
+        code
     };
-    assert!(!main(false).contains("include_bytes!"));
-    let code = main(true);
+    assert!(!main(false, true, None).contains("include_bytes!"));
+    assert!(!main(false, false, Some("meter")).contains("include_bytes!"));
+    let code = main(true, true, Some("meter"));
     syn::parse_file(&code).unwrap();
     for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
         assert!(
@@ -580,6 +593,72 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             "{code}"
         );
     }
+}
+
+#[test]
+fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalone() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    for (runner, expected_feature) in [
+        (super::api::Runner::Web, "\"web-only\""),
+        (super::api::Runner::Streams, "\"streams-only\""),
+        (super::api::Runner::Sockets, "\"sockets-only\""),
+    ] {
+        let (_, manifest) = super::program_for(
+            (&stage, false, false, Some((false, true))),
+            &source,
+            runner,
+            "id",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(
+            manifest.contains(expected_feature)
+                && manifest.contains("\"app-code-http\"")
+                && !manifest.contains("\"script\""),
+            "{runner:?}: {manifest}"
+        );
+    }
+
+    let (_, with_ts) = super::program_for(
+        (&stage, false, false, Some((true, false))),
+        &source,
+        super::api::Runner::Web,
+        "id",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(
+        with_ts.contains("\"web\"") && with_ts.contains("\"script-app-code\""),
+        "{with_ts}"
+    );
+
+    let (files, portable_manifest) = super::program_for(
+        (&stage, false, true, Some((false, false))),
+        &source,
+        super::api::Runner::AppCode,
+        "id",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+    syn::parse_file(&main).unwrap();
+    assert!(
+        portable_manifest.contains("\"portable\""),
+        "{portable_manifest}"
+    );
+    assert!(
+        portable_manifest.contains("\"app-code\""),
+        "{portable_manifest}"
+    );
+    assert!(main.contains(r#"include_bytes!("app.exact")"#), "{main}");
+    assert!(
+        main.contains(r#"include_bytes!("exact_app_code.dll")"#),
+        "{main}"
+    );
 }
 
 #[test]
