@@ -67,6 +67,14 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         (format!(r#""{data}" sandbox="" navigate=moved"#), 0),
         (r#""/note.html" sandbox="" navigate=stopped"#.into(), 1),
         (
+            r#""/note.html" sandbox="allow-scripts" navigate=stopped"#.into(),
+            1,
+        ),
+        (
+            format!(r#""{data}" sandbox="allow-scripts" message=received navigate=moved"#),
+            0,
+        ),
+        (
             r#""/note.html" sandbox="" frame-sizing="content-height" max-height=90 data-kind="mail""#.into(),
             1,
         ),
@@ -151,11 +159,11 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         let plan = check(&format!(r#""{web}" sandbox="allow-scripts" {handler}"#));
         refused(&plan, handler.split('=').next().unwrap());
     }
-    // Only a web page goes somewhere, and it follows a link at once. A document stays.
     refused(
-        &check(r#""note.html" sandbox="allow-scripts" message=received navigate=moved"#),
-        "supports `navigate=` only on passive documents",
+        &check(r#""note.html" sandbox="" message=received navigate=moved"#),
+        "with a message handler or `navigate=`",
     );
+    // Only a web page goes somewhere, and it follows a link at once. A document stays.
     let note = r#""note.html" sandbox="""#;
     for event in ["currententrychange", "navigatesuccess", "navigateerror"] {
         let plan = check(&format!("{note} {event}=moved"));

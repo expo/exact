@@ -2084,7 +2084,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
-| `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. |
+| `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. Windows and Linux also with `navigate` in place of `message`. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
@@ -2121,7 +2121,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
-| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or, with `sandbox=""`, a document of the app. iOS and macOS with `sandbox=""` |
+| `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or a document of the app. iOS and macOS with `sandbox=""` |
 | `currententrychange`, `navigatesuccess` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with `sandbox=""` |
 | `newwindow` | `iframe` | | `FrameNewWindow` | Android, with a [`partition`](#open-a-link-in-a-new-tab) |
@@ -2208,7 +2208,19 @@ No external page loads in the frame, so there is no server redirect to report. U
 
 Android reads the decision before it shows the message, so it refuses a conditional veto, and a message without a veto follows its links. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
-`exact check` refuses `preventDefault()` in this action on a web page and on a document with `sandbox="allow-scripts"`. Android reports the links of such a document and follows them. The other platforms refuse `navigate=` on it. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
+On Windows and Linux, a document that runs scripts can do the same, such as a chapter that turns its own pages. It stays, and its action gets each link that the person presses. Its `message` handler is optional.
+
+```contract
+component App
+  action follow(e: FrameNavigation)
+    openURL(e.destination)
+  view
+    iframe src="data:text/html,<p id='page'>Page 1</p><button onclick='page.textContent=`Page 2`'>Turn</button> <a href='https://example.com/'>Notes</a>" sandbox="allow-scripts" height=200 navigate=follow
+```
+
+A script cannot open the browser by itself. If it presses a link, sends a form or sets `location` while the person does nothing, the document stays and the app hears nothing. As with [`window.open`](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation) in a browser, a script can use the person’s press: a link that it presses while it answers a click, or shortly after, is reported too. Check `e.destination` before you open it if you did not write the document.
+
+Android reports the links of a document with `sandbox="allow-scripts"` and follows them. iOS and macOS refuse `navigate=` on it. `exact check android` refuses `preventDefault()` in the action of such a document, and every platform refuses it for a web page. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 

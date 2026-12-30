@@ -613,6 +613,8 @@ The document has no page above it, so `parent` is its own window, and it hears w
 
 `reload("board")` opens the document again, as it was at first. `load` runs again too.
 
+To open the links of such a document in the browser, [take them with `navigate=`](../contract-grammar.md#frames-and-canvases). A document with `navigate=` can do without a `message` handler.
+
 The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
 
 ### Show a web page
