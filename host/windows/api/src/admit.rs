@@ -302,6 +302,8 @@ const STANDARD: &[&str] = &[
     "what a transformed box holds",
     "inputmode on a surface",
     "scrollMetrics",
+    "transitions",
+    "keyframes",
     "headers on a page GET",
     "the turn of the display",
 ];
@@ -324,6 +326,10 @@ struct Report<'a> {
     head: bool,
     /// Some box has a transform.
     scales: bool,
+    /// Something plays a transition or an animation, or waits for the end of one.
+    moves: bool,
+    /// The elements that their keyframes move.
+    moved: BTreeSet<NodesId>,
     uniform: bool,
     /// The menus that buttons in the notification area open.
     menus: BTreeSet<&'a str>,
@@ -451,7 +457,10 @@ impl Report<'_> {
         mounts
             .ancestors_until(Some(id), None, None, stop)
             .into_iter()
-            .any(|id| exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id)))
+            .any(|id| {
+                self.moved.contains(&id)
+                    || exact_core_plan::presentation::transforms_box(self.plan, &self.plan.node(id))
+            })
             .then_some(element)
     }
 
@@ -557,7 +566,7 @@ impl Report<'_> {
                 } else {
                     "that does not contain it"
                 };
-                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale` or `transform` to a box {where_to}."), Some(site));
+                self.refuse(format!("Windows does not scale, turn or move {element}. Move `translate`, `rotate`, `scale`, `transform` or the `animation` that changes them to a box {where_to}."), Some(site));
             }
         }
         let tip = self.tips.contains(&id);
@@ -816,16 +825,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let tips = nodes
         .filter(|(_, node)| hint(plan, node, &hints))
         .map(|(index, _)| NodesId(index as u32));
+    let nodes = plan.nodes.iter().enumerate();
+    let moved: BTreeSet<_> = nodes
+        .filter(|(_, node)| styles::moves(plan, node))
+        .map(|(index, _)| NodesId(index as u32))
+        .collect();
     let mut report = Report {
         plan,
         tips: tips.collect(),
         refusals: Vec::new(),
         controls: false,
         head: false,
-        scales: plan
-            .bindings
-            .iter()
-            .any(|b| exact_core_plan::presentation::transform_binding(&b)),
+        scales: !moved.is_empty()
+            || (plan.bindings.iter()).any(|b| exact_core_plan::presentation::transform_binding(&b)),
+        moves: false,
+        moved,
         uniform: app.uniform,
         menus: plan
             .nodes
@@ -972,10 +986,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
         if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
-            report.refuse(
-                format!("Remove `motion(…, then={action})` from the Windows entry. Windows plays no transition, so each change already shows at once: do what `{action}` does in this action."),
-                None,
-            );
+            report.moves = true;
+            if app.uniform {
+                report.refuse(
+                    format!("Remove `motion(…, then={action})` from the Windows entry. The uniform renderer plays no transition there, so each change already shows at once: do what `{action}` does in this action."),
+                    None,
+                );
+            }
         } else if name.starts_with(exact_plan::SELECTION_THEN) {
             report.refuse("Remove `then=` from `setSelectionRange` on Windows. The field cannot report the result.".into(), None);
         } else if let Some(action) = exact_plan::command_result(name) {
@@ -994,7 +1011,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false if name == "showPicker" => "Windows does not admit `command.showPicker`. Remove the call from the Windows entry.".into(),
-                false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
+                false if name == "motion" => exact_core_link::MOTION_REPAIR.into(),
                 false => {
                     let repair = exact_core_plan::lists::repair_for(&format!("command.{name}"));
                     let repair = repair.map(|text| format!(" {text}.")).unwrap_or_default();
@@ -1191,6 +1208,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || frames
         || fonts
         || report.scales
+        || report.moves
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();

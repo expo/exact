@@ -406,12 +406,22 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let mut still = false;
     #[cfg(not(feature = "shell"))]
     let still = true;
+    #[cfg(feature = "motion")]
+    let (mut timed, mut finished) = (true, false);
     loop {
         host.leave_closed();
         #[cfg(feature = "forms")]
         if C::FORMS {
             if let Some(v) = view.as_deref_mut() {
                 v.forms.follow(host)?;
+            }
+        }
+        #[cfg(feature = "motion")]
+        if let Some(v) = view.as_deref_mut() {
+            if let Some(motion) = &mut v.motion {
+                // A page that draws for longer than a frame must still hear its input.
+                let timed = std::mem::take(&mut timed);
+                due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;
             }
         }
         #[cfg(feature = "shell")]
@@ -429,6 +439,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         }
         if !host.stale() && !due {
             debug_assert!(still);
+            #[cfg(feature = "motion")]
+            if let Some(motion) = view.as_deref_mut().and_then(|v| v.motion.as_mut()) {
+                if !std::mem::replace(&mut finished, true) && motion.finish(host)? {
+                    continue;
+                }
+            }
             break;
         }
         due = false;
@@ -471,7 +487,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         };
         #[cfg(feature = "scales")]
         let scales = view.as_ref().is_some_and(|v| v.scales);
+        #[cfg(feature = "motion")]
+        let motion = view.as_deref_mut().and_then(|v| v.motion.take());
         let effect = |id| {
+            #[cfg(feature = "motion")]
+            if let Some(motion) = &motion {
+                return motion.effect(id);
+            }
             #[allow(unused_mut)]
             let mut effect = effects.as_ref().map_or_else(Effect::default, |e| e.get(id));
             #[cfg(feature = "scales")]
@@ -556,6 +578,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 TextLayer::default(),
             ),
         };
+        #[cfg(feature = "motion")]
+        if let Some(v) = view.as_deref_mut() {
+            v.motion = motion;
+        }
         #[cfg(feature = "fields")]
         if let Some(v) = view.as_deref_mut() {
             field::follow(v, host, &painted.controls)?;
@@ -612,6 +638,9 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let moved = moved || old.pointers != painted.pointers;
                 #[cfg(feature = "scales")]
                 let moved = moved || (scales && !old.same_target_poses(&painted));
+                // The person sees where the motion is, and presses it there.
+                #[cfg(feature = "motion")]
+                let moved = moved && !(v.motion.is_some() && glides(v, revision, old, &painted));
                 moved
             });
             let changed = moved || v.revision != revision;
@@ -681,6 +710,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         a.projected = revision;
     }
     Ok(true)
+}
+
+/// Whether only motion moved the targets from one frame to the next.
+#[cfg(feature = "motion")]
+fn glides(view: &Viewport, revision: u64, old: &display::Painted, new: &display::Painted) -> bool {
+    let nodes = |painted: &display::Painted| {
+        let controls = painted.controls.iter().map(|c| c.node);
+        #[cfg(feature = "pointers")]
+        let controls = controls.chain(painted.pointers.iter().map(|(c, _)| c.node));
+        controls.collect::<Vec<_>>()
+    };
+    view.revision == revision && old.scrollers == new.scrollers && nodes(old) == nodes(new)
 }
 
 #[cfg(all(test, feature = "dialog-blur"))]

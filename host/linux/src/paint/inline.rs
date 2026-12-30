@@ -170,8 +170,8 @@ impl Paragraph {
             let decoration = self.decoration;
             self.decoration |= meta.map_or(0, |m| m.text_decoration_line);
             let (change, paint) = sample(id);
-            #[cfg(feature = "frames")]
-            let alpha = change.alpha(alpha, from.alpha, &node, meta);
+            #[cfg(feature = "motion")]
+            let alpha = change.alpha(palette, alpha, from.alpha, &node, meta);
             if let Some(p) = paint {
                 let color = change
                     .background

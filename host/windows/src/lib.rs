@@ -151,6 +151,8 @@ mod preview;
 pub mod tree;
 #[cfg(feature = "fields")]
 pub use preview::Preview;
+#[cfg(feature = "motion")]
+mod motion;
 #[cfg(feature = "own-pictures")]
 mod own_pictures;
 mod reads;
@@ -685,6 +687,8 @@ impl Program {
             ("postMessage", 2) if !plan.surfaces.is_empty() => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
+            #[cfg(feature = "motion")]
+            (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -895,6 +899,8 @@ struct Viewport {
     /// The page has a transform, so each frame asks for the poses of its boxes.
     #[cfg(feature = "scales")]
     scales: bool,
+    #[cfg(feature = "motion")]
+    motion: Option<Box<motion::Player>>,
     pending: Vec<Quad>,
     revision: u64,
     pixels: (u32, u32),
@@ -1045,6 +1051,10 @@ impl<C: Sources> Display<C> {
             .bindings
             .iter()
             .any(|b| exact_core_plan::presentation::transform_binding(&b));
+        #[cfg(feature = "motion")]
+        let motion = motion::Player::of(program.app.plan())?;
+        #[cfg(feature = "motion")]
+        let scales = scales || motion.is_some();
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]
@@ -1134,6 +1144,8 @@ impl<C: Sources> Display<C> {
                 sampled: false,
                 #[cfg(feature = "scales")]
                 scales,
+                #[cfg(feature = "motion")]
+                motion,
                 pending: Vec::new(),
                 revision: 0,
                 pixels,

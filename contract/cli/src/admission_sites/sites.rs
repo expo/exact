@@ -397,12 +397,7 @@ impl SourceMap {
             .as_ref()
             .or(sites.transform.as_ref())
         {
-            errors.extend(transform_list_error(
-                target,
-                name.as_deref(),
-                sites.animated_transform.is_some(),
-                *span,
-            ));
+            errors.extend(transform_list_error(target, name.as_deref(), *span));
         }
         errors.extend(
             sites

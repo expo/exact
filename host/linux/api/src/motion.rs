@@ -369,14 +369,24 @@ fn transitions(
     played: &[Property],
     changes: impl Fn(StyleId) -> bool,
 ) -> Result<(), String> {
-    let refuse = |name: &str| {
-        Err(if let Some(owner) = sole(played) {
-            let own = played[0].name();
-            format!("Linux plays no transition of {name} on {owner}. Name only {own} there, and put the rest on a box inside it")
-        } else {
-            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, visibility, scale, translate, rotate, transform, background-color, or color on a text")
-        })
+    let Some(name) = unplayed(list, played, changes) else {
+        return Ok(());
     };
+    Err(if let Some(owner) = sole(played) {
+        let own = played[0].name();
+        format!("Linux plays no transition of {name} on {owner}. Name only {own} there, and put the rest on a box inside it")
+    } else {
+        format!("Linux plays no transition of {name}. Name the properties to animate: opacity, visibility, scale, translate, rotate, transform, background-color, or color on a text")
+    })
+}
+
+/// The first property that the list starts a transition of and a host that plays `played` would
+/// change at once. `changes` tells whether the element can give a style another value.
+pub fn unplayed(
+    list: &Transitions,
+    played: &[Property],
+    changes: impl Fn(StyleId) -> bool,
+) -> Option<&'static str> {
     let starts = |property| list.matching(property).is_some_and(|t| t.starts());
     for entry in &list.0 {
         let named = entry.property;
@@ -397,15 +407,13 @@ fn transitions(
             }
         };
         if unplayed {
-            return refuse(name);
+            return Some(name);
         }
     }
     let fill = (StyleId::BackgroundColor, Property::BackgroundColor);
     let mut kept = AT_ONCE.iter().chain([&fill]).filter(|(s, _)| changes(*s));
-    match kept.find(|(_, property)| !played.contains(property) && starts(*property)) {
-        Some((_, property)) => refuse(property.name()),
-        None => Ok(()),
-    }
+    let kept = kept.find(|(_, property)| !played.contains(property) && starts(*property));
+    kept.map(|(_, property)| property.name())
 }
 
 /// Whether the keyframes that the list names set `transform`.

@@ -48,6 +48,11 @@ mod gestures;
 pub mod headless;
 pub mod height;
 mod menus;
+#[cfg(feature = "motion")]
+pub mod motion;
+#[cfg(any(feature = "motion-ends", all(target_os = "linux", feature = "desktop")))]
+#[path = "host/motion/ends.rs"]
+pub(crate) mod motion_ends;
 mod mount;
 #[cfg(feature = "pointer-events")]
 mod mouse;
@@ -75,6 +80,7 @@ mod typing;
     feature = "frames",
     feature = "full-screen",
     feature = "kept-window",
+    feature = "motion",
     feature = "place"
 ))]
 mod window;

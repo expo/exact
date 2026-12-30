@@ -83,6 +83,10 @@ fn seeded_an_app_reads_the_date_and_follows_a_change() {
     send(&mut display, Input::Size(500, 400));
     show(&mut display);
     assert_eq!(said(&watch), "20001 330 Asia/Kolkata ja-JP 500 moving");
+
+    display.reduce_motion(true, false).unwrap();
+    send(&mut display, Input::Expose);
+    assert_eq!(said(&watch), "20001 330 Asia/Kolkata ja-JP 500 still");
 }
 
 #[test]

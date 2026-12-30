@@ -215,8 +215,6 @@ pub fn resting_pose(paint: &PaintInputs<'_>, size: [f32; 2]) -> Option<[f64; 6]>
     let turn = paint.rotation.map(|r| r.transform());
     let turn = turn.and_then(presentation::planar_degrees).unwrap_or(0.);
     let [wide, high] = paint.scale.unwrap_or([1.; 2]).map(f64::from);
-    let origin = paint.scale_origin.unwrap_or_default();
-    let [ox, oy] = [0, 1].map(|i| part(origin.length[i], 50. + origin.percent[i], size[i]));
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     let list = paint.matrix();
     #[cfg(all(exact_core_product, not(exact_box_transforms)))]
@@ -225,10 +223,20 @@ pub fn resting_pose(paint: &PaintInputs<'_>, size: [f32; 2]) -> Option<[f64; 6]>
         [part(x, across, size[0]), part(y, down, size[1])],
         turn.into(),
         [wide, high],
-        [ox, oy],
+        pose_origin(paint, size),
         list,
     );
     (pose != [1., 0., 0., 1., 0., 0.] && pose.iter().all(|n| n.is_finite())).then_some(pose)
+}
+
+/// The `transform-origin` from the corner of a box of this size.
+#[cfg(any(feature = "painted-motion", not(any(exact_native, exact_core_product))))]
+pub fn pose_origin(paint: &PaintInputs<'_>, size: [f32; 2]) -> [f64; 2] {
+    let origin = paint.scale_origin.unwrap_or_default();
+    [0, 1].map(|i| {
+        let percent = 50. + origin.percent[i];
+        f64::from(origin.length[i] + percent / 100. * size[i])
+    })
 }
 
 /// Compose the individual properties and then the list about the given local origin.

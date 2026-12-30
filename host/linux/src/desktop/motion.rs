@@ -12,8 +12,7 @@ use gtk4::graphene::Point;
 use std::fmt::Write;
 use std::rc::Weak;
 
-mod ends;
-use ends::{tracks, Ends};
+use crate::host::motion_ends::{tracks, Ends, Track};
 
 /// The values a box is styled with, and how it comes to them.
 #[derive(Clone, PartialEq)]
@@ -626,7 +625,13 @@ struct State {
     menus: Vec<Veiled>,
     still: bool,
     /// Only for an app with an action that awaits a motion.
-    ends: Option<Box<Ends>>,
+    ends: Option<Box<(Sender<Action>, Ends)>>,
+}
+
+/// What the box plays now.
+fn played(engine: &Engine, boxes: &HashMap<u64, Moved>, key: u64) -> Vec<Track> {
+    let moved = boxes.get(&key);
+    moved.map_or_else(Vec::new, |m| tracks(engine, key, &SLOTS, m.list.as_ref()))
 }
 
 impl State {
@@ -771,24 +776,27 @@ impl State {
     }
 
     /// What the box plays, if an action can await it.
-    fn tracks(&self, key: u64) -> Vec<ends::Track> {
+    fn tracks(&self, key: u64) -> Vec<Track> {
         match self.ends {
-            Some(_) => tracks(&self.engine, key, self.boxes.get(&key)),
+            Some(_) => played(&self.engine, &self.boxes, key),
             None => Vec::new(),
         }
     }
 
     /// Note what a change of the box started or took over.
-    fn changed(&mut self, key: u64, before: Vec<ends::Track>) {
+    fn changed(&mut self, key: u64, before: Vec<Track>) {
         let after = self.tracks(key);
         if let Some(ends) = &mut self.ends {
-            ends.change(key, before, after);
+            ends.1.change(key, before, after);
         }
     }
 
     fn report(&mut self) {
         if let Some(ends) = &mut self.ends {
-            ends.report(&self.engine, &self.boxes);
+            let (engine, boxes) = (&self.engine, &self.boxes);
+            for ended in ends.1.report(|key| played(engine, boxes, key)) {
+                let _ = ends.0.send(Action::Moved(ended));
+            }
         }
     }
 
@@ -862,7 +870,7 @@ pub(super) fn player(window: &Window, ends: Option<Sender<Action>>) -> Rc<Player
             sources: Default::default(),
             menus: Vec::new(),
             still,
-            ends: ends.map(|input| Box::new(Ends::new(input))),
+            ends: ends.map(|input| Box::new((input, Ends::default()))),
         }),
         tick: Cell::default(),
         wake: Cell::default(),
@@ -932,7 +940,7 @@ impl Player {
             .next_change()
             .into_iter()
             .chain(state.next_turn())
-            .chain(state.ends.as_ref().and_then(|e| e.next(&state.engine)));
+            .chain(state.ends.as_ref().and_then(|e| e.1.next(&state.engine)));
         let next = ends.chain(changes).reduce(f64::min);
         drop(borrowed);
         discard(gone);
@@ -998,7 +1006,7 @@ impl Player {
             !state.engine.quiescent()
                 || state.boxes.values().any(|m| m.leaving.is_some())
                 || state.next_turn().is_some()
-                || state.ends.as_ref().is_some_and(|e| e.waits())
+                || state.ends.as_ref().is_some_and(|e| e.1.waits())
         };
         let Some(window) = window.filter(|_| busy) else {
             return;
@@ -1261,7 +1269,7 @@ impl Play for Rc<Player> {
         };
         if let Some(ends) = &mut state.ends {
             let lost = state.boxes.iter().filter(|(_, m)| inside(m));
-            lost.for_each(|(key, _)| ends.cut(*key));
+            lost.for_each(|(key, _)| ends.1.cut(*key));
         }
         for moved in state.boxes.values_mut().filter(|m| inside(m)) {
             moved.exit = Animations::NONE;
@@ -1302,7 +1310,7 @@ impl Play for Rc<Player> {
     fn follow(&self, motions: Vec<(u32, u32)>) {
         let mut state = self.state.borrow_mut();
         if let Some(ends) = &mut state.ends {
-            ends.follow(motions);
+            ends.1.follow(motions);
         }
         state.report();
     }
@@ -1345,7 +1353,7 @@ impl Play for Rc<Player> {
             if !kept {
                 engine.remove(*key);
                 if let Some(ends) = ends {
-                    ends.cut(*key);
+                    ends.1.cut(*key);
                 }
                 moved.empty(false, true);
                 moved.cover.cover(&moved.widget, String::new());
@@ -1376,7 +1384,7 @@ impl Play for Rc<Player> {
         state.inherit(None);
         let State { ends, .. } = &mut *state;
         if let Some(ends) = ends {
-            ends.commit(revision);
+            ends.1.commit(revision);
         }
         state.report();
         drop(state);

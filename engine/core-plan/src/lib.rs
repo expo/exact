@@ -944,7 +944,10 @@ impl Links {
                 && self.windows_display()
                 && matches!(
                     key,
-                    "command.scrollBy" | "command.scrollBy.page" | "stdlib.scrollMetrics"
+                    "command.motion.then"
+                        | "command.scrollBy"
+                        | "command.scrollBy.page"
+                        | "stdlib.scrollMetrics"
                 )
             {
                 return Some(Lower::Metadata);

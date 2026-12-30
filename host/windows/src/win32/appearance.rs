@@ -18,6 +18,9 @@ pub(crate) struct Look {
     text: AtomicU32,
     contrast: Mutex<Option<Contrast>>,
     active: AtomicBool,
+    /// The person turned the animations of windows off.
+    #[cfg(feature = "motion")]
+    still: AtomicBool,
     #[cfg(feature = "dialog-blur")]
     pub(crate) blur: crate::backdrop::settings::Blur,
     #[cfg(feature = "resident")]
@@ -163,6 +166,34 @@ pub(crate) fn read_effects() -> crate::backdrop::Effects {
     effects(theme::settings().ok().as_ref())
 }
 
+/// "Animation effects" in the system's settings.
+#[cfg(feature = "motion")]
+fn still() -> bool {
+    let mut animates = 1;
+    let target = (&raw mut animates).cast();
+    let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, target, 0) };
+    read != 0 && animates == 0
+}
+
+/// How long the display shows one frame, in milliseconds.
+#[cfg(feature = "motion")]
+pub(super) fn frame_time() -> f64 {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
+    let mut timing = DWM_TIMING_INFO {
+        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    let read = unsafe { DwmGetCompositionTimingInfo(null_mut(), &mut timing) };
+    let rate = timing.rateRefresh;
+    let frame = 1000. * f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator);
+    let sane = read >= 0 && (1. ..=100.).contains(&frame);
+    if sane {
+        frame
+    } else {
+        1000. / 60.
+    }
+}
+
 fn contrast() -> Option<Contrast> {
     high_contrast().then(|| Contrast {
         window: system(COLOR_WINDOW),
@@ -243,6 +274,8 @@ impl Look {
             self.turn.store(now, Ordering::Release);
         }
         *self.contrast.lock().unwrap() = contrast();
+        #[cfg(feature = "motion")]
+        self.still.store(still(), Ordering::Release);
         self.active
             .store(unsafe { GetForegroundWindow() } == hwnd, Ordering::Release);
         let settings = theme::settings().ok()?;
@@ -291,6 +324,11 @@ impl Look {
             WM_SYSCOLORCHANGE | WM_SETTINGCHANGE | WM_THEMECHANGED => {
                 let now = contrast();
                 let changed = std::mem::replace(&mut *self.contrast.lock().unwrap(), now) != now;
+                #[cfg(feature = "motion")]
+                let changed = {
+                    let now = still();
+                    changed | (self.still.swap(now, Ordering::AcqRel) != now)
+                };
                 // A new zone or locale arrives as a setting.
                 #[cfg(feature = "place")]
                 let changed = changed
@@ -307,6 +345,8 @@ impl Look {
         minimized: bool,
     ) -> Result<(), String> {
         display.host.set_contrast(*self.contrast.lock().unwrap());
+        #[cfg(feature = "motion")]
+        display.reduce_motion(self.still.load(Ordering::Acquire), minimized)?;
         if let Some(turn) = self.turn() {
             display.host.follow_turn(turn)?;
         }
