@@ -179,7 +179,18 @@ impl Header {
         row_stride: usize,
         has_null_mask: bool,
     ) -> Result<Self, &'static str> {
-        if bytes.len() < SLAB_HEADER_BYTES {
+        Self::open_header(bytes, bytes.len(), schema_id, row_stride, has_null_mask)
+    }
+
+    /// Validates the 64-byte IBSL v1 header against `total_len` without reading the full buffer.
+    pub fn open_header(
+        bytes: &[u8],
+        total_len: usize,
+        schema_id: u64,
+        row_stride: usize,
+        has_null_mask: bool,
+    ) -> Result<Self, &'static str> {
+        if bytes.len() < SLAB_HEADER_BYTES || total_len < SLAB_HEADER_BYTES {
             return Err("truncated table header");
         }
         if get32(bytes, 0) != SLAB_MAGIC || get32(bytes, 4) != SLAB_VERSION {
@@ -219,8 +230,8 @@ impl Header {
         if dir_offset != SLAB_HEADER_BYTES
             || rows_offset != exp_rows
             || pool_offset != exp_pool
-            || total_bytes != bytes.len() as u64
-            || pool_end > bytes.len()
+            || total_bytes != total_len as u64
+            || pool_end > total_len
         {
             return Err("table section offsets or total length are invalid");
         }
@@ -393,12 +404,22 @@ fn put32(words: &mut [u64], off: usize, v: u32) {
 }
 
 #[cfg(feature = "plan")]
-pub fn flat_list_layout(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<RowLayout> {
-    let list = plan.types.get(ty.0 as usize)?;
-    let elem = (list.kind == exact_plan::TypeKind::List)
-        .then(|| plan.types.get(list.elem?.0 as usize))??;
+pub fn flat_record_layout(
+    plan: &exact_plan::Plan,
+    elem_ty: exact_plan::TypesId,
+) -> Option<RowLayout> {
+    let elem = plan.types.get(elem_ty.0 as usize)?;
     let count = elem.fields.len as usize;
     if elem.kind != exact_plan::TypeKind::Record || count == 0 || count > MAX_FIELDS {
+        return None;
+    }
+    // Tagged enums lower to a record whose first field is `"$"` (variant discriminant).
+    if elem
+        .fields
+        .iter()
+        .next()
+        .is_some_and(|fid| plan.str(plan.field(fid).name) == "$")
+    {
         return None;
     }
     let cols: Vec<_> = elem
@@ -411,6 +432,14 @@ pub fn flat_list_layout(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Opt
         })
         .collect::<Option<_>>()?;
     RowLayout::new(&cols)
+}
+
+#[cfg(feature = "plan")]
+pub fn flat_list_layout(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<RowLayout> {
+    let list = plan.types.get(ty.0 as usize)?;
+    (list.kind == exact_plan::TypeKind::List)
+        .then(|| flat_record_layout(plan, list.elem?))
+        .flatten()
 }
 
 #[cfg(feature = "plan")]

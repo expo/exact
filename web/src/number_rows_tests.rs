@@ -230,6 +230,7 @@ component App:
         "      text sum(hud.scores).toString()\n      for x",
     );
     let subject = lists.replace("range(n)", "range(hud.scores.length)");
+    let key = lists.replace("key=x", "key=(x + hud.scores.length)");
     let inside = lists.replace("hud.coins", "sum(hud.scores)");
     for (page, reads) in [
         (source, false),
@@ -237,6 +238,7 @@ component App:
         (&lists, false),
         (&outside, false),
         (&subject, false),
+        (&key, false),
         (&inside, true),
     ] {
         let (dir, result) = crate::tests::build_app(manifest, page, false);

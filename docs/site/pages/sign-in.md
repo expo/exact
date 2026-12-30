@@ -515,10 +515,18 @@ let count = 0
 export function visit(draft: string): number { return ++count }
 ```
 
-In the component that owns the string state `draftText`, declare the resource.
+In the component that owns the draft, declare the resource.
 
 ```contract
-resource visits = visit(draftText) as shape number else empty()
+component Draft:
+  state draftText = ""
+  resource visits = visit(draftText) as shape number else empty()
+  action edit(value: string):
+    draftText = value
+  view:
+    column gap=8:
+      input value=draftText aria-label="Draft" input=edit
+      text `Runs: ${visits}`
 ```
 
 The first call returns 1. A token refresh keeps the count. Signing in, signing out, switching accounts or resetting navigation starts a fresh count. Keep credentials in the declared request header and pass the data you need to the actor.
