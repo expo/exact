@@ -57,7 +57,8 @@ a host that cannot link these providers.
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS and macOS apps without collections can read labels and find
-  faces in still pictures with [`@exact/vision`](#exactvision).
+  faces in still pictures with [`@exact/vision`](#exactvision). On iOS, macOS
+  and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers, `surfaces`
@@ -111,7 +112,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Read barcodes and text and find faces in a picture | Refused |
+| [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
@@ -501,18 +502,19 @@ scope a standard package grant to an origin.
 ### `@exact/vision`
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
-three calls. Android supports only `detectFaces` and bundles the offline
+four calls. The web supports `cropImage`. Android supports `detectFaces` and bundles the offline
 ML Kit detector only when you call it.
 Grant read access to the file or its folder, for example
 `"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
-On Apple hosts you can also pass a photo ID from
-`pickMedia` or, on iOS, the string from `takePhoto` while the viewfinder
+On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
+On iOS you can pass the string from `takePhoto` while the viewfinder
 still shows the shot. Each viewfinder keeps its own shot. These session
 pictures need no file grant. Changing the paths that Vision may read
 requires a new binary.
 
 | Operation | Options | Result |
 |---|---|---|
+| `cropImage` | `image: string`, `crop: VisionBox` | Temporary PNG path (`string`) |
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
 | `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
@@ -533,7 +535,7 @@ component App:
     button "Scan" press=scan()
 ```
 
-Each call returns `width` and `height` after turning the picture upright and
+Each detector returns `width` and `height` after turning the picture upright and
 reducing its longer side to at most 4096 pixels. Each item in `barcodes`,
 `faces` or `lines` has a `boundingBox` with `x`, `y`, `width` and `height`
 in those pixels, measured from the top left. Barcodes and lines also have
@@ -571,12 +573,13 @@ those on a device or a Mac.
 
 This app for iOS and macOS refuses a photo without a face, with half a face at
 the edge, or with the head turned, raised or leaning by more than 25 degrees.
-It shows an accepted photo cropped to the face. Add `@exact/photos` and
-`@exact/vision` to `packages`. It needs no grant.
+It previews a square around the face and uploads that square when the visitor
+agrees. Add `@exact/photos` and `@exact/vision` to `packages`. The picker and
+the crop need no file grant. The upload needs the grants in `app.ts` below.
 
 ```contract
 use pickMedia, PhotoAsset from "@exact/photos"
-use detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
+use cropImage, detectFaces, DetectedFace, DetectedFaces, VisionBox from "@exact/vision"
 
 fn whole(box: VisionBox, width: number, height: number) -> bool = box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
 fn level(angle: number) -> bool = angle >= -25 && angle <= 25
@@ -618,24 +621,66 @@ component App:
                 elif !frontal(face):
                   text "Look straight at the camera."
                 else:
-                  Portrait(src=photo, box=face.boundingBox, width=page.width)
+                  Portrait(src=photo, box=face.boundingBox, width=page.width, height=page.height)
               none:
                 text "No face found."
           none:
             text "The photo must show a whole face."
 
-component Portrait(src: string, box: VisionBox, width: number):
-  derive side = 1.5 * max(box.width, box.height)
+component Portrait(src: string, box: VisionBox, width: number, height: number):
+  derive side = min(min(width, height), 1.5 * max(box.width, box.height))
+  derive left = max(0, min(width - side, box.x + (box.width - side) / 2))
+  derive top = max(0, min(height - side, box.y + (box.height - side) / 2))
   derive scale = 240 / side
+  mutation cropped as shape string then upload
+  mutation status as shape number
+
+  action prepare:
+    send cropped = cropImage(image=src, crop=VisionBox(x=left, y=top, width=side, height=side))
+  action upload:
+    send status = sendPhoto(cropped ?? "")
+
   view:
-    box position="relative" width=240 height=240 overflow="hidden" border-radius=120:
-      image src alt="Visitor" position="absolute" width=(width * scale) left=((side / 2 - box.x - box.width / 2) * scale) top=((side / 2 - box.y - box.height / 2) * scale)
+    column:
+      box position="relative" width=240 height=240 overflow="hidden":
+        image src alt="Visitor" position="absolute" width=(width * scale) left=(0 - left * scale) top=(0 - top * scale)
+      if pending(cropped) || pending(status):
+        text "Sending…"
+      else:
+        button "Send portrait" press=prepare
+        if failed(cropped) || failed(status):
+          text "Could not send the portrait."
+        elif (status ?? 0) > 0:
+          text `HTTP ${status ?? 0}`
 ```
 
-The crop changes only what the screen shows. The file keeps the whole photo.
+Use the same rectangle for the preview and `cropImage`. The call includes
+every pixel the rectangle touches. It rejects an empty rectangle or one
+outside the upright picture with `invalidArgument`. The original stays
+unchanged. Pass the temporary path to `exactBodyFrom` while the session
+is open. Only the path passes through app code.
 
-On Android, grant `fs.read app:/tmp` to run this example on a photo from
-`pickMedia` or to check the path from `takeStillPhoto` before discarding it.
+In `app.ts`, replace the upload origin in both places with your own.
+
+```ts
+import { fetch } from "exact:http"
+export const grants = "net.fetch https://uploads.example.com\nfs.read app:/tmp/picked"
+export function sendPhoto(path: string): number {
+  return fetch("https://uploads.example.com/visitor", {
+    method: "PUT", headers: {"Content-Type": "image/png"}, exactBodyFrom: path
+  }).status
+}
+```
+
+On the web, supply the rectangle yourself. Use the same `cropImage` call
+with the picked photo ID or a saved file under `app:/data` or `app:/cache`.
+Enable `"modules": ["app-sources"]` in `app.json` and make `sendPhoto`
+asynchronous. For a same-origin upload use `net.fetch self` and return
+`(await fetch("/visitor", {method: "PUT", exactBodyFrom: path})).status`.
+The browser keeps the PNG in memory until sign-out or the page closes.
+
+On Android, grant `fs.read app:/tmp` to check a photo from `pickMedia`
+or the path from `takeStillPhoto` before discarding it.
 For a saved photo under `app:/data`, grant `fs.read app:/data` and use
 [the visitor example](packages/vision/tests/visitor/app.contract).
 To catch a blink, ask for another photo when either available eye probability
@@ -1326,8 +1371,8 @@ by asking to read it. In a test, answer it with
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
 - On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
   cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `readImage`, `writeItems`, `writeHtml`, `writeImage`, `writePng`,
-  `writeUrl` and `clipboardKinds` when built
+  `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
+  `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
 - On Linux, omit network requests and remote images beside `app.ts` or a

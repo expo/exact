@@ -1,11 +1,11 @@
 //! The files that `assets` in `app.json` lists for the app's modules.
+use crate::folder::Folder;
 use contract::Manifest;
 use std::fs;
 
 #[test]
 fn a_listed_file_or_folder_is_there_on_every_host() {
-    let dir = std::env::temp_dir().join(format!("contract-listed-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     fs::create_dir_all(dir.join("assets/words/nl")).unwrap();
     for file in [
         "one.json",
@@ -54,13 +54,11 @@ fn a_listed_file_or_folder_is_there_on_every_host() {
         let why = list(r#"["assets/words"]"#).unwrap_err();
         assert!(why.contains("link"), "{why}");
     }
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_file_listed_under_one_host_is_in_that_app_alone() {
-    let dir = std::env::temp_dir().join(format!("contract-listed-hosts-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = Folder::new();
     let (app, bundle) = (dir.join("app"), dir.join("bundle"));
     let files = ["assets/tape/1.mp3", "assets/one.png", "assets/both.mp3"];
     let manifest = r#"{"app":{"id":"test.hosts","name":"Hosts"},"assets":["assets/both.mp3"],
@@ -118,5 +116,4 @@ fn a_file_listed_under_one_host_is_in_that_app_alone() {
     }
     manifest.check_assets(&app, "android", &plan).unwrap();
     manifest.check_assets(&app, "web", &plan).unwrap();
-    fs::remove_dir_all(dir).unwrap();
 }

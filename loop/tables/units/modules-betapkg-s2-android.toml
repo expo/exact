@@ -1,4 +1,4 @@
-check = "cargo test -p exact-module-registry --test betapkg_s2_android -- --ignored"
+check = "cargo test -p exact-module-registry --test all betapkg_s2_android:: -- --ignored"
 builds = "Compiles Android Beta Kotlin slices with K2JVMCompiler and runs Robolectric unit tests and W1 seeds."
 hourly_seconds = 90.0
 
@@ -18,6 +18,7 @@ paths = [
   "modules/packages/photos/android",
   "modules/packages/photos/tests/android",
   "modules/packages/webview/android",
+  "modules/registry/tests/all.rs",
   "modules/registry/tests/betapkg_s2_android.rs",
 ]
 

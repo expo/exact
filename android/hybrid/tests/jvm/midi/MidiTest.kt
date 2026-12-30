@@ -12,7 +12,10 @@ import kotlin.coroutines.startCoroutine
 data class MidiInput(val id: String, val name: String, val connected: Boolean)
 data class MidiNote(val input: String, val channel: Long, val note: Long, val velocity: Long,
     val down: Boolean, val clockMs: Double)
-data class MidiRead(val inputs: List<MidiInput>, val notes: List<MidiNote>, val missed: Long)
+data class MidiControl(val input: String, val channel: Long, val controller: Long, val value: Long,
+    val clockMs: Double, val notesBefore: Long)
+data class MidiRead(val inputs: List<MidiInput>, val notes: List<MidiNote>, val controls: List<MidiControl>,
+    val missed: Long)
 
 private fun <T> call(body: suspend () -> T): T {
     var reply: Result<T>? = null
@@ -46,7 +49,7 @@ fun main() {
     midi.devices = arrayOf(piano)
     val app = App(Context(midi))
     val other = App(Context(midi))
-    check(app.read() == MidiRead(emptyList(), emptyList(), 0))
+    check(app.read() == MidiRead(emptyList(), emptyList(), emptyList(), 0))
     check(app.open() == "granted" && app.open() == "granted" && other.open() == "granted")
     midi.devices = arrayOf(piano, organ)
     check(app.read().inputs == listOf(MidiInput("4:0", "Piano", false),
@@ -55,6 +58,17 @@ fun main() {
 
     val keys = midi.ports["4:0"]!!
     val organKeys = midi.ports["44:0"]!!
+    organKeys.send(10_250_000, 0xb5, 64, 127, 0x95, 60, 80)
+    organKeys.send(11_000_000, 0xc5, 5)
+    organKeys.send(12_000_000, 0x85, 60, 0)
+    organKeys.send(12_500_000, 0xb5, 64, 0, 1, 0xf8, 42)
+    val pedal = app.read()
+    check(pedal.notes == listOf(MidiNote("44:0", 6, 60, 80, true, 10.25),
+        MidiNote("44:0", 6, 60, 0, false, 12.0)))
+    check(pedal.controls == listOf(MidiControl("44:0", 6, 64, 127, 10.25, 0),
+        MidiControl("44:0", 6, 64, 0, 12.5, 2), MidiControl("44:0", 6, 1, 42, 12.5, 2)))
+    check(app.read().controls.isEmpty())
+
     // A clock tick inside a note, then a second note without its status, in three deliveries.
     keys.send(1_000_250_000L, 0x95, 60)
     organKeys.send(900_000_000L, 0x90, 60, 0)
@@ -144,7 +158,7 @@ fun main() {
         check(heard.inputs.single().connected == second && heard.notes.size == if (second) 1 else 0)
     }
     app.close()
-    check(app.read() == MidiRead(emptyList(), emptyList(), 0))
+    check(app.read() == MidiRead(emptyList(), emptyList(), emptyList(), 0))
     app.open()
     app.connect("44:0")
     app.session.close()
