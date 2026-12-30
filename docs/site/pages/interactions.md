@@ -1971,6 +1971,26 @@ section:
     text "Amount"
 ```
 
+To put a count beside a section title, use a `row` inside the `header`.
+An empty `box flex=1` pushes the count to the trailing edge.
+
+```text
+section:
+  header:
+    row align-items="baseline" gap=8:
+      text "Books" aria-level=3
+      box flex=1
+      text "3 of 8" font-size=11
+  row:
+    text "The Old Man and the Sea"
+```
+
+The title inherits the section font and has `role="heading"` by default.
+A `role` you set on the title wins, even when it changes. You can replace
+the count with one `select` or `button`. A button beside the title keeps
+its own action and gets no section disclosure indicator. To show or hide
+the whole row, put it inside an `if` without an `else`.
+
 To let a heading open and close its section, make one `button` with both
 `aria-expanded` and `press` the only item in the `header`. Show the rows with
 the same state. Here `toggleFavorites` sets `favorites = !favorites`:

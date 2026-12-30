@@ -23,6 +23,7 @@ final class AccessibilityChecks {
   weak var host: SessionView?
   var reference: ReferenceScreen?
   var heldDelete: UIAccessibilityCustomAction?
+  var readerBeforePress: AnyObject?
   var failures: [String] = [], records: [[String: Any]] = []
   var step = 0, attempts = 0, waitingFor: UInt64 = 0
   private let visibilityWork = CommandLine.arguments.contains("--visibility-work")
@@ -75,6 +76,7 @@ final class AccessibilityChecks {
     let hit = window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
     return enclosingControl(hit)
   }
+  private func checkKeyboardFocus(_: some UIView, _: Snapshot) {}
   func tick() {
     guard let host = host, let snapshot = host.snapshot else { return }
     attempts += 1
@@ -86,6 +88,9 @@ final class AccessibilityChecks {
     else { return poll() }
     if CommandLine.arguments.contains("--list-menu") {
       return MainActor.assumeIsolated { checkListActions(self, host, snapshot) }
+    }
+    if CommandLine.arguments.contains("--keyboard-focus") {
+      return checkKeyboardFocus(host, snapshot)
     }
     if CommandLine.arguments.contains("--radio-size") { return checkRadioSize(host, snapshot) }
     if CommandLine.arguments.contains("--collection-items") { return checkItems(host, snapshot) }

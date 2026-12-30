@@ -747,6 +747,14 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
         .any(|node| native_kind(plan, &node) == Some(want))
 }
 
+/// UIKit and AppKit pass the previous cell bounds to the same engine decision.
+pub const FOCUS_HEADER: &str = r#"typedef struct {
+    uint32_t row, count;
+    double left, right;
+} ExactFocusCell;
+size_t exact_apple_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
+"#;
+
 mod fields;
 pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;
@@ -1172,13 +1180,14 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 mod access;
 use access::names_role;
 pub(crate) use access::{
-    access_disabled, accessibility_focus, disclosures, element_access, radio_segments,
-    status_announcements,
+    access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
+    radio_segments, status_announcements,
 };
 pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
 mod keys;
 pub(crate) use keys::{
-    canvas_keyboard, key_box, key_canvas, separator_base, separator_keys, window_keys,
+    canvas_keyboard, custom_controls, key_box, key_canvas, keyboard_controls, separator_base,
+    separator_keys, window_keys,
 };
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {

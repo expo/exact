@@ -1779,6 +1779,10 @@ component App:
   `activated`. On the web, Enter and Space do too. A drag selects text and
   sends nothing. On iOS and macOS, a double tap or double click selects
   a word. Selecting text or dismissing a selection sends no action.
+  With VoiceOver, focus the sentence and choose a span from Actions.
+  Each action gives the span’s text and its position among all spans.
+  For 東京に東京 with a span on each 東 and 京, choose 京 4 to send the
+  second 京’s ID to `activated`.
 
 Keep each character in one run, including any combining marks.
 Split a word where its reading ends. For 食べる, put 食 with the reading
@@ -6561,10 +6565,14 @@ private final class Note: LocalNote_InlineNote {
     page.show(props.html, events: events)
   }
 
+  #if os(macOS)
+    override func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      page.picture(reply)
+    }
+  #endif
+
   override func destroy() {
-    page.events = nil
-    page.navigationDelegate = nil
-    page.stopLoading()
+    page.close()
   }
 }
 
@@ -6575,10 +6583,50 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
   private var lastWidth: CGFloat = 0
   private var request = 0
 
+  #if os(macOS)
+    private var waiting: [@MainActor (NSImage?) -> Void] = []
+
+    func picture(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      guard let navigation else { return reply(nil) }
+      guard ready else { return waiting.append(reply) }
+      takeSnapshot(with: nil) { [weak self] image, _ in
+        reply(self?.navigation === navigation ? image : nil)
+      }
+    }
+  #endif
+
+  func close() {
+    events = nil
+    navigationDelegate = nil
+    stopLoading()
+    reset()
+  }
+
+  private func reset() {
+    navigation = nil
+    ready = false
+    #if os(macOS)
+      let replies = waiting
+      waiting.removeAll()
+      for reply in replies { reply(nil) }
+    #endif
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    if let navigation, navigation === self.navigation { reset() }
+  }
+
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) {
+    if let navigation, navigation === self.navigation { reset() }
+  }
+
   func show(_ html: String, events: ExactNativeEvents) {
+    reset()
     self.events = events
     request += 1
-    ready = false
     navigationDelegate = self
     #if os(iOS)
       isUserInteractionEnabled = false
@@ -6595,6 +6643,13 @@ private final class NotePage: WKWebView, WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard let navigation, navigation === self.navigation else { return }
     ready = true
+    #if os(macOS)
+      let replies = waiting
+      waiting.removeAll()
+      for reply in replies {
+        if navigation === self.navigation { picture(reply) } else { reply(nil) }
+      }
+    #endif
     lastWidth = 0
     measure()
   }
@@ -6664,6 +6719,19 @@ late measurements even if the pane returns to the same width. Clearing
 Press **Change width** twice. The lower button should move down and
 then back up. Press **Shorten note** at the original width. The button
 should move up again as the new document fits on one line.
+
+On macOS, override `ExactNativeInstance.snapshot` when AppKit cannot draw
+the view's contents. Here the note waits for its document to load and asks
+WebKit for the visible page. Reply once on the main actor with an image
+that replaces the view's drawing or with `nil` to keep AppKit's drawing.
+The note replies with `nil` if its document changes during capture. All
+views share a two-second deadline. The host ignores late replies.
+
+To capture a hidden page, launch the app with
+`--exact-background --exact-probe report.json --exact-snapshot-png page.png`.
+The launch probe waits for deferred native views to mount. The control
+socket's `snapshot` asks only the views already mounted when the request
+arrives. A capture with `"scope":"window"` uses the window server.
 
 ### Show a sentence on the outer display of iPhone Duo
 

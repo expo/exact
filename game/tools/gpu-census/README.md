@@ -40,8 +40,10 @@ follow a game's catalogue, so they are captured from each game.
 from `cargo metadata`: each place names the games it builds and the census case that
 registers their producers, or builds no game. A game whose producers are private to its
 example is named in `unreachable` and gets no bundle. A package or target the table does
-not name is refused. Games' labels in the ledgers come from that table. Engine packages'
-examples and binaries are pages of those crates' own checks.
+not name is refused. Games' labels in the ledgers come from that table.
+The `platform_window` example uses the hosted Greybox producers,
+so its `native-greybox-platform` bundle uses the same case as `native-greybox`.
+Engine packages' examples and binaries are pages of those crates' own checks.
 
 Easel and Plant Life are baked as their windows are: each game's `description` example,
 then the scene check, into the temporary directory. Plant Life's art is written by its
