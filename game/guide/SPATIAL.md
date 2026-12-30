@@ -14,6 +14,7 @@ Use these with a game from [Write a game](../GUIDE.md).
 - [Pack static meshes for delivery](#pack-static-meshes-for-delivery): smaller model bakes.
 - [Catch a character walking in place](#catch-a-character-walking-in-place): test progress along a route.
 - [Layer a gesture over a run](#layer-a-gesture-over-a-run): two clips on one skeleton.
+- [Turn a head from game state](#turn-a-head-from-game-state): set joint rotations over a clip.
 - [Make a 3D scene look great](#make-a-3d-scene-look-great): lighting presets, shapes and effects.
 - [See which surfaces a post effect reaches](#see-which-surfaces-a-post-effect-reaches): paint the affected pixels.
 - [Compare several shots from one replay](#compare-several-shots-from-one-replay): grouped captures.
@@ -597,6 +598,22 @@ fn draw_wall(pass: &mut Pass<'_>, [near, far]: &[Batch; 2], distant: bool) {
 
 The renderer packs the whole list into 16-bit indices when its largest index is at most 65,535. In this example the distant list adds 12 bytes. The same ranges work with 32-bit indices.
 
+## Bake a model export
+
+The bake takes glTF triangle lists, strips and fans, with or without `indices`. The smallest primitive names only `POSITION`. Without `NORMAL`, each face gets a flat normal and each corner a vertex of its own, as [glTF 2.0 requires](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes-overview). Export `NORMAL` for smooth shading or to keep shared vertices.
+
+A refusal names the path to the field at fault:
+
+```text
+meshes[0].primitives[0].attributes.POSITION: missing; expected an index
+```
+
+To test an export before a game names it, pass its bytes to `gltf::bake`, or to `gltf::bake_at` with the game's tick rate if it has animations. The [example on `gltf::bake`](../asset-bake/src/gltf.rs) bakes a triangle that has only positions, then reads this refusal. Run it from the repository root:
+
+```sh
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-asset-bake --doc
+```
+
 ## Pack static meshes for delivery
 
 If a game embeds many rigid models, try packing each bake separately. Lantern Isle's crate has 1,008 vertices but only 15 distinct values on each position axis. The [runnable example](../asset-bake/tests/models/packing.rs) reduces its 42,600-byte bake to 10,132 bytes before compression. Run it from the repository root to compare every restored byte with the glTF bake.
@@ -756,6 +773,52 @@ fn trace_clips(looks: &Looks, owner: &Owner, rig: AnimatedModel<'_>, mut node: u
 At frame phase one the renderer reads the current `Animate` at offset zero. The trace lists each local channel keyed by a clip with positive weight. A key at rest counts. A channel with no entry keeps its rest value.
 
 For example, if the wrist lists `rotation run at tick 8.25` and the shoulder lists `rotation reach at tick 3`, check whether the run should still turn the wrist. If the wrist should follow the shoulder alone, remove its rotation keys from the run.
+
+## Turn a head from game state
+
+To point a character’s head and eyes at something while an idle clip plays, emit `JointTurns` beside `ModelLook` and `Animate`. Each `JointTurn` names a node of the model file. Keep the angles in the game’s own state: they can come from input, from dialogue or from a tracked face.
+
+```rust
+use exact_game_3d::{JointTurn, JointTurns};
+use exact_game_core::math::{Quat, Vec3};
+
+fn face(yaw: f32, pitch: f32, gaze: Quat, tracked: f32) -> JointTurns {
+    let turn = Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
+    JointTurns::from([
+        JointTurn::add("Neck", turn).weight(0.3 * tracked),
+        JointTurn::add("Head", turn).weight(0.7 * tracked),
+        JointTurn::replace("LeftEye", gaze).weight(tracked),
+        JointTurn::replace("RightEye", gaze).weight(tracked),
+    ])
+}
+
+let looks = face(0.4, -0.1, Quat::IDENTITY, 1.0);
+assert_eq!(looks.0.len(), 4);
+```
+
+`add` turns the joint further from where the clip leaves it, about the joint’s own axes. `replace` sets its rotation relative to its parent, whatever the clip does. `weight` runs from 0, the clip alone, to 1, the whole turn. Lower it to 0 over a few ticks when tracking is lost. Turns apply in order, so one joint can take several. A joint’s children follow it, and so does a model attached with `AtJoint`.
+
+Build the producer with `turned_models`, or with `turned_socket_models` when it also draws `AtJoint`, and add `joint_list()` to the game’s registration:
+
+```rust
+use exact_game_3d::{AnimationState, ModelAssets, Solids, Turned};
+use exact_game_render_core::Renderer;
+
+fn add_characters(renderer: &mut Renderer, assets: ModelAssets) -> AnimationState<Turned> {
+    // Up to 8 characters of at most 160 nodes and joints together.
+    let (solids, animation) = Solids::new().turned_models(assets, 8, 160).unwrap();
+    renderer.add(solids);
+    animation
+}
+```
+
+Frames between two ticks mix the two poses, so a tracker slower than the display still moves the head smoothly. A joint named at only one of the two ticks eases to or from the clip. Adding or removing the whole look is a cut. To ease in from the clip, start with `JointTurns::default()`.
+
+Without `Animate` the turns apply to the rest pose. The model must have a skin or a clip. The look report names what it cannot apply, and the other joints still turn:
+
+- `A-joint-name`: the model has no node of that name.
+- `A-joint-value`: a weight is outside 0 to 1, or a rotation is not finite or has no length. A look can report this and `A-joint-name` together.
+- `A-joint-motion`: the model file has neither a skin nor a clip.
 
 ## Make a 3D scene look great
 

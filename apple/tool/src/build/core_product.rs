@@ -274,7 +274,7 @@ impl Selected {
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.list_rotors = exact_core_plan::list_rotors(plan);
-        self.config.uikit.window_rotors = exact_core_plan::window_rotors(plan);
+        self.config.window_rotors = exact_core_plan::window_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
@@ -359,7 +359,7 @@ impl Selected {
         if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
-            && self.config.data_actor.is_empty()
+            && (!standalone || self.config.data_actor.is_empty())
             && (!standalone || self.config.event_streams.is_empty())
             && !self.uses_local_provider(plan)
             && !self.config.field_decorations
@@ -410,6 +410,8 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.uikit.control_focus =
+            self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
         self.config.apple_backdrop =
             super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
         self.config.popover_side =
@@ -735,6 +737,7 @@ impl Selected {
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.search_tokens = exact_core_plan::search_tokens(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
+            self.config.uikit.split_detail_bar = selection::split_detail_bar(plan);
             self.config.uikit.key_routes = crate::selection::window_keys(plan);
             self.config.uikit.pointer_events = exact_core_plan::pointer_events(plan);
             self.config.uikit.pointer_samples = plan.names_samples();

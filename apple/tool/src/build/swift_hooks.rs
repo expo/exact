@@ -432,6 +432,9 @@ pub(super) struct SwiftHooks {
     pub pad_buttons: bool,
     pub press_detail: bool,
     pub press_activation: bool,
+    pub custom_controls: bool,
+    pub control_focus: bool,
+    pub grid_keys: bool,
     pub key_target: bool,
     pub press_pointer: bool,
     pub key_caps: bool,
@@ -628,6 +631,7 @@ pub(super) struct SwiftHooks {
     pub sidebar_counts: bool,
     pub delete_rows: bool,
     pub swipe_actions: bool,
+    pub list_menus: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
@@ -1003,7 +1007,9 @@ struct HistoryPop {
 "#];
             self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
             !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];
-            !self.scroll_touch && !self.hrefs => ["typealias SceneControlBase = UIControl\n"];
+            !self.scroll_touch && !self.hrefs => [
+                swift(self.custom_controls, "class SceneControlBase: UIControl {}\n", "typealias SceneControlBase = UIControl\n")
+            ];
             !self.scroll_touch && self.button => ["typealias SceneButtonBase = UIButton\n"];
             !self.row_recycle => ["typealias RowRecyclePlan = Void\ntypealias RecycledViews = Void\n"];
             !self.text_size_limit => ["@inline(__always) func limitedBody(_: SessionView, _: UInt32, _ body: UIFont) -> UIFont { body }\n\
@@ -1031,7 +1037,7 @@ struct HistoryPop {
         let field = [
             (self.field, "fieldFace(id);"),
             (
-                self.field_decorations,
+                self.field_decorations && self.field,
                 " (views[id] as? UITextField)?.applyDecorations();",
             ),
             (

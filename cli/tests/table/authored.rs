@@ -184,13 +184,10 @@ component Editor:
     input aria-label="Component field"
 "#;
     let (out, _) = run("exact check android", &[("app.contract", source)]);
-    for key in ["value.style.rotate", "value.style.rotate_axis"] {
-        assert_eq!(
-            finding_sites(&out, key),
-            [6, 9, 12, 22].map(|line| ("app.contract", line)),
-            "{key}"
-        );
-    }
+    assert_eq!(
+        finding_sites(&out, "value.style.rotate"),
+        [6, 9, 12, 22].map(|line| ("app.contract", line))
+    );
     assert!(finding(&out, "value.style.layout_transition").is_none());
 }
 

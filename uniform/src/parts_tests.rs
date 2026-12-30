@@ -7,7 +7,7 @@ fn passes(frame: &Frame) -> Vec<(&'static str, u32, u32)> {
     for command in &frame.commands {
         match command {
             Command::SetPipeline(handle) => {
-                pipeline = ["all", "core", "edge", "mixed"][handle.index as usize - 1];
+                pipeline = ["all", "core", "edge", "mixed", "opaque"][handle.index as usize - 1];
             }
             Command::SetVertexBuffer(_, _, offset, _) => first = *offset as u32 / 108,
             Command::Draw(_, instances) => out.push((pipeline, first, first + instances.end)),
@@ -35,8 +35,11 @@ fn rounded(edges: [f32; 4], radius: f32) -> Quad {
 }
 
 fn drawn_of(quads: &[Quad]) -> Vec<(&'static str, u32, u32)> {
-    let items = quads.iter().copied().map(Item::Quad).collect();
-    passes(&Host::new().show(&page(items), 0))
+    let mut built = page(vec![]);
+    for quad in quads {
+        built.push_quad(*quad);
+    }
+    passes(&Host::new().show(&built, 0))
 }
 
 #[test]
@@ -50,12 +53,12 @@ fn edges_wait_for_what_is_drawn_over_them_and_no_longer() {
     for over in [row, column] {
         assert_eq!(
             drawn_of(&[card, beside, over]),
-            [("core", 0, 2), ("core", 2, 3), ("edge", 0, 2)]
+            [("opaque", 0, 2), ("opaque", 2, 3), ("edge", 0, 2)]
         );
     }
     assert_eq!(
         drawn_of(&[card, beside, corner]),
-        [("core", 0, 2), ("edge", 0, 2), ("core", 2, 3)]
+        [("opaque", 0, 2), ("edge", 0, 2), ("opaque", 2, 3)]
     );
 }
 
@@ -67,17 +70,44 @@ fn a_border_waits_too_and_what_is_in_it_does_not() {
     let over = rounded([5., 6., 58., 58.], 0.);
     assert_eq!(
         drawn_of(&[border, inside]),
-        [("core", 1, 2), ("edge", 0, 1)]
+        [("opaque", 1, 2), ("edge", 0, 1)]
     );
-    assert_eq!(drawn_of(&[border, over]), [("edge", 0, 1), ("core", 1, 2)]);
+    assert_eq!(
+        drawn_of(&[border, over]),
+        [("edge", 0, 1), ("opaque", 1, 2)]
+    );
 }
 
 #[test]
 fn a_box_between_pixels_has_edges_and_one_on_them_has_none() {
     let whole = rounded([4., 4., 60., 60.], 0.);
     let between = rounded([4., 4., 60., 60.5], 0.);
-    assert_eq!(drawn_of(&[whole; 3]), [("core", 0, 3)]);
-    assert_eq!(drawn_of(&[between]), [("core", 0, 1), ("edge", 0, 1)]);
+    assert_eq!(drawn_of(&[whole; 3]), [("opaque", 0, 3)]);
+    assert_eq!(drawn_of(&[between]), [("opaque", 0, 1), ("edge", 0, 1)]);
+}
+
+#[test]
+fn only_what_something_can_show_through_blends() {
+    let solid = rounded([4., 4., 60., 60.], 0.);
+    let mut faint = solid;
+    faint.colour[3] = 254;
+    assert_eq!(
+        drawn_of(&[solid, faint]),
+        [("core", 0, 2)],
+        "boxes of one draw"
+    );
+    assert_eq!(drawn_of(&[solid]), [("opaque", 0, 1)]);
+
+    // A picture without a clear pixel, and one with some at two of its sides.
+    for (fit, drawn) in [(1, "opaque"), (2, "core")] {
+        let known = pictures::having(&pictures::halves(4, 2));
+        let node = pictures::image((0., 0., 32., 32.), fit);
+        let page = lower(&[node], &[], &known, &Vectors::default(), Scheme::Light, 1.);
+        let mut host = Host::new();
+        host.show(&page.unwrap(), 0);
+        pictures::give(&mut host, 0);
+        assert_eq!(passes(&host.draw(0)), [(drawn, 0, 1)]);
+    }
 }
 
 /// The shader of a box's edges knows no masks.

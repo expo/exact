@@ -196,6 +196,16 @@ impl Hand {
         panic!("the window does not show {text}");
     }
 
+    pub async fn eventually(&self, holds: impl Fn(&Window) -> bool) {
+        for _ in 0..250 {
+            if holds(&self.0) {
+                return;
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        panic!("the window does not change");
+    }
+
     /// Wait until the clipboard holds what `key` should have copied.
     pub async fn copied(&self, key: &str, text: &str) {
         let clipboard = self.0.clipboard();
