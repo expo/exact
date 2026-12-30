@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
-const OWN_BUILD_ONLY: [(&str, &str); 18] = [
+const OWN_BUILD_ONLY: [(&str, &str); 19] = [
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
@@ -23,6 +23,10 @@ const OWN_BUILD_ONLY: [(&str, &str); 18] = [
         "runs the engine of a simple app off the main thread",
     ),
     ("apple/panes/Inspector", "shows the inspector of a split"),
+    (
+        "apple/panes/SplitResize",
+        "lets the user drag the divider where the template keeps the plan's column widths",
+    ),
     ("apple/search/SearchResults", "places results in a split"),
     (
         "apple/selection/GlyphLayout",
@@ -59,7 +63,7 @@ const OWN_BUILD_ONLY: [(&str, &str); 18] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 13] = [
+const STAND_INS: [&str; 15] = [
     "apple/accessibility/FlatAccessibility.swift",
     "apple/excerpt/Plain.swift",
     "apple/fonts/FaceOptionsStub.swift",
@@ -68,9 +72,11 @@ const STAND_INS: [&str; 13] = [
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
+    "apple/share-files/NoFiles.swift",
     "apple/share-preview/None.swift",
     "apple/swift/NoLeftwardScrolls.swift",
     "apple/swift/NoTestIdentifiers.swift",
+    "apple/swift/ScrollInterruption.swift",
     "apple/swift/TextMeasureLabel.swift",
     "apple/title/NoBackTitle.swift",
 ];
@@ -243,13 +249,13 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let template = Linked::of(template, options, &placeholder, &included).unwrap();
-    for pane in ["SplitHost", "ContentPane"] {
-        assert!(
-            template
-                .names
-                .contains(&format!("apple/panes/{pane}.swift")),
-            "{pane}"
-        );
+    for reader in [
+        "apple/panes/SplitHost.swift",
+        "apple/panes/ContentPane.swift",
+        "apple/share-files/ShareFiles.swift",
+        "apple/swift/Reports.swift",
+    ] {
+        assert!(template.names.contains(reader), "{reader}");
     }
     let host = HostPackManifest::default_for(SdkTarget::Device);
 

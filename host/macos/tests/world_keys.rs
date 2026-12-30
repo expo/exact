@@ -59,7 +59,7 @@ fn world_keys_name_modifiers_and_the_keypad() {
     add(
         "MacWorldView",
         &format!(
-            "import AppKit\n{table}\nfinal class MacWorldView: RecordingWorld {{\n\
+            "import AppKit\n{table}\nclass MacWorldView: RecordingWorld {{\n\
              {responder}\n{send}}}\n{session}\n{forward}"
         ),
     );

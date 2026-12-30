@@ -181,8 +181,12 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
             sources.push(ws.join(path));
         }
     }
+    let ibex_http =
+        s.archive_plan.app_http && (s.archive_plan.ibex_carrier || !s.archive_plan.app_code);
+    let library_http = s.archive_plan.app_http && s.archive_plan.app_code;
     for (enabled, name) in [
-        (s.archive_plan.app_http, "HttpSender"),
+        (ibex_http, "HttpSender"),
+        (library_http, "LibraryHttp"),
         (s.archive_plan.app_upload, "HttpUpload"),
         (s.archive_plan.app_download, "HttpDownload"),
     ] {
