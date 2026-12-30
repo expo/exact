@@ -1,6 +1,8 @@
 //! The window thread owns the STA and posts input, including during native
 //! move and resize loops. It neither calls the engine nor borrows its state.
 use crate::{Animation, Display, Frame, Held, Input, Message, Program, Quad, Targets, TextLayer};
+#[cfg(feature = "tray")]
+use display::keymap::Value;
 use exact_plan::Plan;
 use std::{
     ptr::{null, null_mut},
@@ -348,6 +350,26 @@ struct Port {
     tx: Sender<Message>,
 }
 
+#[cfg(feature = "surfaces")]
+impl Port {
+    /// Tells the canvases before a mouse message when its device or its modifiers are new.
+    unsafe fn points(&self, message: u32) {
+        if !matches!(
+            message,
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        ) {
+            return;
+        }
+        let flags = crate::surfaces::pointing(GetMessageExtraInfo() as u32, modifiers());
+        if self.moved.points(flags) {
+            let event = self.targets.capture(Input::Pointing(flags));
+            if let Err(TrySendError::Full(_)) = self.tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+    }
+}
+
 impl Drop for Port {
     fn drop(&mut self) {
         // Free the chord first, while the window can still answer it.
@@ -685,7 +707,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
     }
-    #[cfg(feature = "clipboard-image")]
+    #[cfg(any(feature = "clipboard-image", feature = "clipboard-rgba"))]
     if hwnd == (*sender).hwnd
         && (matches!(message, WM_KILLFOCUS | WM_CLOSE | WM_ENDSESSION)
             || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
@@ -695,6 +717,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     #[cfg(feature = "hints")]
     if hwnd == (*sender).hwnd {
         hints::handle(&*sender, message);
+    }
+    #[cfg(feature = "surfaces")]
+    if hwnd == (*sender).hwnd {
+        (*sender).points(message);
     }
     #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
@@ -1066,17 +1092,22 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         #[cfg(feature = "surfaces")]
         WM_KEYUP | WM_SYSKEYUP => {
-            if let Some(code) = crate::surfaces::physical(lparam) {
-                post(Input::Physical(code, false));
+            if let Some(key) = crate::surfaces::physical(lparam) {
+                let held = modifiers();
+                let graph = || keys::layout(wparam as u16, held, true).is_some();
+                post(crate::surfaces::release(key, held, graph));
             }
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
-            #[cfg(feature = "surfaces")]
-            if let Some(code) = crate::surfaces::physical(lparam) {
-                post(Input::Physical(code, true));
-            }
             let held = modifiers();
+            #[cfg(any(feature = "surfaces", feature = "tray"))]
+            let typed = keys::typed(hwnd);
+            #[cfg(feature = "surfaces")]
+            if let Some(key) = crate::surfaces::physical(lparam) {
+                let layout = || keys::layout(wparam as u16, held, false);
+                post(crate::surfaces::press(key, typed, held, layout));
+            }
             let repeat = lparam & (1 << 30) != 0;
             #[cfg(feature = "full-screen")]
             if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
@@ -1087,13 +1118,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
             }
             #[cfg(feature = "tray")]
-            match keys::typed(hwnd, held) {
-                Some(keys::Typed::Character(typed)) => {
+            match typed.filter(|_| held.types()) {
+                Some(Value::Character(' ')) | None => {}
+                Some(Value::Character(typed)) => {
                     post(Input::Typed(typed, held, repeat));
                     return 0;
                 }
-                Some(keys::Typed::Accent) => return 0,
-                None => {}
+                Some(Value::Name(_)) => return 0,
             }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);

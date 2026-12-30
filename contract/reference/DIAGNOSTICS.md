@@ -11367,6 +11367,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
+On `ios` only `hover` sends `…`. … Or target ….
 On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
@@ -13014,7 +13015,7 @@ failed to set deterministic preview clock: …
 
 ```text
 Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
-Swift preview setup requires exact dev macos --preview. Remove setup to use sample props on this host.
+Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
 preview option `now` must be a finite epoch millisecond number
 preview option `reduced-motion` must be a boolean (`true` or `false`)

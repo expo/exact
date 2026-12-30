@@ -385,6 +385,19 @@ fn build_ios(
             }),
             summary,
         );
+        if request.flag("plan") {
+            let groups = exact_apple_tool::build::extensions::app_groups(
+                &manifest,
+                request
+                    .string("bundle-id")
+                    .or_else(|| exact_apple_stamp::plist::bundle_id_override(&manifest))
+                    .unwrap_or(&manifest.id),
+                Vec::new(),
+            );
+            if !groups.is_empty() {
+                outcome.result["app_groups"] = json!(groups);
+            }
+        }
         if cfg!(windows) && !release {
             block_ios(&mut outcome);
         }
@@ -567,6 +580,9 @@ pub fn build(request: &Request) -> Outcome {
     let mut input = std::borrow::Cow::Borrowed(request);
     let mut outcome = build_admitted(&mut input);
     let request = input.as_ref();
+    if request.host == Some("ios") && request.flag("plan") {
+        super::check::show_app_groups(&mut outcome);
+    }
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
     if !refused {
@@ -736,7 +752,7 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
     if standalone {
         let mut target = request.clone();
         target.host = Some(host_str);
-        let (checked, tools) = super::check::check_source(&target, "app.contract", false, None);
+        let (mut checked, tools) = super::check::check_source(&target, "app.contract", false, None);
         let refused = |strict| Verdict::of(&checked.findings, strict) != Verdict::Pass;
         if refused(false) {
             return Outcome::refused(checked.findings);
@@ -768,6 +784,12 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
             } else {
                 link_whole(request)
             };
+            if request.flag("plan")
+                && result.result.is_object()
+                && checked.result["app_groups"].is_object()
+            {
+                result.result["app_groups"] = checked.result["app_groups"].take();
+            }
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
                 let keys = ios_info_keys(&m.json).unwrap_or_default();

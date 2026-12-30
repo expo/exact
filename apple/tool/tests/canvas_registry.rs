@@ -109,7 +109,12 @@ fn standalone_canvas_registry_links_list_window_and_seek_by_use() -> Result<()> 
     Ok(())
 }
 
-const CANVAS_LIST_SYMBOLS: [&str; 3] = ["exact_list_index", "seek_row", "row_pairs13collect_inner"];
+// seek_row resolves a key and can be inlined. seek_position moves the window.
+const CANVAS_LIST_SYMBOLS: [&str; 3] = [
+    "exact_list_index",
+    "seek_position",
+    "row_pairs13collect_inner",
+];
 
 fn canvas_list_mismatches(bytes: [u64; 3], live: [bool; 3]) -> impl Iterator<Item = String> {
     CANVAS_LIST_SYMBOLS

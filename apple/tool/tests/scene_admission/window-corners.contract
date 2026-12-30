@@ -1,0 +1,10 @@
+component App:
+  state away = false
+  action move:
+    away = !away
+  view:
+    column viewport-fit="cover" height="100%":
+      view height=96
+      button "Move" press=move testId="move"
+      view position="absolute" left=8 right=8 bottom=(away ? 96 : 8) height=140 backgroundMaterial="glass" overflow="hidden" border-radius="max(24px, -exact-concentric)" testId="panel":
+        text "Playing"

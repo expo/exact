@@ -2737,4 +2737,4 @@ component App:
   (`modules/AUTHORING.md#hash-a-picked-file`).
 - On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
   `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
-- Android and Windows refuse `input type="file"`. Pick the file in a module there.
+- Windows refuses `input type="file"`. Pick the file in a module there.

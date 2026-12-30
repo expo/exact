@@ -145,6 +145,29 @@ fn release_pins_the_shared_project_for_each_package() {
 }
 
 #[test]
+fn face_reader_pins_the_shared_project_for_each_package() {
+    let with_faces = |maps| {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        write_readers(&app, true, maps, true, Some("signal"), true);
+        crate::native_views::inspect(&app, &android_plan(&app))
+            .unwrap()
+            .implementations
+    };
+    let all = with_faces(true);
+    let without_faces = release_hashes(true, true, true, Some("signal"));
+    for id in [
+        "@exact/language-model",
+        "@exact/maps",
+        "@exact/notifications",
+        "@exact/passkeys",
+    ] {
+        assert_ne!(all[id], without_faces[id], "{id}");
+    }
+    assert_ne!(all["@exact/vision"], with_faces(false)["@exact/vision"]);
+}
+
+#[test]
 fn release_pins_map_partners_without_the_model() {
     let maps = release_hashes(false, true, false, None);
     let push = release_hashes(false, false, true, None);
@@ -497,6 +520,10 @@ fn write_app(app: &Path, maps: bool, push: bool, keys: Option<&str>) {
 }
 
 fn write_packages(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>) {
+    write_readers(app, model, maps, push, keys, false);
+}
+
+fn write_readers(app: &Path, model: bool, maps: bool, push: bool, keys: Option<&str>, faces: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
     let alarm = root.join("notifications/tests/alarm");
     fs::create_dir(app).unwrap();
@@ -573,7 +600,53 @@ fn write_packages(app: &Path, model: bool, maps: bool, push: bool, keys: Option<
         fields.push_str(&format!("\n  mutation signed as shape {result}\n  action sign:\n    send signed = {call}({args})"));
         view.push_str("\n      button \"Sign in\" press=sign");
     }
+    if faces {
+        config["packages"]
+            .as_array_mut()
+            .unwrap()
+            .push("@exact/vision".into());
+        config["grants"]
+            .as_array_mut()
+            .unwrap()
+            .push("fs.read app:/data/photo.jpg".into());
+        imports.push_str("\nuse detectFaces, DetectedFaces from \"@exact/vision\"");
+        fields.push_str(
+            r#"
+  mutation found as shape DetectedFaces
+  action scan:
+    send found = detectFaces(image="app:/data/photo.jpg")"#,
+        );
+        view.push_str("\n      button \"Check\" press=scan");
+    }
     let source = format!("{imports}\ncomponent App:\n{fields}\n  view:\n    column:\n{view}\n");
     fs::write(app.join("app.json"), config.to_string()).unwrap();
     fs::write(app.join("app.contract"), source).unwrap();
+}
+
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Gradle"]
+fn face_reader_shares_android_libraries() {
+    if ran_with_kotlin("native_views_tests::language_model::face_reader_shares_android_libraries") {
+        return;
+    }
+    for (model, maps, push, keys) in [
+        (false, true, false, None),
+        (false, false, true, None),
+        (false, false, false, Some("signal")),
+        (true, true, true, Some("immediate")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let staged = dir.path().join("staged");
+        write_readers(&app, model, maps, push, keys, true);
+        let plan = android_plan(&app);
+        crate::check_manifests(&plan, &app, 29).unwrap();
+        crate::native_views::stage_android_native_views(&plan, &app, &staged).unwrap();
+        let manifest = fs::read_to_string(staged.join("AndroidManifest.xml")).unwrap();
+        assert!(manifest.contains("face.internal.FaceRegistrar"));
+        assert_eq!(manifest.contains("JobInfoSchedulerService"), push);
+        assert_eq!(manifest.contains("com.google.android.aicore"), model);
+        assert!(staged.join("jni/libface_detector_v2_jni.so").is_file());
+        assert_eq!(staged.join("jni/libmaplibre.so").is_file(), maps);
+    }
 }
