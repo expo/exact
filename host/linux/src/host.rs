@@ -1330,6 +1330,8 @@ impl<
     /// Ask the app for the picture of each image source the scene holds, and forget the
     /// pictures of sources it no longer holds.
     fn refresh(&mut self) {
+        #[cfg(feature = "artwork")]
+        self.expect_pictures();
         let Some(pictures) = self.pictures.as_mut() else {
             return;
         };
@@ -1347,18 +1349,31 @@ impl<
         self.stale |= self.given.len() != before;
         #[cfg(feature = "artwork")]
         let artwork = self.artwork.as_deref();
+        #[cfg(feature = "artwork")]
+        if let Some(all) = artwork {
+            let left = self.given.len() != before;
+            all.artist.borrow_mut().keeps(&held, left);
+        }
         #[cfg(feature = "web-reads")]
         held.retain(|&source| {
             #[cfg(feature = "artwork")]
-            if artwork.is_some_and(|all| all.artist.borrow().wants(source)) {
+            if artwork.is_some_and(|all| {
+                all.near.contains_key(source) || all.artist.borrow().wants(source)
+            }) {
                 return true;
             }
             !self.stills || !self.given.contains_key(source)
         });
+        // Those in the view first.
+        #[cfg(feature = "artwork")]
+        if let Some(all) = artwork.filter(|all| !all.near.is_empty()) {
+            held.sort_by_key(|&source| all.near.get(source) != Some(&true));
+        }
         for source in held {
             if let Some(picture) = pictures(source) {
+                // One without pixels is far from the view.
+                self.stale |= !picture.pixels.is_empty();
                 self.given.insert(source.to_string(), picture);
-                self.stale = true;
             }
         }
     }

@@ -71,19 +71,42 @@ fn bundle_info(phone: &Path) -> Result<Value> {
     Ok(plist)
 }
 
+pub(super) fn requirements(
+    product: &Product,
+    entry: &contract::WatchEntry,
+    phone: &PlistOptions,
+    manifest: &contract::Manifest,
+    simulator: bool,
+    entitlements: &mut exact_apple_stamp::plist::Entitlements,
+) -> (Value, std::collections::BTreeSet<String>) {
+    let platform = platform(simulator);
+    let properties = product.properties(phone, &platform, manifest, Some(entry));
+    apply_health(&properties, entitlements);
+    let mut grants = exact_apple_stamp::plist::derive_plan_grants(&product.plan);
+    for grant in product.modules.grants() {
+        if let exact_module_schema::GrantSpec::Capability { name } = grant {
+            grants.insert(name.clone());
+        }
+    }
+    (properties, grants)
+}
+
 pub(super) fn sign_health(
     bundle: &Path,
     entitlements: &mut exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     if bundle.join("watch.plan").is_file() {
-        let info = bundle_info(bundle)?;
-        if info.get("NSHealthShareUsageDescription").is_some()
-            || info.get("NSHealthUpdateUsageDescription").is_some()
-        {
-            entitlements.enable_device("device.health-read", None, false);
-        }
+        apply_health(&bundle_info(bundle)?, entitlements);
     }
     Ok(())
+}
+
+fn apply_health(info: &Value, entitlements: &mut exact_apple_stamp::plist::Entitlements) {
+    if info.get("NSHealthShareUsageDescription").is_some()
+        || info.get("NSHealthUpdateUsageDescription").is_some()
+    {
+        entitlements.enable_device("device.health-read", None, false);
+    }
 }
 
 /// What a built iPhone app gives its watch app: the names, the versions and the ID.
@@ -214,7 +237,7 @@ impl Product {
         phone: &PlistOptions,
         manifest: &contract::Manifest,
     ) -> Value {
-        self.properties(phone, &platform(true), manifest)
+        self.properties(phone, &platform(true), manifest, None)
     }
 
     fn properties(
@@ -222,9 +245,15 @@ impl Product {
         phone: &PlistOptions,
         platform: &Platform,
         manifest: &contract::Manifest,
+        entry: Option<&contract::WatchEntry>,
     ) -> Value {
         let mut properties = info(phone, platform, self.independent, manifest);
         self.modules.properties(&mut properties);
+        if let Some(entry) = entry.filter(|entry| entry.syncs()) {
+            properties["ExactSend"] = json!(entry.watch_state);
+            properties["ExactReceive"] = json!(entry.sync);
+            properties["ExactApp"] = json!(self.plan.app_id);
+        }
         properties
     }
 
@@ -358,12 +387,7 @@ impl Watch<'_> {
             Some(path) => path,
             None => session(&platform, product)?,
         };
-        let mut properties = product.properties(phone, &platform, self.manifest);
-        if entry.syncs() {
-            properties["ExactSend"] = json!(entry.watch_state);
-            properties["ExactReceive"] = json!(entry.sync);
-            properties["ExactApp"] = json!(plan.app_id);
-        }
+        let mut properties = product.properties(phone, &platform, self.manifest, Some(entry));
         if let Some(app) = self.artwork {
             compile_icon(app, self.manifest, &platform, bundle, &mut properties)?;
         }

@@ -580,9 +580,9 @@ A file that is only in the cloud, for example in OneDrive, counts as part of the
 
 ## Show large photos
 
-An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A PNG or a WebP with an EXIF orientation is turned too.
+An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. The window decodes a picture when it is in the view or less than one view away, into the pixels that its box shows, and decodes it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A PNG or a WebP with an EXIF orientation is turned too.
 
-For network photos, the window shares 32 MiB between downloaded files and decoded pictures. When a reduced picture and its file fit together, the window can show more detail as the box grows without downloading the file again. To make room, it drops older files first, then older pictures. If the pair alone exceeds the budget, the window keeps the picture and downloads the file again when it needs more detail.
+A network picture downloads when the page mounts it. Its `load` action runs once the file is there, also for a picture that waits for the view to be decoded. The window keeps up to 64 MiB of the downloaded files, so it can decode them later and show more detail as a box grows. It drops the oldest file first and downloads that again when it needs it.
 
 | Picture | Largest file | Most pixels |
 | --- | --- | --- |
@@ -859,7 +859,7 @@ The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and h
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder or the zip file that `--release` writes. With `--release --out App.exe`, share just `App.exe`. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
 
-An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it.
+An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it. `exact build windows --release` runs the same check on the finished program and makes no zip file or `App.exe` if it fails.
 
 ### Open a dialog over the app's window
 

@@ -62,7 +62,11 @@ impl BoxGeometry {
 
     pub(super) fn inline_transfer(&self, style: &BoxStyle) -> Option<InlineTransfer> {
         let block = self.basis[1].map(|h| h + self.edges[1]);
-        let limits = self.limits[1].map(|h| h + self.edges[1]);
+        let mut limits = self.limits[1].map(|h| h + self.edges[1]);
+        // The spacing of a table without a minimum height asks for no width.
+        if style.display == Display::Table && self.limits[1][0] == LayoutUnit::ZERO {
+            limits[0] = self.box_edges[1];
+        }
         Some(InlineTransfer::new(
             style,
             self.ratio?,
