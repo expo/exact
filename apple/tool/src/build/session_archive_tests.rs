@@ -874,6 +874,15 @@ fn share_handler_has_its_own_archive_and_device_size_flags() {
             .windows(2)
             .any(|w| w == ["--features", "share-handler"]));
         assert_eq!(args.iter().any(|arg| arg.contains("mergefunc")), shipping);
+        let (package, _, args) =
+            SessionArchive::default().recipe("private", target, "rust-share", "account_origin");
+        assert_eq!(package, "exact-apple-account-origin");
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--target-dir", "private/rust-share-account"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--features", "exact-apple-session/share-handler"]));
     }
 }
 

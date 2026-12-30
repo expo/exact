@@ -238,7 +238,10 @@ impl SessionArchive {
 
         let share = catalogue == "rust-share";
         if share {
-            features.push("share-handler".into());
+            features.push(format!("{prefix}share-handler"));
+            if piece == "account_origin" {
+                dir.push_str("-account");
+            }
         }
 
         let mut flags = super::session_readers([

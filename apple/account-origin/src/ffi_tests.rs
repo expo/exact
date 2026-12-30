@@ -138,6 +138,50 @@ fn seeded_macos_account_lease_follows_the_rows_even_with_a_different_home() {
     let app = "com.exact.notes";
     let root = tempfile::tempdir().unwrap();
     let support = root.path().join(app);
-    let store = account_store(app, &support).unwrap();
+    let store = account_store(app, &support, None).unwrap();
     assert_eq!(store.lease_path().parent(), Some(support.as_path()));
+}
+
+#[path = "../tests/support/mod.rs"]
+mod support;
+
+#[test]
+fn a_share_joins_the_apps_turn_and_never_follows_a_new_login() {
+    use exact_auth_oauth::{AuthSessionController, LoopbackHttpTransport, Prepared};
+    use std::time::Duration;
+    let world = support::World::local();
+    let mut host = world.launch(crate::Startup::Active);
+    host.sign_in("acct-a");
+    let store = world.backend();
+    let mut app = AuthSessionController::new(world.auth(), &store, LoopbackHttpTransport).unwrap();
+    app.load_initial().unwrap();
+    let revision = app.committed();
+    let record = crate::write_record(&world.auth(), &[]);
+    let attempt = |turn, budget| {
+        share::refresh(
+            &world.backend(),
+            &record,
+            revision,
+            turn,
+            host.carrier.clone(),
+            Instant::now() + budget,
+        )
+    };
+    let Prepared::Send(held) = app.begin_refresh().unwrap() else {
+        panic!("expected an exclusive refresh")
+    };
+    // The app owns this turn until the provider's reply is committed.
+    assert!(attempt(0, Duration::from_millis(100)).is_none());
+    assert_eq!(world.provider().refreshes(), 0);
+    app.complete_refresh(held.send(&LoopbackHttpTransport))
+        .result()
+        .unwrap();
+    let budget = Duration::from_secs(10);
+    assert!(attempt(0, budget).is_some());
+    assert_eq!(world.provider().refreshes(), 1);
+    assert!(attempt(1, budget).is_some());
+    assert_eq!(world.provider().refreshes(), 2);
+    world.sign_out_elsewhere();
+    assert!(attempt(2, budget).is_none());
+    assert_eq!(world.provider().refreshes(), 2);
 }
