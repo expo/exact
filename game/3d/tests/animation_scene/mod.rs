@@ -185,6 +185,23 @@ pub fn renderer_for<const LAMPS: bool, const SOCKETS: bool>(
     Option<AnimationState>,
     Option<exact_game_asset::Missed>,
 ) {
+    renderer_prepared::<LAMPS, SOCKETS>(args, records, animate, capacity, rows, cull, |_| {})
+}
+
+/// `prepare` sees the animation before the renderer is given its producer.
+pub fn renderer_prepared<const LAMPS: bool, const SOCKETS: bool>(
+    args: Args,
+    records: Vec<(u64, Vec<u8>)>,
+    animate: bool,
+    capacity: u32,
+    rows: u32,
+    cull: bool,
+    prepare: impl FnOnce(&AnimationState),
+) -> (
+    Renderer,
+    Option<AnimationState>,
+    Option<exact_game_asset::Missed>,
+) {
     let entries: Vec<_> = records
         .iter()
         .map(|(handle, bytes)| entry(*handle, bytes))
@@ -219,6 +236,7 @@ pub fn renderer_for<const LAMPS: bool, const SOCKETS: bool>(
         if LAMPS && SOCKETS {
             solids.socket_lamps();
         }
+        prepare(&state);
         r.add(solids);
         r.add(Post::builtins().lit());
         let mut arrival = state.assets().group("start", 65536).unwrap();

@@ -29,6 +29,8 @@ mod upload;
 #[path = "animate_clock.rs"]
 mod clock;
 use clock::ClockPair;
+#[path = "joint_layer.rs"]
+mod joint_layer;
 #[path = "socket_motion.rs"]
 mod socket_motion;
 
@@ -89,8 +91,7 @@ struct Model {
     weights: u32,
 }
 struct Instance {
-    scope: Option<ViewId>,
-    owner: Owner,
+    key: (Option<ViewId>, Owner),
     model: usize,
     clips: Option<ClockPair>,
     paired: [[u32; 3]; 2],
@@ -124,6 +125,9 @@ struct Palettes {
     staged: Vec<u8>,
     runs: Vec<(u64, u64)>,
     scratch: Vec<Pose>,
+    turns: Option<Box<dyn joint_layer::Layer>>,
+    /// `evaluate_with` for a producer with or without joint turns.
+    evaluator: fn(&mut Palettes, usize, (Tick, f32)),
     pipelines: Vec<(PipelineId, PipelineId)>,
     #[cfg(debug_assertions)]
     work: AnimationWork,
@@ -236,6 +240,8 @@ impl Solids {
             staged: Vec::new(),
             runs: Vec::new(),
             scratch: Vec::new(),
+            turns: None,
+            evaluator: Palettes::evaluate_with::<false>,
             pipelines: Vec::new(),
             #[cfg(debug_assertions)]
             work: AnimationWork::default(),
@@ -249,8 +255,12 @@ impl Solids {
 }
 
 impl Palettes {
+    /// The `n`th owner whose joint turns the last sync changed.
+    fn turned(&self, n: usize) -> Option<&(Option<ViewId>, Owner)> {
+        self.turns.as_ref()?.synced().get(n)
+    }
     fn active(&mut self, i: usize, playing: bool) {
-        let scope = self.instances[i].as_ref().expect("live instance").scope;
+        let scope = self.instances[i].as_ref().expect("live instance").key.0;
         let delta = match (self.playing.binary_search(&i), playing) {
             (Err(at), true) => {
                 self.playing.insert(at, i);
@@ -282,7 +292,7 @@ impl Palettes {
             return;
         };
         for view in &mut self.views {
-            if instance.scope.is_some_and(|id| id != view.id) {
+            if instance.key.0.is_some_and(|id| id != view.id) {
                 continue;
             }
             view.marked.resize(self.instances.len(), false);
@@ -331,13 +341,26 @@ impl Palettes {
                 }
             }
         }
+        let mut turning = false;
+        if let Some(turns) = &mut self.turns {
+            let model = &self.models[instance.model];
+            let record = model.record.as_ref().map(OwnedAnimatedModel::view);
+            turns.resolve(&instance.key, instance.model, record);
+            turning = turns
+                .turn(&instance.key, Tick(0))
+                .is_some_and(|[_, moving]| moving);
+        }
         let playing = instance.error.iter().any(Option::is_none)
-            && instance.clips.is_some_and(|c| c.active());
+            && instance.clips.is_some_and(|c| c.active())
+            || turning;
         let playing = playing && self.models[instance.model].record.is_some();
         self.active(i, playing);
         self.dirty(i);
     }
-    fn evaluate(&mut self, i: usize, (tick, phase): (Tick, f32)) {
+    fn evaluate(&mut self, i: usize, time: (Tick, f32)) {
+        (self.evaluator)(self, i, time);
+    }
+    fn evaluate_with<const TURNS: bool>(&mut self, i: usize, (tick, phase): (Tick, f32)) {
         let instance = self.instances[i].as_mut().expect("live instance");
         if instance.clips.as_mut().is_some_and(|c| c.turn(tick)) {
             instance.paired[0] = instance.paired[1];
@@ -345,12 +368,24 @@ impl Palettes {
             instance.revision = instance.revision.wrapping_add(1);
             instance.sampled = None;
         }
+        let turned = match &mut self.turns {
+            Some(turns) if TURNS => turns.turn(&instance.key, tick),
+            _ => None,
+        };
+        let turning = turned.is_some_and(|[_, moving]| moving);
+        if turned.is_some_and(|[retired, _]| retired) {
+            instance.revision = instance.revision.wrapping_add(1);
+            instance.sampled = None;
+        }
         let playing = instance.error.iter().any(Option::is_none)
-            && instance.clips.is_some_and(|c| c.active())
-            && self.models[instance.model].record.is_some();
+            && instance.clips.is_some_and(|c| c.active());
+        let playing = (playing || turning) && self.models[instance.model].record.is_some();
         self.active(i, playing);
         let instance = self.instances[i].as_mut().expect("live instance");
         let Some(clips) = instance.clips else {
+            if turned.is_some() {
+                self.turn_rest(i, phase, turning);
+            }
             return;
         };
         let (mut clocks, mut fraction, mut side) = clips.at(phase);
@@ -359,7 +394,11 @@ impl Palettes {
         }
         let key = (
             instance.revision,
-            clips.phase_key(if side == 1 { 1.0 } else { phase }),
+            if turning {
+                phase.to_bits()
+            } else {
+                clips.phase_key(if side == 1 { 1.0 } else { phase })
+            },
         );
         if instance.sampled == Some(key) {
             return;
@@ -369,6 +408,10 @@ impl Palettes {
         };
         let model = record.view();
         if instance.error[side].is_some() {
+            if turned.is_some() {
+                self.turn_rest(i, phase, turning);
+                return;
+            }
             instance.rows.clone_from(&self.models[instance.model].rest);
             instance.sampled = Some(key);
             self.dirty(i);
@@ -391,8 +434,12 @@ impl Palettes {
         self.scratch
             .resize(model.node_count() as usize, Pose::IDENTITY);
         let (worlds, palette) = instance.rows.split_at_mut(model.node_count() as usize);
-        let result = sample_nodes(model, &playing[..len], 0, &mut self.scratch)
-            .and_then(|_| compose(model, &self.scratch, worlds, palette));
+        let result = sample_nodes(model, &playing[..len], 0, &mut self.scratch).and_then(|_| {
+            if let Some(turns) = self.turns.as_mut().filter(|_| TURNS) {
+                turns.apply(&instance.key, phase, &mut self.scratch);
+            }
+            compose(model, &self.scratch, worlds, palette)
+        });
         if result.is_err() {
             instance.error[side] = Some("A-animate-values");
             instance.rows.clone_from(&self.models[instance.model].rest);
@@ -516,6 +563,9 @@ impl crate::producer::models::Motion for Palettes {
     }
     fn register(&mut self, r: &mut Registrar<'_>) {
         r.look::<Animate>();
+        if let Some(turns) = &self.turns {
+            turns.register(r);
+        }
         r.report_rejections();
         r.deadline();
         r.frame_buffer(
@@ -616,8 +666,7 @@ impl crate::producer::models::Motion for Palettes {
                     self.instances.push(None);
                 }
                 self.instances[i] = Some(Instance {
-                    scope,
-                    owner: owner.clone(),
+                    key: key.clone(),
                     model,
                     clips: self
                         .playback
@@ -667,6 +716,16 @@ impl crate::producer::models::Motion for Palettes {
                     self.pair(i);
                 }
             }
+        }
+        if let Some(turns) = &mut self.turns {
+            turns.sync(c, out.view());
+        }
+        let mut n = 0;
+        while let Some(key) = self.turned(n) {
+            if let Some(i) = self.find(key.0, &key.1) {
+                self.pair(i);
+            }
+            n += 1;
         }
     }
     fn frame(&mut self, at: &FrameAt, out: &mut FrameData<'_>) {
@@ -723,7 +782,7 @@ impl Palettes {
                 out.reject(owner, "A-animate-capacity");
             }
         }
-        for s in self.instances.iter().flatten().filter(|s| s.scope == scope) {
+        for s in self.instances.iter().flatten().filter(|s| s.key.0 == scope) {
             let (tick, phase) = out.frame_time();
             let side = s.clips.map_or(1, |mut clips| {
                 if clips.turn(tick) {
@@ -733,7 +792,14 @@ impl Palettes {
                 }
             });
             if let Some(code) = s.error[side].and(s.error[1]) {
-                out.reject(&s.owner, code);
+                out.reject(&s.key.1, code);
+            }
+            if let Some(code) = self
+                .turns
+                .as_ref()
+                .and_then(|t| t.error(&s.key, self.models[s.model].arrived))
+            {
+                out.reject(&s.key.1, code);
             }
         }
     }

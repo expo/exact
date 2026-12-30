@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 
 // Run alone: each seed changes the production source, keeps the workload,
 // and must fail its acceptance assertion before the source is restored.
-const source = 'game/3d/src/animate.rs', draw = 'game/3d/src/animate_upload.rs';
+const source = 'game/3d/src/animate.rs', draw = 'game/3d/src/animate_upload.rs', layer = 'game/3d/src/joint_layer.rs';
 const state = name => ['animation_states', name, false];
 const law = ['animated', 'palette_work_follows_playing_instances_and_views_share_composition', true];
 const cases = [
@@ -130,12 +130,35 @@ const cases = [
   ['reservation-panics', state('zero_and_overflowing_reservations_refuse_before_allocation'), [source, 'return Err("A-animate-capacity");', 'panic!("reservation seed");']],
   ['reused-slot', state('a_freed_slot_cannot_enter_another_views_frame'),
     [source, /                for view in &mut self.views \{[\s\S]*?\n                \}\n            \}\n            return None;/, '            }\n            return None;'],
-    [draw, /if p.instances\[i\]\s*\.as_ref\(\)\s*\.is_none_or\(\|s\| s.scope.is_some_and\(\|id\| id != at.view\)\)/, 'if p.instances[i].is_none()']],
+    [draw, /if p.instances\[i\]\s*\.as_ref\(\)\s*\.is_none_or\(\|s\| s.key.0.is_some_and\(\|id\| id != at.view\)\)/, 'if p.instances[i].is_none()']],
   ['every-instance-composed', law,
     [source, 'if instance.sampled == Some(key) {', 'if false {'],
   ],
   ['unused-node-rows', ['animated', 'a_dirty_crowd_writes_only_consumed_rows_in_one_run', true], [source, 'binding.weights == u32::MAX && binding.node == node', 'binding.node == node']],
   ['split-palette-write', ['animated', 'a_dirty_crowd_writes_only_consumed_rows_in_one_run', true], [draw, 'out.write(12, start, &p.staged[start as usize..end as usize]);', 'out.write(12, start, &p.staged[start as usize..end as usize]); out.write(12, start, &p.staged[start as usize..end as usize]);']],
+  // Joint turns.
+  ['turn-ignored', ['joint_turns', 'an_added_turn_follows_the_clip_and_a_replacing_one_stands_in_for_it', false],
+    [source, 'turns.apply(&instance.key, phase, &mut self.scratch);', 'let _ = turns;']],
+  ['turn-parent-axes', ['joint_turns', 'an_added_turn_is_about_the_joints_own_axes', false],
+    [layer, 'base * rotation', 'rotation * base']],
+  ['turn-weight', ['joint_turns', 'an_added_turn_follows_the_clip_and_a_replacing_one_stands_in_for_it', false],
+    [layer, 'base.lerp(whole, self.look.weight)', 'whole']],
+  ['turn-stepped', ['joint_turns', 'turns_move_with_a_moving_clip_and_mix_between_ticks', false],
+    [layer, '.filter(|_| phase < 1.0);', '.filter(|_| false);']],
+  ['turn-mixed-twice', ['joint_turns', 'turns_of_one_joint_apply_in_order_and_mix_once', false],
+    [layer, 'self.from[node] = poses[node].rotation;', '']],
+  ['turn-without-clip', ['joint_turns', 'turns_need_no_clip_and_adding_or_removing_the_look_is_a_cut', false],
+    [source, '            if turned.is_some() {\n                self.turn_rest(i, phase, turning);\n            }', '']],
+  ['turn-no-deadline', ['joint_turns', 'a_changed_turn_draws_until_its_interval_ends_then_costs_nothing', false],
+    [source, '(playing || turning)', 'playing']],
+  ['turn-held', ['joint_turns', 'a_changed_turn_draws_until_its_interval_ends_then_costs_nothing', false],
+    [layer, 'retired = row.before.take().is_some();', 'retired = false;']],
+  ['turn-stale-node', ['joint_turns', 'a_replaced_model_finds_the_names_again', false],
+    [layer, 'if !kept {', 'if false {']],
+  ['turn-value', ['joint_turns', 'faults_name_their_cause_and_leave_the_other_joints_turning', false],
+    [layer, 'filter(|_| self.valid())', 'filter(|_| true)']],
+  ['turn-socket', ['joint_turns', 'a_socket_follows_a_turned_joint_between_ticks', false],
+    ['game/3d/src/socket_motion.rs', '            self.queue_host(&key);\n            n += 1;', '            n += 1;']],
 ];
 const selected = process.argv[2];
 for (const [name, [target, test, ignored], ...edits] of cases.filter(c => !selected || selected.split(",").includes(c[0]) || selected.endsWith("*") && c[0].startsWith(selected.slice(0, -1)))) {

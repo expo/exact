@@ -460,6 +460,14 @@ impl<const ENABLED: bool> Motion for Sockets<ENABLED> {
         for (owner, _) in c.of::<Animate>() {
             self.queue_host(&(scope, owner.clone()));
         }
+        let mut n = 0;
+        loop {
+            let Some(key) = self.palettes.borrow().turned(n).cloned() else {
+                break;
+            };
+            self.queue_host(&key);
+            n += 1;
+        }
         if !c.arrival() {
             for (owner, look) in c.of::<crate::ModelLook>() {
                 if look.is_some() {

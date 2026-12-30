@@ -44,6 +44,8 @@ macro_rules! assert_with_values {
 mod animate;
 mod arch;
 pub use arch::MAX_HEIGHTFIELD_VERTICES;
+mod joints;
+pub use joints::{list as joint_list, JointTurn, JointTurns};
 mod sockets;
 pub use sockets::{list as socket_list, AtJoint};
 mod cascade;
