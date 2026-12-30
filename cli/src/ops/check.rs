@@ -337,11 +337,21 @@ pub(super) fn icon_warning(
     system: &str,
 ) -> Option<Diagnostic> {
     manifest.json["icons"].get(0)?;
-    // Both hosts accept either purpose. `check_files` reports an unreadable PNG.
-    if !matches!(manifest.png_icon(app_dir, "any"), Ok(None)) {
+    // Each host accepts either purpose. Its check reports an unreadable PNG.
+    let (kind, found) = match system {
+        "Windows" => {
+            let icon = manifest.square_png_icon(app_dir);
+            ("square PNG", icon.map(|icon| icon.is_some()))
+        }
+        _ => {
+            let icon = manifest.png_icon(app_dir, "any");
+            ("PNG", icon.map(|icon| icon.is_some()))
+        }
+    };
+    if found != Ok(false) {
         return None;
     }
-    let message = format!("{system} will show its default app icon. Add a PNG with purpose `any` or `maskable` to `icons` in app.json.");
+    let message = format!("{system} will show its default app icon. Add a {kind} with purpose `any` or `maskable` to `icons` in app.json.");
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"))
 }
 

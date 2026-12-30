@@ -30,6 +30,7 @@ mod bar_roles;
 mod borders;
 mod branch;
 mod build_refusals;
+mod build_values;
 mod build_warnings;
 mod button_migration;
 mod button_role;
