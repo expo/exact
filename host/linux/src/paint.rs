@@ -640,7 +640,7 @@ fn node<'scene, const HARDWARE: bool>(
     navigation: &Navigation,
     native: &mut impl Native,
     batch: &mut Option<&mut Vec<Quad>>,
-    index: &std::cell::OnceCell<Vec<paint_scene::Facts<'scene>>>,
+    index: &std::cell::OnceCell<paint_scene::Index<'scene>>,
     sample: &mut impl FnMut(u32) -> (Effect, Option<&'scene Paint>),
     previous: Option<&Painted>,
 ) {
@@ -648,7 +648,7 @@ fn node<'scene, const HARDWARE: bool>(
     let Some(item) = snapshot.item(id) else {
         return;
     };
-    let row = index.get().and_then(|rows| rows.get(id as usize));
+    let row = index.get().and_then(|rows| rows.get(id));
     let meta = row.map_or_else(|| view.companion.node(id), |r| r.meta);
     let menu = meta.is_some_and(|m| m.popover.is_some()) && view.companion.menu_root(id);
     let dialog = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("dialog"));

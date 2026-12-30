@@ -288,9 +288,11 @@ These are the system interface's own rules, from its guide to writing an app (`d
     the walk reaches 128 nodes or one eighth of the scene, whichever is
     larger. A covered page can end the walk early. Use the index only for
     scenes with at least 256 nodes and a companion entry for at least a
-    quarter of them. Allow one slot per live node plus slot zero. Look up
-    larger ids in the original tables. Check the last fill and all 257
-    targets before and after a scroll
+    quarter of them. Use one slot per live node plus one. Start at zero.
+    If the triggering id is above that range, end the interval at the last
+    companion entry to include rows mounted by a list replacement. Use the
+    original tables outside it. Check the last fill and all 257
+    row targets before and after a scroll and two replacements
     (`seeded_long_walk_keeps_the_last_fill_and_every_target`).
   - Resolve text ink where
     a label or descendant needs it. In a light scope with no color roles
