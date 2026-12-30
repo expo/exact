@@ -235,7 +235,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video-part", |plan| {
         native_tables::video_parts(plan).next().is_some()
     }),
-    ("--has-video-picture", native_tables::drives_picture),
+    ("--has-video-picture", native_tables::android_picture),
     ("--has-video-policy", |plan| {
         plan.bindings
             .iter()

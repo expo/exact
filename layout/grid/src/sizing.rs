@@ -873,7 +873,7 @@ impl AxisSizing {
                     .table
                     .as_mut()
                     .unwrap()
-                    .step(&self.fit, &mut self.tracks)
+                    .step(&mut self.fit, &mut self.tracks)
                 {
                     self.index = 0;
                     self.phase = Phase::Fit;
@@ -1047,6 +1047,14 @@ impl TrackFit {
             fraction: Fraction::new(0, ONE_FR),
             ..Default::default()
         }
+    }
+
+    /// Leaves the container's own height free below tracks of `extent`, which are captions
+    /// (CSS Tables 3 §3.2).
+    pub fn keep_below(&mut self, extent: LayoutUnit) {
+        self.align = ContentAlign::Start;
+        self.basis = self.basis.map(|basis| basis + extent);
+        self.min = self.min + extent;
     }
 
     fn gap_sum(&self) -> i64 {

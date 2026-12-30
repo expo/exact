@@ -73,7 +73,7 @@ exact-core-link = { path = "../../engine/core-link" }
 [target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
 exact-vector = { path = "../../vector" }
 
-[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
+[target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, exact_file_input, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 
 [target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]

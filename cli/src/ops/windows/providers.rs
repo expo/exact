@@ -1,7 +1,6 @@
 //! Compile a program for an app with Rust queries or modules (LLP 1271.008) or with the uniform
 //! renderer (LLP 1172.023.007 D19).
 use crate::ops::providers::{quoted, sdk_identity, uniform, Sdk, Stage, UNIFORM_FLAGS};
-use exact_core_plan::{vocab::StyleId, BindingKey};
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use exact_windows_api as api;
@@ -142,6 +141,12 @@ pub(super) fn stage(
                 continue;
             }
             let mut api = codegen::generate_windows(&schema)?;
+            if schema.slices.iter().flat_map(|slice| &slice.grants).any(|grant| {
+                matches!(grant, exact_module_schema::GrantSpec::Capability { name } if name == "clipboard.write")
+            }) {
+                stage.clipboard_rgba = true;
+                api.push_str(&format!("pub use {host}::write_rgba;\n"));
+            }
             if schema.package_id == "local/screenshots"
                 && schema
                     .operations
@@ -229,20 +234,23 @@ fn queries(
             "Remove dataActor for rust.module.package `{package}` or export {names} from app.ts."
         ));
     }
-    if let Some(grant) = contract::data_grants(root)?.lines().next() {
-        return Err(format!("Windows cannot serve `{grant}` to rust.module.package `{package}`. Remove the grant or export {names} from app.ts."));
-    }
-    live::resource_queries(root, package, plan, false)
-        .map(Some)
-        .map_err(|why| format!("Windows cannot answer {names}. {why}"))
+    let grants = contract::data_grants(root)?;
+    let mut selected = live::resource_queries(root, package, plan, false)
+        .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
+    selected.grants = grants;
+    Ok(Some(selected))
 }
 
 /// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
 fn drawn(plan: &Plan) -> Result<(), String> {
     let what = if !plan.surfaces.is_empty() {
         "a canvas"
-    } else if plan.bindings.iter().any(|b| b.is_style(StyleId::Scale)) {
-        "a box with `scale`"
+    } else if plan
+        .nodes
+        .iter()
+        .any(|n| exact_core_plan::presentation::transforms_box(plan, &n))
+    {
+        "a box with `scale`, `rotate`, `translate` or `transform`"
     } else {
         return Ok(());
     };
@@ -566,6 +574,9 @@ fn program(
     if stage.files.contains_key("src/login_item/mod.rs") {
         feature.push_str(r#", "login-item""#);
     }
+    if stage.clipboard_rgba {
+        feature.push_str(r#", "clipboard-rgba""#);
+    }
     if stage.files.contains_key(IMAGE) {
         feature.push_str(r#", "clipboard-image""#);
         extra_args.push_str(r#", include_bytes!("clipboard.json")"#);
@@ -577,8 +588,18 @@ fn program(
         }
         feature.push_str(r#", "queries""#);
         let make = exact_engine_carrier::construct(&query.constructor);
+        let grants = &query.grants;
+        let mut host = "exact_engine_carrier::Nothing".to_owned();
+        if query.keeps_secrets() {
+            feature.push_str(r#", "query-secrets""#);
+            host = format!("exact_windows_app::modules::query_secrets(app, {grants:?})");
+        }
+        if query.keeps_files() {
+            feature.push_str(r#", "query-files""#);
+            host = format!("exact_windows_app::modules::query_files(app, {grants:?}, {host})");
+        }
         extra_args.push_str(&format!(
-            ", &{names:?}, || exact_windows_app::modules::Queries::linked(|| {make})"
+            ", &{names:?}, |app| exact_windows_app::modules::Queries::linked_with(|| {make}, {host})"
         ));
         dependencies = format!(
             "app-data = {}\nexact-engine-carrier = {{ path = {} }}\n",

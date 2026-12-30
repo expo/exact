@@ -29,6 +29,7 @@ pub(super) struct Staged {
     pub held: String,
     pub closes: Vec<&'static str>,
     pub camera: bool,
+    pub shared_take: bool,
     pub sources: usize,
 }
 
@@ -106,6 +107,7 @@ pub(super) fn stage(
             staged.camera = true;
             let mut sources = vec![source!("VideoProvider.kt"), source!("MovieTake.kt")];
             if schema.slice(CAMERA).is_some() {
+                staged.shared_take = true;
                 sources.push(source!("SharedTake.kt"));
             } else {
                 sources.push((
@@ -154,4 +156,17 @@ pub(super) fn stage(
     }
     staged.calls = format!("{call}{last}.{INVOKE}{close}\n");
     Ok(staged)
+}
+
+pub(super) fn stage_take(dir: &Path, analyze: bool) -> Result<()> {
+    if analyze {
+        let (name, source) = source!("MovieAnalysis.kt");
+        write(dir, name, source)
+    } else {
+        write(
+            dir,
+            "Take.kt",
+            "package exact.modules.exact_media\ninternal typealias Take = SharedTake\n",
+        )
+    }
 }

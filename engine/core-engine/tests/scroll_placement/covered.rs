@@ -264,8 +264,9 @@ fn a_refused_host_band_does_not_publish_an_unmeasured_displacement() {
         text "Repair"
       list id="feed" virtualized=true listStyle="none" estimated-item-height=160 testId="list" width="100%" height=600
         for i in range(before + 200) key=i - before
-          row testId=`item-${i}` width="100%" height=(i == 35 && i < before ? 30 / divisor : i < before ? 30 : 160)
-            text `Row ${i}` font-size=16
+          row testId=`item-${i}` width="100%" height=(i < before ? 30 : 160)
+            for j in [i] key=(i == 35 && i < before ? j / divisor : j)
+              text `Row ${j}` font-size=16
 "#,
         Some(0.),
         900.,

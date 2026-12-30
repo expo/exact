@@ -127,6 +127,7 @@ exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+exact-js-ts-build = { path = "../../js/ts-build" }
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 libloading = "0.8"
 exact-data-actor-api = { path = "../../data/actor-api" }
@@ -271,7 +272,7 @@ canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
-script-worker = ["dep:exact-js-ibex", "dep:exact-service-http"]
+script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
 app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
 script = ["commands", "exact-linux-api/script", "script-worker"]

@@ -205,6 +205,10 @@ os.environ["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
 os.makedirs(os.path.dirname(lock_path), exist_ok=True)
 with open(lock_path, "w") as lf:
     fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+    if "exact_lent_fonts" in flags:
+        # A fresh stage path in Cargo's arguments would relink the renderer for every app.
+        directory = "-L" + str(Path(dest_so).parent)
+        Path(lock_path).with_suffix(".rsp").write_text(json.dumps(directory, ensure_ascii=False))
     if links:
         # Cargo tracks both the include! path and its mtime across builds.
         path = Path(lock_path).with_name("core-links.rs")
@@ -790,6 +794,10 @@ if [ "$has_set_scheme" = 1 ]; then
     rustflags="--cfg exact_app_scheme $rustflags"
 fi
 # Each option names its part of the version map and the JNI functions that it exports.
+has_ibex_http=0
+[ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
+has_library_http=0
+[ "${has_app_http:-0}${has_app_code:-0}" != 11 ] || has_library_http=1
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
@@ -808,7 +816,8 @@ for option in \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report; Java_exact_android_SlotNative_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
-    "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
+    "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
+    "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
@@ -823,7 +832,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
-    "$has_uniform:uniform:Java_exact_android_UniformScenes_join;" \
+    "$has_uniform:uniform:Java_exact_android_UniformScenes_*; exact_uniform_font;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
@@ -1099,6 +1108,10 @@ done
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
 has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
+has_ibex_http=0
+[ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
+has_library_http=0
+[ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"
@@ -1195,12 +1208,12 @@ fi
 if [ "$has_app_upload" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUpload.kt"
     [ "$has_images$has_video$has_audio" != 000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
-elif [ "$has_app_http" = 1 ]; then
+elif [ "$has_ibex_http" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUploadStub.kt"
 fi
 if [ "$has_app_download" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppDownload.kt"
-elif [ "$has_app_http" = 1 ]; then
+elif [ "$has_ibex_http" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppDownloadStub.kt"
 fi
 if [ "$has_clipboard" = "1" ]; then

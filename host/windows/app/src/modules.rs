@@ -2,6 +2,8 @@
 use crate::{App, Plan, Standard};
 #[cfg(feature = "queries")]
 pub use exact_linux::live::Queries;
+#[cfg(all(windows, feature = "clipboard-rgba"))]
+pub use exact_windows::clipboard::write_rgba;
 #[cfg(feature = "login-item")]
 pub use exact_windows::launched_at_login;
 pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
@@ -11,6 +13,80 @@ use exact_windows::modules::{Services, SessionGrants, Target};
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
 pub use exact_windows_api::Runner;
 use std::path::PathBuf;
+
+#[cfg(feature = "query-files")]
+pub fn query_files(
+    app: &App,
+    grants: &'static str,
+    other: impl exact_engine_carrier::SourceHost + Send + 'static,
+) -> exact_engine_carrier::Files {
+    files(crate::file_roots(app), grants, other)
+}
+
+#[cfg(feature = "query-files")]
+fn files(
+    roots: Result<[PathBuf; 3], String>,
+    grants: &'static str,
+    other: impl exact_engine_carrier::SourceHost + Send + 'static,
+) -> exact_engine_carrier::Files {
+    use exact_engine_carrier::{Files, Folders};
+    Files::new(Box::new(other), move || {
+        let [data, cache, tmp] = roots.clone()?;
+        Ok(Folders {
+            grants: grants.into(),
+            data,
+            cache,
+            tmp,
+        })
+    })
+}
+
+#[cfg(all(windows, feature = "query-secrets"))]
+pub fn query_secrets(
+    app: &App,
+    grants: &'static str,
+) -> impl exact_engine_carrier::SourceHost + Send {
+    use exact_secrets::windows::WindowsCredentialBackend;
+    let space = if app.dev { "dev" } else { "apps" };
+    Secrets(
+        grants,
+        WindowsCredentialBackend::new(format!("Exact:{space}:{}:queries", app.id)),
+    )
+}
+
+#[cfg(feature = "query-secrets")]
+struct Secrets<S>(&'static str, S);
+
+#[cfg(feature = "query-secrets")]
+impl<S: exact_secrets::TypedBackend> exact_engine_carrier::SourceHost for Secrets<S> {
+    fn give(&mut self, need: exact_engine_carrier::Need) -> exact_engine_carrier::Given {
+        use exact_engine_carrier::{Given, Need, Nothing};
+        if let Err(why) = need.within(self.0) {
+            return Given::Refused(why);
+        }
+        let serve = || -> Result<Given, exact_secrets::SecretError> {
+            match need {
+                Need::Read(names) => {
+                    let mut values = std::collections::BTreeMap::new();
+                    for name in names {
+                        if let Some(value) = self.1.read_typed(&name)? {
+                            values.insert(name, value);
+                        }
+                    }
+                    Ok(Given::Secrets(values))
+                }
+                Need::Keep(writes) => {
+                    for (name, value) in writes {
+                        self.1.write_typed(&name, value.as_deref())?;
+                    }
+                    Ok(Given::Kept)
+                }
+                Need::Storage(_) => Ok(Nothing.give(need)),
+            }
+        };
+        serve().unwrap_or_else(|e| Given::Refused(e.to_string()))
+    }
+}
 
 #[cfg(feature = "queries")]
 pub(crate) struct Provider {
@@ -23,7 +99,7 @@ impl Provider {
     fn new(
         request: crate::Request,
         names: &'static [&'static str],
-        queries: fn() -> Result<Queries, String>,
+        queries: impl FnOnce() -> Result<Queries, String>,
     ) -> Result<Self, String> {
         let worker = (request != crate::Request::Verify)
             .then(queries)
@@ -259,7 +335,7 @@ pub fn main(
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
     #[cfg(feature = "clipboard-image")] clipboard: &'static [u8],
     #[cfg(feature = "queries")] names: &'static [&'static str],
-    #[cfg(feature = "queries")] queries: fn() -> Result<Queries, String>,
+    #[cfg(feature = "queries")] queries: fn(&App) -> Result<Queries, String>,
 ) {
     #[cfg(windows)]
     let folder = |app: &App| crate::folder(app).ok();
@@ -307,7 +383,7 @@ pub fn main(
         load(app, plan, page)?;
         #[cfg(feature = "queries")]
         {
-            page.queries = Some(Box::new(Provider::new(request, names, queries)?));
+            page.queries = Some(Box::new(Provider::new(request, names, || queries(app))?));
         }
         Ok(())
     });
@@ -412,4 +488,48 @@ fn portable_cache_refuses_a_junction() {
     let digest = Sha256::digest(b"meter").into();
     assert!(unpack(&cache, "surface.dll", digest, b"meter").is_err());
     assert_eq!(std::fs::read_dir(other).unwrap().count(), 0);
+}
+
+#[cfg(all(test, feature = "query-files", feature = "query-secrets"))]
+#[test]
+fn queries_serve_only_declared_names_and_paths() {
+    use exact_engine_carrier::{Given, Need, SourceHost};
+    const GRANTS: &str = "secret.keep token\nfs.read app:/data/note.txt";
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(data.join("note.txt"), "note").unwrap();
+    let secrets = Secrets(GRANTS, exact_secrets::OAuthMemoryStore::new());
+    let mut host = files(
+        Ok([data, root.path().join("cache"), root.path().join("tmp")]),
+        GRANTS,
+        secrets,
+    );
+    let keep = |key: &str| Need::Keep(vec![(key.into(), Some("sample".into()))]);
+    assert!(matches!(host.give(keep("other")), Given::Refused(why) if why.contains("other")));
+    assert_eq!(host.give(keep("token")), Given::Kept);
+    assert_eq!(
+        host.give(Need::Read(vec!["token".into()])),
+        Given::Secrets([("token".into(), "sample".into())].into())
+    );
+    assert_eq!(
+        host.give(Need::Keep(vec![("token".into(), None)])),
+        Given::Kept
+    );
+    assert_eq!(
+        host.give(Need::Read(vec!["token".into()])),
+        Given::Secrets(Default::default())
+    );
+    let mut read = |path| {
+        let request = serde_json::json!({"op":"fs.readFile","args":{"path":path}});
+        let Given::Stored(text) = host.give(Need::Storage(request.to_string())) else {
+            panic!()
+        };
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    assert_eq!(read("app:/data/note.txt")["base64"], "bm90ZQ==");
+    assert!(read("app:/data/private")["error"]
+        .as_str()
+        .unwrap()
+        .contains("not granted"));
 }

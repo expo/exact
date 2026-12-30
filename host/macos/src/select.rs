@@ -65,6 +65,7 @@ macro_rules! selection_flags {
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
             pub(crate) workspace_columns: Vec<String>,
+            pub(crate) workspace_save: Option<String>,
             pub(crate) sound_files: Vec<String>,
             pub worker_font_weights: Vec<u32>,
             pub image_events: exact_apple_tool::build::ImageEvents,
@@ -75,6 +76,7 @@ macro_rules! selection_flags {
             pub illustrations: Vec<(usize, String, String)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
+            pub reader_taps: Vec<usize>,
             pub reader_losses: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
@@ -148,6 +150,7 @@ macro_rules! selection_flags {
                     illustrations: exact_apple_tool::build::reader::illustrations($plan),
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
+                    reader_taps: exact_apple_tool::build::reader::tapped_links($plan),
                     reader_losses: crate::reader::listeners($plan, Navigateerror),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
@@ -254,6 +257,7 @@ selection_flags! {
             || crate::reader::opens_at_a_place(plan)),
         mac_sidebar_sections: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_sections(plan)),
         mac_table: false,
+        mac_save: false,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
@@ -580,9 +584,10 @@ selection_flags! {
         status_items: true,
         status_panels: true,
         search_menu: true,
-        menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, false),
+        menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, menus::Placement::Bar),
+        page_menus: true from menu_popovers(plan, menus::Placement::Page),
         menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
-        menu_groups: true => "macMenuGroups" from menu_groups(plan),
+        menu_groups: true => "macMenuGroups" derived(menu_groups(plan, base.page_menus)),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
@@ -892,9 +897,17 @@ impl SelectedPlan {
             || (self.picked_files && self.archive_plan.paste)
     }
 
+    /// Whether a button of the page can open a pull-down menu.
+    pub(crate) fn opens_page_menus(&self) -> bool {
+        self.page_menus && self.dialogs && self.native_hints
+    }
+
     pub(crate) fn collects_menu_rows(&self) -> bool {
         self.native_hints
-            && (self.context_menus || self.menu_submenus || (self.status_items && self.dialogs))
+            && (self.context_menus
+                || self.page_menus
+                || self.menu_submenus
+                || (self.status_items && self.dialogs))
     }
 
     pub(crate) fn worker_needs_faces(&self) -> bool {
@@ -1190,6 +1203,8 @@ pub(crate) fn select_with_modules(
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
+    s.workspace_save = config.workspace_save(plan).unwrap_or_default();
+    s.archive_plan.mac_save = s.workspace_save.is_some();
     s.workspace_activation = s.archive_plan.mac_table && s.double_clicks;
     s.workspace_counts =
         s.workspace && !s.archive_plan.mac_table && presentation::has_grouped_counts(plan);
@@ -1301,6 +1316,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !matches!(session, Session::Origin | Session::Account)
         && !widget_values
         && plan.module_events.is_empty()
         && !s.tab_presentation
@@ -1365,7 +1381,7 @@ pub(crate) fn select_with_modules(
     s.menu_alternates = s.menus && plan_uses_menu_placement(plan, "alternate");
     s.menu_only = plan_uses_menu_placement(plan, "only");
     s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
-    s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, true);
+    s.status_panels = s.status_items && s.dialogs && menu_popovers(plan, menus::Placement::Status);
     s.search_menu = s.menus && s.header_search && plan_uses_menu_placement(plan, "search");
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =

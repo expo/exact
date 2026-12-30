@@ -406,18 +406,27 @@ component App:
             let out = check(host, &list);
             assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
         }
-        let out = check("windows", &list);
-        let refusal = format!(
-            "{named} is not drawn on `windows`, only on the web, iOS, macOS, Android and Linux"
-        );
-        assert_ne!(out.exit_code, 0, "{list}");
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains(&refusal) && f.range.is_some()),
-            "{list}{:?}",
-            out.findings
-        );
+        {
+            let host = "windows";
+            let transition = "`transition` only as a literal `none`";
+            let out = check(host, &list);
+            let reason = if list.contains("transition=") {
+                transition.to_owned()
+            } else if list.contains("keyframes") {
+                format!("Windows draws {named} only at rest")
+            } else {
+                assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
+                continue;
+            };
+            assert_ne!(out.exit_code, 0, "{host}: {list}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&reason) && f.range.is_some()),
+                "{host}: {list} {:?}",
+                out.findings
+            );
+        }
     }
     // This one plays as the individual properties. Windows plays no keyframes.
     let rows = sway(
