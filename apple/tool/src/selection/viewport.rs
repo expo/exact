@@ -16,8 +16,11 @@ pub fn window_corners(plan: &Plan) -> bool {
 }
 
 pub fn viewport(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::ViewportFit])
-        || reads_resource(plan, "exactGeometry", &["observations"])
+    native_property(plan, &[PropId::ViewportFit]) || viewport_reads(plan)
+}
+
+fn viewport_reads(plan: &Plan) -> bool {
+    reads_resource(plan, "exactGeometry", &["observations"])
         || reads_viewport(
             plan,
             &[
@@ -48,7 +51,12 @@ pub fn appkit_window_insets(plan: &Plan) -> (bool, bool) {
 
 /// A window can receive additional insets even with its normal title bar.
 pub fn appkit_viewport(plan: &Plan) -> bool {
-    viewport(plan)
+    native_property(plan, &[PropId::ViewportFit]) || appkit_viewport_reads(plan)
+}
+
+/// A collection can extend its page under the title bar without reading the insets.
+pub fn appkit_viewport_reads(plan: &Plan) -> bool {
+    viewport_reads(plan)
         || style_reads(plan, |_, _, text| {
             reads_local_safe_area(text) || reads_window_safe_area(text) || reads_layout_region(text)
         })
