@@ -6,7 +6,8 @@
 
 use exact_android::app_library::{abi, AppLibraries};
 use exact_android::{FixedMeasure, Session};
-use exact_app::{http, Answering, App, Error, Table, Value};
+use exact_app::__private::{Answering, App, RawTable as Table, Value};
+use exact_app::{http, Error};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
@@ -29,10 +30,6 @@ struct Probe {
 }
 
 impl App for Probe {
-    fn open(_: bool) -> Self {
-        Self::default()
-    }
-
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
@@ -58,12 +55,12 @@ impl App for Probe {
                     Ok(Value::Bool(true))
                 }
                 ("add", [Value::Text(url)]) => {
-                    let reply = http::post(url.as_str(), "milk").send().await?;
+                    let reply = http::post(url.as_str()).body("milk").send().await?;
                     let text = std::str::from_utf8(&reply.body).unwrap_or("");
                     Ok(Value::Text(format!("{} {text}", reply.status)))
                 }
                 ("crashAfterWrite", [Value::Text(url)]) => {
-                    let _ = http::post(url.as_str(), "milk").send().await?;
+                    let _ = http::post(url.as_str()).body("milk").send().await?;
                     panic!("lost between write and reply");
                 }
                 ("fromRust", []) => Ok(Value::Text("rust-side".into())),
@@ -76,8 +73,8 @@ impl App for Probe {
 unsafe extern "C" fn probe_entry(_: *const abi::Platform) -> *const abi::Library {
     static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
     LIBRARY.get_or_init(|| {
-        exact_app::library::<Probe>(
-            exact_app::exports(&[
+        exact_app::__private::library::<Probe>(
+            exact_app::__private::exports(&[
                 "count",
                 "held",
                 "release",
