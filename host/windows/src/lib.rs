@@ -1029,12 +1029,7 @@ impl<C: Sources> Display<C> {
         #[cfg(feature = "surfaces")]
         let wake = Arc::new(wake);
         #[cfg(feature = "surfaces")]
-        let surfaces = Box::new(surfaces::Canvases::new(
-            wake.clone(),
-            calls.surface_library(),
-            #[cfg(feature = "canvas-capture")]
-            calls.capture_files(),
-        ));
+        let surfaces = Box::new(surfaces::Canvases::new(wake.clone(), &calls));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
         let host = if !program.needs_wake {
