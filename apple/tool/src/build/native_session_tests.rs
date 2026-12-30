@@ -1324,3 +1324,18 @@ fn embedded_host_refuses_inline_search_cancel() {
     let error = host_without("").emit(&app).err().expect("embedded Cancel");
     assert!(error.to_string().contains("Remove `cancel`"));
 }
+
+#[test]
+fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
+    for (view, controls, grid) in [
+        ("text \"Hello\"", false, false),
+        ("button \"Bold\" press=go", true, false),
+        ("column role=\"grid\":\n      row role=\"row\":\n        button \"Day\" role=\"gridcell\" press=go", true, true),
+    ] {
+        let bindings = host_without("").emit(&plan(view)).unwrap();
+        let linked = |file: &str| bindings.required_sources.iter().any(|source| source.ends_with(file));
+        assert_eq!(linked("ControlFocus.swift"), controls, "{view}");
+        assert_eq!(linked("GridKeys.swift"), grid, "{view}");
+        assert_eq!(bindings.header.contains("recovery_order"), controls, "{view}");
+    }
+}

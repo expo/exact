@@ -1,0 +1,106 @@
+import UIKit
+
+extension Snapshot {
+  func controlStop(_ id: UInt32) -> FocusStop? {
+    guard let node = node(id) else { return nil }
+    switch SceneKind(rawValue: node.kind) {
+    case .button, .checkbox, .switch, .pressable: break
+    default: if role(id) != .link { return nil }
+    }
+    return FocusStop(id: id, generation: node.generation)
+  }
+
+  func focusPath(_ id: UInt32) -> some Sequence<UInt32> {
+    sequence(first: id) { UInt32(exactly: self.parent($0)) }
+  }
+}
+
+@MainActor private final class ControlPreference {
+  static let key = unsafeBitCast(ControlPreference.self, to: UnsafeRawPointer.self)
+}
+
+@MainActor protocol ControlEnvironment: UIView {}
+extension ControlEnvironment {
+  var preferredControl: [any UIFocusEnvironment]? {
+    if let target = objc_getAssociatedObject(self, ControlPreference.key) as? UIView {
+      return [target]
+    }
+    return nil
+  }
+}
+
+extension SessionView: ControlEnvironment {
+  override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+    preferredControl ?? super.preferredFocusEnvironments
+  }
+
+  func focusedControl(_ scene: Snapshot) -> FocusStop? {
+    guard let window = controlWindow, window.isKeyWindow,
+      let view = window.windowScene?.focusSystem?.focusedItem as? UIControl,
+      let id = UInt32(exactly: view.tag), views[id] === view
+    else { return nil }
+    return scene.controlStop(id)
+  }
+
+  func focusView(_ stop: FocusStop, _ scene: Snapshot) -> UIControl? {
+    let id = stop.id
+    guard scene.controlStop(id) == stop, !scene.inert(id),
+      scene.acceptsTarget(id, generation: stop.generation), scene.inCommandPresentation(self, id),
+      let view = views[id] as? UIControl, let window = view.window, window.isKeyWindow,
+      view.isEnabled, view.canBecomeFocused,
+      !scene.focusPath(id).contains(where: scene.displayNone),
+      sequence(first: view as UIView, next: \.superview).allSatisfy({
+        !$0.isHidden && $0.alpha > 0.01 && $0.isUserInteractionEnabled
+      })
+    else { return nil }
+    return view
+  }
+
+  @discardableResult func focusControl(_ stop: FocusStop) -> Bool {
+    guard let scene = snapshot, let view = focusView(stop, scene),
+      let system = UIFocusSystem.focusSystem(for: view)
+    else { return false }
+    // A presented controller can hold the content outside the session's own view.
+    guard
+      let root = sequence(first: view as UIView, next: \.superview)
+        .first(where: { $0 is any ControlEnvironment })
+    else { return false }
+    objc_setAssociatedObject(root, ControlPreference.key, view, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    defer { objc_setAssociatedObject(root, ControlPreference.key, nil, .OBJC_ASSOCIATION_ASSIGN) }
+    system.requestFocusUpdate(to: root)
+    system.updateFocusIfNeeded()
+    return system.focusedItem === view
+  }
+}
+
+@MainActor func focusControlCommand(_ host: SessionView, _ id: UInt32) {
+  if let stop = host.snapshot?.controlStop(id) { host.focusControl(stop) }
+}
+
+private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { nil }
+
+/// Capture identities before UIKit detaches a control and the snapshot reuses its node.
+@MainActor func holdControlFocus(_ host: SessionView, _ revision: Revision) -> (
+  (SessionView) -> Void
+)? {
+  guard let scene = host.snapshot, let stop = host.focusedControl(scene),
+    revision.header.whole != 0 || !revision.removals.isEmpty || !revision.roles.isEmpty
+      || revision.nodes.contains(where: { $0.node == stop.id })
+  else { return nil }
+  let group: FocusGroup
+  if let grid = focusGrid(host, scene, stop.id) {
+    group = grid
+  } else {
+    guard let parent = UInt32(exactly: scene.parent(stop.id)) else { return nil }
+    let cells = scene.children(parent).compactMap { id -> FocusGroupCell? in
+      guard let item = scene.controlStop(id), host.focusView(item, scene) != nil else { return nil }
+      return FocusGroupCell(stops: [item])
+    }
+    group = FocusGroup(id: parent, grid: false, rows: [cells])
+  }
+  let order = group.near(stop)
+  return { host in
+    guard let scene = host.snapshot, host.focusView(stop, scene) == nil else { return }
+    _ = order.first { host.focusControl($0) }
+  }
+}

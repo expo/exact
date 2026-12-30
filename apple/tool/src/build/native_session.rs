@@ -670,6 +670,7 @@ impl Host {
         let key_surface = selection::key_box(plan);
         files.swift(key_surface, "keyboard/KeySurface");
         files.focus(key_surface);
+        hooks.link_control_focus(plan, false, files, header, swift);
         if separator {
             *swift += selection::separator_base(key_surface);
         }

@@ -1349,3 +1349,30 @@ fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
     result?;
     deleted
 }
+
+#[test]
+#[ignore = "reads UIKit keyboard focus on a dedicated iPad simulator"]
+fn keyboard_focus_on_ipad() -> Result<()> {
+    let app = "keyboard-focus";
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        app,
+        &root().join("apple/tool/tests/accessibility/keyboard-focus.contract"),
+    )?;
+    let mut device = Simulator::pad("f3-ios-focus-recovery")?;
+    device.install(&product)?;
+    let report = device.launch_once(
+        &product,
+        "accessibility.json",
+        &["--accessibility-suite", "--keyboard-focus"],
+    )?;
+    device.delete()?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]));
+    assert_eq!(report["steps"][0]["focused"], "Code");
+    Ok(())
+}

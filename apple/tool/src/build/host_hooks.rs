@@ -15,6 +15,68 @@ impl SwiftHooks {
         self.press_caps = reads("MouseEvent", caps);
     }
 
+    pub(in crate::build) fn link_control_focus(
+        &self,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
+        files: &mut Vec<std::path::PathBuf>,
+        header: &mut String,
+        swift: &mut String,
+    ) {
+        if !reloadable && !selection::keyboard_controls(plan, false) {
+            return;
+        }
+        *header += selection::FOCUS_HEADER;
+        files.swift(true, "scene/FocusGroup");
+        files.swift(true, "keyboard/ControlFocus");
+        let grid = reloadable || selection::has_role(plan, &["grid"]);
+        files.swift(grid, "keyboard/GridKeys");
+        if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
+            files.swift(true, "keyboard/CommandTarget");
+        }
+        let window = if self.window_host {
+            "window ?? modals.presentedWindow"
+        } else {
+            "window"
+        };
+        let _ = writeln!(
+            swift,
+            "extension SessionView {{ var controlWindow: UIWindow? {{ {window} }} }}"
+        );
+        if self.scene_content {
+            swift.push_str(
+                r#"extension SceneContent: ControlEnvironment {
+  override var preferredFocusEnvironments: [any UIFocusEnvironment] {
+    preferredControl ?? super.preferredFocusEnvironments
+  }
+}
+"#,
+            );
+            if grid {
+                swift.push_str(
+                    r#"extension SceneContent {
+  override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }
+  @objc func moveGrid(_ key: UIKeyCommand) { host?.moveGrid(key) }
+}
+"#,
+                );
+            }
+        }
+        for (linked, class) in [
+            (self.button, "SceneButton"),
+            (self.checkbox, "SceneCheckbox"),
+            (self.switch_control, "SceneSwitch"),
+            (
+                self.press_activation || self.hrefs || self.appearance,
+                "PlatformControl",
+            ),
+        ] {
+            if linked {
+                let _ = writeln!(swift, "extension {class} {{ override var canBecomeFocused: Bool {{ isEnabled && isUserInteractionEnabled && !accessibilityElementsHidden }} }}");
+            }
+        }
+    }
+
     pub(in crate::build) fn checks_script(&self) -> bool {
         match self.delivery {
             DeliveryHooks::None => false,

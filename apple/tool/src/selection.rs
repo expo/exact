@@ -747,6 +747,25 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
         .any(|node| native_kind(plan, &node) == Some(want))
 }
 
+/// UIKit and AppKit pass the previous cell bounds to the same engine decision.
+pub const FOCUS_HEADER: &str = r#"typedef struct {
+    uint32_t row, count;
+    double left, right;
+} ExactFocusCell;
+size_t exact_apple_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
+"#;
+
+pub(crate) fn keyboard_controls(plan: &Plan, named: bool) -> bool {
+    use exact_scene_images::Kind;
+    plan.nodes.iter().any(|node| {
+        (!named || has_prop(plan, &node, PropId::Id))
+            && (matches!(
+                native_kind(plan, &node),
+                Some(Kind::Button | Kind::Checkbox | Kind::Switch | Kind::Pressable)
+            ) || has_prop(plan, &node, PropId::Href))
+    })
+}
+
 mod fields;
 pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;

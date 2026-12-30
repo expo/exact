@@ -1,0 +1,43 @@
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  state locked = false
+  state checked = false
+  state sound = false
+  state day = 1
+  state hide = false
+  action drop(name: string):
+    if name == "Code":
+      locked = true
+    else:
+      tools = tools.filter(tool => tool != name)
+      if name == "Italic":
+        focus("check")
+  action pick(n: number):
+    day = n
+  action open:
+    showModal("sheet")
+  action hideButton:
+    hide = true
+  action leave:
+    close("sheet")
+  view:
+    column gap=16 padding=30:
+      row role="group" aria-label="Formatting":
+        for tool in tools key=tool:
+          button tool disabled=(locked && tool == "Code") press=drop(tool)
+      row gap=20:
+        input id="check" type="checkbox" bind=checked aria-label="Check"
+        input type="checkbox" switch bind=sound aria-label="Sound"
+        link "Help" href="https://example.com"
+      column role="grid" aria-label="Days":
+        for week in [0, 1] key=week:
+          row role="row":
+            for n in [1, 2, 3] key=n:
+              button `${week * 3 + n}` width="5rem" height=44 role="gridcell" disabled=(week == 0 && n == 2) aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+      button "Sheet" press=open
+      dialog id="sheet" aria-label="Choices" width="100%" height=280:
+        row padding=40 gap=16:
+          button "Cancel" press=leave
+          if !hide:
+            button "Remove" press=hideButton
+          button "Done" press=leave

@@ -8,6 +8,7 @@ private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
+private func holdControlFocus<T>(_: T, _: Revision) -> ((T) -> Void)? { nil }
 private func offerDefaultFocus(_: some UIView) {}
 @inline(__always) private func settleFocusLoss(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
@@ -181,6 +182,7 @@ extension SessionView {
       return
     }
     let autofocus: [UInt32]
+    let recover: ((SessionView) -> Void)?
     #if CANVAS
       let canvasFrame = CanvasFrame(raw)
       var revision = Revision(canvasFrame)
@@ -200,6 +202,7 @@ extension SessionView {
       // The frame can refuse a part of itself, so only an earlier refusal ends here.
       clearFailure()
       try loadVectorsIfNeeded()
+      recover = holdControlFocus(self, revision)
       #if CANVAS
         if canvasFrame.drawingOnly, let snapshot {
           guard exact_canvas_apply_drawing(session, snapshot.raw, revision.raw) else {
@@ -365,6 +368,10 @@ extension SessionView {
       if accepted, !self.finishFieldCommands(session, ack, pending: fields.pending, blur: &blur),
         !fields.placed
       {
+        if let recover {
+          recover(self)
+          guard hatchObserverAlive(self, session, snapshot, observer) else { return }
+        }
         self.applyAutofocus(autofocus, owner: session)
       }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }

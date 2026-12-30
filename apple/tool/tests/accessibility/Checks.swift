@@ -74,6 +74,7 @@ final class AccessibilityChecks {
     let hit = window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)
     return enclosingControl(hit)
   }
+  private func checkKeyboardFocus(_: some UIView, _: Snapshot) {}
   func tick() {
     guard let host = host, let snapshot = host.snapshot else { return }
     attempts += 1
@@ -83,6 +84,9 @@ final class AccessibilityChecks {
     }
     guard snapshot.header.revision > waitingFor, host.acknowledgement == nil, host.failure == nil
     else { return poll() }
+    if CommandLine.arguments.contains("--keyboard-focus") {
+      return checkKeyboardFocus(host, snapshot)
+    }
     if CommandLine.arguments.contains("--radio-size") { return checkRadioSize(host, snapshot) }
     if CommandLine.arguments.contains("--collection-items") { return checkItems(host, snapshot) }
     if visibilityWork { return measureVisibility(host, snapshot) }

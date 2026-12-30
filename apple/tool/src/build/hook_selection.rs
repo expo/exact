@@ -468,6 +468,10 @@ impl SwiftHooks {
         if self.appearance_acceptance {
             sources.group("tool/tests/appearance", &["Checks", "WindowPaint"]);
         }
+        sources.swift(
+            simulator && development && app == "keyboard-focus",
+            "tool/tests/accessibility/KeyboardFocus",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -477,6 +481,7 @@ impl SwiftHooks {
                 | "editor-hints"
                 | "disclosure-access"
                 | "sidebar-disclosure"
+                | "keyboard-focus"
                 | "collection-items"
                 | "radio-size"
                 | "system-actions"
