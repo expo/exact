@@ -711,7 +711,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::flag as f;
                 let mut flags =
                     (columns.flags)(&row.properties, flags, [f::FOCUSABLE, f::DISABLED]);
-                if carried_flag(PropId::Inert) {
+                let state = (columns.state)(&row.properties);
+                if carried_flag(PropId::Inert)
+                    || columns.visibility()
+                        && state.authored.0 & exact_scene::state::DISPLAYNONE != 0
+                {
                     flags |= f::AUTHOREDINERT;
                 }
                 if carried_flag(PropId::Autofocus) {
@@ -721,7 +725,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
-                (flags, (columns.state)(&row.properties))
+                (flags, state)
             }
             _ => (flags, Default::default()),
         };

@@ -38,6 +38,8 @@ pub(super) struct Placement {
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
     pub(super) revealed: bool,
+    /// The last reveal ends at the end of the list.
+    pub(super) to_end: bool,
     /// A reveal ran since the last host report.
     directed: bool,
     /// Passes that measured rows before the end of a replacement, since the last report or
@@ -151,6 +153,7 @@ impl Placement {
         self.other.set(0.);
         self.inside = false;
         self.revealed = true;
+        self.to_end = false;
         self.directed = true;
         (self.goal, self.gliding) = (None, false);
         self.nearest = cfg!(exact_host_appkit) && nearest;
@@ -536,6 +539,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     geometry,
                     displacement: list.placement.staged(),
                     reveal: core::mem::take(&mut list.placement.revealed),
+                    to_end: list.placement.to_end,
                 },
                 vote,
             );
