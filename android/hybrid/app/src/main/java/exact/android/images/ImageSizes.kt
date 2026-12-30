@@ -35,6 +35,8 @@ internal class Decoded(
     }
 }
 
+internal fun decoded(bitmap: Bitmap, natural: Size) = Decoded(bitmap, natural)
+
 internal fun decodeImage(src: ImageDecoder.Source, configure: ImageDecoder.OnHeaderDecodedListener): Decoded {
     lateinit var natural: Size
     val bitmap = ImageDecoder.decodeBitmap(src) { decoder, info, source ->
