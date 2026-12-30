@@ -357,6 +357,7 @@ if(paths.join()!=="5:0,5:0/0:0,5:0/1:0")throw Error(paths);"#
     ));
 }
 
+#[test]
 fn a_local_write_reuses_the_other_keyed_rows() {
     use crate::component_factories::component_dom;
 
