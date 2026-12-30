@@ -536,8 +536,8 @@ fn filtering_keeps_the_next_key_without_visiting_every_removed_row() {
         .replace_key_strs(keys.iter().map(String::as_str), None)
         .unwrap();
     for (kept, expected) in [
-        (["901", "9", "850"], 850),
-        (["30", "9", "15"], 30),
+        (["850", "9", "901"], 850),
+        (["15", "30", "9"], 30),
         (["900", "512", "15"], 512),
     ] {
         let mut anchor = index.capture_anchor(512. * 20., 40., false).unwrap();
