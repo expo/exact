@@ -827,6 +827,8 @@ impl IosRunner {
             sim.name,
             sim.os_label()
         );
+        // A reset always launches a fresh database. Stamp its replacement just once.
+        let stage_reset = reset && self.store.as_ref().is_some_and(preview::Store::memory);
         let (mut bundle, mut identifier, publication, setup) = match host {
             InteractiveHost::Resident => {
                 let publication = self.build_resident(&gen_dir)?;
@@ -839,7 +841,7 @@ impl IosRunner {
                     &self.app,
                     &gen_dir,
                     self.preview.as_deref(),
-                    false,
+                    stage_reset,
                 )?;
                 (built.bundle, built.identifier, None, built.setup)
             }
@@ -915,9 +917,10 @@ impl IosRunner {
                 }
             }
         }
-        // Keep the live app installed until its replacement has a working database.
-        // The second stamp reuses the executable and only runs on an actual replacement.
-        if self.store.is_some()
+        // Compare a save under the live identifier first. Only a changed preview
+        // needs another identifier to keep the old database available until setup succeeds.
+        if !stage_reset
+            && self.store.is_some()
             && candidate
                 .as_ref()
                 .or(self.store.as_ref())
