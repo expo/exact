@@ -13,7 +13,7 @@ use commands::{
 mod midi;
 mod observe;
 mod open_url;
-mod permission;
+pub(crate) mod permission;
 mod sounds;
 
 /// Whether a roster parameter admits `t`. The roster table spells three

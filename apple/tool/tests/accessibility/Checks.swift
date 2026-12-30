@@ -231,17 +231,20 @@ final class AccessibilityChecks {
     step += 1
     poll()
   }
+  private var editAction: UIAccessibilityCustomAction?
+  private var savedAction: UIAccessibilityCustomAction?
   private func checkActionsInPage(_ host: SessionView, _ scene: Snapshot) {
     func button(_ name: String) -> UIControl? {
       host.views.values.first { $0.accessibilityIdentifier == name } as? UIControl
     }
     func shows(_ text: String) -> Bool { scene.all.contains { scene.text($0) == text } }
-    guard let window = host.window, window.isKeyWindow, let root = window.rootViewController,
-      let control = button(step == 0 || step >= 10 ? "open" : "play"),
+    let anchor = step == 13 ? "fullExit" : (step == 0 || step >= 10 ? "open" : "play")
+    guard let control = button(anchor), let window = control.window, window.isKeyWindow,
+      let root = window.rootViewController,
       let page = sequence(first: control as UIResponder, next: \.next)
         .compactMap({ $0 as? UIViewController }).first,
       let nav = page.navigationController, nav.topViewController === page,
-      nav.transitionCoordinator == nil, control.window === window
+      nav.transitionCoordinator == nil, !nav.isBeingPresented
     else { return poll() }
     func gesture(_ magic: Bool, from start: UIView? = nil) {
       var posts = 0
@@ -272,12 +275,52 @@ final class AccessibilityChecks {
     }
     let other = page.toolbarItems?.first { $0.title == "Other" }
     let cancel = page.navigationItem.rightBarButtonItems?.first { $0.title == "Cancel" }
+    func barButton(_ id: String, in view: UIView, outside body: UIView) -> UIView? {
+      if view.isHidden || view.isDescendant(of: body) { return nil }
+      if view.accessibilityIdentifier == id && !view.bounds.isEmpty { return view }
+      for child in view.subviews {
+        if let item = barButton(id, in: child, outside: body) { return item }
+      }
+      return nil
+    }
+    func expect(_ owner: NSObject?, _ names: [String]) {
+      let offered = owner?.accessibilityCustomActions?.map(\.name) ?? []
+      if offered != names { failures.append("Expected \(names) at step \(step), got \(offered)") }
+    }
     func tap(_ id: String) { button(id)?.sendActions(for: .touchUpInside) }
+    func refuseEdit(_ reason: String) {
+      host.pressSink = { _ in self.failures.append("Posted Edit on \(reason)") }
+      defer { host.pressSink = nil }
+      if let action = editAction, action.actionHandler?(action) != false {
+        failures.append("Edit ran on \(reason)")
+      }
+    }
     switch step {
     case 0:
+      _ = page.view.accessibilityElements
+      if editAction == nil {
+        guard let action = control.accessibilityCustomActions?.first, action.name == "Edit home",
+          action.actionHandler?(action) == true
+        else {
+          failures.append("No Edit action")
+          return finish()
+        }
+        editAction = action
+        return poll()
+      }
+      guard shows("Edits 1") else { return poll() }
+      nav.setNavigationBarHidden(true, animated: false)
+      refuseEdit("hidden bar")
+      _ = page.view.accessibilityElements
+      expect(control, [])
+      nav.setNavigationBarHidden(false, animated: false)
       gesture(true)
       tap("open")
     case 1:
+      refuseEdit("previous page")
+      _ = page.view.accessibilityElements
+      expect(barButton("cancel", in: nav.view, outside: page.view), ["Play"])
+      expect(button("sheet"), ["Cancel"])
       guard
         let scroll = sequence(first: control as UIView, next: \.superview)
           .compactMap({ $0 as? UIScrollView }).first
@@ -301,10 +344,23 @@ final class AccessibilityChecks {
       guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
         sheet.transitionCoordinator == nil, button("done")?.window === window
       else { return poll() }
+      _ = sheet.view.accessibilityElements
+      expect(button("done"), ["Save"])
+      if savedAction == nil, let action = button("done")?.accessibilityCustomActions?.first,
+        action.name == "Save"
+      {
+        savedAction = action
+        if action.actionHandler?(action) != true { failures.append("Save refused") }
+        return poll()
+      }
+      if savedAction != nil && !shows("Saved 1") { return poll() }
       gesture(true)
       tap("done")
     case 6:
       guard root.presentedViewController == nil else { return poll() }
+      if let action = savedAction, action.actionHandler?(action) != false {
+        failures.append("Save ran in a closed dialog")
+      }
       tap("confirm")
     case 7:
       guard let alert = root.presentedViewController as? UIAlertController,
@@ -341,26 +397,72 @@ final class AccessibilityChecks {
         modal.transitionCoordinator == nil, !modal.isBeingPresented,
         let body = modal.topViewController?.viewIfLoaded
       else { return poll() }
-      func toolbarButton(_ view: UIView) -> UIView? {
-        if view.isHidden || view.isDescendant(of: body) { return nil }
-        if view.accessibilityIdentifier == "playerInfo" && !view.bounds.isEmpty { return view }
-        for child in view.subviews {
-          if let item = toolbarButton(child) { return item }
-        }
-        return nil
+      guard let info = barButton("playerInfo", in: modal.view, outside: body) else { return poll() }
+      guard page.navigationItem.rightBarButtonItems?.first?.title == "Edit home" else {
+        failures.append("Player did not cover Home")
+        return finish()
       }
-      guard let info = toolbarButton(modal.view) else { return poll() }
+      _ = page.view.accessibilityElements
+      expect(control, [])
+      refuseEdit("covered page")
       gesture(true, from: info)
     case 12:
       guard root.presentedViewController == nil else { return poll() }
-      tap("present")
+      tap("expand")
     case 13:
+      guard nav.modalPresentationStyle == .fullScreen, host.window == nil else {
+        failures.append("Fullscreen route kept its presenter attached")
+        return finish()
+      }
+      _ = page.view.accessibilityElements
+      expect(page.navigationItem.rightBarButtonItems?.first, ["Exit"])
+      guard let action = control.accessibilityCustomActions?.first, action.name == "Close",
+        action.actionHandler?(action) == true
+      else {
+        failures.append("Fullscreen bar action unavailable")
+        return finish()
+      }
+    case 14:
+      guard root.presentedViewController == nil else { return poll() }
+      tap("saveNotice")
+    case 15:
+      guard let saved = button("saved"), saved.window === window else {
+        return poll()
+      }
+      // With a display:none ancestor, layout reports the document coordinates directly.
+      let position = saved.convert(saved.bounds, to: host).origin
+      let expected = CGPoint(x: 15, y: 105)
+      if position != expected { failures.append("Saved at \(position), expected \(expected)") }
+      tap("saved")
+      tap("options")
+    case 16:
+      guard let panel = root.presentedViewController, !panel.isBeingPresented,
+        panel.transitionCoordinator == nil, button("back")?.window === window
+      else { return poll() }
+      _ = panel.view.accessibilityElements
+      expect(button("back"), ["Replay"])
+      tap("back")
+    case 17:
+      guard root.presentedViewController == nil else { return poll() }
+      tap("present")
+    case 18:
       guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
         sheet.transitionCoordinator == nil, button("show")?.window === window
       else { return poll() }
       tap("show")
-    case 14:
+    case 19:
       guard let listen = button("listen"), listen.window === window else { return poll() }
+      let tree = root.presentedViewController?.view.accessibilityElements ?? []
+      let modal = tree.first as? NSObject
+      let controls = (modal?.accessibilityElements ?? []).compactMap { $0 as? UIControl }
+      if tree.count != 1 || modal?.accessibilityViewIsModal != true
+        || controls != [button("show"), listen, button("hide")].compactMap({ $0 })
+      {
+        failures.append("Inline dialog offers \(controls.compactMap(\.accessibilityIdentifier))")
+      }
+      expect(button("show"), [])
+      expect(button("hide"), ["Listen"])
+      if button("outside")?.window == nil { failures.append("Outer banner absent") }
       gesture(true, from: listen)
     default:
       guard shows("Heard 1") else { return poll() }
