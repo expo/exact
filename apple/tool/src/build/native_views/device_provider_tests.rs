@@ -606,17 +606,10 @@ precondition(!again)
 #[cfg(target_os = "macos")]
 #[test]
 fn speech_reader_retires_voice_lookups_and_rejects_stale_ranges() {
-    let source = local::install::files("speech-synthesis")
-        .unwrap()
-        .into_iter()
-        .find(|(name, _)| name == "apple/Provider.swift")
-        .unwrap()
-        .1;
-    // Compile the reader with a controllable voice service in place of AVFoundation.
-    let reader = &source[source.find("@MainActor").unwrap()..];
+    // Exercise the macOS entry point and the reader's iOS holds with the same voice double.
     run_provider(
         include_str!("../../../tests/SpeechReaderTest.swift"),
-        &reader.replace("#if os(iOS)", "#if true"),
+        &provider_source("speech-synthesis").replace("#if os(iOS)", "#if true"),
     );
 }
 

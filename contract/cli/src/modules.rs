@@ -813,7 +813,9 @@ pub(crate) const HOST_OPTIONS: &[HostOption] = &[
         field: "audioSession",
         refusal: |host, present| {
             (present && host != "ios").then(|| {
-                format!("Omit `audioSession` on `{host}`. Only iOS supports it on `speak`.")
+                format!(
+                    "On `{host}`, `speak` uses the default audio session. Omit `audioSession` in Contract or pass `null` in TypeScript."
+                )
             })
         },
     },

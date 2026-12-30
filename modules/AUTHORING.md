@@ -1473,8 +1473,11 @@ component Reader:
 
 On iOS, pass `audioSession="ambient"` for autoplay that respects silent
 mode. Use `audioSession="voicePrompt"` for a Listen button that plays
-even in silent mode. Omit `audioSession` to keep the app's usual settings.
-On other hosts, omit it on every call.
+even in silent mode. To keep the app's usual settings, omit `audioSession`
+in Contract or pass `audioSession: null` in TypeScript. Do this on every
+call outside iOS. On those hosts, `exact check` refuses either policy in
+Contract and literal policies in TypeScript. If TypeScript computes the
+policy at runtime, the provider rejects it with `invalidArgument`.
 
 ```contract
 use speak, SpeechUtteranceInfo from "local/speech-synthesis"
@@ -1502,6 +1505,7 @@ Listen stops autoplay and releases its hold before starting the prompt.
 When speech ends, the last hold restores the previous category, mode and
 options. If an Exact recorder holds the session, `speak` fails with
 `busy` and leaves the recorder running. The example skips that word.
+Speech that was playing without a hold keeps playing.
 
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a

@@ -1377,14 +1377,14 @@ fn only_ios_accepts_a_speech_audio_session() {
     fs::write(&entry, page.replace("ambient", "recording")).unwrap();
     check("ios", Some("recording"));
     fs::write(&entry, "component Cards:\n  view:\n    text \"Tea\"\n").unwrap();
-    fs::write(
-        app.join("app.ts"),
-        r#"import { speak as say } from "local/speech-synthesis"
-export async function listen() {
-  return say({ text: "tea", lang: "en-US", audioSession: "voicePrompt" })
-}"#,
-    )
-    .unwrap();
+    let ts = app.join("app.ts");
+    let call = r#"import { speak as say } from "local/speech-synthesis"
+async function listen() {
+  return say({ text: "tea", lang: "en-US", rate: null, queue: null, voice: null, audioSession: "voicePrompt" })
+}"#;
+    fs::write(&ts, call).unwrap();
     check("ios", None);
-    check("web", Some("Omit `audioSession`"));
+    check("web", Some("pass `null` in TypeScript"));
+    fs::write(&ts, call.replace(r#""voicePrompt""#, "null")).unwrap();
+    check("web", None);
 }

@@ -246,12 +246,11 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     while let (request, reply, replace) = loading.first, let selected = request.selected {
       request.words.voice = selected
       loading.removeFirst()
-      if replace { stopSubmitted() }
       // AVSpeechSynthesizer can start the next utterance before we get didFinish.
       // Keep a change of session here until the preceding utterance gives up its hold.
       let ready = submitted.last.map { $0.sent && $0.audioSession == request.audioSession } ?? true
       do {
-        if ready { try start(request) }
+        if replace || ready { try start(request, replacing: replace) }
         submitted.append(request)
         reply.resume(returning: SpeechUtteranceInfo(id: request.id))
       } catch {
@@ -261,12 +260,17 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     clearIfIdle()
   }
 
-  private func start(_ request: Request) throws {
+  private func start(_ request: Request, replacing: Bool = false) throws {
     #if os(iOS)
       if let policy = request.audioSession {
+        // Only a conflicting hold of our own requires stopping before acquisition.
+        if replacing, let current = submitted.first?.audioSession, current != policy {
+          stopSubmitted()
+        }
         request.hold = try ExactAudioHold(policy == .ambient ? .ambient : .voicePrompt)
       }
     #endif
+    if replacing { stopSubmitted() }
     request.sent = true
     voice.delegate = self
     voice.speak(request.words)
