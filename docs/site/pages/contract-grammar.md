@@ -2858,6 +2858,8 @@ one press opens one picker:
   does not open.
 - A `select` must be visible and cannot be a wheel.
 
+On Android, only a file input opens while it has `display="none"`.
+
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows, Linux [in most apps](platforms/linux.md#show-a-page-in-an-iframe) |

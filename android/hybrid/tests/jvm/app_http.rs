@@ -20,6 +20,12 @@ fn app_http_sends_a_body_once_and_refuses_each_seed() {
     let seeds = [
         ("real", "", "STILL_MS = 60_000", "STILL_MS = 1_500"),
         (
+            "forgetful",
+            "the settings are on disk before a request",
+            "                first()\n",
+            "",
+        ),
+        (
             "unheard",
             "the app hears a server that refuses before it has read the body",
             "client.shutdownOutput()",

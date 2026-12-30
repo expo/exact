@@ -251,6 +251,11 @@ call fails or the user declines.
   head rotation in ARKit world space. Slots 56–59 and 60–63 give the left
   and right eye rotations relative to the head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
+- For an Android app that already supplies camera frames, use the
+  [Kotlin avatar example](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md) on your camera
+  worker. It fills the same buffer from unmirrored images. The head turns
+  relative to the camera. The eyes stay at identity and tongue weight stays
+  zero. The installed `face-tracking` provider still requires iOS.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
@@ -5099,7 +5104,7 @@ With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.
 The builder compiles the native host and verifies `dist/app.apk`.
 This APK uses a local test key unless you
-[sign with your own key](../docs/site/pages/platforms/android.md#sign-with-your-own-key).
+[sign with your own key](https://exact.expo.dev/docs/platforms/android#sign-with-your-own-key).
 Use one with the test key on test devices. The Play profile
 and unsigned output are unavailable through this command. Use `--plan`
 to inspect the host selection without producing an APK.
