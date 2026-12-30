@@ -186,3 +186,15 @@ echo "$f"
         }
     }
 }
+
+#[test]
+fn reminder_taps_are_queued_after_boot_and_omitted_from_plain_hosts() {
+    let activity = include_str!("../../app/src/main/java/exact/android/ExactActivity.kt");
+    let omissions = include_str!("../../compile/compile-only.txt");
+    assert!(omissions
+        .lines()
+        .any(|name| name == "ReminderClicksStubKt.class"));
+    let (_, after_boot) = activity.split_once("sessionHandle = h").unwrap();
+    assert!(after_boot.contains("queueReminder(intent, savedInstanceState != null)"));
+    assert!(activity.contains("queueReminder(intent, false)"));
+}

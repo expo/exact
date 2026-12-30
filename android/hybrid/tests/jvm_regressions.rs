@@ -38,6 +38,9 @@ use std::process::Command;
 
 #[path = "jvm/links.rs"]
 mod links;
+#[cfg(all(exact_reminder_clicks, exact_local_calls))]
+#[path = "jvm/reminders.rs"]
+mod reminders;
 
 #[path = "jvm/account.rs"]
 mod account;
