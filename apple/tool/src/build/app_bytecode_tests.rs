@@ -433,17 +433,26 @@ export async function resume(): Promise<string> {{
         author(granted, name);
         resolve(dir, &plan, &map, true, false)
     };
-    let bytes = build("session.refresh", "session.refresh").unwrap().unwrap();
+    let bytes = build("session.refresh", "session.refresh")
+        .unwrap()
+        .unwrap();
     assert!(bytes.starts_with(b"XAC1"));
     assert_eq!(
         exact_js_ibex::secret_grants(&bytes).unwrap(),
         ["secret.keep session.refresh"]
     );
     for (granted, name, reason) in [
-        ("session.refresh", "session.access", "missing a secret.keep grant"),
+        (
+            "session.refresh",
+            "session.access",
+            "missing a secret.keep grant",
+        ),
         ("api.token", "api.token", "reserved by a request header"),
     ] {
         let refused = build(granted, name).unwrap_err();
-        assert!(refused.contains(reason) && refused.contains(name), "{refused}");
+        assert!(
+            refused.contains(reason) && refused.contains(name),
+            "{refused}"
+        );
     }
 }
