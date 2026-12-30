@@ -75,6 +75,26 @@ pub fn list(decl: &str) -> Option<(&str, Option<NonZeroU32>)> {
     list_suffix(decl).or_else(|| Some((decl.strip_prefix("list<")?.strip_suffix('>')?, None)))
 }
 
+/// Whether a prop declares a list maximum, including inside options and other lists.
+pub fn has_list_maximum(mut decl: &str) -> bool {
+    loop {
+        decl = decl.trim();
+        if let Some((item, maximum)) = list(decl) {
+            if maximum.is_some() {
+                return true;
+            }
+            decl = item;
+        } else if let Some(inner) = decl
+            .strip_prefix("option<")
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            decl = inner;
+        } else {
+            return false;
+        }
+    }
+}
+
 fn agrees(decl: &str, ty: &Ty, flow: Flow) -> bool {
     let decl = decl.trim();
     if *ty == Ty::Unknown || decl.starts_with("handle<") && decl.ends_with('>') {

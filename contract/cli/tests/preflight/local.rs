@@ -198,6 +198,44 @@ component App:
 }
 
 #[test]
+fn a_view_prop_alone_can_require_a_list_length_proof() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: number[4]\n",
+    );
+    let path = app.0.join("app.contract");
+    let source = r#"use card-panel from "local/one"
+component App:
+  state open: number[] = []
+  derive shown = range(4)
+  view:
+    card-panel cards=shown height=60
+"#;
+    let compile =
+        |expr: &str| contract::compile_path_source(&path, &source.replace("range(4)", expr));
+    for expr in ["[1, 2]", "range(4)", "open.slice(0, 4)"] {
+        compile(expr).unwrap();
+    }
+    for expr in ["open", "range(5)", "open.slice(0, 5)"] {
+        assert_eq!(
+            compile(expr).unwrap_err().id,
+            "contract-view-prop",
+            "{expr}"
+        );
+    }
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view card-panel:\n    prop cards: option<number[4][]>\n",
+    );
+    compile("some([range(4)])").unwrap();
+    assert_eq!(
+        compile("some([range(5)])").unwrap_err().id,
+        "contract-view-prop"
+    );
+}
+
+#[test]
 fn a_view_checks_list_limits_in_each_direction() {
     let app = meters();
     app.write(
