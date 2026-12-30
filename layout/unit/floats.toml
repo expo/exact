@@ -379,10 +379,9 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "EMPTY" = "constant 3"
 "SimpleItem" = "stored 3"
 "SimpleLine" = "stored 1"
-"child_is_simple" = "comparison 4, constant 4, field 4"
+"child_is_simple" = "comparison 3, constant 3, field 3"
 "default" = "call 1"
 "leaf_layout_space" = "comparison 1, constant 1, field 1"
-"nested_child_unsolvable" = "comparison 1, constant 1, field 1"
 "resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
 "reveal_held_bases" = "comparison 4, constant 4, field 4"
 "validate_flex_children" = "comparison 2, constant 2, field 2"
@@ -402,8 +401,8 @@ reason = "An edited column of given height keeps its earlier layout only if no i
 
 ["layout/flex/src/simple_inline/record.rs"]
 class = "distribution"
-reason = "An item's grow factor is tested against zero, one and the sum of its line's, and its shrink factor against zero, to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
-"record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 8, cast 1, call 4, constant 8, field 6"
+reason = "An item's grow factor is tested against zero, one and the sum of its line's, and its shrink factor against zero and one, to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
+"record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 9, cast 1, call 4, constant 9, field 7"
 
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"

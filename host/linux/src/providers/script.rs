@@ -8,7 +8,10 @@ use crate::{
 };
 use exact_engine_api::Reply;
 use exact_js_ibex::{
-    carrier::{arrays::framed, LocalCall},
+    carrier::{
+        arrays::{framed, split},
+        LocalCall,
+    },
     IbexAppCarrier,
 };
 use exact_module_schema::local::provider_interface;
@@ -203,8 +206,13 @@ impl Running {
                     operation: request.operation,
                 });
             let args = match &typed {
-                Some(typed) => typed.arguments(&request.args),
-                None => Value::from_bytes(&request.args).map_err(|e| e.to_string()),
+                Some(typed) => typed
+                    .arguments(&request.args)
+                    .map(|args| (Vec::new(), args)),
+                None => split(&request.args).and_then(|(given, args)| {
+                    let args = Value::from_bytes(args).map_err(|e| e.to_string())?;
+                    Ok((given.into_iter().map(<[u8]>::to_vec).collect(), args))
+                }),
             };
             let waiting = Waiting {
                 call: key,
@@ -212,8 +220,8 @@ impl Running {
                 typed,
             };
             self.waiting.insert(package, waiting);
-            let args = match args {
-                Ok(Value::List(args)) => args,
+            let (given, args) = match args {
+                Ok((given, Value::List(args))) => (given, args),
                 Ok(_) => {
                     reply.give(Err("Expected a module argument list".into()));
                     continue;
@@ -231,7 +239,7 @@ impl Running {
                 break;
             };
             asked.push(package);
-            let admitted = self.gate.admit(export, &args, reply);
+            let admitted = self.gate.admit(export, &args, given, reply);
             drop(live);
             if let Some((package, job)) = admitted {
                 self.gate.dispatch(package, job);

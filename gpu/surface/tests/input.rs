@@ -15,6 +15,9 @@ impl Surface for Ear {
     fn input(&mut self, input: Input<'_>, cx: &mut Cx) {
         self.0.push(match input {
             Input::Message(text) => return cx.describe(text),
+            Input::Pointer(p) if p.kind != PointerKind::Unknown => {
+                format!("{:?} {:?}", p.phase, p.kind)
+            }
             Input::Pointer(p) => format!("{:?} {} at {}", p.phase, p.contact, p.at[0]),
             Input::Wheel(w) => format!("wheel {:?} {}", w.phase, w.delta[1]),
             Input::Pinch(p) => format!("pinch {:?} {}", p.phase, p.scale),
@@ -251,6 +254,13 @@ fn a_release_finds_room_when_presses_do_not() {
     assert_eq!(typed.len(), 2 * accepted);
     let last = Key::new(&codes[accepted - 1], false);
     assert_eq!(typed.last().unwrap().input(), Input::Key(last));
+    for code in &codes[..accepted] {
+        assert!(press(code, true));
+    }
+    assert!(link.release_keys());
+    assert!(!link.release_keys());
+    assert!(!press("0", false));
+    assert_eq!(link.take_typed(false).len(), 2 * accepted);
     assert!(press("0", true));
 }
 
@@ -321,4 +331,16 @@ fn a_busy_frame_keeps_contacts_in_order_and_has_room_for_their_ends() {
     assert_eq!(got[..4], steps[..4]);
     assert!(got.len() <= 257);
     assert_eq!(got[got.len() - 3..], steps[steps.len() - 3..]);
+}
+
+#[test]
+fn contact_zero_keeps_its_device_when_cancelled() {
+    for kind in [PointerKind::Mouse, PointerKind::Touch, PointerKind::Pen] {
+        let mut point = Pointer::new(Phase::Down, [0.; 2]);
+        point.kind = kind;
+        assert_eq!(
+            heard(&[Some(Input::Pointer(point)), None])[..2],
+            [format!("Down {kind:?}"), format!("Cancel {kind:?}")]
+        );
+    }
 }
