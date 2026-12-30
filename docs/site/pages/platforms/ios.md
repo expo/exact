@@ -99,7 +99,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 
 ### Seed a Swift preview
 
-For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator. A preview with setup follows the Simulator's display settings.
+For a preview that calls a Swift provider, give it a setup function. Each launcher installs a separate copy on the Simulator.
 
 For example, add `"packages": ["local/words"]` to `app.json`. Use the same provider to read and archive words in both previews.
 
@@ -128,7 +128,7 @@ component Words:
       text value
       button "Archive first word" press=archiveFirst
 
-preview "Three words"(setup="words/threeWords:memory"):
+preview "Three words"(setup="words/threeWords:memory", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
   Words()
 
 preview "Empty"(setup="words/empty:memory"):
@@ -138,6 +138,8 @@ preview "Empty"(setup="words/empty:memory"):
 To seed an in-memory SQLite database, add `:memory` to the setup name. Exact compiles just the selected fixture with the Swift provider. It opens a private SQLite connection and passes it to the function before creating any provider. The provider can borrow that same connection from `context.previewDatabase` for reads and writes. Exact closes it when the preview ends.
 
 Put each function in its own file under the module's `previews/` folder. They can call code in the provider's Swift module, such as a shared migration.
+
+Save a change to `width`, `height`, `scheme`, `text-scale` or `reduced-motion` to update the open preview without running setup again. Leave only `setup="words/threeWords:memory"` to return to the Simulator’s display settings.
 
 ```swift modules/words/previews/threeWords.swift
 import SQLite3
@@ -228,7 +230,7 @@ final class WordsModule: ExactModule {
 
 Run `exact dev ios --preview "Three words"` and `exact dev ios --preview "Empty"` in separate terminals on the same Simulator. For [macOS](macos.md#run-the-app), put the same provider in `modules/words/macos/Words.swift` and use `exact dev macos` with the same preview names.
 
-Press **Archive first word** in the first preview and save a layout edit. The list still shows “2 words  two, three”. When a save restarts the app, Exact transfers the committed contents of SQLite's `main` database in memory. Finish transactions before saving. Temporary tables and connection settings belong to the old connection. Keep the database under 64 MiB.
+Press **Archive first word** in the first preview and save a layout edit. The list still shows “2 words  two, three”. When a save restarts the app, Exact transfers the committed contents of SQLite's `main` database in memory. On the Simulator, the first edit that needs a replacement links a second copy so the current preview can stay open until setup succeeds. Later layout edits reuse the two executables. Finish transactions before saving. Temporary tables and connection settings belong to the old connection. Keep the database under 64 MiB.
 
 Press `r` in the first terminal to rerun setup and bring back all three words. The other preview stays empty. If setup throws, the terminal reports the error and its Contract location. A failed reset leaves the previous preview running. Quit with `q` to discard that preview.
 

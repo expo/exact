@@ -274,7 +274,7 @@ pub use terminal_companion::{AudioEvent, AudioTrack};
 #[cfg(feature = "pointer-events")]
 pub use terminal_companion::{PointerHandlers, PointerSample};
 #[cfg(all(feature = "painted-motion", not(exact_core_no_std)))]
-pub use terminal_motion::{compose_pose, resting_pose};
+pub use terminal_motion::{compose_pose, pose_origin, resting_pose};
 #[cfg(not(exact_core_no_std))]
 pub use terminal_motion::{MotionStyle, TimelineStyle};
 
