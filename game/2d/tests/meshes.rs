@@ -37,7 +37,7 @@ enum Look {
     Mesh(Mesh2d),
     /// A mesh in the view's overlay.
     Overlay(Mesh2d),
-    Burst(i32),
+    Burst(Id, i32),
 }
 type Looks = Rc<RefCell<Vec<Option<Look>>>>;
 
@@ -69,7 +69,7 @@ impl Game for Stage {
             match look {
                 Some(Look::Sprite(s)) => drop(out.look(s)),
                 Some(Look::Mesh(m)) => drop(out.look(m)),
-                Some(Look::Burst(layer)) => drop(out.look(Emit::burst(Id(0)).layer(layer))),
+                Some(Look::Burst(id, layer)) => drop(out.look(Emit::burst(id).layer(layer))),
                 Some(Look::Overlay(_)) | None => {}
             }
         });
@@ -549,7 +549,7 @@ fn particles_and_meshes_share_the_blended_order() {
             let mut bench = Bench::new(
                 install(&effects),
                 vec![
-                    ([0.0; 2], Look::Burst(layer)),
+                    ([0.0; 2], Look::Burst(Id(0), layer)),
                     ([0.0; 2], Look::Mesh(Mesh2d::new([mesh]))),
                 ],
             );
@@ -609,9 +609,10 @@ fn a_refused_region_leaves_the_payloads_as_they_were() {
     );
 }
 
-/// A picture that arrives after the mesh is shown, in a layer or kept as the atlas.
-fn late(kept: bool, arrives: bool) -> Check {
-    let colour = [12, 230, 60, 255];
+const LATE_COLOUR: [u8; 4] = [12, 230, 60, 255];
+
+fn waiting(kept: bool) -> (Sprites, Arrival, u64, Vec<u8>, MeshPart) {
+    let colour = LATE_COLOUR;
     let cut = record::Cut::Grid { cols: 1, rows: 1 };
     let data = record::write_picture([4, 4], Sampling::Nearest, 0, cut, &colour.repeat(16));
     let mut hash = data::Hasher::new();
@@ -634,7 +635,7 @@ fn late(kept: bool, arrives: bool) -> Check {
     };
     let shelf = Shelf::default();
     let catalogue = catalogue::write(4, [u32::from(!kept), 0], &[entry], &[]);
-    let mut arrival = Arrival::begin(&shelf, catalogue, 4096).unwrap();
+    let arrival = Arrival::begin(&shelf, catalogue, 4096).unwrap();
     let sprites = if kept {
         Sprites::kept(&shelf, exact_game_asset::Texture(42))
     } else {
@@ -645,6 +646,45 @@ fn late(kept: bool, arrives: bool) -> Check {
         frame: 0,
     };
     let part = quad(region, [-2.0, -2.0, 2.0, 2.0]);
+    (sprites, arrival, digest, data, part)
+}
+
+#[test]
+fn only_the_last_mesh_or_particle_releases_the_shelf() {
+    use exact_game_fx::Frame;
+    const FRAMES: [Frame; 1] = [Frame::Picture {
+        picture: Picture(42),
+        frame: 0,
+    }];
+    let effects = [
+        Named::new(
+            "late",
+            Effect::burst(1).life(12).frames(&FRAMES).definition(),
+        ),
+        Named::new("dot", Effect::burst(1).life(12).definition()),
+    ];
+    for first in [0, 1] {
+        let (sprites, _arrival, _, _, part) = waiting(first == 0);
+        let mut bench = Bench::new(
+            sprites.meshes().particles(&effects),
+            vec![
+                ([0.0; 2], Look::Mesh(Mesh2d::new([part]))),
+                ([0.0; 2], Look::Burst(Id(0), 0)),
+                ([0.0; 2], Look::Burst(Id(1), 0)),
+            ],
+        );
+        assert_eq!(bench.renderer.pending_scopes(0), [None]);
+        bench.show(first, None);
+        assert_eq!(bench.renderer.pending_scopes(0), [None]);
+        bench.show(1 - first, None);
+        assert!(bench.renderer.pending_scopes(0).is_empty());
+    }
+}
+
+/// A picture that arrives after the mesh is shown, in a layer or kept as the atlas.
+fn late(kept: bool, arrives: bool) -> Check {
+    let (sprites, mut arrival, digest, data, part) = waiting(kept);
+    let colour = LATE_COLOUR;
     let mut bench = Bench::new(
         sprites.meshes(),
         vec![([0.0; 2], Look::Mesh(Mesh2d::new([part]).order(Order::Y)))],

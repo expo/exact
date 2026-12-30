@@ -4513,6 +4513,7 @@ dependencies = [
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
+ "jobserver",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

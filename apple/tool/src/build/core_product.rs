@@ -410,6 +410,8 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.uikit.control_focus =
+            self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
         self.config.apple_backdrop =
             super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
         self.config.popover_side =
