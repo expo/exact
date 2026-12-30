@@ -36,6 +36,14 @@ impl<S: Surface> Stage<S> {
         stage.mount(0);
         Ok(stage)
     }
+    /// Supplies the files a Windows drawer can read in this test. Set it before passing arguments.
+    #[cfg(any(windows, test, feature = "test-files"))]
+    pub fn set_file_opener(
+        &self,
+        open: impl Fn(&str) -> Result<std::fs::File, Refusal> + Send + Sync + 'static,
+    ) {
+        self.link.set_file_opener(open);
+    }
     fn mount(&mut self, generation: u32) {
         self.device = Recorder::new(generation, Capabilities::default());
         self.device.attach(SurfaceId(0));

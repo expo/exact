@@ -321,6 +321,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.module_delivery(package, name, true, decode)
     }
 
+    /// A host wake may run while hidden. It never grants user activation.
+    pub fn module_wake(
+        &mut self,
+        package: &str,
+        name: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<Value>,
+    ) -> Verdict {
+        self.dispatch_module_event(package, name, "wake", decode)
+    }
+
     /// A foreground delivery carries no user activation.
     pub fn module_delivery(
         &mut self,
@@ -329,14 +339,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         activation: bool,
         decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<exact_plan::Value>,
     ) -> Verdict {
-        if !activation && self.window_page().hidden {
+        let raised = if activation { "activation" } else { "emit" };
+        self.dispatch_module_event(package, name, raised, decode)
+    }
+
+    fn dispatch_module_event(
+        &mut self,
+        package: &str,
+        name: &str,
+        raised: &str,
+        decode: impl FnOnce(&exact_plan::Plan, exact_plan::TypesId) -> Option<Value>,
+    ) -> Verdict {
+        if raised == "emit" && self.window_page().hidden {
             return Verdict::Dropped;
         }
         let plan = &self.plan;
         let Some(event) = plan.module_events.iter().find(|e| {
             plan.str(e.package) == package
                 && plan.str(e.declared) == name
-                && plan.str(e.raised) == if activation { "activation" } else { "emit" }
+                && plan.str(e.raised) == raised
         }) else {
             return Verdict::Dropped;
         };
@@ -361,7 +382,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let before = self.dev_snapshot_slots();
         let mut windows = WindowCommit::default();
         let (verdict, writes) = self.fire_action(Some(action), &mut windows, |s| {
-            if activation {
+            if raised == "activation" {
                 s.root_activation(action, arg.as_slice(), now)
             } else {
                 s.module_event_at(action, arg.as_slice(), now)
