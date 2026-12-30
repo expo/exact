@@ -147,13 +147,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Contextmenu, None)
     }
 
-    pub fn terminal_hover(&mut self, node: u32, bounds: Option<[f32; 4]>) -> Result<(), String> {
-        self.companion_dispatch(
-            node,
-            EventKind::Hover,
-            None,
-            &crate::input::mouse_hover(bounds),
-        )
+    pub fn terminal_hover(
+        &mut self,
+        node: u32,
+        bounds: Option<[f32; 4]>,
+        crossing: Option<&exact_engine_api::Crossing>,
+    ) -> Result<(), String> {
+        let args = self.hover_args(node, bounds, crossing);
+        self.companion_dispatch(node, EventKind::Hover, None, &args)
     }
 
     /// Report that an element entered or left its viewport.

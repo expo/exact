@@ -351,8 +351,13 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
-        let icon = Self::largest_png(&self.json, app_dir, purpose)?;
+        let icon = Self::largest_png(&self.json, app_dir, purpose, false)?;
         Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// The largest square PNG in `icons` and its `src`, taking one drawn for `any` first.
+    pub fn square_png_icon(&self, app_dir: &Path) -> Result<Option<(String, Vec<u8>)>, String> {
+        Self::largest_png(&self.json, app_dir, "any", true)
     }
 
     /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
@@ -365,11 +370,11 @@ impl Manifest {
                 self.television_banner(app_dir)?;
                 self.notification_icon(app_dir)?;
                 let alternates = self.launcher_icons(app_dir)?.current;
-                let own = Self::largest_png(&self.json, app_dir, "maskable")?;
+                let own = Self::largest_png(&self.json, app_dir, "maskable", false)?;
                 let alternates = alternates.into_iter().map(|icon| (icon.src, icon.png));
                 own.into_iter().chain(alternates).collect()
             }
-            "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any")?),
+            "macos" => Vec::from_iter(Self::largest_png(&self.json, app_dir, "any", false)?),
             "ios" | "web" => {
                 let alternates = self.json["alternate_icons"]
                     .as_array()
@@ -410,6 +415,7 @@ impl Manifest {
         set: &serde_json::Value,
         app_dir: &Path,
         purpose: &str,
+        square: bool,
     ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
         for icon in set["icons"].as_array().into_iter().flatten() {
@@ -424,11 +430,15 @@ impl Manifest {
             }
             let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
             let bytes = Self::read_app_file(app_dir, path).map_err(|why| refuse(&why))?;
-            // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
+            // A PNG starts with its signature and an IHDR chunk, whose first two fields are the
+            // width and the height.
             let width = bytes
                 .get(16..20)
                 .filter(|_| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
                 .ok_or_else(|| refuse("is not a PNG"))?;
+            if square && bytes.get(20..24) != Some(width) {
+                continue;
+            }
             let rank = (serves(purpose), width.to_vec());
             if best.as_ref().is_none_or(|(other, _)| rank > *other) {
                 best = Some((rank, (src.to_owned(), bytes)));

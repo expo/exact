@@ -963,7 +963,11 @@ fn node<'scene, const HARDWARE: bool>(
             .push(Control::new(id, rect, from.clip.rect, false));
     }
     #[cfg(feature = "pointing")]
-    if meta.is_some_and(|m| m.has_hover) && !navigation.inert(snapshot, view.companion, id) {
+    let hovers = meta.is_some_and(|m| m.has_hover);
+    #[cfg(feature = "drawn-elsewhere")]
+    let hovers = hovers || native.hovers(id);
+    #[cfg(feature = "pointing")]
+    if hovers && !navigation.inert(snapshot, view.companion, id) {
         out.hovers.push(target());
     }
     // A drawing holds its parts. They are not boxes of the scene.

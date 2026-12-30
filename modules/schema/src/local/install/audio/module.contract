@@ -3,5 +3,6 @@ type TransportPosition = { take: number, timeMs: number, startClockMs: number? }
 
 module:
   async scheduleSounds(durationMs: int, samples: string[], cues: SoundCue[]) -> number
+  async loopSounds(durationMs: int, samples: string[], cues: SoundCue[]) -> number
   async transportTime() -> TransportPosition
   async stopTransport() -> unit
