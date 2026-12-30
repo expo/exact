@@ -50,6 +50,11 @@ would repeat the hardest code (P11). `surfaces` and `worlds` share one generated
 macOS, and an app can have both there. The adapter links no game session. `toolchain/surfaces` reads
 `app.json`, checks the canvases and bakes the shaders for every host, as Metal or as SPIR-V.
 
+On macOS and iOS an app can drive a `World` offscreen with `SharedWorld` in
+`game/surface`. The app supplies the clock and owns the readers. The Metal target
+(LLP 1187 D4.2) supplies completed pictures and bounds their number. A turn with
+commands alone still submits them and hands out no picture.
+
 **D3. Each method has one time to run.**
 
 | Item | When it runs |
