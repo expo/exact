@@ -1196,14 +1196,20 @@ mod replacement {
 
     #[test]
     fn a_replacement_during_a_reveal_measures_back_from_its_end() {
-        let (mut s, id) = scrolled(true);
-        s.reveal_row("window", &Value::Number(0.), ["start"; 2], None, None, true)
-            .unwrap()
-            .unwrap();
-        s.publish_list(id, 0.5, false);
-        s.report_list(id, 2600., 4920., true, 0.5);
-        replace(&mut s, id, (0..1).chain(300..319), true);
-        assert_eq!(s.window_position(id).unwrap().0, 2600.);
+        for (goal, align) in [(0, "start"), (127, "end")] {
+            let (mut s, id) = scrolled(true);
+            let key = Value::Number(goal.into());
+            s.reveal_row("window", &key, [align; 2], None, None, true)
+                .unwrap()
+                .unwrap();
+            s.publish_list(id, 0.5, false);
+            s.report_list(id, 2600., 4920., true, 0.5);
+            // The reveal keeps its row mounted while the rows around it are measured.
+            let mut rows: Vec<i32> = (300..319).collect();
+            rows.insert(if goal == 0 { 0 } else { rows.len() }, goal);
+            replace(&mut s, id, rows, true);
+            assert_eq!(s.window_position(id).unwrap().0, 2600., "row {goal}");
+        }
     }
 
     #[test]
