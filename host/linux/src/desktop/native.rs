@@ -871,7 +871,7 @@ impl Native {
                     let _ = submit.send(Action::Submit(target, editor.focus_serial.get()));
                     if editor.advance.get() {
                         if let Some(root) = entry.root().and_then(|r| r.downcast::<Window>().ok()) {
-                            root.child_focus(gtk4::DirectionType::TabForward);
+                            root.emit_move_focus(gtk4::DirectionType::TabForward);
                         }
                     }
                 });
@@ -1297,6 +1297,14 @@ impl Native {
         }
         if described {
             spoken.update_property(&[Property::Description(&c.description)]);
+        }
+        if let Some(keys) = c.keys.filter(|_| c.role == Role::Toolbar) {
+            use exact_core_engine::recovery::GroupKeys::Column;
+            let along = match keys {
+                Column => gtk4::Orientation::Vertical,
+                _ => gtk4::Orientation::Horizontal,
+            };
+            w.update_property(&[Property::Orientation(along)]);
         }
         sets::apply(spoken, &mut self.widget_facts, c.meta.widget.as_deref());
         let selected = c.state & state::SELECTED != 0;

@@ -110,3 +110,32 @@ fn a_text_in_a_styled_scope_starts_where_an_inheriting_one_does() {
         assert_eq!(styled, inherited, "{text}");
     }
 }
+
+/// A host turns Left and Right around by the flag on the group itself.
+#[test]
+fn a_toolbar_and_a_grid_carry_their_direction() {
+    for role in ["toolbar", "grid"] {
+        for direction in ["ltr", "rtl"] {
+            let source = format!(
+                r#"component App:
+  view:
+    column direction="{direction}":
+      column role="{role}" aria-label="Group":
+        button "One"
+"#
+            );
+            let plan = contract::compile(&source).unwrap();
+            let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            present(&mut engine, &mut scene);
+            let tables = scene.tables();
+            let items = tables.items.iter();
+            let marked = items.filter(|i| {
+                i.node.kind == exact_scene::Kind::Box as u32
+                    && i.node.flags & exact_scene::flag::LAYOUTRTL != 0
+            });
+            assert_eq!(marked.count(), usize::from(direction == "rtl"), "{role}");
+        }
+    }
+}

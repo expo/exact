@@ -559,6 +559,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
+        // The arrow keys of a toolbar and a grid follow the line.
+        #[cfg(any(exact_mac_key_groups, not(exact_core_product), target_os = "linux"))]
+        let directed = directed
+            || [exact_scene::Role::Toolbar, exact_scene::Role::Grid]
+                .iter()
+                .any(|&role| row.properties.role() == Some(role as u32));
         let rtl = directed
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction() == exact_core_plan::Direction::Rtl

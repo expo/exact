@@ -197,6 +197,7 @@ pub(super) fn project<const MOTION: bool>(
     let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty()
         || companion.nodes.values().any(|m| m.held.is_some());
     let owners = native::hover::owners(scene, companion);
+    let keyed = std::cell::OnceCell::new();
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -884,6 +885,17 @@ pub(super) fn project<const MOTION: bool>(
                 .unwrap_or_default(),
             parent,
             role,
+            keys: {
+                use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
+                let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
+                match role {
+                    Role::Toolbar | Role::Grid if own().contains(&node) => None,
+                    Role::Toolbar if host.engine.is_vertical(node) => Some(Column),
+                    Role::Toolbar => Some(Row),
+                    Role::Grid => Some(Grid),
+                    _ => None,
+                }
+            },
             symbol,
             rtl: flags & flag::LAYOUTRTL != 0,
             graphic,

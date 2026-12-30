@@ -110,6 +110,8 @@ pub(super) struct Control {
     pub link: Option<std::sync::Arc<origin::links::Link>>,
     pub handle: Option<Box<height::Handle>>,
     pub role: Role,
+    /// The keys that Exact supplies in a toolbar or a grid.
+    pub keys: Option<exact_core_engine::recovery::GroupKeys>,
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,

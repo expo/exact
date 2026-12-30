@@ -914,7 +914,7 @@ Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`
 
 ## Toolbars and grids
 
-On the web and macOS, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. Your app writes no key handling.
+On the web, macOS and Linux, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. Your app writes no key handling.
 
 ```contract
 component App:
@@ -929,7 +929,7 @@ component App:
       row role="toolbar" aria-label="Format" gap=4:
         button "Bold" aria-pressed=bold press=embolden
         button "Plain" disabled=(!bold) press=embolden
-        link "Help" href="#help"
+        link "Help" href="https://example.com/help"
       column role="grid" aria-label="Days":
         for week in [0, 1] key=week:
           row role="row":
@@ -939,19 +939,19 @@ component App:
 
 - In a toolbar, Left and Right move between its buttons, links and checkboxes, and go around at the ends. With `aria-orientation="vertical"`, Up and Down do. Home and End reach the first and the last.
 - In a grid, put the cells of each line in a `role="row"`. A cell is a `gridcell`, `columnheader` or `rowheader`. The arrows move by one cell and stop at the edges. Home and End reach the ends of the row, and Control with Home or End the first and the last cell. In a virtualized list these are cells of the rows that are loaded.
-- A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS, the arrows skip a cell without a control.
-- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS goes by where the cells stand and needs no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
+- A cell with buttons or links gives the focus to them, one after another. On the web, a cell of plain text takes the focus itself. On macOS and Linux, the arrows skip a cell without a control.
+- If a row leaves out a cell, give its other cells their `aria-colindex`, so that Up and Down stay in the column. They pass a row that has no cell there. macOS and Linux go by where the cells stand and need no `aria-colindex`. A cell that fills several columns is a `td` or `th` with `colspan`.
 - Tab returns to the control that had the focus last, or in a grid to the cell with `aria-selected=true`.
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus.
+A `keydown`, `keycapture` or `keyup` action on the group or on an element inside it, other than a text field, turns all of this off for that group, and your action supplies the keys. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too, after they have moved the focus. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions.
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-On Linux desktop, a toolbar or grid keeps each button in the Tab order. Even with a `keydown` action, removing, disabling or setting `aria-hidden=true` on the focused button moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. Android, iOS and Windows lack this automatic recovery.
+On Linux, removing, disabling or setting `aria-hidden=true` on the focused button moves focus to the next available control in the old row, or the preceding one if none follows, also in a group whose `keydown` action supplies the keys. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. Calling `focus(id)` in the action overrides this choice when that element is present and enabled. Android, iOS and Windows lack this automatic recovery.
 
-Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys. Put each `gridcell` in a plain layout row and omit `role="row"` on iOS. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+Android and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys. Put each `gridcell` in a plain layout row and omit `role="row"` on iOS. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these three, write `role=(page.platform == "web" || page.platform == "macos" || page.platform == "linux" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 

@@ -1,0 +1,449 @@
+//! One Tab stop and arrow keys in each toolbar and grid of a GTK window (LLP 1172.011 E6).
+use super::recovery::{mounted, read, Group};
+use super::*;
+use exact_core_engine::recovery::{key_order, recovery_order, GroupKeys, Step};
+use glib::Propagation::{Proceed, Stop};
+use gtk4::prelude::GtkWindowExt;
+use gtk4::DirectionType;
+use std::collections::HashSet;
+
+/// What survives a change of page: the node and its generation.
+type Node = (u32, u32);
+
+fn node(t: Target) -> Node {
+    (t.node, t.generation)
+}
+
+/// What the controls of a frame say about its groups.
+#[derive(Default)]
+pub(super) struct Facts {
+    owners: Vec<(Target, GroupKeys, bool)>,
+    selected: HashSet<Target>,
+    /// The sides of each control of a page with a grid. A widget has none before its first layout.
+    sides: HashMap<Target, (f64, f64)>,
+}
+
+impl Facts {
+    pub(super) fn read(controls: &[Control]) -> Self {
+        let owners = controls.iter().filter(|c| c.enabled);
+        let owners: Vec<_> = owners
+            .filter_map(|c| Some((c.target, c.keys?, c.rtl)))
+            .collect();
+        let selected = |c: &&Control| c.state & exact_scene::state::SELECTED != 0;
+        let selected = match owners.is_empty() {
+            true => HashSet::new(),
+            false => controls.iter().filter(selected).map(|c| c.target).collect(),
+        };
+        let mut sides = HashMap::new();
+        if owners.iter().any(|(_, keys, _)| *keys == GroupKeys::Grid) {
+            for c in controls {
+                let around = c.parent.and_then(|p| sides.get(&p));
+                let left = around.map_or(0., |s: &(f64, f64)| s.0) + c.rect.x as f64;
+                sides.insert(c.target, (left, left + c.rect.w as f64));
+            }
+        }
+        Self {
+            owners,
+            selected,
+            sides,
+        }
+    }
+}
+
+/// A group on display.
+struct Shown {
+    owner: Target,
+    keys: GroupKeys,
+    rtl: bool,
+    group: Group,
+    /// The widgets of the stops of the group, and those of its hidden members.
+    stops: Vec<Widget>,
+    hidden: Vec<Widget>,
+    /// The member that had the focus last.
+    last: Option<Node>,
+}
+
+impl Shown {
+    fn position(&self, at: Node) -> Option<usize> {
+        self.group.stops.iter().position(|&t| node(t) == at)
+    }
+
+    /// Where Tab enters the group.
+    fn stop(&self, focus: Option<&Widget>) -> usize {
+        let focused = focus.and_then(|f| self.stops.iter().position(|w| w == f));
+        let last = || self.last.and_then(|at| self.position(at));
+        focused.or(self.group.selected).or_else(last).unwrap_or(0)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Groups {
+    shown: RefCell<Vec<Shown>>,
+    /// An action of the app hears the keys first, and gives them to [`Groups::press`].
+    pub heard: Cell<bool>,
+}
+
+impl Groups {
+    /// Before the widgets change, remember a neighbour of each last member that goes.
+    pub(super) fn hold(&self, controls: &[Control]) {
+        let mut shown = self.shown.borrow_mut();
+        if shown.is_empty() {
+            return;
+        }
+        let live = controls.iter().filter(|c| c.enabled && !c.hidden);
+        let live: HashSet<_> = live.map(|c| node(c.target)).collect();
+        for group in shown.iter_mut() {
+            let gone = group.last.filter(|last| !live.contains(last));
+            let Some(at) = gone.and_then(|last| group.position(last)) else {
+                continue;
+            };
+            let order = recovery_order(&group.group.cells, at).into_iter();
+            let mut order = order.map(|i| node(group.group.stops[i]));
+            group.last = order.find(|at| live.contains(at));
+        }
+    }
+
+    fn show(&self, facts: Facts, widgets: &HashMap<Target, Native>) {
+        let mut shown = self.shown.borrow_mut();
+        let old = std::mem::take(&mut *shown);
+        if facts.owners.is_empty() {
+            return;
+        }
+        let nodes = mounted(widgets);
+        for (owner, keys, rtl) in facts.owners {
+            let Some(native) = widgets.get(&owner).filter(|n| n.widget.is_sensitive()) else {
+                continue;
+            };
+            let selected = |t| facts.selected.contains(&t);
+            let sides = |t| facts.sides.get(&t).copied().unwrap_or_default();
+            let group = read(native, &nodes, selected, |t, _| sides(t));
+            let widget = |t: &Target| widgets[t].widget.clone();
+            let last = old.iter().find(|g| node(g.owner) == node(owner));
+            shown.push(Shown {
+                owner,
+                keys,
+                rtl,
+                stops: group.stops.iter().map(widget).collect(),
+                hidden: group.hidden.iter().map(widget).collect(),
+                group,
+                last: last.and_then(|g| g.last),
+            });
+        }
+    }
+
+    fn remember(&self, window: &Window) {
+        let Some(focus) = GtkWindowExt::focus(window) else {
+            return;
+        };
+        for group in self.shown.borrow_mut().iter_mut() {
+            if let Some(at) = group.stops.iter().position(|w| *w == focus) {
+                group.last = Some(node(group.group.stops[at]));
+            }
+        }
+    }
+
+    /// Moves the focus within its group. False leaves the key to the focused control.
+    pub(super) fn press(&self, window: &Window, key: gdk::Key, mods: gdk::ModifierType) -> bool {
+        let Some(name) = keydown::editing_name(key) else {
+            return false;
+        };
+        let step = match name.as_str() {
+            "ArrowLeft" => Step::Left,
+            "ArrowRight" => Step::Right,
+            "ArrowUp" => Step::Up,
+            "ArrowDown" => Step::Down,
+            "Home" => Step::Home,
+            "End" => Step::End,
+            _ => return false,
+        };
+        let held = mods & gtk4::accelerator_get_default_mod_mask();
+        let control = held == gdk::ModifierType::CONTROL_MASK;
+        let Some(focus) = GtkWindowExt::focus(window).filter(|_| control || held.is_empty()) else {
+            return false;
+        };
+        // A move of the focus reads the groups again.
+        let next: Option<Vec<_>> = self.shown.borrow().iter().find_map(|group| {
+            let at = group.stops.iter().position(|w| *w == focus)?;
+            let order = key_order(&group.group.cells, at, group.keys, step, control, group.rtl)?;
+            Some(order.into_iter().map(|i| group.stops[i].clone()).collect())
+        });
+        let Some(next) = next else { return false };
+        next.iter().any(|w| w.grab_focus());
+        window.set_focus_visible(true);
+        true
+    }
+
+    /// The members that Tab passes over.
+    pub(super) fn passed(&self, window: &Window) -> Vec<Widget> {
+        let focus = GtkWindowExt::focus(window);
+        let mut passed = Vec::new();
+        for group in self.shown.borrow().iter() {
+            let stop = group.stop(focus.as_ref());
+            let others = group.stops.iter().enumerate().filter(|(i, _)| *i != stop);
+            passed.extend(others.map(|(_, w)| w).chain(&group.hidden).cloned());
+        }
+        passed
+    }
+
+    /// GTK moves the focus past the members that are no Tab stop. They keep `can-focus` otherwise,
+    /// for a click and for `focus(id)`. A GtkCheckButton takes the focus without `focusable`.
+    fn tab(&self, window: &Window, direction: DirectionType) -> bool {
+        if !matches!(
+            direction,
+            DirectionType::TabForward | DirectionType::TabBackward
+        ) {
+            return false;
+        }
+        let focus = GtkWindowExt::focus(window);
+        let mut passed = self.passed(window);
+        passed.retain(|w| w.can_focus() && Some(w) != focus.as_ref());
+        if passed.is_empty() {
+            return false;
+        }
+        passed.iter().for_each(|w| w.set_can_focus(false));
+        window.child_focus(direction);
+        passed.iter().for_each(|w| w.set_can_focus(true));
+        true
+    }
+}
+
+/// The groups of a window. The first one attaches the keys.
+#[derive(Default)]
+pub(super) struct Keys {
+    pub groups: Rc<Groups>,
+    wired: Option<Wired>,
+}
+
+struct Wired {
+    window: Window,
+    keys: gtk4::EventControllerKey,
+    signals: [glib::SignalHandlerId; 2],
+}
+
+impl Keys {
+    pub(super) fn show(
+        &mut self,
+        window: &Window,
+        facts: Facts,
+        widgets: &HashMap<Target, Native>,
+    ) {
+        if self.wired.is_none() && !facts.owners.is_empty() {
+            self.wired = Some(Wired::attach(window, &self.groups));
+        }
+        self.groups.show(facts, widgets);
+    }
+}
+
+impl Wired {
+    fn attach(window: &Window, groups: &Rc<Groups>) -> Self {
+        let keys = gtk4::EventControllerKey::new();
+        // A scroller around a grid takes Control+Home and Control+End.
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let arrows = groups.clone();
+        keys.connect_key_pressed(move |keys, key, _, mods| {
+            let window = keys.widget().and_downcast::<Window>();
+            let window = window.filter(|_| !arrows.heard.get());
+            match window.is_some_and(|w| arrows.press(&w, key, mods)) {
+                true => Stop,
+                false => Proceed,
+            }
+        });
+        window.add_controller(keys.clone());
+        let tabs = groups.clone();
+        let tab = window.connect_move_focus(move |window, direction| {
+            if tabs.tab(window, direction) {
+                window.stop_signal_emission_by_name("move-focus");
+            }
+        });
+        let focused = groups.clone();
+        let focus = window.connect_focus_widget_notify(move |window| focused.remember(window));
+        Self {
+            window: window.clone(),
+            keys,
+            signals: [tab, focus],
+        }
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        let Some(wired) = self.wired.take() else {
+            return;
+        };
+        wired.window.remove_controller(&wired.keys);
+        for signal in wired.signals {
+            wired.window.disconnect(signal);
+        }
+    }
+}
+
+#[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
+pub(super) const EXAMPLE: &str = include_str!("../../tests/desktop/groups.contract");
+
+/// Each key in turn, and what has the focus after it.
+#[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
+pub(super) const KEYS: &[(&str, &str)] = &[
+    ("Tab", "Bold"),
+    // Around the ends of the toolbar, past the disabled button, the field and the hidden button.
+    ("Right", "Italic"),
+    ("Right", "Code"),
+    ("Right", "Bold"),
+    ("Left", "Code"),
+    ("Home", "Bold"),
+    ("End", "Code"),
+    ("Left", "Italic"),
+    // The field is a stop of its own, and the toolbar has one more.
+    ("Tab", "seed"),
+    ("shift+Tab", "Italic"),
+    ("Tab", "seed"),
+    ("Tab", "Upper"),
+    ("Down", "Lower"),
+    ("Down", "Upper"),
+    ("Up", "Lower"),
+    // Tab enters a grid at its selected cell.
+    ("Tab", "Day 4"),
+    ("Right", "Day 6"),
+    ("Right", "Day 6"),
+    ("Up", "Day 3"),
+    ("Down", "Day 6"),
+    ("Home", "Day 4"),
+    ("End", "Day 6"),
+    ("Left", "Day 4"),
+    ("Up", "Day 1"),
+    ("Right", "Day 2"),
+    // The next row has no control in this column.
+    ("Down", "Day 8"),
+    ("Up", "Day 2"),
+    ("ctrl+End", "Day 9"),
+    ("ctrl+Home", "Day 1"),
+    ("Tab", "Start"),
+    ("shift+Tab", "Day 4"),
+    ("Tab", "Start"),
+    ("Right", "Finish"),
+    ("Right", "Start"),
+    ("Tab", "Inside"),
+    ("Left", "Within"),
+    ("Tab", "Alpha"),
+    ("shift+Tab", "Within"),
+    ("Tab", "Alpha"),
+    ("Right", "Beta"),
+    ("Tab", "Drop"),
+    ("shift+Tab", "Beta"),
+    ("Tab", "Drop"),
+    // It removes Beta, and Tab returns to the button that followed.
+    ("space", "Drop"),
+    ("shift+Tab", "Gamma"),
+];
+
+#[cfg(all(test, feature = "context-menus"))]
+mod tests {
+    use super::*;
+    use layers::tests::{in_window, labelled, Hand};
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn keys_move_in_groups_on_gtk() {
+        let name = "groups::tests::keys_move_in_groups_on_gtk";
+        in_window(name, contract::compile(EXAMPLE).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            for &(key, name) in KEYS {
+                hand.key(key).await;
+                if key == "space" {
+                    while labelled(hand.0.upcast_ref(), "Beta").is_some() {
+                        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+                    }
+                }
+                hand.focused(name).await;
+            }
+            // A click still reaches a button that Tab passes over.
+            hand.click("1", "Alpha").await;
+            hand.focused("Alpha").await;
+            hand.click("1", "Finish").await;
+            hand.focused("Finish").await;
+            hand.key("Tab").await;
+            hand.focused("Alpha").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn an_app_hears_or_supplies_the_keys_of_a_group_on_gtk() {
+        let source = r#"component App:
+  state heard = ""
+  state checked = false
+  action hear(key: string):
+    heard = `${heard} ${key}`
+  action own(key: string):
+    heard = `${heard} own-${key}`
+  view:
+    column keydown=hear:
+      button "Before"
+      row role="toolbar" aria-label="Mirrored" direction="rtl":
+        button "One"
+        input type="checkbox" checked=checked aria-label="Check"
+        button "Two"
+      row role="toolbar" aria-label="Own" keydown=own:
+        button "First"
+        button "Second"
+      row role="toolbar" aria-label="Held":
+        box keydown=own:
+          button "Third"
+        button "Fourth"
+      row role="toolbar" aria-label="Released" keyup=own:
+        button "Fifth"
+        button "Sixth"
+      column role="grid" aria-label="Log":
+        list virtualized=true height=80 estimated-item-height=24:
+          for n in range(300) key=n:
+            row role="row" height=24:
+              button `Line ${n}` role="gridcell" height=24
+      text `Heard${heard}`
+"#;
+        let name = "groups::tests::an_app_hears_or_supplies_the_keys_of_a_group_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            hand.focused("One").await;
+            // The action around the toolbar hears a key that moved the focus.
+            hand.key("Right").await;
+            hand.focused("Two").await;
+            hand.shows("Heard Tab ArrowRight").await;
+            hand.key("Right").await;
+            hand.shows("Heard Tab ArrowRight ArrowRight").await;
+            let focus = GtkWindowExt::focus(&hand.0).unwrap();
+            assert!(focus.is::<gtk4::CheckButton>(), "{focus:?}");
+            hand.key("Left").await;
+            hand.focused("Two").await;
+            hand.key("Home").await;
+            hand.focused("One").await;
+            // A group with an action of its own keeps a Tab stop on each button.
+            for name in ["First", "Second", "Third", "Fourth", "Fifth", "Sixth"] {
+                hand.key("Tab").await;
+                hand.focused(name).await;
+            }
+            hand.key("Tab").await;
+            hand.focused("Line 0").await;
+            for n in 1..12 {
+                // The list adds rows as it scrolls.
+                hand.shows(&format!("Line {n}")).await;
+                hand.key("Down").await;
+                hand.focused(&format!("Line {n}")).await;
+            }
+            hand.click("1", "First").await;
+            hand.focused("First").await;
+            hand.key("Home").await;
+            let moves = "Tab ArrowRight ArrowRight ArrowLeft Home Tab";
+            let own = "own-Tab own-Tab own-Tab Tab Tab";
+            let down = " ArrowDown".repeat(11);
+            hand.shows(&format!("Heard {moves} {own} Tab{down} own-Home"))
+                .await;
+            hand.focused("First").await;
+            hand.0.close();
+        });
+    }
+}

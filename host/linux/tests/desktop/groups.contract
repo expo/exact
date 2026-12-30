@@ -1,0 +1,38 @@
+component App:
+  state day = 4
+  state tools = ["Alpha", "Beta", "Gamma"]
+  action pick(n: number):
+    day = n
+  action drop:
+    tools = tools.filter(tool => tool != "Beta")
+  view:
+    column gap=4 padding=8:
+      button "Before"
+      row role="toolbar" aria-label="Format":
+        button "Bold"
+        button "Off" disabled=true
+        button "Italic"
+        input value="seed" aria-label="Find" width=80
+        button "Code"
+        button "Unread" aria-hidden=true
+      column role="toolbar" aria-label="Side" aria-orientation="vertical":
+        button "Upper"
+        button "Lower"
+      column role="grid" aria-label="Days":
+        for week in [0, 1, 2] key=week:
+          row role="row":
+            for n in [1, 2, 3] key=n:
+              if week == 1 && n == 2:
+                box width=60 height=24
+              else:
+                button `Day ${week * 3 + n}` role="gridcell" width=60 height=24 aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+      row role="toolbar" aria-label="Outer":
+        button "Start"
+        row role="toolbar" aria-label="Inner":
+          button "Inside"
+          button "Within"
+        button "Finish"
+      row role="toolbar" aria-label="Tools":
+        for tool in tools key=tool:
+          button tool
+      button "Drop" press=drop

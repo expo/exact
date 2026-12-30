@@ -112,8 +112,8 @@ fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x as f32 && y >= r.y as f32 && x < (r.x + r.w) as f32 && y < (r.y + r.h) as f32
 }
 
-const HOME: u32 = 0xff50;
-const END: u32 = 0xff57;
+pub(super) const HOME: u32 = 0xff50;
+pub(super) const END: u32 = 0xff57;
 const PAGE_UP: u32 = 0xff55;
 const PAGE_DOWN: u32 = 0xff56;
 
@@ -227,6 +227,7 @@ impl Model {
             self.hold_page();
         }
         self.keep_art(&old.controls);
+        self.keep_stops(&old.controls);
         let controls = &self.frame.controls;
         self.offsets
             .retain(|t, _| controls.iter().any(|c| c.target == *t && c.port.is_some()));
@@ -752,6 +753,9 @@ impl Model {
         self.focused = hit;
         self.dirty = self.frame.size != (0, 0);
         let Some(Hit::Control(t)) = hit else { return };
+        if let Some(group) = recovery::owner(&self.frame.controls, t).filter(|c| c.keys.is_some()) {
+            self.stops.insert(node(group.target), node(t));
+        }
         let field = |c: &&Control| c.target == t && c.kind == Kind::Field;
         let Some(c) = self.frame.controls.iter().find(field) else {
             return;
@@ -1086,12 +1090,14 @@ impl Model {
             return;
         }
         // A pinned box paints late and keeps its place in the page.
+        let passed = self.passed();
         let mut placed: Vec<_> = self.placed.iter().map(|p| p.index).collect();
         placed.sort_unstable();
         let items: Vec<_> = placed
             .into_iter()
             .map(|i| &self.frame.controls[i])
             .filter(|c| c.enabled && !c.passive && c.interactive())
+            .filter(|c| !passed.contains(&c.target))
             .map(|c| Hit::Control(c.target))
             .chain(self.back_button())
             .collect();
@@ -1134,7 +1140,7 @@ impl Model {
     }
     // A Tab into an overscan row must expose it and ask the worker
     // for the next window before traversal reaches the last mount.
-    fn reveal(&mut self, target: Target) {
+    pub(super) fn reveal(&mut self, target: Target) {
         self.show(target, None, None);
     }
     /// Scroll the ports around a target, or around the part of it between two heights, to where
@@ -1230,6 +1236,9 @@ impl Model {
                 }
                 return;
             }
+        }
+        if self.editor.is_none() && !k.shift && self.move_in_group(k.symbol, k.control) {
+            return;
         }
         match k.symbol {
             HOME | END | PAGE_UP | PAGE_DOWN if self.editor.is_none() && !k.control && !k.shift => {

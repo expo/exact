@@ -136,11 +136,11 @@ Lists whose tabs can disappear or become disabled also keep one Tab stop. When y
 
 Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. An explicit `focus(id)` in the action that removes or disables the tab takes precedence. An embedded tab list also respects focus moved outside its shadow root.
 
-On the web and macOS, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). Both move focus within the group when the focused control is removed or disabled. In a web toolbar with built-in keys, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
+On the web, macOS and Linux, a `role="toolbar"` and a `role="grid"` each get [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids). All three move focus within the group when the focused control is removed or disabled. In a web toolbar with built-in keys, focus moves to the next available control in the previous order, or the preceding one at the end. A new button gets focus only if no previous member is available.
 
-For a grid on Linux, supply the keys with `keydown`. On iOS the grid is a named group. Neither host supplies this focus recovery for a grid.
+On iOS a grid is a named group, without these keys or this focus recovery.
 
-On the web and macOS, a `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
+On these three hosts, a `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
 
 To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. If the focused button disappears or becomes disabled, an available button you mark with `tabindex=0` takes precedence over a neighbour.
 

@@ -45,6 +45,7 @@ component App:
       row role="toolbar" aria-label="Mirrored" direction="rtl" gap=4:
         button "One" testId="one" press=say("one")
         button "Two" testId="two" press=say("two")
+        button "Three" testId="three" press=say("three")
       column role="grid" aria-label="Days" gap=4:
         for week in [0, 1, 2] key=week:
           row role="row" gap=4:

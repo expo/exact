@@ -1046,3 +1046,45 @@ fn a_hidden_control_outside_a_group_keeps_the_focus() {
     assert!(window.host.frame.controls.iter().any(|c| c.hidden));
     assert_eq!(window.host.focused, Some(hit));
 }
+
+#[test]
+fn keys_move_in_groups_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::EXAMPLE, 1);
+    window.host.window_focus(true);
+    let find = |window: &Window, words: &str| {
+        let mut controls = window.host.frame.controls.iter();
+        let control = controls.find(|c| c.interactive() && (c.title == words || c.name == words));
+        control.map(|c| Hit::Control(c.target))
+    };
+    window.host.focus(find(&window, "Before"));
+    for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
+        let (held, name) = name.split_once('+').unwrap_or(("", name));
+        let symbol = match name {
+            "Tab" => 0xff09,
+            "Home" => 0xff50,
+            "Left" => 0xff51,
+            "Up" => 0xff52,
+            "Right" => 0xff53,
+            "Down" => 0xff54,
+            "End" => 0xff57,
+            _ => 0x20,
+        };
+        let key = keyboard::Key {
+            symbol,
+            text: None,
+            shift: held == "shift",
+            control: held == "ctrl",
+            reserved: false,
+        };
+        window.host.stroke(key, 0, false);
+        while name == "space" && find(&window, "Beta").is_some() {
+            window.next();
+        }
+        let focused = window.host.focused;
+        assert_eq!(
+            focused,
+            find(&window, words),
+            "{name} to {words}, step {at}"
+        );
+    }
+}

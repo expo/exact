@@ -38,6 +38,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         WidgetFacts::read(self.properties(node)?.carried()?.as_ref())
     }
 
+    /// Whether an element has `aria-orientation="vertical"`.
+    #[cfg(any(not(exact_core_product), target_os = "linux"))]
+    pub fn is_vertical(&self, node: u32) -> bool {
+        let props = self.properties(node);
+        props.is_some_and(|p| p.carried().is_some_and(|set| vertical(set.as_ref())))
+    }
+
     /// The name that ties a mounted node to its place in another layout (LLP 1013.000).
     pub fn shared_element(&self, node: u32) -> Option<String> {
         owned_text(&self.properties(node)?, PropId::SharedElement)
@@ -159,6 +166,12 @@ pub(super) fn table_role(tag: &str) -> Option<exact_scene::Role> {
         "td" => Role::Cell,
         _ => return None,
     })
+}
+
+#[cfg(any(exact_mac_key_groups, not(exact_core_product), target_os = "linux"))]
+fn vertical(set: &dyn Set) -> bool {
+    column_text(set, PropId::AccessibilityOrientation)
+        .is_some_and(|way| way.with_str(|way| way.eq_ignore_ascii_case("vertical")))
 }
 
 pub(super) fn owned_text(props: &Properties, key: PropId) -> Option<String> {
@@ -873,8 +886,7 @@ pub(super) fn keyboard_hints(
         )) << 4);
     #[cfg(exact_mac_key_groups)]
     let flags = {
-        let vertical = matches!(get(PropId::AccessibilityOrientation), Some(Value::Str(way))
-            if way.with_str(|way| way.eq_ignore_ascii_case("vertical")));
+        let vertical = vertical(carried);
         let toolbar = role == exact_scene::Role::Toolbar as u32;
         flags | (u32::from(vertical && toolbar) << 6)
     };
