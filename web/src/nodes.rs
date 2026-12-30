@@ -689,7 +689,10 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                 || !exact_plan::bytecode::instructions(plan.code(b.expr))
                     .all(|i| i.is_ok_and(|i| matches!(i.op, Opcode::Bool | Opcode::Return)))
         }
-        _ => false,
+        Some(_) => plan
+            .code(b.expr)
+            .ends_with(&[Opcode::None as u8, Opcode::Return as u8]),
+        None => false,
     };
     let mut presence = crate::routes::split::bound(plan);
     let mut muted = false;

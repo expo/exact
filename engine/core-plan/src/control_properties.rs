@@ -1,5 +1,7 @@
 //! The properties of form controls, sliders and pickers that a host links separately.
 use super::*;
+use alloc::collections::BTreeSet;
+use exact_plan::NodesId;
 
 /// Whether a select presents its options on an inline wheel.
 pub fn select_wheel(plan: &Plan) -> bool {
@@ -149,4 +151,65 @@ pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
         };
         presenter == kind
     })
+}
+
+/// A limit can reach a control on the control itself or through any of its mounts.
+pub fn control_limits(
+    plan: &Plan,
+    mounts: &Mounts<'_>,
+    measured: impl Fn(usize, &exact_plan::NodesRow) -> bool,
+) -> BTreeSet<u8> {
+    use exact_schema::MaxTextSize;
+    let mut limits = BTreeSet::new();
+    let limit = exact_schema::StyleId::MaxTextSize;
+    if !plan.bindings.iter().any(|b| b.is_style(limit)) {
+        return limits;
+    }
+    let mut owners = BTreeSet::new();
+    for (i, node) in plan.nodes.iter().enumerate() {
+        if measured(i, &node) {
+            owners.insert(NodesId(i as u32));
+            owners.extend(mounts.ancestors(&node));
+        }
+    }
+    let bindings = owners
+        .into_iter()
+        .flat_map(|id| node_bindings(plan, &plan.node(id)));
+    for binding in bindings.filter(|b| b.is_style(limit)) {
+        let closed = closed_string_words(plan, &binding, |word| {
+            let mut include = |name: &str| {
+                limits.extend(MaxTextSize::from_name(name).map(|size| size as u8));
+            };
+            if let Some(token) = theme::entry(plan, word) {
+                include(plan.str(token.value));
+                for index in 0..token.slices.len {
+                    include(
+                        plan.str(plan.theme_slices[(token.slices.start + index) as usize].value),
+                    );
+                }
+            } else {
+                include(word);
+            }
+        });
+        if !closed {
+            limits.extend(MaxTextSize::ALL.map(|size| size as u8));
+        }
+    }
+    limits.remove(&0);
+    limits
+}
+
+#[cfg(all(exact_date_metrics, not(exact_core_no_std)))]
+pub(crate) fn check_date_limits(before: &Plan, after: &Plan) -> Result<(), String> {
+    let limits = |plan: &Plan| {
+        let mut cache = Default::default();
+        let mounts = Mounts::new(plan, &mut cache);
+        control_limits(plan, &mounts, |_, node| {
+            sites::control_box(plan, node) == Some(exact_core::layout_seam::LayoutKind::Date)
+        })
+    };
+    if text_size_limit(before) && limits(before) != limits(after) {
+        return Err("Reopen the session to measure dates at the new text size limit.".into());
+    }
+    Ok(())
 }

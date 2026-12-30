@@ -1,9 +1,9 @@
 /*order{*/
 // The window slot owns the row's identity and position. ReorderSession owns
 // activation, insertion gaps, keyboard stepping, displacement and edge scrolling.
-function bindReorder(w, root) {
+function bindReorder(w, root/*embedded{*/, own/*}else{*//*}embedded*/) {
   // The page adds a list's site and its visit or row to a fixed `id`, as in `order@7:%5B...%5D`.
-  const named = list => list.id.replace(/@\d+:%5B\S*%5D$/,'');
+  const named = list => list.id/*embedded{*/.replace(own,'')/*}else{*//*}embedded*/.replace(/@\d+:%5B\S*%5D$/,'');
   const abort = new AbortController();
   const on = (target, name, fn) => target.addEventListener(name, fn, {capture:true, signal:abort.signal});
   const ids = new Map(), values = [null], preview = new Map();

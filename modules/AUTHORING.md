@@ -1661,8 +1661,20 @@ Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A change to `runs` replaces the text
 and clears a selection in it.
 
+For a vocabulary row, set `singleLine=true`. The label drops whole annotated
+bases at the ellipsis and shows them again when the row widens. It has no
+selection or span actions. Give the button the full expression as its
+accessible name. Let the label shrink so the count keeps its space.
+
+```contract
+button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="100%" height="3.5rem":
+  row width="100%" gap=8 pointer-events="none":
+    reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+    text "12"
+```
+
 The [example](schema/src/local/install/reading-text/sentence.contract)
-also hides the readings again. On the other hosts `exact check` refuses
+defines `route` and `visit`. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
 
 To edit the sentence in a standalone iOS app, run

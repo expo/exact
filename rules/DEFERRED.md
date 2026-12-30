@@ -386,8 +386,8 @@ than the beta still needs that reason answered.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
-  and the web, and `target`, the contact size, the movement and the lock
-  keys on Linux.
+  and the web, and `target`, the contact size, the movement, the lock keys
+  and the `PointerEvent` of `hover` on Linux.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the
