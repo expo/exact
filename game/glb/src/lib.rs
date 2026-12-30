@@ -21,6 +21,7 @@ mod gltf_animation;
 mod gltf_document;
 #[doc(hidden)]
 pub mod gltf_json;
+mod gltf_morph;
 mod gltf_motion;
 mod gltf_primitive;
 pub mod inflate;

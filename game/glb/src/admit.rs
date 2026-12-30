@@ -33,6 +33,7 @@ struct Cost {
     triangles: u64,
     /// Rows of sparse influences, which are read again for each node.
     influences: u64,
+    targets: u64,
 }
 
 /// A sum held against one field of the budget.
@@ -78,7 +79,7 @@ fn accessor(json: &Json, index: &Json) -> [u64; 2] {
 }
 
 /// Counts the model's record, and the rows the readers visit.
-pub(crate) fn model(json: &Json, animated: bool, budget: &Budget) -> Result<(), Fault> {
+pub(crate) fn model(json: &Json, budget: &Budget) -> Result<bool, Fault> {
     let mut geometry = Meter::new("geometry_bytes", budget.geometry_bytes);
     let mut instances = Meter::new("instance_bytes", budget.instance_bytes);
     let mut triangles = Meter::new("triangles", budget.triangles);
@@ -97,6 +98,7 @@ pub(crate) fn model(json: &Json, animated: bool, budget: &Budget) -> Result<(), 
     if declared > budget.nodes {
         return Err(over("nodes", "nodes", declared as u64, budget.nodes as u64));
     }
+    let animated = gltf::animated(json)?;
     let materials = rows(json.get("materials")).len() as u64 + 1;
     geometry.charge(&|| "materials".into(), HEADERS + materials * MATERIAL_ROW)?;
     for (s, skin) in rows(json.get("skins")).iter().enumerate() {
@@ -113,11 +115,28 @@ pub(crate) fn model(json: &Json, animated: bool, budget: &Budget) -> Result<(), 
             let visited = primitive(json, p, &mut cost);
             read.charge(&|| format!("meshes[{m}].primitives[{i}]"), visited * 4)?;
         }
+        if cost.targets != 0 {
+            let names = rows(mesh.get("extras").get("targetNames"));
+            for t in 0..cost.targets as usize {
+                let name = names.get(t).and_then(|n| n.text().ok());
+                let len = name.map_or_else(|| t.max(1).ilog10() as u64 + 1, |n| n.len() as u64);
+                cost.bytes = cost.bytes.saturating_add(16 + len);
+            }
+        }
         costs.push(cost);
     }
     // A hierarchy that is no tree is refused here, before its meshes are counted.
     let (nodes, _, sources) = gltf::nodes(json, animated).map_err(model_fault)?;
     let declared = rows(json.get("nodes"));
+    // Version 3 indexes every vertex, including those on meshes without targets.
+    let targets: u64 = nodes
+        .iter()
+        .filter_map(|n| costs.get(n.mesh as usize))
+        .map(|c| c.targets)
+        .sum();
+    if targets != 0 {
+        geometry.charge(&|| "morph targets".into(), 40 + 4)?;
+    }
     let mut drawn = vec![false; costs.len()];
     for (node, source) in nodes.iter().zip(sources) {
         let row = &declared[source];
@@ -131,6 +150,9 @@ pub(crate) fn model(json: &Json, animated: bool, budget: &Budget) -> Result<(), 
         };
         let place = || format!("nodes[{source}].mesh[{mesh}]");
         let mut bytes = cost.bytes;
+        if targets != 0 {
+            bytes = bytes.saturating_add(cost.vertices.saturating_mul(4));
+        }
         if !row.get("skin").absent() {
             bytes = bytes.saturating_add(cost.vertices.saturating_mul(WEIGHTS));
             read.charge(&place, cost.influences * 4)?;
@@ -142,7 +164,8 @@ pub(crate) fn model(json: &Json, animated: bool, budget: &Budget) -> Result<(), 
             geometry.charge(&place, bytes)?;
         }
     }
-    animations(json, nodes.len() as u64, budget, &mut read)
+    animations(json, nodes.len() as u64, targets, budget, &mut read)?;
+    Ok(animated)
 }
 
 /// Adds a primitive to its mesh's cost, and gives the rows its reader visits.
@@ -173,18 +196,35 @@ fn primitive(json: &Json, p: &Json, cost: &mut Cost) -> u64 {
     };
     cost.triangles += triangles;
     cost.vertices += vertices;
-    cost.bytes += vertices * VERTEX as u64 + triangles * TRIANGLE + PART as u64 + BINDING;
+    let bytes = vertices * VERTEX as u64 + triangles * TRIANGLE + PART as u64 + BINDING;
+    cost.bytes = cost.bytes.saturating_add(bytes);
+    // The reader drops still vertices only after reading the target.
+    let targets = rows(p.get("targets")).len() as u64;
+    cost.targets = cost.targets.max(targets);
+    let deltas = vertices.saturating_mul(targets);
+    cost.bytes = cost
+        .bytes
+        .saturating_add(deltas.saturating_mul(exact_game_asset::morph::DELTA as u64));
     visited
 }
 
-fn animations(json: &Json, nodes: u64, budget: &Budget, read: &mut Meter) -> Result<(), Fault> {
+fn animations(
+    json: &Json,
+    nodes: u64,
+    targets: u64,
+    budget: &Budget,
+    read: &mut Meter,
+) -> Result<(), Fault> {
     let mut bytes = Meter::new("animation_bytes", budget.animation_bytes);
     let named = |row: &Json| row.get("name").text().map_or(0, |n| n.len() as u64);
     for (a, animation) in rows(json.get("animations")).iter().enumerate() {
         let place = || format!("animations[{a}]");
         let markers = rows(animation.get("extras").get("exact").get("markers"));
         let markers: u64 = markers.iter().map(|m| CLIP + named(m)).sum();
-        bytes.charge(&place, CLIP + nodes * TRACKS + named(animation) + markers)?;
+        bytes.charge(
+            &place,
+            CLIP + nodes * TRACKS + targets * 8 + named(animation) + markers,
+        )?;
         let samplers = rows(animation.get("samplers"));
         // The rows a sampler's input and output make their reader visit.
         let visited = |sampler: &Json| {
@@ -209,6 +249,10 @@ fn animations(json: &Json, nodes: u64, budget: &Budget, read: &mut Meter) -> Res
             };
             let [keys, rows] = visited(sampler);
             bytes.charge(&place, keys * KEY)?;
+            // Match the shared animation preflight for multi-weight samplers.
+            if channel.get("target").get("path").text().ok() == Some("weights") {
+                bytes.charge(&place, accessor(json, sampler.get("output"))[0] * KEY)?;
+            }
             read.charge(&place, rows * 4)?;
         }
     }

@@ -4,6 +4,7 @@ use crate::Converted;
 use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
 use exact_game_asset::model_picture::{Encoding, Mips, CLASSES};
+use exact_game_asset::morph::{motion, MorphModel};
 use exact_game_asset::{Catalogue, Kind, Refused, Sampling, START};
 use exact_game_core::data::{fnv1a, Hasher};
 use std::collections::BTreeMap;
@@ -40,8 +41,10 @@ fn unplaced(handle: u64, group: u64, kind: Kind, digest: u64, record: &[u8]) -> 
 
 /// The row of a model's record.
 pub fn model_entry(handle: u64, group: u64, digest: u64, record: &[u8]) -> Result<Entry, Refused> {
-    let [vertices, indices, parts, materials, ..] = AnimatedModel::read(record)?.geometry.counts();
+    let [vertices, indices, parts, materials, ..] =
+        AnimatedModel::read(motion(record)?)?.geometry.counts();
     Ok(Entry {
+        origin: MorphModel::read(record).map_or([0; 2], |m| [m.weight_count(), m.words()]),
         size: [vertices, indices],
         cells: Cells::Grid([parts, materials]),
         ..unplaced(handle, group, Kind::Model, digest, record)

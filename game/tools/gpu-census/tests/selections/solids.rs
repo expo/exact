@@ -1,5 +1,5 @@
 //! The lit producer's family: its cascades, lamps, panes, an attached
-//! model catalogue, animated models with and without sockets, its
+//! model catalogue, animated models with and without sockets or morph targets, its
 //! shadows' side, and every fault and lamp seed a development build plants.
 use super::drive::{Groups, case, generate};
 #[cfg(debug_assertions)]
@@ -310,15 +310,15 @@ fn seeded_refused_effects_registration_fails_the_pair() {
 }
 
 /// The axes: cascades, lamps, panes, models (with or without a catalogue),
-/// animation (none, palettes, or palettes with sockets), the shadows' side, the
-/// fault, the lamp seed, glows, effects, and diffuse bounce.
+/// animation (none, palettes, palettes with sockets, or either with morph
+/// targets), the shadows' side, the fault, the lamp seed, glows, effects, and diffuse bounce.
 fn axes() -> [usize; 11] {
     [
         5,
         2,
         2,
         2,
-        3,
+        5,
         2,
         1 + FAULTS.len(),
         1 + LAMP_SEED_COUNT,
@@ -334,7 +334,7 @@ pub fn family(groups: &mut Groups) {
         let p = p.clone();
         groups.register(&name, move |r| {
             // Sockets take their lamps after the producer is made (`socket_lamps`).
-            let socketed = p[3] > 0 && p[4] == 2;
+            let socketed = p[3] > 0 && matches!(p[4], 2 | 4);
             let mut s = Solids::new();
             s.shape(Shape::plane(1., 1.));
             if p[0] > 0 {
@@ -370,8 +370,16 @@ pub fn family(groups: &mut Groups) {
                     let (animated, _state) = s.animated_models(m, 1, 4).unwrap();
                     r.add(animated);
                 }
-                (Some(m), 2) => {
-                    let (mut socketed, _state) = s.socket_models(m, 1, 4).unwrap();
+                (Some(m), 3) => {
+                    let (morphed, _state) = s.morphed_models::<()>(m, 1, 4).unwrap();
+                    r.add(morphed);
+                }
+                (Some(m), kind @ (2 | 4)) => {
+                    let mut socketed = if kind == 2 {
+                        s.socket_models(m, 1, 4).unwrap().0
+                    } else {
+                        s.morphed_socket_models::<()>(m, 1, 4).unwrap().0
+                    };
                     if p[1] == 1 {
                         socketed.socket_lamps();
                     }

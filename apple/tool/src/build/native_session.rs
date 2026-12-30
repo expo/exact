@@ -350,6 +350,7 @@ impl Host {
         flags.prompt_fields = need.alerts && need.field && selection::prompt_fields(plan);
         flags.image_control_hit = need.images && selection::image_control_hit(plan);
         let drains = commands.field_drain
+            || commands.clear_selection
             || commands.documents
             || commands.share
             || commands.show_file

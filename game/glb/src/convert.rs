@@ -12,7 +12,7 @@ use exact_game_clips::Clip;
 pub struct Converted {
     /// The name its handle is made from: `Model::named(&name)`.
     pub name: String,
-    /// The model's record: `EXAR` version 1, or 2 with a skin or animations.
+    /// The model's record: `EXAR` version 1, 2 with a skin or animations, or 3 with morph targets.
     pub model: Vec<u8>,
     /// The pictures its materials name, each once.
     pub pictures: Vec<Picture>,
@@ -72,8 +72,7 @@ pub fn convert(bytes: &[u8], name: &str, hz: u32, budget: &Budget) -> Result<Con
                 false => model_fault(why),
             }
         })?;
-    let animated = gltf::animated(&json)?;
-    admit::model(&json, animated, budget)?;
+    let animated = admit::model(&json, budget)?;
     let planned = admit::pictures(&json, bin, name, budget)?;
     let baked = gltf::build(&json, bin, name, hz, animated)?;
     drop(json);

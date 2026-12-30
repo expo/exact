@@ -13,7 +13,7 @@ pub struct Budget {
     pub document_bytes: usize,
     /// Bytes of the model's record with each mesh drawn once: vertices after
     /// expansion (36 bytes, 56 with a skin), triangles (12 bytes), materials
-    /// and nodes.
+    /// nodes and morph targets (one possible delta per target per vertex).
     pub geometry_bytes: u64,
     /// Bytes that further nodes with a mesh already drawn add. The record holds
     /// each instance's vertices and triangles.

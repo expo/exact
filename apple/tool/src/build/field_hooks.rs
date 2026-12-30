@@ -29,6 +29,7 @@ impl SwiftHooks {
             || exact_core_plan::paragraph_readers::<{ u32::MAX }>(plan, AdmissionHost::UIKit).any(
                 |id| exact_core_plan::handles(plan, &plan.node(id), EventKind::Selectionchange),
             );
+        sources.swift(self.paragraph_selection, "selection/ParagraphRange");
         sources.swift(self.paragraph_selection, "selection/ParagraphSelection");
         sources.swift(
             self.paragraph_selection && (reloadable || selection::selection_actions(plan)),

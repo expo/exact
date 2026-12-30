@@ -6,7 +6,10 @@
 use crate::layout::{self, Item};
 use crate::settings::{self, Manifest, Settings};
 use crate::{nearest, png, wav, Fault, Placed, Refusal, Seed, Seeds};
+use exact_game_asset::animation::AnimatedModel;
 use exact_game_asset::catalogue::{self, Cells, Entry, Place};
+use exact_game_asset::model::ModelRecord;
+use exact_game_asset::morph::motion;
 use exact_game_asset::record::{self, Cut, Rect, Sampling};
 use exact_game_asset::{Fact, Facts, Kind, FACT_NAMES};
 use exact_game_core::authoring::Asset;
@@ -460,7 +463,8 @@ pub fn bake(inputs: &Inputs, memo: &Memo, seeds: Seeds) -> Result<Baked, Vec<Ref
         // and its reader accepts them: a file cut short is made again.
         let whole = |m: &&Made| {
             let reads = match kind {
-                Kind::Model => exact_game_asset::animation::AnimatedModel::read(&m.record)
+                Kind::Model => motion(&m.record)
+                    .and_then(AnimatedModel::read)
                     .is_ok_and(|r| {
                         r.clip_count() as usize == m.clips.len()
                             && m.clips.iter().enumerate().all(|(i, c)| {
@@ -1085,6 +1089,14 @@ fn facts(inputs: &Inputs, held: &[(String, Kind, Settings, Made)], seeds: Seeds)
     encode(&Facts::new(rows))
 }
 
+/// The geometry of a model of any version, checked before.
+fn geometry(record: &[u8]) -> ModelRecord<'_> {
+    motion(record)
+        .and_then(AnimatedModel::read)
+        .expect("checked model")
+        .geometry
+}
+
 /// The ledger: delivered, CPU and GPU bytes by kind and by group, largest first;
 /// and each delivered budget the manifest states, refused over, naming the
 /// largest records.
@@ -1112,11 +1124,7 @@ fn ledger(
             continue;
         }
         let group = s.group.clone().unwrap_or("start".into());
-        let model = (*kind == Kind::Model).then(|| {
-            exact_game_asset::animation::AnimatedModel::read(&m.record)
-                .expect("checked model")
-                .geometry
-        });
+        let model = (*kind == Kind::Model).then(|| geometry(&m.record));
         if let Some(model) = model {
             dependencies
                 .entry(group.clone())
@@ -1124,7 +1132,10 @@ fn ledger(
                 .extend((0..model.counts()[5]).filter_map(|i| model.picture(i)));
         }
         let model_gpu = model.map_or(0, |m| {
-            u64::from(e.size[0]) * 36 + u64::from(e.size[1]) * 8 + u64::from(m.counts()[2]) * 128
+            u64::from(e.size[0]) * 36
+                + u64::from(e.size[1]) * 8
+                + u64::from(m.counts()[2]) * 128
+                + u64::from(e.origin[1]) * 4
         });
         let cpu = match kind {
             Kind::Model => {

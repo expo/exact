@@ -28,7 +28,13 @@ impl Budget {
             ))?;
         Ok(())
     }
-    pub fn preflight(&mut self, json: &Json, bin: &[u8], nodes: usize) -> Result<(), Fault> {
+    pub fn preflight(
+        &mut self,
+        json: &Json,
+        bin: &[u8],
+        nodes: usize,
+        morphs: usize,
+    ) -> Result<(), Fault> {
         self.charge(0, 1, "animations")?;
         for (a, animation) in json
             .get("animations")
@@ -40,6 +46,7 @@ impl Budget {
         {
             let location = format!("animations[{a}]");
             self.charge(nodes, 24, &location)?;
+            self.charge(morphs, 8, &location)?;
             self.charge(1, 24, &location)?;
             let name = animation
                 .get("name")
@@ -75,6 +82,12 @@ impl Budget {
                 let input = Accessor::read(json, bin, index)
                     .map_err(|w| no("A-model-keys", &format!("{location}.input"), w))?;
                 self.charge(input.count, 56, &location)?;
+                if channel.get("target").get("path").text().ok() == Some("weights") {
+                    let output = (sampler.get("output").index().map_err(Into::into))
+                        .and_then(|i| Accessor::read(json, bin, i))
+                        .map_err(|w| no("A-model-keys", &format!("{location}.output"), w))?;
+                    self.charge(output.count, 56, &location)?;
+                }
             }
             for (m, marker) in animation
                 .get("extras")
