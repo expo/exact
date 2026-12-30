@@ -12,13 +12,13 @@ final class SceneProbe: UIView {
   private var root: UInt32 = 0
   private(set) var font: Float = 17
 
-  init(_ size: CGSize) {
+  init(_ size: CGSize, empty: Bool = false) {
     self.size = size
     super.init(frame: CGRect(origin: .zero, size: size))
     title.numberOfLines = 0
     addSubview(title)
     addSubview(field)
-    let plan = try! Data(contentsOf: URL(fileURLWithPath: scenePlan))
+    let plan = try! Data(contentsOf: URL(fileURLWithPath: empty ? emptyPlan : scenePlan))
     raw = plan.withUnsafeBytes {
       exact_session_create(
         $0.bindMemory(to: UInt8.self).baseAddress, $0.count, 1, Float(size.width),
@@ -28,7 +28,9 @@ final class SceneProbe: UIView {
             decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
           let label = UILabel()
           label.numberOfLines = 0
-          label.font = .systemFont(ofSize: CGFloat(size))
+          label.font =
+            UIFont(name: "ExchequerMono-Regular", size: CGFloat(size))
+            ?? .systemFont(ofSize: CGFloat(size))
           label.text = text
           func fitted(_ width: CGFloat) -> CGSize {
             label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -50,7 +52,7 @@ final class SceneProbe: UIView {
     }
     exact_session_keep_turns(raw)
     precondition(exact_session_open(raw, [47], 1))
-    apply()
+    if !empty { apply() }
   }
 
   required init?(coder: NSCoder) { fatalError() }
@@ -73,7 +75,9 @@ final class SceneProbe: UIView {
     let nodes = exact_snapshot_all(snapshot, &count)!
     root = (0..<count).map { nodes[$0] }.first { exact_snapshot_parent(snapshot, $0) <= 0 }!
     title.text = text(0)
-    title.font = .systemFont(ofSize: CGFloat(font))
+    title.font =
+      UIFont(name: "ExchequerMono-Regular", size: CGFloat(font))
+      ?? .systemFont(ofSize: CGFloat(font))
     title.frame = frame(child(0))
     field.frame = frame(child(1))
     surface.settled()
@@ -190,6 +194,11 @@ final class SceneProbe: UIView {
     check(least.width > 0 && least.width < 180 && least.height > heights[1], "minimum")
     check(heights[0] < heights[2] && heights[2] < heights[1], "three heights")
     check(surface.measure(width: .nan) == nil && surface.measure(width: -1) == nil, "invalid")
+    for width in [CGFloat.greatestFiniteMagnitude, .leastNonzeroMagnitude] {
+      let answer = surface.measure(width: width)
+      print("Extreme", width, answer as Any)
+      check(answer == nil, "unrepresentable width")
+    }
     check(exact_session_take(view.raw) == nil, "no revision")
     check(view.turns == turns, "no turn")
     check(view.bounds.size == live, "size")
@@ -207,6 +216,9 @@ final class SceneProbe: UIView {
     view.resize(live, font: 28)
     check(changes == 2, "one change for larger type")
     let enlarged = surface.measure(width: 180)!
+    print(
+      "At 180 points, original, edited and larger type", before.height, edited.height,
+      enlarged.height)
     check(enlarged.height > edited.height && enlarged.height == separate(180), "larger type")
     check(view.field.isFirstResponder, "focus after changes")
 
@@ -237,8 +249,51 @@ final class SceneProbe: UIView {
     let tall = view.bounds.height
     view.type("Short")
     check(isPlaced() && view.bounds.height < tall, "placement of new content")
+    let empty = SceneProbe(live, empty: true)
+    for width: CGFloat? in [nil, 0] {
+      let answer = empty.surface.measure(width: width)
+      print("Empty", width as Any, answer as Any)
+      check(answer == .zero, "open empty scene")
+    }
+    empty.close()
+
+    let sample = SceneProbe(live)
+    var updates = 0
+    let onChange = sample.surface.objectWillChange.sink { updates += 1 }
+    defer { onChange.cancel() }
+    let first = sample.surface.measure(width: nil)
+    for _ in 0..<9 { _ = sample.surface.measure(width: .nan) }
+    sample.type("Short")
+    let short = sample.surface.measure(width: nil)
+    check(first != short && updates == 1, "invalid proposals keep the ideal size")
+    for width in 400...410 { _ = sample.surface.measure(width: CGFloat(width)) }
+    let previous = updates
+    sample.type("Same height, different width")
+    check(updates == previous + 1, "resizing keeps the ideal size")
+    let old = sample.surface.measure(width: nil)
+    let placedBefore = sample.surface.measure(width: live.width)
+    let prior = updates
+    let url = URL(fileURLWithPath: fontFile)
+    check(CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil), "register font")
+    check(exact_session_fonts_changed(sample.raw), "font reflow")
+    check(sample.apply(), "font revision")
+    sample.surface.settled()
+    let fresh = SceneProbe(live)
+    fresh.type(sample.title.text!)
+    let expected = fresh.surface.measure(width: nil)
+    let measured = sample.surface.measure(width: nil)
+    print("Font", old as Any, measured as Any, expected as Any, updates - prior)
+    check(old != expected && measured == expected, "registered font metrics")
+    let placedAfter = sample.surface.measure(width: live.width)
+    check(
+      placedAfter != placedBefore && placedAfter == fresh.surface.measure(width: live.width),
+      "registered font at the same width")
+    check(sample.height == fresh.height, "registered font placement")
+    check(updates == prior + 1, "one change for registered font")
+    fresh.close()
+    sample.close()
     view.close()
-    check(ExactSceneSurface(view: view) { nil }.measure(width: 180) == nil, "closed")
+    check(surface.measure(width: 180) == nil, "closed")
     exit(failures == 0 ? 0 : 1)
   }
 }

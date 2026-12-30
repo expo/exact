@@ -1010,6 +1010,16 @@ fn embedding_adapters_link_independently() {
         assert_eq!(linked("embedding/HostVisits"), visits);
         assert_eq!(linked("embedding/SceneSurface"), scene);
         assert_eq!(
+            bindings.swift.contains("let exact_session_fonts_changed ="),
+            scene
+        );
+        assert_eq!(
+            bindings
+                .header
+                .contains("bool exact_clock_shown_fonts_changed("),
+            scene
+        );
+        assert_eq!(
             bindings.swift.contains("let exact_session_measure ="),
             scene
         );

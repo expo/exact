@@ -549,7 +549,7 @@ fn a_trial_at_another_width_keeps_the_first_line_of_a_text() {
     assert_eq!(line(&s), Some(12 * 64));
     let width = s.trial(|t| {
         t.constrain_root(root, space(400))?;
-        t.outer_size(root, 0)
+        t.outer_size(root, 0, exact_core_layout::root_margins)
     });
     assert_eq!(width, Ok([400 * 64, 40 * 64]));
     // The text moves in its next turn and is published again without another measurement.

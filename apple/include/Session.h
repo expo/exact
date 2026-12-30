@@ -33,6 +33,7 @@ uint32_t exact_widget_time(void *, uint32_t node, double *unix_ms);
 void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
 float exact_session_measure(void *, float width);
+bool exact_session_fonts_changed(void *);
 const uint8_t *exact_session_error(void *, size_t *);
 void *exact_session_take(void *);
 void exact_session_free(void *);

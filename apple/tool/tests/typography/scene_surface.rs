@@ -52,7 +52,15 @@ fn scene_surface_measures_before_placement() {
     )
     .unwrap();
     let inputs = dir.join("Inputs.swift");
-    fs::write(&inputs, format!("let scenePlan = {plan:?}\n")).unwrap();
+    let empty = dir.join("empty.plan");
+    let blank = contract::compile("component App:\n  view:\n    column\n").unwrap();
+    fs::write(&empty, blank.encode()).unwrap();
+    let font = repo_root().join("fonts/exchequer-mono/ExchequerMono-Regular.ttf");
+    fs::write(
+        &inputs,
+        format!("let scenePlan = {plan:?}\nlet emptyPlan = {empty:?}\nlet fontFile = {font:?}\n"),
+    )
+    .unwrap();
     let archive = session_archive();
     let compile = |surface: &std::path::Path, name: &str| {
         let bin = dir.join(name);
@@ -69,8 +77,10 @@ fn scene_surface_measures_before_placement() {
     let seed = dir.join("Seed.swift");
     fs::write(&seed, silent).unwrap();
     let seeded = compile(&seed, "Silent");
-    let sim = Simulator::fresh_named(&format!("scene-sizing-{}", std::process::id())).unwrap();
+    let sim =
+        Simulator::fresh_named(&format!("f3-embed-measure-scene-{}", std::process::id())).unwrap();
     let output = sim.run_probe(&bin).unwrap();
+    println!("{}", String::from_utf8_lossy(&output.stdout));
     assert!(output.status.success(), "{output:?}");
     let output = sim.run_probe(&seeded).unwrap();
     assert!(

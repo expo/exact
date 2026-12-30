@@ -1,6 +1,7 @@
 use super::measure_points;
 use exact_core::layout_seam::{TextRequest, TextRunSpan};
 use exact_core::style_ir::{TextFace, TypographyRows};
+use exact_core_layout::root_margins;
 use exact_scene::text::{Measurement, StyledPlatform};
 use exact_scene::Metrics;
 use std::cell::RefCell;
@@ -388,12 +389,15 @@ component App:
         .outcomes()
         .len();
 
-    let ideal = host.engine.measure_view(f32::INFINITY).unwrap();
-    let least = host.engine.measure_view(0.).unwrap();
+    let ideal = host
+        .engine
+        .measure_view(f32::INFINITY, root_margins)
+        .unwrap();
+    let least = host.engine.measure_view(0., root_margins).unwrap();
     assert!(least <= 180. && 320. < ideal, "{least} {ideal}");
     let mut heights = Vec::new();
     for width in [ideal, 180., 320.] {
-        let height = host.engine.measure_view(width).unwrap();
+        let height = host.engine.measure_view(width, root_margins).unwrap();
         assert_eq!(height, root(&open(width)).height, "{width}");
         heights.push(height);
     }
@@ -402,7 +406,7 @@ component App:
         "{heights:?}"
     );
     for width in [f32::NAN, -1., f32::NEG_INFINITY] {
-        assert_eq!(host.engine.measure_view(width), None);
+        assert_eq!(host.engine.measure_view(width, root_margins), None);
     }
 
     assert!(host.engine.take_revision().unwrap().is_none());
@@ -418,4 +422,35 @@ component App:
         host.apply(&op);
     }
     assert!(seen(&host).contains("\"180 2\""), "{}", seen(&host));
+}
+
+#[test]
+fn root_measurements_resolve_margins_and_viewport_units() {
+    use crate::failure_tests::{Host, Op};
+    let measure = |style: &str, placed| {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    view height=20 {style}\n"
+        ))
+        .unwrap();
+        let mut host = Host::new(&plan);
+        for op in [Op::Resize(placed), Op::Open("/"), Op::Present] {
+            host.apply(&op);
+        }
+        [f32::INFINITY, 0., 180.].map(|width| host.engine.measure_view(width, root_margins))
+    };
+    let sizes = [
+        measure(r#"width="50vw""#, 320.),
+        measure(r#"width="50vw""#, 200.),
+        measure(r#"width=60 margin="calc(10vw + 2px)""#, 320.),
+        measure("width=10 margin=-30", 320.),
+    ];
+    assert_eq!(
+        sizes,
+        [
+            [Some(160.), Some(160.), Some(20.)],
+            [Some(100.), Some(100.), Some(20.)],
+            [Some(128.), Some(128.), Some(60.)],
+            [Some(0.), Some(0.), Some(0.)],
+        ]
+    );
 }

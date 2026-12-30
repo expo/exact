@@ -4,7 +4,7 @@ use alloc::rc::Rc;
 use core::any::Any;
 #[cfg(exact_tier2_text)]
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
-use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
+use exact_core::layout_seam::{LayoutEnv, MeasurePoints, RefreshFonts, RootMargins, TextRequest};
 use exact_core::CoreFault;
 use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport, ViewSample};
 use exact_engine_api::{
@@ -403,13 +403,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// A host font became available. Publish the resulting layout at the placed width.
+    pub fn fonts_changed(&mut self, refresh: RefreshFonts) -> bool {
+        let Some(session) = self.session.as_mut() else {
+            return false;
+        };
+        if session.refresh_fonts(refresh).is_err() {
+            return false;
+        }
+        self.view.status.changed(true);
+        true
+    }
+
     /// The size of the current content for a host that places the view in a layout of its own.
     /// It runs no turn of the plan and changes neither the layout nor the revision. A positive
     /// width answers the height at that width, in points. Zero answers the least width at which
     /// the content fits, and infinity the width at which it does not wrap.
     ///
     /// `None` before the session is open and for a width that no window can have.
-    pub fn measure_view(&mut self, width: f32) -> Option<f32> {
+    pub fn measure_view(&mut self, width: f32, margins: RootMargins) -> Option<f32> {
         let mut points = self.window.layout_env().viewport;
         let fit = [0., f32::INFINITY].iter().position(|&end| end == width);
         if fit.is_none() {
@@ -425,7 +437,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let roots = &self.view.sites.roots;
         let session = self.session.as_mut().filter(|_| !roots.is_empty())?;
         let fit = fit.map(|at| at == 0);
-        let size = session.measure_roots(roots, space, points, env, fit).ok()?;
+        let size = session
+            .measure_roots(roots, space, points, env, fit, margins)
+            .ok()?;
         Some(size[usize::from(fit.is_none())] as f32 / 64.)
     }
 

@@ -120,7 +120,7 @@ impl Host {
     }
 
     /// Link ExactSceneSurface and its SwiftUI view, which size a session by its whole content.
-    /// Call `settled()` after each applied revision and each registered font.
+    /// Call `exact_session_fonts_changed` after registering fonts and `settled()` after applying each revision.
     pub fn scene_sizing(mut self) -> Self {
         self.scene_sizing = true;
         self
@@ -613,6 +613,9 @@ impl Host {
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
         if self.scene_sizing {
+            let fonts = format!("{}fonts_changed", carrier.prefix());
+            *header += &format!("bool {fonts}(void *);\n");
+            *swift += &format!("let exact_session_fonts_changed = {fonts}\n");
             let measure = format!("{}measure", carrier.prefix());
             *header += &format!("float {measure}(void *, float);\n");
             *swift += &format!("let exact_session_measure = {measure}\n");

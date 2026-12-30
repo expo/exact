@@ -5,7 +5,8 @@ import SwiftUI
 @MainActor public final class ExactSceneSurface: ObservableObject {
   fileprivate let view: UIView
   private let session: () -> UnsafeMutableRawPointer?
-  private var answers: [(width: CGFloat?, size: CGSize?)] = []
+  private var answers: [(width: CGFloat, size: CGSize)] = []
+  private var pending: CGFloat?
   @Published fileprivate var revision = 0
 
   /// `session` returns the pointer that `view` shows, or nil once it is freed.
@@ -14,38 +15,61 @@ import SwiftUI
     self.session = session
   }
 
-  /// Call after applying each revision and after registering a font. Observers hear of it once,
-  /// and only when an answer they were given no longer holds.
+  /// Call after applying each revision. Report font registrations to the session first
+  /// with `exact_session_fonts_changed` so the revision includes the new metrics.
   public func settled() {
-    guard answers.contains(where: { fit($0.width) != $0.size }) else { return }
+    let session = session()
+    guard
+      pending.flatMap({ fit($0, session) }) != nil
+        || answers.contains(where: { fit($0.width, session) != $0.size })
+    else { return }
+    pending = nil
     answers = []
     revision &+= 1
   }
 
   /// Nil asks for the ideal size. Zero asks for the least width that holds the content.
-  /// Any other width is kept, and the answer is the height of the content at that width.
+  /// A positive proposal keeps its width. Return nil if the session or width is unavailable.
   public func measure(width: CGFloat?) -> CGSize? {
-    if let known = answers.first(where: { $0.width == width }) { return known.size }
-    let size = fit(width)
-    // A parent that is being resized asks for a new width in every frame.
-    if answers.count == 8 { answers.removeFirst() }
+    let width = width ?? .infinity
+    // Zero and infinity have their own meanings at the Float boundary.
+    guard width == 0 || width == .infinity || (Float(width) > 0 && Float(width).isFinite) else {
+      return nil
+    }
+    let session = session()
+    if let index = answers.firstIndex(where: { $0.width == width }), session != nil {
+      let hit = answers.remove(at: index)
+      answers.append(hit)
+      return hit.size
+    }
+    guard let size = fit(width, session) else {
+      pending = width
+      return nil
+    }
+    // Keep both intrinsic questions across a resize and bound the history of finite proposals.
+    if answers.count == 8,
+      let oldest = answers.firstIndex(where: { $0.width > 0 && $0.width.isFinite })
+    {
+      answers.remove(at: oldest)
+    }
     answers.append((width, size))
     return size
   }
 
-  private func fit(_ width: CGFloat?) -> CGSize? {
-    guard let session = session() else { return nil }
+  private func fit(_ proposal: CGFloat, _ session: UnsafeMutableRawPointer?) -> CGSize? {
+    guard let session else { return nil }
     let scale = max(1, view.traitCollection.displayScale)
     func ask(_ width: CGFloat) -> CGFloat? {
       let answer = CGFloat(exact_session_measure(session, Float(width)))
-      return answer.isNaN ? nil : ceil(answer * scale) / scale
+      return answer.isFinite ? ceil(answer * scale) / scale : nil
     }
-    var width = width ?? .infinity
+    var width = proposal
     if width == 0 || width == .infinity {
-      guard let fitting = ask(width), fitting > 0 else { return nil }
+      guard let fitting = ask(width) else { return nil }
       width = fitting
     }
-    return ask(width).map { CGSize(width: width, height: $0) }
+    // Zero requests the least width. Use one layout unit to ask for height at zero width.
+    return ask(width == 0 ? 1.0 / 64 : width).map { CGSize(width: width, height: $0) }
   }
 }
 
@@ -72,6 +96,6 @@ private struct ScenePlacement: UIViewRepresentable {
   func updateUIView(_ uiView: UIView, context: Context) { _ = surface.revision }
 
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
-    surface.measure(width: proposal.width == .infinity ? nil : proposal.width)
+    surface.measure(width: proposal.width)
   }
 }

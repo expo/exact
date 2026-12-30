@@ -6,7 +6,7 @@ use super::{ActionIntents, Demand, Session, State};
 use crate::host_facts::HostFacts;
 use crate::live_time::TimeContext;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
-use exact_core::layout_seam::Constraints;
+use exact_core::layout_seam::{Constraints, RefreshFonts, RootMargins};
 use exact_core::{
     style_ir::BodyFont, CoreFault, CoreSession, CoreVerdict, HostPublication, RefusalCause, SlotId,
     Turn,
@@ -73,6 +73,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         pub fn settle_layout(&mut self);
         #[cfg(exact_host_appkit)]
         pub fn remeasure_text(&mut self) -> Result<(), CoreVerdict>;
+        pub fn refresh_fonts(&mut self, refresh: RefreshFonts) -> Result<(), CoreVerdict>;
         /// Constrain every root to a new viewport in one layout turn.
         pub fn resize_roots(
             &mut self,
@@ -281,6 +282,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         points: [f32; 2],
         env: Option<exact_core::layout_seam::LayoutEnv>,
         fit: Option<bool>,
+        margins: RootMargins,
     ) -> Result<[i32; 2], CoreFault> {
         self.core.trial(|turn| {
             if let Some(env) = env {
@@ -295,7 +297,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             for &root in roots {
-                let [width, height] = turn.outer_size(root, space.width)?;
+                let [width, height] = turn.outer_size(root, space.width, margins)?;
                 size = [size[0].max(width), size[1].max(height)];
             }
             Ok(size)

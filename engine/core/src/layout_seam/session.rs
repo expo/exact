@@ -673,10 +673,17 @@ impl CoreSession {
     /// A backing scale change can alter intrinsic widths at a fixed viewport.
     #[cfg(any(exact_host_appkit, exact_button_metrics))]
     pub fn remeasure_text(&mut self) -> Result<(), crate::CoreVerdict> {
+        self.refresh_fonts(|driver| {
+            driver.remeasure_text();
+            Ok(())
+        })
+    }
+
+    pub fn refresh_fonts(&mut self, refresh: RefreshFonts) -> Result<(), crate::CoreVerdict> {
         self.turn(|turn| {
             let session = &mut *turn.session;
             if let Some(driver) = session.layout_links.driver.as_deref_mut() {
-                driver.remeasure_text();
+                refresh(driver)?;
                 session.layout.needs_flush = true;
             }
             Ok(())
@@ -825,13 +832,25 @@ impl Turn<'_> {
     }
 
     /// A root's settled width and height with its margins, in 1/64 px.
-    pub fn outer_size(&mut self, id: SlotId, basis: i32) -> Result<[i32; 2], CoreFault> {
+    pub fn outer_size(
+        &mut self,
+        id: SlotId,
+        basis: i32,
+        margins: RootMargins,
+    ) -> Result<[i32; 2], CoreFault> {
         let rect = self.layout_rect(id)?;
-        let margin = self.session.layout.style(id).map(|style| style.margin);
-        let side = |i: usize| margin.and_then(|m| m[i].length(basis).ok()?).unwrap_or(0);
+        let style = self.session.layout.style(id).ok_or(CoreFault::StaleSlot)?;
+        if style.margin == [StyleValue::Length(0); 4] {
+            return Ok([rect.width, rect.height]);
+        }
+        let driver = self.session.layout_driver().ok_or(CoreFault::InvalidPlan)?;
+        let [top, right, bottom, left] = margins(driver, id, basis)?;
         Ok([
-            rect.width.saturating_add(side(1)).saturating_add(side(3)),
-            rect.height.saturating_add(side(0)).saturating_add(side(2)),
+            rect.width.saturating_add(left).saturating_add(right).max(0),
+            rect.height
+                .saturating_add(top)
+                .saturating_add(bottom)
+                .max(0),
         ])
     }
 

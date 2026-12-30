@@ -850,16 +850,15 @@ impl super::CoreLayoutDriver {
         }
     }
 
-    #[cfg(any(exact_host_appkit, exact_button_metrics))]
-    pub(crate) fn refresh_text_leaves(&mut self) {
+    pub(crate) fn refresh_text_leaves<const ALL: bool>(&mut self) {
         let leaves: alloc::vec::Vec<_> = self
             .nodes
             .iter()
             .filter_map(|(_, meta)| {
                 let key = meta.key?;
                 let kind = meta.kind;
-                #[cfg(not(exact_host_appkit))]
-                if kind != LayoutKind::Button
+                if !ALL
+                    && kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
                     && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
                     && !(cfg!(exact_select_control) && kind.is_select())

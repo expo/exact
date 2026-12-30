@@ -258,9 +258,17 @@ pub fn strip_app_scheme(original: &str) -> Cow<'_, str> {
 
 #[cfg(not(exact_apple_canvas))]
 impl SessionState<CoreEngine> {
+    pub fn fonts_changed(&mut self) -> bool {
+        self.engine()
+            .is_ok_and(|s| s.engine.fonts_changed(exact_core_layout::refresh_fonts))
+    }
+
     /// NaN stands for an answer that [`CoreEngine::measure_view`] does not have.
     pub fn measure(&mut self, width: f32) -> f32 {
-        let answer = |s: &mut SessionLoader<CoreEngine>| s.engine.measure_view(width);
+        let answer = |s: &mut SessionLoader<CoreEngine>| {
+            s.engine
+                .measure_view(width, exact_core_layout::root_margins)
+        };
         self.engine().ok().and_then(answer).unwrap_or(f32::NAN)
     }
 }
@@ -839,6 +847,9 @@ macro_rules! session_entries {
             /// Call once for the entire dismissed stack starting at `modal_root_visit` (LLP 1212.000 D3).
             exact_session_dismiss_modal(modal_root_visit: u64, count: u32) -> bool
                 => "dismiss_modal", dismiss_modal(modal_root_visit, count);
+            /// Refresh text measurements after the host registers a font.
+            #[cfg(not(exact_apple_canvas))]
+            exact_session_fonts_changed() -> bool => "fonts_changed", fonts_changed();
             /// The height of the content at a positive `width`, its least width for 0 or its ideal
             /// width for infinity. NaN before the session shows content.
             #[cfg(not(exact_apple_canvas))]

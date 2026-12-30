@@ -491,6 +491,7 @@ impl CoreSession {
         let revision = self.clocks().0;
         let stamp = self.protocol.trial_stamp(self.limits)?;
         self.evaluation.begin(revision, stamp);
+        self.door.writer = true;
         self.scratch.journal.begin(stamp);
         let mark = self.scratch.mark();
         self.layout.begin(&mut self.layout_links.driver);
@@ -502,7 +503,9 @@ impl CoreSession {
         };
         let answer = ask(&mut turn);
         let answer = turn.fault.map_or(answer, Err);
-        self.take_back(mark)?;
+        let restored = self.take_back(mark);
+        self.door.writer = false;
+        restored?;
         answer
     }
     /// Step 2 writes the already reserved log entry and fixed-size cells.
