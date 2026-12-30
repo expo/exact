@@ -806,7 +806,7 @@ Without `Animate` the turns apply to the rest pose. The model must have a skin o
 
 ## Drive a face with morph targets
 
-To move a face from a tracker, from dialogue or from a slider, emit `MorphWeights` beside `ModelLook`. Each entry names a morph target of the model file and gives its weight. Pass on the tracker’s own list, such as the 52 ARKit shapes:
+To move a face from a tracker, from dialogue or from a slider, emit `MorphWeights` beside `ModelLook`. Each entry names a morph target of the model file and gives its weight. Pair the tracker’s values, such as the 52 ARKit shapes, with the names in your model file:
 
 ```rust
 use exact_game_3d::MorphWeights;
