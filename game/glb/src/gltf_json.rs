@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::fmt::Display;
 
 #[derive(Debug)]
-pub(crate) enum Json {
+pub enum Json {
     Null,
     Bool(bool),
     Number(f64),
@@ -13,11 +13,11 @@ pub(crate) enum Json {
     Object(Vec<(String, Json)>),
 }
 
-pub(crate) type Result<T> = std::result::Result<T, &'static str>;
+pub type Result<T> = std::result::Result<T, &'static str>;
 
 /// Why a model is refused, and the path to the field at fault.
 #[derive(Debug)]
-pub(crate) struct Why {
+pub struct Why {
     place: String,
     why: Cow<'static, str>,
 }
@@ -37,6 +37,9 @@ impl From<String> for Why {
 }
 
 impl Why {
+    pub fn is(&self, why: &str) -> bool {
+        self.why == why
+    }
     /// Puts `place` before the path already named.
     pub fn under(self, place: impl Display) -> Self {
         let Self { place: inner, why } = self;
@@ -56,9 +59,9 @@ impl Display for Why {
     }
 }
 
-pub(crate) type Located<T> = std::result::Result<T, Why>;
+pub type Located<T> = std::result::Result<T, Why>;
 
-pub(crate) trait Within<T> {
+pub trait Within<T> {
     fn within(self, place: impl Display) -> Located<T>;
 }
 
@@ -155,7 +158,15 @@ impl Json {
     }
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> Result<Json> {
+pub fn parse(bytes: &[u8]) -> Result<Json> {
+    parse_within(bytes, usize::MAX)
+}
+
+/// Why [`parse_within`] refuses a declaration larger than its budget.
+pub const OVER: &str = "JSON takes more memory than its budget";
+
+/// Parses a declaration whose tree holds at most `room` bytes.
+pub fn parse_within(bytes: &[u8], room: usize) -> Result<Json> {
     if bytes.len() > 32 << 20 {
         return Err("JSON exceeds 32 MiB");
     }
@@ -163,6 +174,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Json> {
         bytes,
         at: 0,
         values: 0,
+        room,
     };
     let out = p.value(0)?;
     p.space();
@@ -176,9 +188,24 @@ struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
     values: usize,
+    room: usize,
 }
 
 impl Parser<'_> {
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        self.room = self.room.checked_sub(bytes).ok_or(OVER)?;
+        Ok(())
+    }
+    /// Adds a row, charging the space a list or a string grows into before it is taken.
+    fn grow<T>(&mut self, rows: &mut Vec<T>, row: T) -> Result<()> {
+        if rows.len() == rows.capacity() {
+            let more = rows.len().max(4);
+            self.charge(more * std::mem::size_of::<T>())?;
+            rows.reserve_exact(more);
+        }
+        rows.push(row);
+        Ok(())
+    }
     fn space(&mut self) {
         while self
             .bytes
@@ -221,9 +248,11 @@ impl Parser<'_> {
                                 return Err("duplicate JSON field");
                             }
                             self.take(b':')?;
-                            rows.push((key, self.value(depth + 1)?));
+                            let value = self.value(depth + 1)?;
+                            self.grow(&mut rows, (key, value))?;
                         } else {
-                            list.push(self.value(depth + 1)?);
+                            let value = self.value(depth + 1)?;
+                            self.grow(&mut list, value)?;
                         }
                         self.space();
                         if self.bytes.get(self.at) == Some(&end) {
@@ -324,12 +353,12 @@ impl Parser<'_> {
                     let e = *self.bytes.get(self.at).ok_or("truncated escape")?;
                     self.at += 1;
                     match e {
-                        b'"' | b'\\' | b'/' => out.push(e),
-                        b'b' => out.push(8),
-                        b'f' => out.push(12),
-                        b'n' => out.push(10),
-                        b'r' => out.push(13),
-                        b't' => out.push(9),
+                        b'"' | b'\\' | b'/' => self.grow(&mut out, e)?,
+                        b'b' => self.grow(&mut out, 8)?,
+                        b'f' => self.grow(&mut out, 12)?,
+                        b'n' => self.grow(&mut out, 10)?,
+                        b'r' => self.grow(&mut out, 13)?,
+                        b't' => self.grow(&mut out, 9)?,
                         b'u' => {
                             let mut c = self.hex()?;
                             if (0xd800..=0xdbff).contains(&c) {
@@ -344,12 +373,14 @@ impl Parser<'_> {
                                 c = 0x10000 + ((c - 0xd800) << 10) + low - 0xdc00;
                             }
                             let c = char::from_u32(c).ok_or("invalid unicode scalar")?;
-                            out.extend(c.encode_utf8(&mut [0; 4]).as_bytes());
+                            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                                self.grow(&mut out, byte)?;
+                            }
                         }
                         _ => return Err("invalid escape"),
                     }
                 }
-                _ => out.push(b),
+                _ => self.grow(&mut out, b)?,
             }
         }
     }

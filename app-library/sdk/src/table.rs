@@ -3,6 +3,7 @@ use crate::{
     slab::{Row, Rows},
     Error,
 };
+use core::marker::PhantomData;
 #[cfg(not(target_arch = "wasm32"))]
 use std::ops::Deref;
 use std::{
@@ -11,16 +12,16 @@ use std::{
     sync::Arc,
 };
 
-/// A table that Exact holds, as a call's argument. It can be read in the turn that brought it, and
-/// kept for longer.
+/// A raw untyped table view as Exact delivers it in a turn batch.
+#[doc(hidden)]
 #[derive(Clone, Copy)]
-pub struct Table {
+pub struct RawTable {
     pub(crate) turn: (u64, u64),
     pub(crate) handle: u64,
     pub(crate) bytes: abi::Bytes,
 }
 
-impl Table {
+impl RawTable {
     pub fn len(&self) -> usize {
         self.bytes.length
     }
@@ -49,8 +50,8 @@ impl Table {
     /// As `read` does.
     pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
         self.read(|bytes| {
-            // SAFETY: `Table` and `Kept` views come only from Exact's IBSL encoder, which
-            // validates UTF-8 when sealing the table.
+            // SAFETY: `RawTable` views come only from Exact's IBSL encoder, which validates UTF-8
+            // when sealing the table.
             let rows =
                 unsafe { Rows::<R>::open(bytes) }.map_err(|why| Error::code("E_TABLE", why))?;
             Ok(read(rows))
@@ -83,7 +84,7 @@ impl Table {
     ///
     /// # Panics
     /// As `read` does.
-    pub fn keep(&self) -> impl Future<Output = Result<Kept, Error>> {
+    pub fn keep(&self) -> impl Future<Output = Result<RawKept, Error>> {
         self.check_turn();
         let kept = runtime::current(|runtime| runtime.keep(self.handle));
         #[cfg(target_arch = "wasm32")]
@@ -91,7 +92,7 @@ impl Table {
         let bytes = self.bytes;
         async move {
             let hold = kept.await.map(Arc::new);
-            hold.map(|_hold| Kept {
+            hold.map(|_hold| RawKept {
                 #[cfg(target_arch = "wasm32")]
                 handle,
                 bytes,
@@ -102,9 +103,10 @@ impl Table {
     }
 }
 
-/// A table that any thread can read. The library does not close before the last clone is gone.
+/// A raw kept table that any thread can read until dropped.
+#[doc(hidden)]
 #[derive(Clone)]
-pub struct Kept {
+pub struct RawKept {
     #[cfg(target_arch = "wasm32")]
     handle: u64,
     bytes: abi::Bytes,
@@ -112,10 +114,10 @@ pub struct Kept {
 }
 
 // SAFETY: nobody changes the bytes, and `_hold` keeps them.
-unsafe impl Send for Kept {}
-unsafe impl Sync for Kept {}
+unsafe impl Send for RawKept {}
+unsafe impl Sync for RawKept {}
 
-impl Kept {
+impl RawKept {
     pub fn len(&self) -> usize {
         self.bytes.length
     }
@@ -128,11 +130,9 @@ impl Kept {
         self.read_range(.., read)
     }
 
-    /// Validates this kept table as typed `R` rows and reads them in place.
     pub fn rows<R: Row, T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> Result<T, Error> {
         self.read(|bytes| {
-            // SAFETY: `Table` and `Kept` views come only from Exact's IBSL encoder, which
-            // validates UTF-8 when sealing the table.
+            // SAFETY: `RawKept` views come only from Exact's IBSL encoder.
             let rows =
                 unsafe { Rows::<R>::open(bytes) }.map_err(|why| Error::code("E_TABLE", why))?;
             Ok(read(rows))
@@ -158,12 +158,142 @@ impl Kept {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Deref for Kept {
+impl Deref for RawKept {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
         // SAFETY: Exact holds the bytes until `_hold` is released.
         unsafe { bytes(&self.bytes) }
+    }
+}
+
+/// A typed table of flat Contract `R` records delivered as a source parameter (LLP 1279 D4).
+///
+/// Reads in place during the turn that brought it, copies into `Vec<R>` with [`Table::to_vec`],
+/// or asks Exact to hold it past an `.await` with [`Table::keep`].
+pub struct Table<R: Row> {
+    raw: RawTable,
+    row_count: usize,
+    _marker: PhantomData<fn() -> R>,
+}
+
+impl<R: Row> Clone for Table<R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R: Row> Copy for Table<R> {}
+
+impl<R: Row> Table<R> {
+    /// Validates the 64-byte IBSL v1 header in O(1) before entering a typed source method.
+    #[doc(hidden)]
+    pub fn from_raw(raw: RawTable) -> Result<Self, Error> {
+        let total = raw.len();
+        let prefix = total.min(exact_slab::SLAB_HEADER_BYTES);
+        let header = raw.read_range(0..prefix, |head| {
+            exact_slab::Header::open_header(
+                head,
+                total,
+                R::SCHEMA_ID,
+                R::ROW_STRIDE,
+                R::HAS_NULL_MASK,
+            )
+        });
+        let header = header.map_err(|why| Error::code("E_TABLE", why))?;
+        Ok(Self {
+            raw,
+            row_count: header.row_count,
+            _marker: PhantomData,
+        })
+    }
+
+    /// Number of rows in the table.
+    pub fn len(&self) -> usize {
+        self.row_count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.row_count == 0
+    }
+
+    /// Lends typed `Rows<'_, R>` for the closure without copying rows.
+    ///
+    /// # Panics
+    /// After the first `await` that waited, because the address was good for one turn only.
+    pub fn rows<T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> T {
+        self.raw.read(|bytes| {
+            // SAFETY: `Table<R>` validated the IBSL v1 header on entry from Exact's encoder.
+            let rows = unsafe { Rows::<R>::open(bytes) }.expect("validated IBSL table");
+            read(rows)
+        })
+    }
+
+    /// Copies every row into an owned `Vec<R>`.
+    ///
+    /// # Panics
+    /// As [`Table::rows`] does.
+    pub fn to_vec(&self) -> Vec<R> {
+        self.rows(|rows| rows.iter().map(R::to_owned).collect())
+    }
+
+    /// Asks Exact at once to hold the table for longer. The answer comes in a later turn.
+    ///
+    /// # Panics
+    /// As [`Table::rows`] does.
+    pub fn keep(&self) -> impl Future<Output = Result<Kept<R>, Error>> {
+        let keep = self.raw.keep();
+        let row_count = self.row_count;
+        async move {
+            Ok(Kept {
+                raw: keep.await?,
+                row_count,
+                _marker: PhantomData,
+            })
+        }
+    }
+}
+
+/// A kept typed table of `R` rows that any thread can read until dropped.
+pub struct Kept<R: Row> {
+    raw: RawKept,
+    row_count: usize,
+    _marker: PhantomData<fn() -> R>,
+}
+
+impl<R: Row> Clone for Kept<R> {
+    fn clone(&self) -> Self {
+        Self {
+            raw: self.raw.clone(),
+            row_count: self.row_count,
+            _marker: PhantomData,
+        }
+    }
+}
+
+// SAFETY: `RawKept` is `Send + Sync` and `PhantomData<fn() -> R>` holds no `R`.
+unsafe impl<R: Row> Send for Kept<R> {}
+unsafe impl<R: Row> Sync for Kept<R> {}
+
+impl<R: Row> Kept<R> {
+    pub fn len(&self) -> usize {
+        self.row_count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.row_count == 0
+    }
+
+    pub fn rows<T>(&self, read: impl FnOnce(Rows<'_, R>) -> T) -> T {
+        self.raw.read(|bytes| {
+            // SAFETY: `Kept<R>` was kept from a validated `Table<R>`.
+            let rows = unsafe { Rows::<R>::open(bytes) }.expect("validated IBSL table");
+            read(rows)
+        })
+    }
+
+    pub fn to_vec(&self) -> Vec<R> {
+        self.rows(|rows| rows.iter().map(R::to_owned).collect())
     }
 }
 
