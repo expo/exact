@@ -179,8 +179,14 @@ import AppKit
     else { return false }
     let across = key == .leftArrow || key == .rightArrow
     if !group.grid && !ends && across == macVerticalToolbar(scene, owner) { return false }
-    let leftward = scene.node(owner).map { $0.flags & SceneFlag.layoutRtl != 0 } ?? false
     let line = modifiers.isEmpty ? at.before.reversed() + [stop] + at.after : group.stops
+    // A group's layout flag can describe scrolling. Read the row in window coordinates.
+    func runsLeft() -> Bool {
+      guard let first = line.first, let last = line.last, first != last,
+        let start = host.views[first.id], let end = host.views[last.id]
+      else { return false }
+      return start.convert(start.bounds, to: nil).midX > end.convert(end.bounds, to: nil).midX
+    }
     let targets: [FocusStop]
     switch key {
     case .home: targets = line
@@ -188,7 +194,7 @@ import AppKit
     case .upArrow where group.grid: targets = at.up
     case .downArrow where group.grid: targets = at.down
     default:
-      let forward = across ? (key == .rightArrow) != leftward : key == .downArrow
+      let forward = across ? (key == .rightArrow) != runsLeft() : key == .downArrow
       let (ahead, behind) = forward ? (at.after, at.before) : (at.before, at.after)
       targets = group.grid ? ahead : ahead + behind.reversed()
     }

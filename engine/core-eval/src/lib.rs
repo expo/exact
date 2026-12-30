@@ -560,6 +560,8 @@ pub enum Demand {
     Retry,
     MoreOrRetry,
     Refresh,
+    /// Forget the answers of a keyed resource and ask for every member again.
+    Restart,
     /// Close the resource and show its first value, whatever its gate says.
     Close,
 }
@@ -567,6 +569,7 @@ pub enum Demand {
 impl Demand {
     pub fn merge(self, other: Self) -> Self {
         match (self, other) {
+            (Self::Restart, _) | (_, Self::Restart) => Self::Restart,
             (Self::Refresh, _) | (_, Self::Refresh) => Self::Refresh,
             (Self::Observe, d) | (d, Self::Observe) => d,
             (a, b) if a == b => a,

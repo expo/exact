@@ -194,7 +194,7 @@ Omit `line-height` to let each line use the heights of its fonts, including the 
 
 With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
 
-```text
+```contract
 font "Poppins" = "assets/Poppins-Regular.ttf"
 
 component App:
