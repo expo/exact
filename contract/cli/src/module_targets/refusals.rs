@@ -14,6 +14,10 @@ const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",
 );
+const FILE_INPUTS: Hosts = (
+    &["ios", "macos", "web", "linux", "android"],
+    "an iOS, macOS, Linux, Android or web",
+);
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
 /// The hosts that know which pages are on screen.
@@ -60,16 +64,13 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
     },
     AppleOnly {
-        hosts: APPLE_WEB_LINUX,
+        hosts: FILE_INPUTS,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
-        message: "cannot choose a folder in a file input. On Android, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+        message: "cannot choose a folder in a file input. Remove the file input",
     },
     AppleOnly {
-        hosts: (
-            &["ios", "macos", "web", "linux", "android"],
-            "an iOS, macOS, Linux, Android or web",
-        ),
+        hosts: FILE_INPUTS,
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
         message: "cannot read a computed `accept` in a file input. Remove the file input",

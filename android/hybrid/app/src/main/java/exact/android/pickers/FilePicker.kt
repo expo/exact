@@ -48,7 +48,7 @@ internal fun SceneState.readFileInput(node: SceneNode, buf: ByteBuffer) {
     val flags = buf.int
     val folder = flags and FOLDER != 0
     // A whole scene keeps the inputs, so that they keep the names of their files.
-    val old = fileInputs[node.id]?.takeIf { it.generation == node.generation }
+    val old = fileInputs[node.id]?.takeIf { it.generation == node.generation && it.folder == folder }
     fileInputs[node.id] = FileInput(
         node.generation, node.text, flags and MULTIPLE != 0,
         old?.caption ?: if (folder) "Choose folder" else "Choose file", folder,
@@ -129,17 +129,17 @@ private class PickedFiles(val directory: File, val caption: String, val value: S
 internal class PickSource(val uri: Uri, val path: String, val mime: String)
 internal class FolderOverflow : IOException()
 
-internal fun ContentResolver.displayName(uri: Uri): String =
-    leaf(query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
+internal fun ContentResolver.displayName(uri: Uri): String? =
+    query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
         if (row.moveToFirst()) row.getString(0) else null
-    })
+    }
 
 private fun ContentResolver.sources(files: List<Uri>, asked: FileRequest): List<PickSource> {
     // Another app can answer the intent. A file URI could name the app's own files.
     if (files.any { it.scheme != ContentResolver.SCHEME_CONTENT }) throw IOException("Missing provider")
     if (asked.folder) return folderFiles(files.single(), asked.accept)
     return files.map { uri ->
-        val name = displayName(uri)
+        val name = leaf(displayName(uri))
         val mime = getType(uri).orEmpty().ifEmpty { "application/octet-stream" }
         if (!asked.accept.takes(name, mime)) throw IOException("The input does not take this file")
         PickSource(uri, name, mime)
@@ -169,7 +169,13 @@ private fun ContentResolver.copyFiles(files: List<PickSource>, root: File): Pick
     }
 }
 
-internal class FileRequest(val node: Int, val generation: Int, val accept: FileAccept, val multiple: Boolean, val folder: Boolean)
+internal class FileRequest(
+    val node: Int,
+    val generation: Int,
+    val accept: FileAccept,
+    val multiple: Boolean,
+    val folder: Boolean,
+)
 
 /**
  * Opens the system picker for one file input at a time, and delivers copies of the chosen files.

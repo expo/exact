@@ -38,24 +38,24 @@ private const val GENERATION = 7
 
 /** Each file has the last part of its URI as its key, and any name that the provider likes. */
 class Files : ContentProvider() {
-    val names = mutableMapOf<String, String?>()
+    val names = mutableMapOf<String, String?>("root" to "Album")
+    val reads = mutableListOf<String>()
 
     val tree = Docs.buildTreeDocumentUri(FILES, "root")
     val children = mutableMapOf<String, List<String>>()
 
     fun photo(key: String, name: String) {
-        names[key] = name
-        shadowOf(context!!.contentResolver).registerInputStreamSupplier(Docs.buildDocumentUriUsingTree(tree, key)) {
-            if (key == "broken") throw FileNotFoundException(key)
-            key.byteInputStream()
-        }
+        register(Docs.buildDocumentUriUsingTree(tree, key), key, name, key)
     }
 
-    fun add(key: String, name: String?, text: String = key): Uri {
+    fun add(key: String, name: String?, text: String = key): Uri =
+        register(Uri.parse("content://$FILES/$key"), key, name, text)
+
+    private fun register(uri: Uri, key: String, name: String?, text: String): Uri {
         names[key] = name
-        val uri = Uri.parse("content://$FILES/$key")
-        // Without a file descriptor, whose shadow `DocumentsTest` replaces in the same process.
+        // Avoid the file descriptor shadow that DocumentsTest replaces in this process.
         shadowOf(context!!.contentResolver).registerInputStreamSupplier(uri) {
+            reads.add(key)
             if (key == "broken") throw FileNotFoundException(key)
             text.byteInputStream()
         }
@@ -79,7 +79,6 @@ class Files : ContentProvider() {
             }
         }
         return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME)).apply { addRow(arrayOf(names[uri.lastPathSegment])) }
-
     }
 
     override fun getType(uri: Uri) = when {
@@ -176,6 +175,7 @@ class FilePickerTest {
 
     private fun album() {
         mount("image/*", folder = true)
+        assertEquals("Choose folder", scene.nodes.getValue(INPUT).text)
         picker.open(INPUT, GENERATION)
         val intent = shadowOf(activity).nextStartedActivityForResult.intent
         assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)
@@ -183,9 +183,8 @@ class FilePickerTest {
     }
 
     @Test fun aFolderFiltersAtEveryDepthAndOrdersByUtf16Path() {
-        provider.names["root"] = "Album"
         provider.children["root"] = listOf("note", "last", "2026", "first")
-        provider.children["2026"] = listOf("a")
+        provider.children["2026"] = listOf("a", "note", "root")
         provider.photo("a", "a.png")
         provider.photo("last", "\uE000.png")
         provider.photo("first", "🌙.png")
@@ -212,10 +211,12 @@ class FilePickerTest {
     }
 
     @Test fun theFolderLimitIsCheckedBeforeOpeningFiles() {
+        provider.photo("1.png", "1.png")
         provider.children["root"] = (1..10001).map { "$it.png" }
         album()
         choose(provider.tree)
         assertEquals(listOf(FILE_ERROR) to "too-many-files", sent.single())
+        assertTrue(provider.reads.isEmpty())
         assertEquals(0, left())
     }
 
@@ -225,6 +226,7 @@ class FilePickerTest {
         provider.photo("broken", "b.png")
         album()
         choose(provider.tree)
+        assertEquals(listOf("a", "broken"), provider.reads)
         assertEquals(listOf(FILE_ERROR) to "", sent.single())
         assertEquals(0, left())
     }

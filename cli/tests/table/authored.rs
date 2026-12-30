@@ -85,7 +85,7 @@ fn a_host_without_folders_or_a_computed_accept_names_what_works() {
         for (attribute, message) in [
             (
                 "webkitdirectory=true",
-                "cannot choose a folder in a file input",
+                "cannot choose a folder in a file input. Remove the file input",
             ),
             (
                 "accept=kinds",

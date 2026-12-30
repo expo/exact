@@ -13,7 +13,7 @@ internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<Pi
     val root = Docs.getTreeDocumentId(tree)
     val name = displayName(Docs.buildDocumentUriUsingTree(tree, root))
     val pending = ArrayDeque<Pair<String, String>>()
-    pending.add(root to name)
+    pending.add(root to leaf(name ?: throw IOException("Missing folder name")))
     val seen = hashSetOf(root)
     val files = ArrayList<PickSource>()
     val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
@@ -27,13 +27,13 @@ internal fun ContentResolver.folderFiles(tree: Uri, accept: FileAccept): List<Pi
             val type = it.getColumnIndexOrThrow(Document.COLUMN_MIME_TYPE)
             while (it.moveToNext()) {
                 val id = it.getString(key)
-                val leaf = leaf(it.getString(title))
+                val child = leaf(it.getString(title))
                 val mime = it.getString(type).orEmpty().ifEmpty { "application/octet-stream" }
                 if (mime == Document.MIME_TYPE_DIR) {
-                    if (seen.add(id)) pending.add(id to "$path/$leaf")
-                } else if (accept.takes(leaf, mime)) {
+                    if (seen.add(id)) pending.add(id to "$path/$child")
+                } else if (accept.takes(child, mime)) {
                     if (files.size == 10_000) throw FolderOverflow()
-                    files.add(PickSource(Docs.buildDocumentUriUsingTree(tree, id), "$path/$leaf", mime))
+                    files.add(PickSource(Docs.buildDocumentUriUsingTree(tree, id), "$path/$child", mime))
                 }
             }
             if (it.extras.getBoolean(Docs.EXTRA_LOADING) || it.extras.containsKey(Docs.EXTRA_ERROR)) {
