@@ -6,9 +6,8 @@ use crate::producer::{variant_index, Blend, Pipeline, Registered, Role};
 use crate::records::bytes_of;
 
 impl Gpu {
-    /// Makes what a producer registered and never grows: its shader, textures,
-    /// samplers, geometry buffers, layouts and pipelines; on a native host, by
-    /// the shader's key where one is installed.
+    /// Makes the registered resources for this device generation. Native
+    /// hosts look up the shader by key when one is installed.
     #[inline(never)]
     pub(super) fn make<const MULTI: bool>(
         &mut self,
