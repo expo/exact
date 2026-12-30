@@ -100,15 +100,19 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
             if (sessionHandle == 0L) httpCoordinator.tracker.clear() else task()
         }
     }
-    fun refuse() {
-        Native.failHttp(sessionHandle, r.id, HTTP_FAIL_REFUSED,
-            "Sign in and check the API origin in auth.resource", nowMs())
-        scheduleOnOwner { drainOwner() }
-    }
-    // A marker left after the session checked its seal belongs to an earlier login.
-    if (EXACT_LOCAL_CALLS && r.headers.any { '\u0001' in it.second || "{secret:" in it.second }) return refuse()
     val url = preloadCache.rewriteOrigin(r.url)
-    val needsBearer = EXACT_LOCAL_CALLS && r.headers.any { it.second.startsWith('\u0000') }
+    if (EXACT_LOCAL_CALLS && dispatchBearer(r, url, scheduleOnOwner)) return
+    sendHttp(r, url, scheduleOnOwner, r.headers, null, false)
+}
+
+internal fun ExactActivity.sendHttp(
+    r: DecodedHttpRequest,
+    url: String,
+    scheduleOnOwner: (() -> Unit) -> Unit,
+    headers: List<Pair<String, String>>,
+    receive: ((HttpReply, (HttpReply) -> Unit) -> Unit)?,
+    needsBearer: Boolean,
+) {
     val picture = SOURCE_PICTURES && r.picture
     val preloaded = if (picture || needsBearer) null else preloadCache.take(r.method, r.url, r.headers, r.body)
     val priority = if (r.method.equals("GET", true) || r.method.equals("HEAD", true)) {
@@ -116,58 +120,19 @@ internal fun ExactActivity.dispatchHttp(r: DecodedHttpRequest) {
     } else {
         HTTP_PRIORITY_HIGH
     }
-    val read = if (SOURCE_PICTURES && picture) readPicture(r.id) else null
-    fun send(headers: List<Pair<String, String>>, receive: ((HttpReply, (HttpReply) -> Unit) -> Unit)?) {
-        httpCoordinator.dispatch(
-            id = r.id,
-            method = r.method,
-            url = url,
-            headers = headers,
-            body = r.body,
-            maxBytes = if (picture) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
-            priority = priority,
-            limitMs = r.limitMs,
-            scheduleOwner = scheduleOnOwner,
-            preload = preloaded,
-            onAfterReply = { drainOwner() },
-            read = receive,
-        )
-    }
-    if (!needsBearer) return send(r.headers, read)
-    val (key, value) = r.headers.singleOrNull { it.second.startsWith('\u0000') } ?: return refuse()
-    if (!key.equals("Authorization", true)) return refuse()
-    val grant = localCalls?.authorization(value.substring(1), url) ?: return refuse()
-    fun headers(bearer: String) = r.headers.map {
-        if (it.second == value) key to bearer else it
-    }
-    fun renew() {
-        grant.refresh { signedOut ->
-            scheduleOnOwner {
-                if (signedOut) {
-                    localCalls?.signedOut(sessionHandle, nowMs())
-                    drainOwner()
-                }
-                if (httpCoordinator.tracker.complete(r.id)) {
-                    val next = grant.value()
-                    if (next == null) refuse() else send(headers(next), read)
-                }
-            }
-        }
-    }
-    val bearer = grant.value()
-    if (bearer == null) {
-        httpCoordinator.tracker.register(r.id)
-        renew()
-    } else if (priority == HTTP_PRIORITY_NORMAL) {
-        send(headers(bearer)) { reply, give ->
-            if (reply.status == 401) scheduleOnOwner {
-                if (httpCoordinator.tracker.complete(r.id)) {
-                    httpCoordinator.tracker.register(r.id)
-                    renew()
-                }
-            } else if (read != null) read(reply, give) else give(reply)
-        }
-    } else {
-        send(headers(bearer), read)
-    }
+    val read = receive ?: if (SOURCE_PICTURES && picture) readPicture(r.id) else null
+    httpCoordinator.dispatch(
+        id = r.id,
+        method = r.method,
+        url = url,
+        headers = headers,
+        body = r.body,
+        maxBytes = if (picture) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
+        priority = priority,
+        limitMs = r.limitMs,
+        scheduleOwner = scheduleOnOwner,
+        preload = preloaded,
+        onAfterReply = { drainOwner() },
+        read = read,
+    )
 }

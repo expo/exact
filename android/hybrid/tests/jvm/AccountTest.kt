@@ -15,7 +15,16 @@ private const val SOURCE_PICTURES = false
 private fun readPicture(id: Long): ((HttpReply, (HttpReply) -> Unit) -> Unit)? = null
 private class ExactModuleContext {
     val androidContext get() = this
-    var saved = Login()
+    val applicationContext get() = this
+    var sealed: ByteArray? = null
+    var key: java.security.Key? = null
+    fun getKey(alias: String, password: Any?) = key
+    fun deleteEntry(alias: String) { key = null }
+    fun newKey() = javax.crypto.KeyGenerator.getInstance("AES").generateKey().also { key = it }
+    var signedOut = 0
+    var refused = ""
+    var responseSubject = "reader"
+    var access = "demo"
     var beforeRefresh: () -> Unit = {}
     val grants = mutableListOf<String>()
     var now = 100L
@@ -24,19 +33,24 @@ private class ExactModuleContext {
     var subject = "different"
 }
 
-private class GrantStore(val context: ExactModuleContext, config: List<String>) {
-    fun load() = context.saved
-    fun save(login: Login) {
-        context.saved = Login(login.subject, refresh = login.refresh)
-    }
-    fun replace(previous: Login, next: Login): Boolean {
-        if (load().refresh != previous.refresh) return false
-        save(next)
-        return true
-    }
+// Only the file, Android key provider and JSON codec are doubles. Use real AES-GCM.
+private class FileSlot(val app: ExactModuleContext) {
+    val baseFile get() = this
+    fun exists() = app.sealed != null
+    fun delete() { app.sealed = null }
+    fun readFully() = checkNotNull(app.sealed)
+    fun startWrite() = java.io.ByteArrayOutputStream()
+    fun finishWrite(output: java.io.ByteArrayOutputStream) { app.sealed = output.toByteArray() }
+    fun failWrite(output: java.io.ByteArrayOutputStream) = Unit
 }
 
-private fun Account.signedOut(handle: Long, now: Long) = Unit
+private class Strings(private val values: List<String>) {
+    constructor(text: String) : this(text.split('|'))
+    fun getString(index: Int) = values[index]
+    override fun toString() = values.joinToString("|")
+}
+
+private fun Account.notifySignedOut(handle: Long, now: Long) { provider.signedOut++ }
 
 private class JSONObject(private vararg val fields: Pair<String, Any>) {
     fun opt(key: String) = fields.firstOrNull { it.first == key }?.second
@@ -49,11 +63,12 @@ private class JSONObject(private vararg val fields: Pair<String, Any>) {
 private fun Account.read(url: String, body: String?, bearer: String?): JSONObject {
     if (body != null && body.startsWith("grant_type=refresh_token")) {
         provider.beforeRefresh()
+        if (provider.refused.isNotEmpty()) return checked(JSONObject("error" to provider.refused), true)
         provider.grants.add(body.substringAfter("&refresh_token=").substringBefore('&'))
     }
-    if (url == "token") return JSONObject("sub" to "reader", "access_token" to "demo",
+    if (url == "token") return JSONObject("sub" to provider.responseSubject, "access_token" to provider.access,
         "refresh_token" to provider.refresh, "token_type" to "Bearer", "expires_in" to provider.seconds)
-    check(url == "profile" && bearer == "demo")
+    check(url == "profile" && bearer == provider.access)
     return JSONObject("sub" to provider.subject)
 }
 
@@ -71,9 +86,10 @@ private class ExactActivity(val localCalls: Account, rewrite: String) : HttpBack
     val owner = Executor { it.run() }
     val sessionHandle = 1L
     val preloadCache = Preloads(rewrite)
-    val status = CompletableFuture<Int>()
+    val status = CompletableFuture<HttpReply>()
+    var respond: ((HttpReply) -> Unit)? = null
     val httpCoordinator = OwnerHttpCoordinator(HttpTransport({ this }, false),
-        { error(it) }, { _, reply -> status.complete(reply.status) }, { _, _, _ -> error("unexpected failure") })
+        { error(it) }, { _, reply -> status.complete(reply) }, { _, _, _ -> error("unexpected failure") })
     val dispatched = CompletableFuture<Unit>()
     var reject = false
     val Native get() = this
@@ -82,6 +98,7 @@ private class ExactActivity(val localCalls: Account, rewrite: String) : HttpBack
     fun nowMs() = localCalls.provider.now
     fun drainOwner() = Unit
     fun failHttp(handle: Long, id: Long, kind: Int, message: String, at: Long) {
+        status.complete(refusedHttpRequest())
         failures.add(kind)
         dispatched.complete(Unit)
     }
@@ -89,11 +106,14 @@ private class ExactActivity(val localCalls: Account, rewrite: String) : HttpBack
     override fun execute(method: String, url: String, headers: List<Pair<String, String>>,
         body: ByteArray, maxBytes: Int, priority: Int, onDone: (HttpReply) -> Unit): HttpCallHandle {
         sent.add(url to headers)
-        if (reject) onDone(HttpReply(401, emptyList(), byteArrayOf()))
+        respond = onDone
+        if (reject) onDone(denied)
         dispatched.complete(Unit)
         return object : HttpCallHandle { override fun cancel() = Unit }
     }
 }
+
+private val denied = HttpReply(401, listOf("WWW-Authenticate" to "Bearer"), "expired".toByteArray())
 
 suspend fun main() {
     val provider = ExactModuleContext()
@@ -136,8 +156,24 @@ suspend fun main() {
     request("signed out", false)
     check(signIn() == "signed_in")
     request("uppercase scheme", true, url = "HTTPS://EXAMPLE.ORG:443/me")
+    val headers = listOf("Authorization" to "\u0000$name")
+    fun issue(method: String = "GET", reject: Boolean = true) = ExactActivity(account, "").also {
+        it.reject = reject
+        it.dispatchHttp(DecodedHttpRequest(1, method, "$api/me", headers, byteArrayOf(), 0))
+    }
+    fun rejected(case: String, host: ExactActivity = issue(), attempts: Int = 1) {
+        check(host.status.get(10, TimeUnit.SECONDS) === denied && host.sent.size == attempts) { case }
+        check(host.httpCoordinator.tracker.pendingCount() == 0)
+    }
+    rejected("preserve 401")
+    provider.key = javax.crypto.spec.SecretKeySpec(ByteArray(12), "AES")
     provider.refresh = "first"
-    check(signIn() == "signed_in")
+    check(signIn() == "signed_in") { "invalidated key" }
+    check(provider.sealed != null && !provider.sealed!!.decodeToString().contains("reader"))
+    val other = Account(provider, "issuer", "", "token", "profile", "other", "", "", name, "$api/books") { _, result ->
+        result.state.toByteArray()
+    }
+    check(other.reply(provider, "exactAccount").decodeToString() == "signed-out") { "provider binding" }
     provider.now += 2000
     provider.refresh = "second"
     request("renew expired bearer", true)
@@ -146,15 +182,23 @@ suspend fun main() {
     account.reply(provider, "exactAccount")
     request("restore rotated grant", true)
     check(provider.grants == listOf("first", "second"))
-    val headers = listOf("Authorization" to "\u0000$name")
-    for ((method, attempts) in listOf("GET" to 2, "POST" to 1)) {
-        val host = ExactActivity(account, "")
-        host.reject = true
-        host.dispatchHttp(DecodedHttpRequest(1, method, "$api/me", headers, byteArrayOf(), 0))
-        check(host.status.get(10, TimeUnit.SECONDS) == 401)
-        check(host.sent.size == attempts) { "retry $method" }
-    }
-    check(provider.grants.size == 3)
+    val beforeSend = checkNotNull(account.authorization(name, api))
+    val lateRead = issue(reject = false)
+    lateRead.dispatched.get(10, TimeUnit.SECONDS)
+    provider.access = "rotated"
+    rejected("retry GET", attempts = 2)
+    lateRead.reject = true
+    checkNotNull(lateRead.respond)(denied)
+    rejected("late 401", lateRead, 2)
+    check(lateRead.sent.last().second.single().second == "Bearer rotated") { "late 401" }
+    rejected("retry POST", issue("POST"))
+    check(provider.grants.size == 3) { "late 401" }
+    check(beforeSend.value() == "Bearer rotated")
+    val renewed = CompletableFuture<Unit>()
+    provider.access = "next"
+    beforeSend.refresh { renewed.complete(Unit) }
+    renewed.get(10, TimeUnit.SECONDS)
+    check(beforeSend.value() == "Bearer next") { "sent grant" }
     provider.now += 2000
     val entered = CompletableFuture<Unit>()
     val release = CompletableFuture<Unit>()
@@ -162,17 +206,33 @@ suspend fun main() {
         entered.complete(Unit)
         release.get(10, TimeUnit.SECONDS)
     }
-    fun pending() = ExactActivity(account, "").also {
-        it.dispatchHttp(DecodedHttpRequest(1, "GET", "$api/me", headers, byteArrayOf(), 0))
-    }
+    fun pending() = issue(reject = false)
     val group = List(3) { pending() }
     entered.get(10, TimeUnit.SECONDS)
     release.complete(Unit)
     for (host in group) {
         host.dispatched.get(10, TimeUnit.SECONDS)
-        check(host.sent.size == 1)
+        check(host.sent.size == 1) { "shared renewal" }
     }
-    check(provider.grants.size == 4)
+    check(provider.grants.size == 5) { "shared renewal" }
+    provider.refused = "temporarily_unavailable"
+    rejected("transient refusal")
+    provider.refused = ""
+    provider.subject = "other"
+    provider.responseSubject = "other"
+    rejected("renewal subject")
+    provider.subject = "reader"
+    provider.responseSubject = "reader"
+    provider.refused = "invalid_grant"
+    rejected("invalid grant")
+    check(provider.signedOut == 1) { "invalid grant" }
+    check(provider.sealed == null && provider.key == null) { "erase grant" }
+    account = window()
+    account.reply(provider, "exactAccount")
+    request("revoked grant", false)
+    provider.access = "demo"
+    provider.refused = ""
+    check(signIn() == "signed_in")
     provider.now += 2000
     val finish = CompletableFuture<Unit>()
     provider.beforeRefresh = { finish.get(10, TimeUnit.SECONDS) }

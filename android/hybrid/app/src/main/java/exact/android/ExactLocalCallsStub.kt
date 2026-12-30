@@ -18,11 +18,8 @@ internal inline fun LocalCallSlot.saveRequests(state: android.os.Bundle) {}
 internal inline fun LocalCallSlot.activityResult(code: Int, result: Int, data: android.content.Intent?) = false
 internal inline fun LocalCallSlot.permissionResult(code: Int, names: Array<out String>, grants: IntArray) = false
 internal inline fun LocalCallSlot.refreshTargets(targets: CommandTargets) {}
-internal interface ExactOperationEntry {
-    interface Bearer {
-        fun value(): String?
-        fun refresh(done: (signedOut: Boolean) -> Unit)
-    }
-}
-internal inline fun LocalCallSlot.authorization(name: String, url: String): ExactOperationEntry.Bearer? = null
-internal inline fun LocalCallSlot.signedOut(handle: Long, now: Long) = false
+internal inline fun ExactActivity.dispatchBearer(
+    r: DecodedHttpRequest,
+    url: String,
+    scheduleOnOwner: (() -> Unit) -> Unit,
+) = false

@@ -90,7 +90,8 @@ internal class LocalCalls(context: Activity) {
     private var published: CommandTargets = emptyMap()
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
-    external fun signedOut(handle: Long, now: Long): Boolean
+    fun notifySignedOut(handle: Long, now: Long) = signedOut(handle, now)
+    private external fun signedOut(handle: Long, now: Long): Boolean
     private external fun take(handle: Long): ByteArray?
     private external fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean
 

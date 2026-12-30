@@ -573,7 +573,8 @@ URL rewrite. A source with this header skips launch preloading. Give an
 event stream a separate source without a secret header, even when it reads
 the same URL.
 
-Start the resource when `account.state == "signed-in"`, as in the
+Wait for `exactAccount()` to return `account.state == "signed-in"` before
+starting a protected resource, as in the
 [profile example](../../@main/android/hybrid/tests/fixtures/account/app.contract).
 To stay signed in, configure the provider to issue a refresh token. Some
 providers require `offline_access` in `scopes`. With a bearer header and a
@@ -584,8 +585,10 @@ subject and the first protected request gets a new access token.
 
 Requests waiting for an expired token share one refresh. Android checks
 UserInfo again and keeps any replacement refresh token. On a 401, Android
-can refresh and retry a GET or HEAD once. It never replays a write. If the
-token endpoint returns `invalid_grant`, Android signs the person out.
+retries a GET or HEAD once if it gets a new access token. Otherwise the
+app receives the original 401 response and its body. Android never replays
+a write. If the token endpoint returns `invalid_grant`, Android signs the
+person out.
 Without a refresh token, sign in again after expiry or activity recreation.
 
 Sign out before switching accounts. `exactSignOut()` clears the local

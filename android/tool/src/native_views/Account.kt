@@ -79,12 +79,13 @@ internal class Account(
         if (name != secret) return null
         if (!login.allows(resource, destination)) return null
         // A late 401 can reuse a concurrent refresh, but never a different sign-in.
-        val initial = login
         val epoch = generation
         return object : ExactOperationEntry.Bearer {
+            private var initial = login
             private var attempted = false
 
             override fun value() = synchronized(this@Account) {
+                if (!attempted) initial = login
                 if (generation != epoch || (attempted && login === initial)) null
                 else login.value(android.os.SystemClock.elapsedRealtime())
             }
@@ -122,6 +123,7 @@ internal class Account(
                 if (store?.replace(initial, next) == false) return@synchronized false
             } catch (_: Exception) {
                 if (next.subject.isNotEmpty()) return@synchronized false
+                android.util.Log.e("Exact", "Could not erase the saved account")
             }
             login = next
             if (next.subject.isEmpty()) generation++
@@ -253,6 +255,12 @@ internal class Account(
         return sub
     }
 
+    private fun checked(response: JSONObject, refused: Boolean): JSONObject {
+        if (refused && response.opt("error") == "invalid_grant") throw InvalidGrant()
+        require(!refused)
+        return response
+    }
+
     private fun read(url: String, body: String?, bearer: String?): JSONObject {
         val http = URL(url).openConnection() as HttpsURLConnection
         try {
@@ -282,9 +290,7 @@ internal class Account(
                 }
             }
             val response = JSONObject(bytes.toByteArray().decodeToString(throwOnInvalidSequence = true))
-            if (refused && response.opt("error") == "invalid_grant") throw InvalidGrant()
-            require(!refused)
-            return response
+            return checked(response, refused)
         } finally {
             http.disconnect()
         }
@@ -322,21 +328,36 @@ private class GrantStore(context: android.content.Context, config: List<String>)
         true
     }
 
+    private fun newKey(): java.security.Key =
+        javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+            init(android.security.keystore.KeyGenParameterSpec.Builder(alias,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                    android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
+            generateKey()
+        }
+
+    private fun encrypt(key: java.security.Key) =
+        javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        }
+
     fun save(login: Login) = synchronized(app) {
         if (login.refresh == null) {
-            file.delete()
-            keys().deleteEntry(alias)
-            check(!file.baseFile.exists())
-        } else {
-            val key = keys().getKey(alias, null) ?: javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-                init(android.security.keystore.KeyGenParameterSpec.Builder(alias,
-                    android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
-                        android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes("GCM").setEncryptionPaddings("NoPadding").setKeySize(256).build())
-                generateKey()
+            try {
+                file.delete()
+                check(!file.baseFile.exists())
+            } finally {
+                keys().deleteEntry(alias)
             }
-            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+        } else {
+            val cipher = try {
+                keys().getKey(alias, null)?.let(::encrypt)
+            } catch (_: java.security.InvalidKeyException) {
+                null
+            } catch (_: java.security.UnrecoverableKeyException) {
+                null
+            } ?: encrypt(newKey())
             cipher.updateAAD(aad)
             val bytes = org.json.JSONArray(listOf(login.subject, login.refresh)).toString().toByteArray()
             val sealed = cipher.iv + cipher.doFinal(bytes)
