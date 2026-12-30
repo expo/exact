@@ -442,6 +442,7 @@ fn reply_buttons_need_an_immediate_apple_reminder_and_a_click_handler() {
 
 #[test]
 fn empty_reply_buttons_keep_the_plain_reminder_provider() {
+    use exact_pkg_notifications::PACKAGE_ID;
     let app = root().join("modules/packages/notifications/tests/replies");
     let dir = tempfile::tempdir().unwrap();
     fs::copy(app.join("app.json"), dir.path().join("app.json")).unwrap();
@@ -450,7 +451,7 @@ fn empty_reply_buttons_keep_the_plain_reminder_provider() {
         fs::write(
             &entry,
             format!(
-                r#"use scheduleLocal from "@exact/notifications"
+                r#"use scheduleLocal from "{PACKAGE_ID}"
 component App:
   action post:
     scheduleLocal(id="gate", title="Visitor", actions={actions})
