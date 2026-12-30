@@ -116,15 +116,6 @@ fn jpeg(bytes: &[u8], limit: u32) -> Result<(Jpeg<'_>, Header), Fault> {
     Ok((decoder, Header { size, decoding }))
 }
 
-/// The refusal of a KTX2 by a reader without `KTX2`.
-fn unread() -> Fault {
-    Fault::new(
-        "A-model-picture",
-        "the picture is KTX2, which `convert` does not read".into(),
-        "call `convert_with_ktx2`, or embed the picture as PNG or JPEG",
-    )
-}
-
 fn texture(bytes: &[u8]) -> Result<Texture<'_>, Fault> {
     Texture::read(bytes).map_err(ktx2::fault)
 }
@@ -137,7 +128,11 @@ pub(crate) fn header<const KTX2: bool>(
 ) -> Result<Header, Fault> {
     if bytes.starts_with(&ktx2::SIGNATURE) {
         if !KTX2 {
-            return Err(unread());
+            return Err(Fault::new(
+                "A-model-picture",
+                "the picture is KTX2, which `convert` does not read".into(),
+                "call `convert_with_ktx2`, or embed the picture as PNG or JPEG",
+            ));
         }
         let texture = texture(bytes)?;
         let (size, decoding) = (texture.size, texture.decoding(0));
@@ -170,10 +165,7 @@ fn decode<const KTX2: bool>(
     side: u32,
     seeds: Seeds,
 ) -> Result<png::Image, Fault> {
-    if bytes.starts_with(&ktx2::SIGNATURE) {
-        if !KTX2 {
-            return Err(unread());
-        }
+    if KTX2 && bytes.starts_with(&ktx2::SIGNATURE) {
         let texture = texture(bytes)?;
         let image = texture.decode(texture.level_for(side));
         return image.map_err(ktx2::fault);

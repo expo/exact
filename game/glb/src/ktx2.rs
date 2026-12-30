@@ -1,6 +1,7 @@
 //! KTX2 pictures that glTF's `KHR_texture_basisu` allows: one 2D picture in
-//! ETC1S under BasisLZ, or in UASTC, plain or under Zstandard. Everything the
-//! header states is checked against the file before a texel is held.
+//! ETC1S under BasisLZ, or in UASTC, plain or under Zstandard. Every size,
+//! offset and length that KTX2 states is checked against the file before memory
+//! for texels is allocated.
 
 use crate::etc1s::{self, Codebooks};
 use crate::{png, uastc, zstd, Fault};
@@ -140,12 +141,10 @@ impl<'a> Texture<'a> {
         let data = part(self.bytes, long(0), long(8))?;
         let blocks = self.side(level).map(|n| n.div_ceil(4) as usize);
         let whole = blocks[0] as u64 * blocks[1] as u64 * 16;
-        let stated = match self.scheme {
-            Scheme::BasisLz => return Ok((blocks, data)),
-            Scheme::Plain => data.len() as u64,
-            Scheme::Zstandard => long(16),
-        };
-        if stated != whole {
+        let plain = self.scheme == Scheme::Plain;
+        if self.scheme != Scheme::BasisLz && long(16) != whole
+            || plain && data.len() as u64 != whole
+        {
             return Err("a level's length is not its size's");
         }
         Ok((blocks, data))
@@ -161,7 +160,7 @@ impl<'a> Texture<'a> {
         (0..self.levels).rev().find(enough).unwrap_or(0)
     }
 
-    /// The most bytes that decoding a level holds, beside the file.
+    /// The most bytes that decoding a level and halving it hold, beside the file.
     pub fn decoding(&self, level: u32) -> u64 {
         let [width, height] = self.side(level).map(u64::from);
         let blocks = width.div_ceil(4) * height.div_ceil(4);
@@ -173,7 +172,9 @@ impl<'a> Texture<'a> {
                 entries * 4 + width.div_ceil(4) * 16 + etc1s::HELD as u64
             }
         };
-        width * height * 4 + more
+        let texels = width * height * 4;
+        // The resampler holds two indices and weights for each column.
+        (texels + more).max(texels + texels / 2 + width * 32)
     }
 
     /// The colours and patterns in the codebooks.
@@ -185,22 +186,17 @@ impl<'a> Texture<'a> {
     pub fn decode(&self, level: u32) -> Result<png::Image> {
         let (blocks, data) = self.level(level)?;
         let [width, height] = self.side(level);
-        let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4);
-        let mut out = Out {
-            width: width as usize,
-            height: height as usize,
-            rgba: vec![255; bytes.map_err(|_| "it has more pixels than memory has room for")?],
-        };
-        match self.scheme {
-            Scheme::BasisLz => self.etc1s(level, blocks, data, &mut out)?,
-            Scheme::Plain => self.uastc(blocks[0], data, &mut out)?,
+        let out = || Out::new(width, height);
+        let rgba = match self.scheme {
+            Scheme::BasisLz => self.etc1s(level, blocks, data, out)?,
+            Scheme::Plain => self.uastc(blocks[0], data, out()?)?,
             Scheme::Zstandard => {
+                let out = out()?;
                 let mut held = vec![0; blocks[0] * blocks[1] * 16];
                 zstd::frame(data, &mut held)?;
-                self.uastc(blocks[0], &held, &mut out)?;
+                self.uastc(blocks[0], &held, out)?
             }
-        }
-        let rgba = out.rgba;
+        };
         Ok(png::Image {
             width,
             height,
@@ -208,17 +204,23 @@ impl<'a> Texture<'a> {
         })
     }
 
-    fn uastc(&self, columns: usize, data: &[u8], out: &mut Out) -> Result<()> {
+    fn uastc(&self, columns: usize, data: &[u8], mut out: Out) -> Result<Vec<u8>> {
         // Without alpha, what a block says of it is ignored.
         let channels = if self.alpha { 0..4 } else { 0..3 };
         for (i, block) in data.as_chunks::<16>().0.iter().enumerate() {
             let texels = uastc::texels(*block).ok_or("a block is not UASTC")?;
             out.put([i % columns, i / columns], &texels, channels.clone(), 0);
         }
-        Ok(())
+        Ok(out.rgba)
     }
 
-    fn etc1s(&self, level: u32, size: [usize; 2], data: &[u8], out: &mut Out) -> Result<()> {
+    fn etc1s(
+        &self,
+        level: u32,
+        size: [usize; 2],
+        data: &[u8],
+        out: impl FnOnce() -> Result<Out>,
+    ) -> Result<Vec<u8>> {
         let word = |at| u32_at(self.global, at);
         let mut at = 20 + 20 * u64::from(self.levels);
         let mut parts = [&[][..]; 3];
@@ -233,16 +235,19 @@ impl<'a> Texture<'a> {
         }
         let books = Codebooks::read(self.counts()?, parts)?;
         let slice = |at| part(data, word(at)?.into(), word(at + 4)?.into());
-        books.image(slice(row + 4)?, size, |place, texels| {
+        let colour = slice(row + 4)?;
+        // The second slice may be not quite grey, and its green is the alpha.
+        let alpha = self.alpha.then(|| slice(row + 12)).transpose()?;
+        let mut out = out()?;
+        books.image(colour, size, |place, texels| {
             out.put(place, &texels, 0..3, 0);
         })?;
-        if self.alpha {
-            // The second slice may be not quite grey, and its green is the alpha.
-            books.image(slice(row + 12)?, size, |place, texels| {
+        if let Some(alpha) = alpha {
+            books.image(alpha, size, |place, texels| {
                 out.put(place, &texels, 1..2, 3);
             })?;
         }
-        Ok(())
+        Ok(out.rgba)
     }
 }
 
@@ -253,6 +258,20 @@ struct Out {
 }
 
 impl Out {
+    fn new(width: u32, height: u32) -> Result<Self> {
+        let mut rgba = Vec::new();
+        let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4).ok();
+        bytes
+            .and_then(|n| rgba.try_reserve_exact(n).ok().map(|()| rgba.resize(n, 255)))
+            .ok_or("it has more pixels than memory has room for")?;
+        let [width, height] = [width, height].map(|n| n as usize);
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
+    }
+
     /// Writes some channels of a block's texels, from channel `to` on. Texels
     /// past the picture's edge are dropped.
     fn put(&mut self, [x, y]: [usize; 2], texels: &[[u8; 4]; 16], from: Range<usize>, to: usize) {

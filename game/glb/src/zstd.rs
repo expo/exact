@@ -431,7 +431,7 @@ impl Frame {
             let mut states = [0, 1, 2].map(|i| self.tables[i].start(&mut bits));
             for i in 0..count {
                 let [literal, offset, matched] = states.map(|s| u32::from(s.symbol));
-                let offset = (1usize << offset) + bits.take(offset) as usize;
+                let offset = (1u32 << offset) + bits.take(offset);
                 // The lowest codes are lengths; the rest have a row.
                 let mut length = |code: u32, few, least, rows: &[(u32, u8)]| {
                     let row = code.checked_sub(few).map(|i| rows[i as usize]);
@@ -479,15 +479,14 @@ impl Frame {
     }
 
     /// The distance back that a sequence's offset value stands for: 1 to 3 name
-    /// one of the last three distances.
-    fn offset(&mut self, value: usize, no_literals: bool) -> Result<usize> {
+    /// one of the last three distances, or the next one where no literals come first.
+    fn offset(&mut self, value: u32, no_literals: bool) -> Result<usize> {
         let [first, second, third] = self.offsets;
-        let recent = value + usize::from(no_literals);
-        let (offset, kept) = match recent {
-            _ if value > 3 => (value - 3, [first, second]),
-            1 => return Ok(first),
-            2 => (second, [first, third]),
-            3 => (third, [first, second]),
+        let (offset, kept) = match (value, no_literals) {
+            (4.., _) => (value as usize - 3, [first, second]),
+            (1, false) => return Ok(first),
+            (1, true) | (2, false) => (second, [first, third]),
+            (2, true) | (3, false) => (third, [first, second]),
             _ => (first - 1, [first, second]),
         };
         if offset == 0 {

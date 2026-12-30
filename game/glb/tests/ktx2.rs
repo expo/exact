@@ -58,6 +58,40 @@ fn pictures_decode_near_the_painting_they_were_made_of() {
     }
 }
 
+/// The colour's slice stands in for the alpha's. Its red and green differ, as an
+/// encoder's alpha slice can too.
+#[test]
+fn etc1s_alpha_is_the_green_of_its_slice() {
+    let mut bytes = files::ETC1S.to_vec();
+    let global = u32::from_le_bytes(bytes[64..68].try_into().unwrap()) as usize;
+    // The first picture's row: its flags, then the offset and length of each slice.
+    let row = global + 20;
+    bytes.copy_within(row + 4..row + 12, row + 12);
+    let image = decoded(&bytes, 0).unwrap();
+    let texels = image.rgba.as_chunks::<4>().0;
+    assert!(texels.iter().any(|[red, green, ..]| red != green));
+    assert!(texels.iter().all(|[_, green, _, alpha]| alpha == green));
+}
+
+/// The highest distance a sequence can state is one below what 32 bits hold.
+#[test]
+fn a_distance_past_every_picture_is_refused() {
+    // One sequence without literals: each table has one code, and the offset's is
+    // 31, whose 31 more bits are all set under the end mark.
+    let block = [0, 1, 0b01_01_01_00, 0, 31, 0, 0xff, 0xff, 0xff, 0xff];
+    let mut frame = 0xfd2f_b528u32.to_le_bytes().to_vec();
+    // The frame holds 16 bytes: 13 of a plain block, and the shortest match.
+    frame.extend([0x20, 16, 13 << 3, 0, 0]);
+    frame.extend([0; 13]);
+    frame.extend([(block.len() as u8) << 3 | 2 << 1 | 1, 0, 0]);
+    frame.extend(block);
+    let bytes = files::uastc_zstandard(4, 4, &frame);
+    assert_eq!(
+        decoded(&bytes, 0).err(),
+        Some("its Zstandard data is damaged")
+    );
+}
+
 /// Eight rows of random blocks of each mode.
 #[test]
 fn every_uastc_mode_decodes_as_the_reference_does() {
@@ -156,6 +190,7 @@ fn a_picture_gltf_does_not_allow_is_refused_by_name() {
         (40, 5, "it states more levels than its size has"),
         (44, 1, "its supercompression is not one its format has"),
         (88, 48, "a level's length is not its size's"),
+        (96, 48, "a level's length is not its size's"),
         (104 + 12, 167, "its colour model is not ETC1S or UASTC"),
         (104 + 15, 1, "its colour is multiplied by its alpha"),
         (104 + 31, 5, "its channels are not red, RGB or RGBA"),

@@ -12,6 +12,9 @@ use std::cell::Cell;
 
 struct Counted;
 
+/// The largest block there is, as on a device with little memory.
+const MOST: usize = 1 << 30;
+
 thread_local! {
     static HELD: Cell<isize> = const { Cell::new(0) };
     static PEAK: Cell<isize> = const { Cell::new(0) };
@@ -28,11 +31,17 @@ fn count(bytes: isize) {
 // `realloc` is left to the trait, which holds the old and the new block at once.
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.size() > MOST {
+            return std::ptr::null_mut();
+        }
         count(layout.size() as isize);
         // SAFETY: the layout is the caller's, passed through unchanged.
         unsafe { System.alloc(layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if layout.size() > MOST {
+            return std::ptr::null_mut();
+        }
         count(layout.size() as isize);
         // SAFETY: the layout is the caller's, passed through unchanged.
         unsafe { System.alloc_zeroed(layout) }
@@ -367,7 +376,11 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
         .collect();
     let wide = files::uastc(1024, 1024, &vec![[0; 16]; 256 * 256]);
     let runs = files::uastc_runs(1024, 1024);
-    files.extend([files::ETC1S, files::UASTC, &wide, &runs].map(|ktx2| files::basisu(&[ktx2])));
+    // Its texels and their first halving hold more than the file's blocks do.
+    let large = files::uastc(2048, 2048, &vec![[0; 16]; 512 * 512]);
+    files.extend(
+        [files::ETC1S, files::UASTC, &wide, &runs, &large].map(|ktx2| files::basisu(&[ktx2])),
+    );
     // Whether a file was decoded.
     let within = |bytes: &[u8]| {
         // Kept small, so that a frame's decoding holds more than its mips.
@@ -413,6 +426,22 @@ fn a_decoder_is_refused_or_holds_what_was_counted() {
         parts.into_iter().map(|part| part.join().unwrap()).sum()
     });
     assert!(decoded >= 8, "{decoded}");
+}
+
+/// A caller may allow more than the memory there is.
+#[test]
+fn a_ktx2_past_the_memory_there_is_is_refused() {
+    let budget = Budget {
+        large_pictures: LargePictures::Shrink,
+        decode_bytes: u64::MAX,
+        ..Budget::default()
+    };
+    let bytes = files::basisu(&[&files::uastc_runs(32_768, 16_384)]);
+    let fault = convert_with_ktx2(&bytes, "m.glb", 60, &budget).unwrap_err();
+    assert_eq!(
+        fault.message,
+        "images[0]: KTX2: it has more pixels than memory has room for"
+    );
 }
 
 /// A KTX2 states its sizes and lengths itself. Whatever it says, and wherever it

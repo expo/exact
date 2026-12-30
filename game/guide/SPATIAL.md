@@ -620,8 +620,8 @@ A creator uploads `fox.glb` and wants to see it lit in the game at once. `exact-
 
 ```rust
 use exact_game_3d::{ModelAssets, Solids};
-use exact_game_asset::{animation::AnimatedModel, Shelf};
-use exact_game_glb::{catalogue, convert, digest, Budget, Fault, LargePictures};
+use exact_game_asset::{Shelf, animation::AnimatedModel};
+use exact_game_glb::{Budget, Fault, LargePictures, catalogue, convert, digest};
 use exact_game_post::Post;
 use exact_game_render_core::Renderer;
 use exact_gpu_device::Frame;

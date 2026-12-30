@@ -68,10 +68,16 @@ pub fn uastc_runs(width: u32, height: u32) -> Vec<u8> {
         frame.extend(&header.to_le_bytes()[..3]);
         frame.push(0);
     }
+    uastc_zstandard(width, height, &frame)
+}
+
+/// [`uastc`] with its blocks in a Zstandard frame.
+pub fn uastc_zstandard(width: u32, height: u32, frame: &[u8]) -> Vec<u8> {
+    let length = u64::from(width.div_ceil(4) * height.div_ceil(4) * 16);
     let mut out = uastc(width, height, &[]);
     out[44] = 2;
     out[88..96].copy_from_slice(&(frame.len() as u64).to_le_bytes());
-    out[96..104].copy_from_slice(&u64::from(length).to_le_bytes());
+    out[96..104].copy_from_slice(&length.to_le_bytes());
     out.extend(frame);
     out
 }
