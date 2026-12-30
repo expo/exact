@@ -1,5 +1,6 @@
 check = "python3 engine/core/tests/seeds/check.py"
 builds = "Each mutation builds its named library or integration test in the temporary source tree."
+hourly_seconds = 3700.0
 exclusive = ["build-directory"]
 gate = false
 # Over eighty mutations, each rebuilt in a copied tree: an exhaustive sweep, daily.
