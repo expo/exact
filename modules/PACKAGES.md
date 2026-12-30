@@ -1248,10 +1248,10 @@ by asking to read it. In a test, answer it with
 - On Linux, omit network requests and remote images beside `app.ts` or a
   device-local collection. An app with an
   [account collection](../docs/site/pages/sign-in.md) sends only the requests
-  of its sign-in and its profile. With either collection,
-  use a press to read text or a picture or call `copyText` or `writeText`. The only other
-  package the app can use is `@exact/notifications`, and only without an
-  account.
+  of its sign-in and its profile, and cannot use `readImage`. With either
+  collection, use a press to read the clipboard or call `copyText` or
+  `writeText`. The only other package the app can use is
+  `@exact/notifications`, and only without an account.
 - A Linux app with [reminders](#exactnotifications) can use each of these
   calls, even with a device-local collection or `app.ts`. The
   [limits on copying text](BUILTINS.md#copy-text) apply to `writeText` and
