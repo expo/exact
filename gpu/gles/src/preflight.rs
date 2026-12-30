@@ -490,6 +490,13 @@ impl<'a> Preflight<'a> {
             DrawIndexed(indices, base, instances) => {
                 self.draw(&view, indices, Some(*base), instances)
             }
+            #[cfg(target_os = "android")]
+            Present {
+                target: PresentTarget::Surface { texture, .. },
+            } => require(
+                view.texture(texture)?.format == Format::Rgba8Unorm,
+                "Android window needs Rgba8Unorm; fix: draw into an Rgba8Unorm texture",
+            ),
             CreateTextureView(..)
             | CreatePipelineLayout(..)
             | Destroy(..)
