@@ -63,6 +63,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         mut failure: Option<Failure>,
         callback: Option<ActionsId>,
     ) -> Result<(Vec<SlotsId>, Option<ActionError>), ActionError> {
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        if let (Some(Target::Member { .. }), None) = (self.work_target(cap), &failure) {
+            return self.finish_actor_read(cap).map(|()| (Vec::new(), None));
+        }
         let index = self.stream_index(cap)?;
         let data = self.data().ok_or(ActionError::MissingRouter)?;
         let module = data.stream_sequence(index).is_some();
@@ -125,6 +129,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     changes.insert(cell(ResourcePart::Value), value);
                     Some((None, true))
                 }
+                #[cfg(any(exact_data_actor, not(exact_core_product)))]
+                Sample::Member(..) => None,
                 Sample::Clear | Sample::Lost => None,
                 Sample::End { failure, current } => Some((failure.as_ref(), *current)),
             };

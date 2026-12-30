@@ -278,7 +278,7 @@ fn publish(
     }
     if column == crate::vocab::PropId::ViewBox as u16 {
         let size = if ok {
-            value.and_then(Value::as_str).and_then(parse_view_box)
+            value.and_then(Value::as_str).and_then(view_box_size)
         } else {
             None
         };
@@ -344,24 +344,12 @@ fn leave_flow(
     Ok(())
 }
 
-fn parse_view_box(text: &str) -> Option<(f32, f32)> {
-    let mut parts = [0.0f32; 4];
-    let mut count = 0usize;
-    for chunk in text.split(|c: char| c.is_ascii_whitespace() || c == ',') {
-        if chunk.is_empty() {
-            continue;
-        }
-        if count >= 4 {
-            return None;
-        }
-        let n = chunk.parse::<f32>().ok()?;
-        if !n.is_finite() {
-            return None;
-        }
-        parts[count] = n;
-        count += 1;
-    }
-    (count == 4 && parts[2] > 0.0 && parts[3] > 0.0).then_some((parts[2], parts[3]))
+/// The size of a `viewBox` that has an area.
+fn view_box_size(text: &str) -> Option<(f32, f32)> {
+    let numbers = exact_num::number_list(text)?.map(|n| n as f32);
+    let [_, _, width, height] = numbers;
+    (width > 0.0 && height > 0.0 && numbers.into_iter().all(f32::is_finite))
+        .then_some((width, height))
 }
 
 /// The journal line for a column given a value of another kind: the column is unset and
