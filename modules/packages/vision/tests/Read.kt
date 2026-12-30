@@ -4,7 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import exact.modules.exact_vision.FaceReader
 import exact.modules.exact_vision.canReadPicture
+import exact.modules.exact_vision.eyeProbability
+import exact.modules.exact_vision.faceMeasurement
 import exact.modules.exact_vision.detectFaces
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -15,9 +18,9 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 import kotlin.math.abs
 
-// Run off main with the visitor fixture's generated bindings. Put wall.png and the public
-// domain 512 px portrait from https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut
-// in files/data as wall.png and portrait.png.
+// Run off main with the visitor fixture's generated bindings. Put wall.png, oversize.png
+// (a blank 16000×9000 one-bit PNG) and the public-domain 512 px portrait in files/data.
+// Save https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut as portrait.png.
 internal suspend fun readFaces(app: android.content.Context) {
     val path = "app:/data/portrait.png"
     check(canReadPicture(path, listOf(path)))
@@ -45,6 +48,30 @@ internal suspend fun readFaces(app: android.content.Context) {
         refused("broken.png", "InvalidStateError")
         refused("portrait.png", "invalidArgument", 0)
         refused("portrait.png", "invalidArgument", -1)
+        val session = ExactModuleContext(app)
+        val call = ExactModuleContext(app, session = session)
+        session.close()
+        val stopped = runCatching { detectFaces(call, path, null) }.exceptionOrNull()
+        check(stopped is CancellationException) { "Closed session returned $stopped" }
+        val closed = FaceReader()
+        closed.close()
+        check(runCatching { closed.read(context, path, 1) }.exceptionOrNull() is CancellationException)
+        for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            check(eyeProbability(value) == null)
+            check(runCatching { faceMeasurement(value) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        refused("oversize.png", "InvalidStateError")
+        val padded = File(folder, "padded.png")
+        File(folder, "portrait.png").copyTo(padded, overwrite = true)
+        java.io.RandomAccessFile(padded, "rw").use {
+            val limit = 50L shl 20
+            it.setLength(limit)
+            check(read(padded.name).faces.size == 1)
+            it.setLength(limit + 1)
+            refused(padded.name, "InvalidStateError")
+            it.setLength(0)
+            refused(padded.name, "InvalidStateError")
+        }
         val front = read("portrait.png")
         val rotated = read("turned.jpg")
         for (page in listOf(front, rotated)) {

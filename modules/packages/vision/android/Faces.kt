@@ -3,7 +3,9 @@ package exact.modules.exact_vision
 import android.content.res.AssetFileDescriptor
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SharedMemory
 import android.system.Os
 import android.system.OsConstants
 import com.google.android.gms.tasks.Tasks
@@ -24,6 +26,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.suspendCoroutine
 import kotlin.math.roundToInt
 
+internal fun faceMeasurement(value: Float): Double {
+    require(value.isFinite())
+    return value.toDouble()
+}
+
+internal fun eyeProbability(value: Float?) = value?.takeIf { it.isFinite() }?.toDouble()
+
 private class Picture(val bitmap: Bitmap, val width: Double, val height: Double) {
     private val sx = width / bitmap.width
     private val sy = height / bitmap.height
@@ -33,7 +42,9 @@ private class Picture(val bitmap: Bitmap, val width: Double, val height: Double)
         val landmarks = mutableListOf<FaceLandmark>()
         fun mark(type: String, vararg ids: Int) {
             val points = ids.asList().mapNotNull { id ->
-                face.getLandmark(id)?.position?.let { VisionPoint(it.x * sx, it.y * sy) }
+                face.getLandmark(id)?.position?.let {
+                    VisionPoint(faceMeasurement(it.x) * sx, faceMeasurement(it.y) * sy)
+                }
             }
             if (points.isNotEmpty()) landmarks.add(FaceLandmark(type, points))
         }
@@ -45,13 +56,13 @@ private class Picture(val bitmap: Bitmap, val width: Double, val height: Double)
             boundingBox = VisionBox(box.left * sx, box.top * sy, box.width() * sx, box.height() * sy),
             landmarks = landmarks,
             pose = FacePose(
-                yaw = face.headEulerAngleY.toDouble(),
-                pitch = face.headEulerAngleX.toDouble(),
-                roll = -face.headEulerAngleZ.toDouble(),
+                yaw = faceMeasurement(face.headEulerAngleY),
+                pitch = faceMeasurement(face.headEulerAngleX),
+                roll = -faceMeasurement(face.headEulerAngleZ),
             ),
             faceCaptureQuality = null,
             android = AndroidDetectedFace(
-                face.leftEyeOpenProbability?.toDouble(), face.rightEyeOpenProbability?.toDouble(),
+                eyeProbability(face.leftEyeOpenProbability), eyeProbability(face.rightEyeOpenProbability),
             ),
         )
     }
@@ -65,12 +76,30 @@ internal fun canReadPicture(image: String, grants: List<String>) =
     ".." !in image.split('/') && grants.any { image == it || image.startsWith("$it/") }
 
 // Keep the size check and the decode on the same open file.
-private fun source(file: File) = ImageDecoder.createSource {
+private fun decode(file: File, header: ImageDecoder.OnHeaderDecodedListener): Bitmap {
     val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
     try {
         val size = Os.fstat(fd).st_size
         if (size !in 1L..(50L shl 20)) throw invalid()
-        AssetFileDescriptor(ParcelFileDescriptor.dup(fd), 0, size)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val source = ImageDecoder.createSource {
+                AssetFileDescriptor(ParcelFileDescriptor.dup(fd), 0, size)
+            }
+            return ImageDecoder.decodeBitmap(source, header)
+        }
+        // A 50 MiB snapshot can exceed the app heap on Android 10 and 11.
+        SharedMemory.create("picture", size.toInt()).use { memory ->
+            val bytes = memory.mapReadWrite()
+            try {
+                while (bytes.hasRemaining()) {
+                    if (Os.read(fd, bytes) <= 0) throw invalid()
+                }
+                bytes.flip()
+                return ImageDecoder.decodeBitmap(ImageDecoder.createSource(bytes), header)
+            } finally {
+                SharedMemory.unmap(bytes)
+            }
+        }
     } finally {
         Os.close(fd)
     }
@@ -86,7 +115,7 @@ private fun ExactModuleContext.picture(image: String): Picture {
     var width = 0
     var height = 0
     val bitmap = try {
-        ImageDecoder.decodeBitmap(source(file)) { decoder, info, _ ->
+        decode(file) { decoder, info, _ ->
             // ImageDecoder applies EXIF. Report the same upright space as Vision, but let
             // ML Kit work on at most 2048 pixels per side, even for a full camera still.
             val size = info.size
@@ -110,12 +139,17 @@ internal suspend fun detectFaces(context: ExactModuleContext, image: String, max
         throw ExactCallFailure("invalidArgument", "Ask for at least one face.")
     }
     context.active()
-    val reader = context.service(FaceReader::class.java) { FaceReader() }
+    val reader = try {
+        context.service(FaceReader::class.java) { FaceReader() }
+    } catch (_: IllegalStateException) {
+        // The session can close before its individual calls retire.
+        throw CancellationException()
+    }
     return reader.read(context, image, maxDetectedFaces ?: Long.MAX_VALUE)
 }
 
 // Serialize large decodes without holding up the session's other module calls.
-private class FaceReader : AutoCloseable {
+internal class FaceReader : AutoCloseable {
     private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, ArrayBlockingQueue(16))
 
     suspend fun read(context: ExactModuleContext, image: String, limit: Long): DetectedFaces =
@@ -130,7 +164,11 @@ private class FaceReader : AutoCloseable {
             try {
                 worker.execute(task)
             } catch (_: RejectedExecutionException) {
-                reply.resumeWith(Result.failure(ExactCallFailure("OperationError", "Too many pictures are waiting.")))
+                if (worker.isShutdown || context.androidContext == null) {
+                    task.cancel(false)
+                } else {
+                    reply.resumeWith(Result.failure(ExactCallFailure("OperationError", "Too many pictures are waiting.")))
+                }
                 return@suspendCoroutine
             }
             context.onStop {

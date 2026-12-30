@@ -145,6 +145,29 @@ fn release_pins_the_shared_project_for_each_package() {
 }
 
 #[test]
+fn face_reader_pins_the_shared_project_for_each_package() {
+    let with_faces = |maps| {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        write_readers(&app, true, maps, true, Some("signal"), true);
+        crate::native_views::inspect(&app, &android_plan(&app))
+            .unwrap()
+            .implementations
+    };
+    let all = with_faces(true);
+    let without_faces = release_hashes(true, true, true, Some("signal"));
+    for id in [
+        "@exact/language-model",
+        "@exact/maps",
+        "@exact/notifications",
+        "@exact/passkeys",
+    ] {
+        assert_ne!(all[id], without_faces[id], "{id}");
+    }
+    assert_ne!(all["@exact/vision"], with_faces(false)["@exact/vision"]);
+}
+
+#[test]
 fn release_pins_map_partners_without_the_model() {
     let maps = release_hashes(false, true, false, None);
     let push = release_hashes(false, false, true, None);
