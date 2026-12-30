@@ -2,7 +2,9 @@
 
 A **standalone iOS app** can ask the system to run a handler of `app.ts` from
 time to time. [`@exact/background`](../../../../modules/PACKAGES.md#exactbackground)
-turns this on and off. The other targets refuse its calls by name.
+turns this on and off. The other targets refuse its calls by name. On Android, a
+job of a module can
+[refresh a widget](../../APP-JSON.md#refresh-an-android-widget-from-a-job).
 
 **Targets** iOS
 

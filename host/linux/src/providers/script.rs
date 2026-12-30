@@ -45,6 +45,34 @@ pub(super) struct Script {
 
 impl Script {
     pub fn open(plan: Plan, module: Vec<u8>, gate: Arc<Gate>) -> Result<Self, String> {
+        Self::open_inner(plan, module, gate, |plan, module| {
+            IbexAppCarrier::from_plan(plan, module, Default::default())
+        })
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code-direct"))]
+    pub fn open_with_libraries(
+        plan: Plan,
+        module: Vec<u8>,
+        gate: Arc<Gate>,
+        libraries: Vec<exact_library_session::Library>,
+    ) -> Result<Self, String> {
+        Self::open_inner(plan, module, gate, move |plan, module| {
+            let app = IbexAppCarrier::from_plan(plan, module, Default::default())?;
+            if libraries.is_empty() {
+                Ok(app)
+            } else {
+                app.with_direct_libraries(libraries)
+            }
+        })
+    }
+
+    fn open_inner(
+        plan: Plan,
+        module: Vec<u8>,
+        gate: Arc<Gate>,
+        open: impl FnOnce(Plan, Vec<u8>) -> Result<IbexAppCarrier, String> + Send + 'static,
+    ) -> Result<Self, String> {
         let (send, messages) = mpsc::channel();
         let (ready, started) = mpsc::sync_channel(1);
         let live = Arc::<Mutex<Live>>::default();
@@ -52,7 +80,7 @@ impl Script {
         thread::Builder::new()
             .name("exact-app".into())
             .spawn(move || {
-                let opened = IbexAppCarrier::from_plan(plan, module, Default::default());
+                let opened = open(plan, module);
                 let _ = ready.send(opened.as_ref().map(|_| ()).map_err(Clone::clone));
                 let Ok(app) = opened else {
                     return;

@@ -81,7 +81,7 @@ pub(super) fn collect(
     plan: &Plan,
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
-    stage(root, plan, app, false)
+    stage(root, plan, app, false, false)
 }
 
 pub(super) fn stage(
@@ -89,14 +89,22 @@ pub(super) fn stage(
     plan: &Plan,
     app: &mut api::App,
     testing: bool,
+    portable: bool,
 ) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
+    let app_code_host = app.app_code.is_some()
+        && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
     if uniform {
         drawn(plan)?;
-    } else if !testing && !modules && plan.surfaces.is_empty() && queries.is_none() {
+    } else if !testing
+        && !modules
+        && plan.surfaces.is_empty()
+        && queries.is_none()
+        && !app_code_host
+    {
         return Ok(None);
     }
     let mut stage = Stage::default();
@@ -213,6 +221,9 @@ pub(super) fn stage(
         ));
         stage.queries = Some((selected, names));
     }
+    if app.app_code.is_some() {
+        identity.push_str(" app-code");
+    }
     let digest = match uniform {
         true => stage.identity(&format!("{identity} uniform")),
         false => stage.identity(&identity),
@@ -277,7 +288,7 @@ fn drawn(plan: &Plan) -> Result<(), String> {
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.
-pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
+pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String> {
     let cargo = crate::ops::release::windows::cargo_path();
     let clang_env = msvc(std::env::consts::ARCH).clang;
     let set_clang = format!("LLVM's clang-cl for app.ts, with {clang_env}=clang-cl set");
@@ -293,7 +304,14 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    if runner >= api::Runner::Script && clang().is_none() {
+    let needs_clang = matches!(
+        runner,
+        api::Runner::Script | api::Runner::ScriptAppCode | api::Runner::ScriptAppCodeHttp
+    ) || (matches!(
+        runner,
+        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
+    ) && script);
+    if needs_clang && clang().is_none() {
         missing.push(&set_clang);
     }
     let cargo = cargo
@@ -394,7 +412,12 @@ fn digest(path: &Path) -> Result<[u8; 32], String> {
 pub(super) fn link(
     root: &Path,
     (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
-    (app, runner, testing, embedded): (&api::App, api::Runner, bool, Option<&[u8]>),
+    (app, runner, testing, embedded): (
+        &api::App,
+        api::Runner,
+        bool,
+        Option<(&[u8], Option<&Path>)>,
+    ),
     release: bool,
     cargo: &Path,
     output: &Path,
@@ -426,8 +449,9 @@ pub(super) fn link(
         };
     }
     let uniform = uniform(root)?;
-    let (mut stage, manifest) = program(
-        (stage, uniform, embedded.is_some()),
+    let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
+    let (mut stage, manifest) = program_for(
+        (stage, uniform, embedded.is_some(), app_code),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -436,8 +460,14 @@ pub(super) fn link(
             .digest
             .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
     )?;
-    if let Some(bytes) = embedded {
+    if let Some((bytes, app_code_dll)) = embedded {
         stage.files.insert("src/app.exact".into(), bytes.to_vec());
+        if let Some(dll) = app_code_dll {
+            let bytes = std::fs::read(dll).map_err(|e| format!("{}: {e}", dll.display()))?;
+            stage
+                .files
+                .insert(format!("src/{}", api::APP_CODE_FILE), bytes);
+        }
         for name in libraries
             .iter()
             .map(|(name, _)| name.as_str())
@@ -535,6 +565,7 @@ fn sysroot(cwd: &Path) -> Result<PathBuf, String> {
     Ok(root.into())
 }
 
+#[cfg(test)]
 fn program(
     (stage, uniform, portable): (&Stage, bool, bool),
     source: &Path,
@@ -543,21 +574,67 @@ fn program(
     libraries: &[(String, [u8; 32])],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
+    program_for(
+        (stage, uniform, portable, None),
+        source,
+        runner,
+        identity,
+        libraries,
+        surface,
+    )
+}
+
+fn program_for(
+    (stage, uniform, portable, app_code): (&Stage, bool, bool, Option<(bool, bool)>),
+    source: &Path,
+    runner: api::Runner,
+    identity: &str,
+    libraries: &[(String, [u8; 32])],
+    surface: Option<([u8; 32], bool)>,
+) -> Result<(Stage, String), String> {
+    let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
     let (feature, variant) = match runner {
         api::Runner::Plain => ("standard", "Plain"),
+        api::Runner::AppCode => ("app-code", "AppCode"),
+        api::Runner::AppCodeHttp => ("app-code-http", "AppCodeHttp"),
         api::Runner::Script => ("script", "Script"),
+        api::Runner::ScriptAppCode => ("script-app-code", "ScriptAppCode"),
+        api::Runner::ScriptAppCodeHttp => ("script-app-code-http", "ScriptAppCodeHttp"),
+        api::Runner::Web if standalone_app_code => ("web-only", "Web"),
         api::Runner::Web => ("web", "Web"),
+        api::Runner::Streams if standalone_app_code => ("streams-only", "Streams"),
         api::Runner::Streams => ("streams", "Streams"),
+        api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
+    if let Some((script, http)) = app_code {
+        if !matches!(
+            runner,
+            api::Runner::AppCode
+                | api::Runner::AppCodeHttp
+                | api::Runner::ScriptAppCode
+                | api::Runner::ScriptAppCodeHttp
+        ) {
+            let extra = match (script, http) {
+                (true, true) => r#", "script-app-code-http""#,
+                (true, false) => r#", "script-app-code""#,
+                (false, true) => r#", "app-code-http""#,
+                (false, false) => r#", "app-code""#,
+            };
+            feature.push_str(extra);
+        }
+    }
     let mut lookup = String::new();
     if portable {
         feature.push_str(r#", "portable""#);
         extra_args.push_str(r#", include_bytes!("app.exact")"#);
+        if app_code.is_some() {
+            extra_args.push_str(&format!(r#", include_bytes!({:?})"#, api::APP_CODE_FILE));
+        }
     }
     if !libraries.is_empty() {
         lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");

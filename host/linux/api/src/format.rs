@@ -74,7 +74,11 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
         Some(Payload::Activities(entry)) => activity::encode(&mut body, entry, plan)?,
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(entry, r)) => {
-            r.write(&mut body)?;
+            #[cfg(feature = "app-code")]
+            let allow_unbound = app.app_code.is_some();
+            #[cfg(not(feature = "app-code"))]
+            let allow_unbound = false;
+            r.write(&mut body, allow_unbound)?;
             activity::encode(&mut body, entry, plan)?;
         }
         #[cfg(feature = "signed-live")]
@@ -99,11 +103,14 @@ fn package(app: &App, plan: &Plan, settings: bool) -> Result<Vec<u8>, String> {
         Some(Payload::Account(account)) => account.encode(&mut body)?,
         #[cfg(feature = "script")]
         Some(Payload::Script(module)) => script::encode(&mut body, plan, module),
-        #[cfg(feature = "script")]
+        #[cfg(feature = "documents")]
         Some(Payload::Documents(binding, module)) => {
             serde_json::to_writer(&mut body, binding).map_err(|e| e.to_string())?;
             body.push(b'\n');
-            script::encode(&mut body, plan, module);
+            let plan_bytes = plan.encode();
+            body.extend_from_slice(&(plan_bytes.len() as u64).to_le_bytes());
+            body.extend_from_slice(&plan_bytes);
+            body.extend_from_slice(module);
         }
         None => body.extend_from_slice(&plan.encode()),
     }

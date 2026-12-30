@@ -11,6 +11,8 @@ picture-cache = ["exact-linux-api/picture-cache"]
 default = ["preview"]
 preview = ["dep:exact-grants"]
 script = ["dep:exact-js-ibex", "preview"]
+app-code = ["exact-linux-api/app-code"]
+script-app-code = ["script", "app-code"]
 surfaces = []
 # Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
 modules = ["exact-linux-api/photos"]
@@ -24,6 +26,7 @@ exact-core-plan = { path = "../../../engine/core-plan" }
 exact-kernel-style = { path = "../../../kernel/style" }
 # The CLI adds `local-photos`, so the runner for text links no JPEG decoder.
 exact-linux-api = { path = "../../linux/api" }
+exact-motion = { path = "../../../motion" }
 exact-plan = { path = "../../../plan" }
 exact-schema = { path = "../../../kernel/schema" }
 exact-vector = { path = "../../../vector" }
