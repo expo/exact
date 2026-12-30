@@ -16,32 +16,32 @@ version = 1
 session = 0
 session_doc = "Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3)."
 
-[[abi.wasm_limit]]
+[[abi.limit]]
 name = "RECORDS"
-c_name = "EXACT_WASM_RECORDS"
+c_name = "EXACT_RECORDS"
 js_name = "LIMIT_RECORDS"
-kt_name = "WASM_LIMIT_RECORDS"
+kt_name = "LIMIT_RECORDS"
 value = 4096
-doc = "The most records one WebAssembly batch of work holds. More ends the library, so split with EXACT_AGAIN."
-reason = "WebAssembly copies a batch across linear memory; splitting bursts with EXACT_AGAIN keeps WebAssembly scratch allocations bounded."
+doc = "The most records one batch of work holds. More ends the library, so split with EXACT_AGAIN."
+reason = "Exact copies and checks a whole batch before starting any work; language SDKs split larger bursts across turns with EXACT_AGAIN."
 
-[[abi.wasm_limit]]
+[[abi.limit]]
 name = "BYTES"
-c_name = "EXACT_WASM_BYTES"
+c_name = "EXACT_BYTES"
 js_name = "LIMIT_BYTES"
-kt_name = "WASM_LIMIT_BYTES"
+kt_name = "LIMIT_BYTES"
 value = 16777216
-doc = "The most bytes of records and all views together in one WebAssembly batch."
-reason = "WebAssembly linear memory is 32-bit and shared with the library; capping one batch bounds copies through exact_reserve."
+doc = "The most bytes of records and all views together in one batch."
+reason = "Exact copies and checks a whole batch before starting any work; larger data travels in parts, from a file, or as a handle."
 
-[[abi.wasm_limit]]
+[[abi.limit]]
 name = "KEPT"
-c_name = "EXACT_WASM_KEPT_BYTES"
+c_name = "EXACT_KEPT_BYTES"
 js_name = "LIMIT_KEPT"
-kt_name = "WASM_LIMIT_KEPT"
+kt_name = "LIMIT_KEPT"
 value = 268435456
-doc = "The most bytes one open WebAssembly library may keep at a time."
-reason = "Browser tabs cap heap and WebAssembly memory; bounding kept tables stops a page from exhausting browser memory."
+doc = "The most bytes one open library may keep at a time."
+reason = "Temporary per-session cap on kept tables until step 3 replaces it with platform memory."
 
 [[abi.export]]
 name = "SOURCE"
@@ -130,18 +130,6 @@ name = "REOPEN"
 c_name = "EXACT_REOPEN"
 value = 7
 doc = "close this library, and open a new one at the next call. Of the same batch, only answers and failures still count"
-
-[[abi.work]]
-name = "ANSWER_VIEW"
-c_name = "EXACT_ANSWER_VIEW"
-value = 8
-doc = "call, place of the table"
-
-[[abi.work]]
-name = "ANSWER_HANDLE"
-c_name = "EXACT_ANSWER_HANDLE"
-value = 9
-doc = "call, handle of a table Exact holds"
 
 [[abi.value_tag]]
 name = "NUMBER"
@@ -298,8 +286,12 @@ grant = "none"
 suite = true
 
 [[capability.limit]]
-name = "WebAssembly batch limits"
-reason = "Native hosts have no batch size or record-count limit of Exact's own; WebAssembly caps each turn batch at 4,096 records and 16 MiB because batches copy across linear memory."
+name = "4,096 records per turn"
+reason = "Exact copies and checks a whole batch before starting any work; SDKs split larger bursts with EXACT_AGAIN."
+
+[[capability.limit]]
+name = "16 MiB per turn"
+reason = "Exact copies and checks one batch of records and views before starting any work; larger data travels as a handle or in parts."
 
 [capability.cells.ts]
 hostless = { status = "works" }
@@ -354,8 +346,12 @@ grant = "none"
 suite = true
 
 [[capability.limit]]
-name = "WebAssembly batch limits"
-reason = "Native hosts have no batch size or record-count limit of Exact's own; WebAssembly caps each turn batch at 4,096 records and 16 MiB because batches copy across linear memory."
+name = "4,096 records per turn"
+reason = "Exact copies and checks a whole batch before starting any work; SDKs split larger bursts with EXACT_AGAIN."
+
+[[capability.limit]]
+name = "16 MiB per turn"
+reason = "Exact copies and checks one batch of records and views before starting any work; larger data travels as a handle or in parts."
 
 [capability.cells.ts]
 hostless = { status = "works" }
@@ -471,7 +467,7 @@ reason = "On native hosts no limit of Exact's own; up to 100 connections per hos
 
 [[capability.limit]]
 name = "16 MiB per reply on the web"
-reason = "On native hosts request and reply bodies have no limit of Exact's own (bounded only by host memory); web caps turn batches and replies at 16 MiB for WebAssembly memory until step 5 streams bodies in parts."
+reason = "On native hosts replies have no limit of Exact's own (bounded only by memory); web replies stay capped at 16 MiB until step 5 streams replies in parts. Request bodies travel inside one 16 MiB turn batch until step 5."
 
 [[capability.limit]]
 name = "No redirects on the web"
@@ -589,24 +585,24 @@ windows = { status = "refused", sentence = "app.kt cannot export direct function
 [[capability]]
 id = "tables"
 name = "Tables"
-summary = "Build, edit, share without a copy, return, and keep flat-record IBSL v1 tables across turns and threads."
+summary = "Read flat-record Contract lists in place through IBSL v1 table views and keep handles across awaits."
 grant = "none"
-suite = true
+suite = false
 
 [[capability.limit]]
 name = "At most 64 columns per row"
 reason = "IBSL v1 encodes column nullability in a 64-bit mask per row."
 
 [[capability.limit]]
-name = "4 GiB per table"
-reason = "IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no limit of Exact's own beyond host memory."
+name = "256 MiB kept per session"
+reason = "Temporary per-session cap on kept handles until step 3 replaces it with platform memory."
 
 [[capability.limit]]
-name = "16 MiB per table and 256 MiB kept on the web"
-reason = "WebAssembly linear memory is 32-bit and browser tabs cap memory; web copies tables across linear memory once."
+name = "16 MiB per flat-record list argument"
+reason = "Temporary cap on one-pass plan-to-table encoding until step 3 moves tables outside turn batches."
 
 [capability.cells.ts]
-hostless = { status = "works" }
+hostless = { status = "works", tests = ["app-library/sdk/src/slab_tests.rs::direct_open_reads_golden_table_and_refuses_damaged_inputs"] }
 macos = { status = "works", tests = ["host/macos/src/calls_tests.rs::direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused"] }
 ios = { status = "works", tests = ["app-library/sdk/src/slab_tests.rs::direct_open_reads_golden_table_and_refuses_damaged_inputs"] }
 android = { status = "works", tests = ["android/hybrid/tests/app_library.rs::ts_mutation_uses_both_exact_http_and_exact_app_direct"] }
@@ -615,81 +611,25 @@ linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_sessio
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.rust]
-hostless = { status = "works" }
-macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
-linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+hostless = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
+macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view"] }
+ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::contract_flat_record_list_crosses_into_app_source_as_ibsl_table_view"] }
+android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
+web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a source answers from a kept table through exact.read"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.c]
-hostless = { status = "works" }
-macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
-linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+hostless = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
+macos = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view"] }
+ios = { status = "works", tests = ["apple/src/mac_calls/library_tests.rs::app_c_flat_record_list_crosses_into_c_source_as_ibsl_table_view"] }
+android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
+web = { status = "works", tests = ["app-library/web/tests/carrier.test.mjs::a source answers from a kept table through exact.read"] }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::read_range_slices_in_place_on_swift", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
-
-[capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range", "app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
-
-[[capability]]
-id = "keep_table"
-name = "Keep a table past a turn"
-summary = "Keep a received IBSL v1 table alive across later turns and release it cleanly on close."
-grant = "none"
-suite = true
-
-[[capability.limit]]
-name = "256 MiB kept on the web"
-reason = "Native hosts keep whatever memory allows; WebAssembly caps total kept bytes per open library at 256 MiB."
-
-[capability.cells.ts]
-hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls outside dataActor." }
-macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on macOS outside dataActor." }
-ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on iOS outside dataActor." }
-android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on Android outside dataActor." }
-web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts forbids top-level mutable state on the web outside dataActor." }
-linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on Linux outside dataActor." }
-windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts keeps no state between calls on Windows outside dataActor." }
-
-[capability.cells.rust]
-hostless = { status = "works" }
-macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table", "app-library/carrier/tests/concurrency.rs::rust_close_races_kept_readers_and_table_handoffs"] }
-ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-web = { status = "works" }
-linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-
-[capability.cells.c]
-hostless = { status = "works" }
-macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table", "app-library/carrier/tests/concurrency.rs::c_close_races_kept_readers_and_table_handoffs"] }
-ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-web = { status = "works" }
-linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_thread_answers_from_a_kept_table"] }
-
-[capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
+hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::read_range_slices_in_place_on_swift"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
@@ -701,67 +641,7 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
-web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a table that is kept twice stays until both are released"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
-
-[[capability]]
-id = "large_table"
-name = "Tables larger than 16 MiB"
-summary = "Send and return IBSL v1 tables larger than 16 MiB without any Exact size limit on native hosts."
-grant = "none"
-suite = true
-
-[[capability.limit]]
-name = "4 GiB per table on native hosts"
-reason = "IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no cap of Exact's own beyond host memory."
-
-[[capability.limit]]
-name = "16 MiB per WebAssembly batch"
-reason = "WebAssembly linear memory is 32-bit and shared with the library; batches exceeding 16 MiB fail with a WebAssembly memory limit error."
-
-[capability.cells.ts]
-hostless = { status = "works" }
-macos = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
-ios = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
-android = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
-web = { status = "works" }
-linux = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
-windows = { status = "works", tests = ["js/ibex/src/capsec_direct_tests.rs::enforces_array_accessors_holes_oversized_proxy_exact_arity_and_http_without_direct"] }
-
-[capability.cells.rust]
-hostless = { status = "works" }
-macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through", "app-library/carrier/tests/library.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
-ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
-linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-
-[capability.cells.c]
-hostless = { status = "works" }
-macos = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-ios = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-android = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
-linux = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-windows = { status = "works", tests = ["app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-
-[capability.cells.swift]
-hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
-ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
-
-[capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree"] }
+web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range"] }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

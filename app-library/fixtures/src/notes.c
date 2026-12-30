@@ -307,7 +307,7 @@ typedef struct waiting {
     uint64_t handle;
     exact_bytes table;
     uint32_t rounds;
-    bool crash, started, dropped, with_headers, fanout, session, echo;
+    bool crash, started, dropped, with_headers, fanout, session;
 #ifdef _WIN32
     HANDLE thread;
     exact_atomic_bool done;
@@ -333,48 +333,8 @@ struct app {
 #endif
     out_t records, body;
     uint32_t record_count;
-    exact_view *views;
-    size_t view_count, view_cap;
-    void **owned_turn_bufs;
-    size_t owned_turn_count, owned_turn_cap;
+    exact_view view;
 };
-
-static size_t push_view(app_t *app, uint64_t handle, const uint8_t *data, size_t length) {
-    if (app->view_count == app->view_cap) {
-        size_t next = app->view_cap ? app->view_cap * 2 : 4;
-        app->views = realloc(app->views, next * sizeof *app->views);
-        if (!app->views) abort();
-        app->view_cap = next;
-    }
-    size_t index = app->view_count++;
-    app->views[index].handle = handle;
-    app->views[index].bytes = (exact_bytes){data, length};
-    return index;
-}
-
-#ifdef __wasm__
-static void track_turn_buf(app_t *app, void *buf) {
-    if (!buf) return;
-    if (app->owned_turn_count == app->owned_turn_cap) {
-        size_t next = app->owned_turn_cap ? app->owned_turn_cap * 2 : 4;
-        app->owned_turn_bufs = realloc(app->owned_turn_bufs, next * sizeof *app->owned_turn_bufs);
-        if (!app->owned_turn_bufs) abort();
-        app->owned_turn_cap = next;
-    }
-    app->owned_turn_bufs[app->owned_turn_count++] = buf;
-}
-#endif
-
-static void free_turn_bufs(app_t *app) {
-    for (size_t i = 0; i < app->owned_turn_count; i++) free(app->owned_turn_bufs[i]);
-    app->owned_turn_count = 0;
-}
-
-#ifndef __wasm__
-static void app_drop_view(uint64_t handle) {
-    free((void *)(uintptr_t)handle);
-}
-#endif
 
 static uint32_t u32_at(const uint8_t *at) {
     uint32_t value;
@@ -468,9 +428,11 @@ static waiting_t *request_to(app_t *app, double call, const char *method, const 
     if (body) {
         app->body.length = 0;
         put(&app->body, body->data, body->length);
-        size_t place = push_view(app, 0, app->body.data, app->body.length);
+        app->view.handle = 0;
+        app->view.bytes.data = app->body.data;
+        app->view.bytes.length = app->body.length;
         put_tag(out, EXACT_SOME);
-        put_number(out, (double)place);
+        put_number(out, 0);
     } else {
         put_tag(out, EXACT_NONE);
     }
@@ -713,32 +675,6 @@ static bool called(app_t *app, in_t *in, const exact_view *views, size_t view_co
         waiting_t *bg = request_to(app, EXACT_SESSION, "GET", "https://notes.test/bg", NULL, 0, NULL, true, 0);
         bg->session = true;
         request_to(app, call, "GET", "https://notes.test/fg", NULL, 0, NULL, false, 0);
-    } else if (is(source, "makeTable")) {
-        size_t len = (size_t)number;
-        uint8_t *buf = malloc(len ? len : 1);
-        if (!buf) return false;
-        for (size_t i = 0; i < len; i++) buf[i] = (uint8_t)(i % 251u);
-#ifdef __wasm__
-        track_turn_buf(app, buf);
-        size_t place = push_view(app, 0, buf, len);
-#else
-        size_t place = push_view(app, (uint64_t)(uintptr_t)buf, buf, len);
-#endif
-        out_t *out = work(app, EXACT_ANSWER_VIEW, 2);
-        put_number(out, call);
-        put_number(out, (double)place);
-    } else if (is(source, "echoTable")) {
-        if (number == 0.0) {
-            out_t *out = work(app, EXACT_ANSWER_HANDLE, 2);
-            put_number(out, call);
-            put_number(out, (double)table.handle);
-        } else {
-            waiting_t *waiting = wait_for(app, call);
-            waiting->handle = table.handle;
-            waiting->table = table.bytes;
-            waiting->echo = true;
-            put_number(work(app, EXACT_KEEP, 1), (double)table.handle);
-        }
     } else if (is(source, "misbehave")) {
         misbehave(app, call, (uint32_t)number);
     } else {
@@ -778,23 +714,6 @@ static bool replied(app_t *app, in_t *in, const exact_view *views, size_t view_c
     while (waiting && waiting->request != number) waiting = waiting->next;
     if (!waiting) return true;
     if (waiting->session) {
-        forget(app, waiting);
-        return true;
-    }
-    if (waiting->echo) {
-        if (!waiting->dropped) {
-            if (ok) {
-                out_t *out = work(app, EXACT_ANSWER_HANDLE, 2);
-                put_number(out, waiting->call);
-                put_number(out, (double)waiting->handle);
-            } else {
-                out_t *out = work(app, EXACT_FAIL, 3);
-                put_number(out, waiting->call);
-                put_string(out, "E_NETWORK");
-                put_text(out, reason.data, reason.length);
-            }
-        }
-        put_number(work(app, EXACT_RELEASE, 1), (double)waiting->handle);
         forget(app, waiting);
         return true;
     }
@@ -867,16 +786,6 @@ static bool kept(app_t *app, in_t *in) {
     if (!ok) {
         if (!waiting->dropped) fail(app, waiting->call, "E_MEMORY", "Exact cannot keep another table");
         forget(app, waiting);
-    } else if (waiting->echo) {
-        waiting->request = ++app->requests;
-        out_t *out = work(app, EXACT_SEND, 7);
-        put_number(out, waiting->call);
-        put_number(out, waiting->request);
-        put_string(out, "GET");
-        put_string(out, NOTES);
-        put_count(out, EXACT_LIST, 0);
-        put_tag(out, EXACT_NONE);
-        put_tag(out, EXACT_NONE);
     } else {
 #ifdef __wasm__
         size_t len = waiting->table.length;
@@ -947,7 +856,7 @@ static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out)
     app_t *app = open;
     app->records.length = 0;
     app->record_count = 0;
-    app->view_count = 0;
+    app->view.bytes.data = NULL;
     put_count(&app->records, EXACT_LIST, 0);
 
     in_t in;
@@ -977,15 +886,12 @@ static int32_t app_turn(void *open, const exact_batch *events, exact_batch *out)
     memcpy(app->records.data + 1, &app->record_count, 4);
     out->records.data = app->records.data;
     out->records.length = app->records.length;
-    out->views = app->view_count ? app->views : NULL;
-    out->view_count = app->view_count;
+    out->views = &app->view;
+    out->view_count = app->view.bytes.data ? 1 : 0;
     return 0;
 }
 
-static void app_release(void *open) {
-    app_t *app = open;
-    free_turn_bufs(app);
-}
+static void app_release(void *app) { (void)app; }
 
 static void app_close(void *open) {
     app_t *app = open;
@@ -1006,32 +912,21 @@ static void app_close(void *open) {
         forget(app, app->waiting);
     }
 #endif
-    free_turn_bufs(app);
-    free(app->owned_turn_bufs);
-    free(app->views);
     free(app->records.data);
     free(app->body.data);
     free(app);
 }
 
 static uint8_t exports[1024];
-static exact_library library = {
-    EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports, 0}, NULL, 0,
-    app_open, app_turn, app_release, app_close,
-#ifdef __wasm__
-    NULL,
-#else
-    app_drop_view,
-#endif
-};
+static exact_library library = {EXACT_LIBRARY_VERSION, sizeof(exact_library), {exports, 0}, NULL, 0,
+                                app_open, app_turn, app_release, app_close};
 static const void *const functions[] = {(const void *)best};
 
 /* The build writes the exports as constant bytes. This fixture writes them at the first use. */
 static void write_exports(void) {
-    static const char *const names[] = {"addNote",    "putNote",   "readNotes",    "count",
-                                        "sum",        "crash",     "addThenCrash", "signOut",
-                                        "reading",    "fanOut",    "spawnWork",    "makeTable",
-                                        "echoTable",  "misbehave", "best"};
+    static const char *const names[] = {"addNote", "putNote", "readNotes",    "count",   "sum",
+                                        "crash",   "addThenCrash", "signOut", "reading", "fanOut",
+                                        "spawnWork", "misbehave", "best"};
     uint32_t count = sizeof names / sizeof *names;
     out_t out = {NULL, 0, 0};
     put_count(&out, EXACT_LIST, count);
@@ -1138,9 +1033,10 @@ size_t notes_layout(size_t *out) {
         offsetof(exact_library, turn),
         offsetof(exact_library, release),
         offsetof(exact_library, close),
-        offsetof(exact_library, drop_view),
         sizeof(exact_platform),
         offsetof(exact_platform, class_loader),
+        EXACT_RECORDS,
+        EXACT_BYTES,
     };
     memcpy(out, layout, sizeof layout);
     return sizeof layout / sizeof *layout;
