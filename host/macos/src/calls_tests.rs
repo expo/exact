@@ -319,6 +319,7 @@ EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
         work: work_dir.clone(),
         target: &target,
         minimum: "14.0",
+        plan: None,
     };
 
     // 1. Broken external header fails the first build, yet `c_headers` already records it.

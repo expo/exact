@@ -1,3 +1,4 @@
+atom badge link="badge:"
 type Run = { key: string, text: string, url: string }
 component App:
   state runs: Run[] = [
@@ -114,6 +115,13 @@ component App:
       text selected testId="selected"
       text reading testId="reading"
       text fragments testId="fragments"
+      text "By  [A  B](badge:1)  now" markup="markdown" atoms="badge" atomFaces=[] white-space="nowrap" user-select="text" selectionchange=read testId="badge" width=240
+      row height=30:
+        text "One    two🌊é" user-select="text" selectionchange=read white-space="normal" testId="normal" width=130
+        text "One    two🌊é" user-select="text" selectionchange=read white-space="nowrap" testId="nowrap" width=130
+        text "One    two🌊é" user-select="text" selectionchange=read white-space="pre-line" testId="pre-line" width=130
+        text "One    two🌊é" user-select="text" selectionchange=read white-space="pre" testId="pre" width=130
+        text "One    two🌊é" user-select="text" selectionchange=read white-space="pre-wrap" testId="pre-wrap" width=130
       list id="messages" virtualized=true listStyle="none" width=320 height=180 estimated-item-height=40:
         for i in rows key=i:
           row height=40:

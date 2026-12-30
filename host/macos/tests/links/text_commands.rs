@@ -71,10 +71,10 @@ fn macos_selection_links_follow_the_owner() {
             swift.matches("struct TextReplacement {").count(),
             usize::from(replace)
         );
-        if replace {
+        if replace || reader {
             exact_core_link::admit_ios(&plan, false).unwrap();
         }
-        if field || reader {
+        if field {
             assert!(exact_core_link::admit_ios(&plan, false).is_err());
         }
     }

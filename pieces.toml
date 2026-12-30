@@ -5508,6 +5508,13 @@ grow = [
 ]
 
 [[piece]]
+path = "game/glb"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-game-glb"
+seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-glb seeded_"
+interface = "game/glb/src/lib.rs"
+ceiling = 3850
+
+[[piece]]
 path = "game/web"
 check = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sounding -p exact-game-web-fixture"
 seeded = "cargo test --manifest-path game/Cargo.toml -p exact-game-web -p exact-game-web-sounding -p exact-game-web-fixture seeded_"
@@ -9017,3 +9024,17 @@ check = "cargo test -p exact-scroll-placement"
 seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
 ceiling = 421
+
+[[piece]]
+path = "services/authority"
+check = "cargo test -p exact-service-authority"
+seeded = "cargo test -p exact-service-authority seeded_"
+interface = "services/authority/src/lib.rs"
+ceiling = 650
+
+[[piece]]
+path = "services/http"
+check = "cargo test -p exact-service-http"
+seeded = "cargo test -p exact-service-http seeded_"
+interface = "services/http/src/lib.rs"
+ceiling = 1100

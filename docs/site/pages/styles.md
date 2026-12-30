@@ -546,7 +546,7 @@ component App:
       text "Cut"
 ```
 
-All five hosts draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
+With the default renderer, all five hosts in the table below draw the button's `light-dark()` background under a pointer. A tap on a touchscreen leaves the resting colour in place. You don't need a [`hover` action](interactions.md#gestures-and-pointer-events). Only the web draws the outline in this `:focus-visible` block. macOS and Linux keep the system focus ring when you change the background.
 
 On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
@@ -590,6 +590,14 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 | `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Yes |
 | `:has(:active)` | Yes | Yes | Refused | Refused | Refused |
 | `:disabled`, `:checked`, `:destructive` | Yes | Yes | Yes | Yes | Yes |
+
+The table describes the default renderer and leaves out Windows:
+
+- **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
+- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
+- **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color` and `opacity` in `:hover` and `:focus-visible`, also under `#name:`, and refuses `scale` there. In `:active` it draws `background-color` and refuses the other rows.
+
+With the uniform renderer, Android leaves out `:hover`, and Linux leaves out `scale` in `:hover`, `:focus-visible` and `:active`.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
 
