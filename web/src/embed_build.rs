@@ -151,10 +151,8 @@ fn sanitize_embed_body(
             ("place(window,", "__noop("),
             ("window).scrollTo(", "{scrollTo:__noop}).scrollTo("),
             // The host page never returns to a saved position, so do not wait for it.
-            ("scrollX!==left||scrollY!==top", "false"),
-            ("scrollX!==left||Math.abs(scrollY-top)>=1", "false"),
             (
-                "scrollX!==saved.window[0]||scrollY!==saved.window[1]",
+                "Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1",
                 "false",
             ),
             ("location.replace(", "__noop("),

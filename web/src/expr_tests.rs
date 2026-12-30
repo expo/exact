@@ -1434,3 +1434,19 @@ fn unused_unwrapped_index_still_refuses_out_of_bounds() {
 }}"#
     ));
 }
+
+#[test]
+fn literal_comparisons_fold_outside_timer_gates() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder};
+    let mut builder = PlanBuilder::new(0, 0);
+    let codes = [Opcode::Eq, Opcode::Ne].map(|op| {
+        let mut body = Asm::new();
+        body.number(0.).number(-0.).simple(op).simple(Opcode::Not);
+        builder.code(body)
+    });
+    let plan = crate::plan::Plan::new(builder.plan());
+    assert_eq!(
+        codes.map(|code| super::expr::expr(&plan, code).unwrap()),
+        ["false", "true"]
+    );
+}

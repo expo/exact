@@ -37,11 +37,11 @@ pub mod test_permission;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
-    ios_calls_requested, ios_entitlements, ios_remote_notification, mounts_routes,
-    refused_background_modes, requests_background_audio, requests_remote_notification,
-    signs_entitlements, AppleAccess, AppleAccessError, AppleProvider, LAUNCH, REMOTE_NOTIFICATION,
-    SPOTLIGHT,
+    alarm_countdown, apple_access, apple_provider, check_ios_background, icloud_container,
+    ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
+    mounts_routes, refused_background_modes, requests_background_audio,
+    requests_remote_notification, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
+    ALARMS, ALARM_PROVIDER, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -686,7 +686,7 @@ pub fn vapid_encoding(key: &str) -> bool {
 pub const NOTIFICATIONS: &str = "@exact/notifications";
 
 pub fn clipboard_image_refusal(target: &str) -> String {
-    format!("Use `readImage` on iOS and macOS. On `{target}`, omit the Paste picture button.")
+    format!("Use `readImage` on iOS, macOS, Linux and the web. On `{target}`, omit the Paste picture button.")
 }
 
 pub fn clipboard_items_refusal(target: &str) -> String {
@@ -858,6 +858,17 @@ pub fn app_owned(id: &str) -> bool {
 }
 
 pub const GOOGLE_IOS_CLIENT: &str = "google.iosClientId";
+pub const GOOGLE_ANDROID_LEGACY: &str = "google.androidLegacy";
+
+pub fn legacy_google(manifest: &serde_json::Value) -> Result<bool, String> {
+    match manifest["config"][SIGN_IN].get(GOOGLE_ANDROID_LEGACY) {
+        None => Ok(false),
+        Some(value) if value == "play-services" => Ok(true),
+        Some(_) => Err(format!(
+            "Set config[{SIGN_IN}][{GOOGLE_ANDROID_LEGACY}] to play-services or omit it."
+        )),
+    }
+}
 
 /// Only client IDs with a reversible scheme can receive the native callback.
 pub fn google_clients(manifest: &serde_json::Value) -> Result<(&str, &str), String> {
@@ -1061,8 +1072,10 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::IMAGE, clipboard::WRITE_IMAGE) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
-        (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE)
-        | (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
+        (clipboard::PACKAGE_ID, clipboard::PASTE, clipboard::READ_IMAGE) => {
+            matches!(target, "ios" | "macos" | "linux")
+        }
+        (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {

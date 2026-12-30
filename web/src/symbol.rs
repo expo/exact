@@ -815,6 +815,8 @@ pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
     // A row that switches back to a path must clear its previous image mask.
     let mask = if masks { "mask:src[2]||'none'," } else { "" };
     let urls = serde_json::to_string(&sources).unwrap();
+    // The helper prefixes a symbol row's key because the keyed writer must replace an HTML
+    // image when its namespace changes. It ships as written, so the reason stays here.
     format!(
         "const $symbols={};{}",
         crate::sanitize::escape_inline_script(&urls),

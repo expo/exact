@@ -51,7 +51,6 @@ fn build_at(
     let mut own = core_product::Selected::for_build(&action, options.development);
     let (qualify_origin, probe) = origin_product::qualification(&action);
     let embedded = own.embedded;
-    let unpublished = embedded || compile_only || options.reference;
     let source = &std::path::absolute(source)?;
     let app_dir = source
         .parent()
@@ -70,6 +69,17 @@ fn build_at(
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
+    if manifest.json.pointer("/host/ios/extensions").is_some() {
+        let id = manifest_id
+            .as_deref()
+            .filter(|_| !shared_host)
+            .ok_or_else(|| {
+                Failure::check(
+                    "host.ios.extensions needs a standalone iOS build with an explicit app.id.",
+                )
+            })?;
+        extensions::check(app_dir, &manifest, id, options.simulator)?;
+    }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;
@@ -123,7 +133,10 @@ fn build_at(
     // A shared host links both before it has seen an app's code.
     let resident_live = resident.is_some_and(|(_, _, recipe)| recipe.live);
     let live = own.module_host || resident_live;
-    let app_code_present = !shared_host && app_code::file(app_dir).is_some();
+    let app_code_present = !shared_host
+        && compiled
+            .as_ref()
+            .is_some_and(|((plan, _), ..)| app_code::uses_any(app_dir, plan));
     let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live
@@ -150,43 +163,38 @@ fn build_at(
         archive.app_download = app_download;
         archive.app_secrets = own.config.app_secrets;
     }
-    let archive_root = if unpublished || dedicated || session_archive.is_some() {
-        root().join("target/skelios")
-    } else if let BuildAction::PrepareAndLink(prebuild) = action {
-        prebuild(simulator)?
-    } else {
-        catalogue::read(simulator)?
+    let inputs = BuildInputs {
+        options,
+        app,
+        source,
+        app_dir,
+        transport,
+        unused,
+        resident,
+        selected_canvas,
+        own,
+        probe,
+        shared_host,
+        frame_health,
+        manifest_id,
+        versions,
+        launch_link,
+        app_worlds,
+        contact_surfaces,
+        given,
+        manifest,
+        admitted,
+        declares_activities,
+        ibex_carrier,
+        dedicated,
+        session_archive,
     };
-    product_build::link(
-        BuildInputs {
-            options,
-            app,
-            source,
-            app_dir,
-            transport,
-            unused,
-            resident,
-            selected_canvas,
-            own,
-            probe,
-            shared_host,
-            frame_health,
-            manifest_id,
-            versions,
-            launch_link,
-            app_worlds,
-            contact_surfaces,
-            given,
-            manifest,
-            admitted,
-            declares_activities,
-            ibex_carrier,
-            dedicated,
-            session_archive,
-            archive_root,
-        },
-        action,
-    )
+    match action {
+        BuildAction::SignPath { out, prepare } => {
+            actor::signed_product(inputs, out, prepare).map(Some)
+        }
+        _ => product_build::link(inputs, action),
+    }
 }
 
 struct BuildInputs<'a> {
@@ -214,7 +222,6 @@ struct BuildInputs<'a> {
     ibex_carrier: bool,
     dedicated: bool,
     session_archive: Option<SessionArchive>,
-    archive_root: PathBuf,
 }
 
 mod product_build;

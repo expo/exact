@@ -102,12 +102,12 @@ For `animation` and `-exact-exit-animation`, check and build require a complete 
 
 For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
 
-Run `adb logcat -s Exact:W` with a development build. Each refusal below logs a warning naming `launch` or the action, the property and the fix. Any refused action logs its reason after `session error`.
+Run `adb logcat -s Exact:W` with a development build. Each style below that Android leaves unset logs its property and the fix. A refused action logs its name and the fix. Any refused action also logs its reason after `session error`.
 
 - For `border-width`, write a number such as `border-width=0.5` or include the unit in the string, as in `border-width="0.5px"`. A nonzero width like `"0.5"` lacks a unit.
 - For `z-index`, write an integer such as `z-index=2` or use `z-index="auto"`. A fractional level such as `"0.5"` is invalid.
 
-Check and build flag invalid width and stacking literals, including those in a choice. A computed string can pass both steps and still cause a crash at launch. Android can refuse a binding even on a hidden view, or refuse a value when the view first appears. If a later press produces an unreadable value, Android refuses the press and keeps the previous screen.
+Check and build flag invalid width and stacking literals, including those in a choice. A computed string can pass both steps and still be unreadable, as can a value from a store or a server. The view then appears without that style, and the rest of the page is unaffected. If a later press gives an unreadable value to a style that the view shows, Android refuses the press and keeps the previous screen.
 
 ## App settings
 

@@ -1,4 +1,5 @@
-# run: cargo test --locked -p exact-layout --lib box_children_restarts_after_a_dropped_store_reuses_the_text_address
+# test: exact-layout lib style::tests::box_children_restarts_after_a_dropped_store_reuses_the_text_address
+# expect: left: Some(None)
 --- a/layout/api/src/style.rs
 +++ b/layout/api/src/style.rs
 @@ -739,7 +739,7 @@

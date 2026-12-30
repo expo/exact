@@ -34,6 +34,8 @@ fn source(copy: &str) -> String {
     signOut()
   action paste:
     send pasted = readText()
+  action enter:
+    copyText("copied by Enter")
   action follow:
     follows = !follows
   action typeDraft(v: string):
@@ -53,6 +55,7 @@ fn source(copy: &str) -> String {
       button (failed(pasted) ? "Refused" : "")
 "#;
     let notes = fixture::NOTES
+        .replacen("input=typeDraft", "input=typeDraft submit=enter", 1)
         .replacen("  action typeDraft(v: string):", &calls, 1)
         .replacen("    column gap=8:\n", shown, 1);
     let calls = declared!("app.contract").lines().next().unwrap();
@@ -173,6 +176,10 @@ fn an_account_uses_the_clipboard_and_a_read_ends_with_its_login() {
         input.send(Action::Edit(field, 1, "Tea".into())).unwrap();
         show(input, pages, &mut shown, "Refused");
         assert!(sent.none());
+
+        input.send(Action::Editor(field, 1, true, None)).unwrap();
+        input.send(Action::Submit(field, 1)).unwrap();
+        assert_eq!(sent.text(), "copied by Enter");
 
         input
             .send(Action::Press(target(&shown, "Paste").unwrap()))

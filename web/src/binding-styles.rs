@@ -418,15 +418,15 @@ impl Site<'_> {
         };
         // A direct padding or margin slot needs finite stops. A computed length
         // can use the numeric printer after that check.
-        // In a shared body, so can each other style with a unit.
-        let unit = || {
-            use crate::projection::styles::Printer::{Length, Percent, Px};
+        // In a shared body, so can each other style that takes a number.
+        let number = || {
+            use crate::projection::styles::Printer::{Length, Number, Percent, Px};
             matches!(
                 disposition(style),
-                Disposition::Print(Length | Percent | Px)
+                Disposition::Print(Length | Number | Percent | Px)
             )
         };
-        if spacing(style) || scope.component_def.is_some() && unit() {
+        if spacing(style) || scope.component_def.is_some() && number() {
             style_scope.numeric_style = Some(style);
         }
         if plan.facts.motion.enabled()
@@ -517,7 +517,7 @@ impl Site<'_> {
             })
         };
         let css = if let Some(dyn_css) =
-            crate::component_factories::dynamic_style(plan, b, scope, &mut leaf)?
+            crate::component_factories::prop_tint(plan, b, scope, &mut leaf)?
         {
             dyn_css
         } else if let Some(stops) = stops {

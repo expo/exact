@@ -51,7 +51,10 @@ mod http_agent;
 mod idle;
 pub mod keymap;
 pub mod keys;
-#[cfg(all(target_os = "linux", feature = "queries"))]
+#[cfg(any(
+    feature = "linked-queries",
+    all(target_os = "linux", feature = "queries")
+))]
 pub mod live;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "local")))]
 pub mod local;

@@ -89,6 +89,8 @@ impl Load {
                 let source = self.source.trim_start_matches(raster::ICON);
                 let own = cfg!(feature = "providers") && api::own_file(source)
                     || cfg!(feature = "reads") && source.starts_with(api::SOURCE_PICTURE);
+                #[cfg(feature = "clipboard-paste")]
+                let own = own || api::pasted::names(source);
                 let still = match own {
                     true => api::own_still(&bytes, self.cover),
                     false => api::still(&bytes, self.cover),
