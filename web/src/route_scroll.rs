@@ -116,7 +116,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     *plan.facts.scroll_retention.get_or_init(|| {
         plan.facts.cold_region.is_none()
             && crate::routes::joined(plan)
-            && (crate::routes::split::selected(plan) || !crate::regions::eligible(plan))
+            && (plan.facts.split_navigation || !crate::regions::eligible(plan))
             && crate::routes::multiple_roots(plan)
             && !plan.scroll_sites().automatic.is_empty()
             && (0..plan.regions.len()).any(|i| entries(plan, RegionsId(i as u32), true).is_some())

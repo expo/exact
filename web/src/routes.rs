@@ -1009,12 +1009,11 @@ pub(crate) fn tab_contexts(plan: &Plan) -> bool {
 }
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
-    let (root, _) = plan
-        .nodes_at(None, None)
-        .next()
-        .ok_or("route landing needs a root node")?;
+    let first = plan.nodes_at(None, None).next();
+    let (root, _) = first.ok_or("route landing needs a root node")?;
     let root = format!("r.querySelector('[data-k=n{root}]')");
     let adaptive = !plan.route_splits.is_empty();
+    let split = plan.facts.split_navigation;
     let frames = plan
         .nodes
         .iter()
@@ -1025,7 +1024,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let query = |selector: &str| format!("r.querySelector(`{selector}`)||{root}");
     let key = r#"[data-k$=',"${visit[0]}:0"]]']"#;
     let pane = match frames.as_slice() {
-        _ if adaptive => query(r#"[data-exact-visit="${visit[0]}"]"#),
+        _ if split && adaptive => query(r#"[data-exact-visit="${visit[0]}"]"#),
         [] => root,
         [frame] => query(&format!("{key}{frame}")),
         _ => query(&format!("{key}:is({})", frames.join(","))),
@@ -1061,9 +1060,10 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     source = select_template(&source, "overlay-scroll", overlay);
     let framed = plan.nodes.iter().any(|node| entry_frame(plan, &node));
     // A list beside its detail is not on top.
-    let hidden = pick(split::selected(plan), ":not([data-route-top=false] *)");
+    let hidden = pick(split, ":not([data-route-top=false] *)");
     let headings = format!("' :is(h1,h2,h3,h4,h5,h6,[role=heading]){hidden}'");
     source = source.replace("/*headings*/", &headings);
+    source = select_template(&source, "arrival-header", split || !adaptive);
     let pane_frames = pane_frames(plan);
     let frame = choose(pane_frames, "data-route-pane", "data-route-frame");
     source = source.replace("/*frame*/", frame);
@@ -1204,7 +1204,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let width = pick(split::bound(plan), ":not([data-route-width])");
     let exclude = choose(adaptive, ":not([data-route-list])", width);
     let covered = format!("[data-route-top=false]{exclude}");
-    let cover = pick(split::selected(plan), format!(",{covered},{covered} *"));
+    let cover = pick(split, format!(",{covered},{covered} *"));
     crate::bindings::hooks(
         &source,
         &[
