@@ -2,14 +2,25 @@ package exact.android
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
-import exact.modules.exact_vision.FaceReader
+import exact.android.app.Answer
+import exact.android.app.Arguments
+import exact.android.images.AppFiles
+import exact.modules.exact_vision.invokeExact
+import exact.modules.exact_vision.PictureReader
 import exact.modules.exact_vision.canReadPicture
 import exact.modules.exact_vision.eyeProbability
 import exact.modules.exact_vision.faceMeasurement
 import exact.modules.exact_vision.detectFaces
+import exact.modules.exact_vision.cropImage
+import exact.modules.exact_vision.VisionBox
+import java.io.DataInputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -18,7 +29,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 import kotlin.math.abs
 
-// Run off main with the visitor fixture's generated bindings. Put wall.png, oversize.png
+// Run off main with the visitor bindings, AppFiles and loopback HTTP enabled. Put wall.png, oversize.png
 // (a blank 16000×9000 one-bit PNG) and the public-domain 512 px portrait in files/data.
 // Save https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut as portrait.png.
 internal suspend fun readFaces(app: android.content.Context) {
@@ -33,6 +44,8 @@ internal suspend fun readFaces(app: android.content.Context) {
     file.outputStream().use { turned.compress(Bitmap.CompressFormat.JPEG, 98, it) }
     ExifInterface(file.path).apply {
         setAttribute(ExifInterface.TAG_ORIENTATION, "6")
+        setAttribute(ExifInterface.TAG_GPS_LATITUDE, "45/1,0/1,0/1")
+        setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N")
         saveAttributes()
     }
     val context = ExactModuleContext(app)
@@ -53,9 +66,9 @@ internal suspend fun readFaces(app: android.content.Context) {
         session.close()
         val stopped = runCatching { detectFaces(call, path, null) }.exceptionOrNull()
         check(stopped is CancellationException) { "Closed session returned $stopped" }
-        val closed = FaceReader()
+        val closed = PictureReader()
         closed.close()
-        check(runCatching { closed.read(context, path, 1) }.exceptionOrNull() is CancellationException)
+        check(runCatching { closed.read(context) { Unit } }.exceptionOrNull() is CancellationException)
         for (value in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
             check(eyeProbability(value) == null)
             check(runCatching { faceMeasurement(value) }.exceptionOrNull() is IllegalArgumentException)
@@ -74,6 +87,7 @@ internal suspend fun readFaces(app: android.content.Context) {
         }
         val front = read("portrait.png")
         val rotated = read("turned.jpg")
+        checkUpload(app, context, file, rotated.faces.single().boundingBox)
         for (page in listOf(front, rotated)) {
             check(page.width == 512.0 && page.height == 512.0)
             val face = page.faces.single()
@@ -123,4 +137,122 @@ internal suspend fun readFaces(app: android.content.Context) {
     } finally {
         context.retire()
     }
+}
+
+private suspend fun checkUpload(app: android.content.Context, context: ExactModuleContext, file: File, box: VisionBox) {
+    val image = "app:/data/${file.name}"
+    fun saved(path: String): File {
+        check(path.startsWith("app:/tmp/picked/"))
+        return checkNotNull(AppFiles.forApp(app.filesDir, app.cacheDir).path(path)).toFile()
+    }
+    val args = Answer().apply {
+        list(listOf(box), 1) {
+            record(2) {
+                record(4) {
+                    number(box.height)
+                    number(box.width)
+                    number(box.x)
+                    number(box.y)
+                }
+                text(image)
+            }
+        }
+    }
+    val reply = invokeExact(context, "cropImage", args.finish(), { _, _, _, _ -> error("command") }) { _, _ -> error("stream") }
+    val path = Arguments(reply).text()
+    val server = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+    server.use {
+        val received = CompletableFuture.supplyAsync {
+            server.soTimeout = 10000
+            server.accept().use { socket ->
+                socket.soTimeout = 10000
+                val input = DataInputStream(socket.getInputStream())
+                var line = input.readLine()
+                check(line == "PUT /visitor HTTP/1.1")
+                var length = 0
+                while (true) {
+                    line = input.readLine() ?: error("Incomplete request")
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-Length:", ignoreCase = true)) length = line.substringAfter(':').trim().toInt()
+                }
+                val body = ByteArray(length)
+                input.readFully(body)
+                socket.getOutputStream().write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
+                body
+            }
+        }
+        val pngFile = saved(path)
+        val put = URL("http://127.0.0.1:${server.localPort}/visitor").openConnection() as HttpURLConnection
+        try {
+            put.requestMethod = "PUT"
+            put.doOutput = true
+            put.readTimeout = 10000
+            put.setFixedLengthStreamingMode(pngFile.length())
+            put.outputStream.use { out -> pngFile.inputStream().use { it.copyTo(out) } }
+            check(put.responseCode == 204)
+        } finally {
+            put.disconnect()
+        }
+        val bytes = received.get(15, TimeUnit.SECONDS)
+        check(bytes.take(8) == listOf<Byte>(-119, 80, 78, 71, 13, 10, 26, 10))
+        check(!bytes.toString(Charsets.ISO_8859_1).contains("eXIf"))
+        val png = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        check(png.width == box.width.toInt() && png.height == box.height.toInt())
+        val raw = BitmapFactory.decodeFile(file.path)
+        for (x in listOf(0, png.width - 1)) for (y in listOf(0, png.height - 1)) {
+            val expected = raw.getPixel(box.y.toInt() + y, raw.height - 1 - box.x.toInt() - x)
+            check(png.getPixel(x, y) == expected)
+        }
+    }
+    val clipped = saved(cropImage(context, image, VisionBox(-1.0, 510.5, 3.1, 10.0)))
+    BitmapFactory.decodeFile(clipped.path).also { check(it.width == 3 && it.height == 2) }
+    for (x in listOf(0.0, 512.0)) {
+        val bad = runCatching { cropImage(context, image, VisionBox(x, 0.0, x, 1.0)) }.exceptionOrNull()
+        check(bad is ExactCallFailure && bad.code == "invalidArgument")
+    }
+    val sample = File(file.parentFile, "sample.jpg")
+    val camera = BitmapFactory.decodeFile(file.path)
+    sample.outputStream().use {
+        Bitmap.createBitmap(camera, 0, 0, 410, 300).compress(Bitmap.CompressFormat.JPEG, 98, it)
+    }
+    for (orientation in 1..8) {
+        ExifInterface(sample.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+            saveAttributes()
+        }
+        val upright = ImageDecoder.decodeBitmap(ImageDecoder.createSource(sample)) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val session = ExactModuleContext(app)
+        val output = saved(cropImage(session, "app:/data/sample.jpg", box))
+        val actual = BitmapFactory.decodeFile(output.path)
+        for (x in listOf(0, actual.width - 1)) for (y in listOf(0, actual.height - 1)) {
+            check(actual.getPixel(x, y) == upright.getPixel(box.x.toInt() + x, box.y.toInt() + y)) {
+                "EXIF $orientation at $x,$y"
+            }
+        }
+        session.close()
+        check(!output.exists())
+    }
+    val large = File(file.parentFile, "large.jpg")
+    val pixels = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888)
+    large.outputStream().use { pixels.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    pixels.recycle()
+    val before = android.os.Debug.getNativeHeapAllocatedSize()
+    val done = AtomicBoolean()
+    val peak = CompletableFuture.supplyAsync {
+        var high = before
+        do {
+            high = maxOf(high, android.os.Debug.getNativeHeapAllocatedSize())
+            Thread.yield()
+        } while (!done.get())
+        high - before
+    }
+    val small = try {
+        saved(cropImage(context, "app:/data/large.jpg", box))
+    } finally {
+        done.set(true)
+    }
+    check(peak.get(5, TimeUnit.SECONDS) < 4000 * 3000 * 4)
+    check(BitmapFactory.decodeFile(small.path).width == box.width.toInt())
 }

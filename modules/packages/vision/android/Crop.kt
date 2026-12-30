@@ -1,0 +1,132 @@
+package exact.modules.exact_vision
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
+import android.media.ExifInterface
+import exact.android.ExactCallFailure
+import exact.android.ExactModuleContext
+import java.io.File
+import java.io.FileDescriptor
+import java.util.UUID
+import java.util.concurrent.CancellationException
+import kotlin.math.ceil
+import kotlin.math.floor
+
+private fun VisionBox.clip(w: Int, h: Int): Rect {
+    val left = maxOf(0.0, x)
+    val top = maxOf(0.0, y)
+    val right = minOf(w.toDouble(), x + width)
+    val bottom = minOf(h.toDouble(), y + height)
+    if (!(left < right && top < bottom)) {
+        throw ExactCallFailure("invalidArgument", "Choose a nonempty crop that overlaps the upright picture.")
+    }
+    return Rect(floor(left).toInt(), floor(top).toInt(), ceil(right).toInt(), ceil(bottom).toInt())
+}
+
+@Suppress("DEPRECATION") // The one-argument overload requires Android 12.
+private fun region(fd: FileDescriptor, box: VisionBox): Bitmap {
+    val orientation = ExifInterface(fd).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
+    val decoder = BitmapRegionDecoder.newInstance(fd, false)
+    try {
+        val w = decoder.width
+        val h = decoder.height
+        if (w.toLong() * h !in 1L..128_000_000L) throw invalid()
+        val side = maxOf(w, h)
+        val swap = orientation in 5..8
+        val width = scaled(if (swap) h else w, side)
+        val height = scaled(if (swap) w else h, side)
+        val crop = box.clip(width, height)
+
+        // Map the upright edges back to the encoded picture before allocating pixels.
+        val upright = Matrix().apply {
+            setRotate(when (orientation) {
+                3, 4 -> 180f
+                5, 6 -> 90f
+                7, 8 -> -90f
+                else -> 0f
+            })
+            if (orientation in listOf(2, 4, 5, 7)) postScale(-1f, 1f)
+        }
+        val bounds = RectF(0f, 0f, w.toFloat(), h.toFloat())
+        upright.mapRect(bounds)
+        val encoded = RectF(crop)
+        Matrix().apply {
+            upright.invert(this)
+            preTranslate(bounds.left, bounds.top)
+            preScale(bounds.width() / width, bounds.height() / height)
+            mapRect(encoded)
+        }
+        val area = Rect()
+        encoded.roundOut(area)
+        if (!area.intersect(0, 0, w, h)) throw invalid()
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = Integer.highestOneBit(maxOf(1, side / 4096))
+        }
+        // JPEG interpolates chroma between adjacent columns. Keep the neighbours
+        // while decoding so the last column has the same colour as the full photo.
+        val padded = Rect(area)
+        if (options.inSampleSize == 1) {
+            padded.left = maxOf(0, area.left - 2)
+            padded.right = minOf(w, area.right + 2)
+        }
+        val raw = decoder.decodeRegion(padded, options) ?: throw invalid()
+        val left = area.left - padded.left
+        val columns = raw.width - left - (padded.right - area.right)
+        try {
+            upright.postScale(
+                crop.width().toFloat() / (if (swap) raw.height else columns),
+                crop.height().toFloat() / (if (swap) columns else raw.height),
+            )
+            return Bitmap.createBitmap(raw, left, 0, columns, raw.height, upright, true)
+                .also { if (it !== raw) raw.recycle() }
+        } catch (error: Throwable) {
+            raw.recycle()
+            throw error
+        }
+    } finally {
+        decoder.recycle()
+    }
+}
+
+private class Crops : AutoCloseable {
+    private val files = mutableListOf<File>()
+    private var closed = false
+
+    @Synchronized fun keep(file: File) {
+        if (closed) throw CancellationException()
+        files.add(file)
+    }
+
+    @Synchronized override fun close() {
+        closed = true
+        files.forEach { it.delete() }
+    }
+}
+
+internal suspend fun cropImage(context: ExactModuleContext, image: String, crop: VisionBox): String =
+    context.reader().read(context) {
+        val app = context.active()
+        val crops = context.service(Crops::class.java) { Crops() }
+        val bitmap = context.withPicture(image) { fd, _ -> region(fd, crop) }
+        try {
+            val path = "app:/tmp/picked/${UUID.randomUUID()}.png"
+            val file = AppFiles.forApp(app.filesDir, app.cacheDir).target(path)?.toFile()
+                ?: throw ExactCallFailure("OperationError", "Could not create the crop.")
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                context.active()
+                crops.keep(file)
+                path
+            } catch (e: Exception) {
+                file.delete()
+                if (e is CancellationException) throw e
+                throw ExactCallFailure("OperationError", "Could not save the crop.", e)
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
