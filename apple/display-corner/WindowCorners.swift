@@ -4,14 +4,22 @@ import UIKit
 // part of the window, and the window can change shape without a resize.
 @available(iOS 26.0, *)
 private final class WindowCorners: UIView {
-  private(set) var radii: SIMD4<Float>?
+  private var radii: SIMD4<Float>?
+  private var sampling = false
+
+  func sample() -> SIMD4<Float>? {
+    sampling = true
+    layoutIfNeeded()
+    sampling = false
+    return radii
+  }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     func radius(_ corner: UIRectCorner) -> Float { Float(effectiveRadius(corner: corner)) }
     let next = SIMD4(radius(.topLeft), radius(.topRight), radius(.bottomRight), radius(.bottomLeft))
     if radii != next {
-      if radii != nil { (superview as? SessionView)?.scheduleViewportUpdate() }
+      if !sampling, radii != nil { (superview as? SessionView)?.scheduleViewportUpdate() }
       radii = next
     }
   }
@@ -32,10 +40,9 @@ private final class WindowCorners: UIView {
     host.addSubview(probe)
     probe.setNeedsLayout()
   }
-  probe.layoutIfNeeded()
+  guard let r = probe.sample() else { return 0 }
   let frame = host.bounds
   let origin = host.contentRect.origin
-  guard let r = probe.radii else { return 0 }
   return exact_session_window_corners(
     session, Float(frame.minX - origin.x), Float(frame.minY - origin.y), Float(frame.width),
     Float(frame.height), r.x, r.y, r.z, r.w)

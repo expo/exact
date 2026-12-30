@@ -1145,7 +1145,10 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
-    s.archive_plan.mac_margins &= !matches!(session, Session::Origin | Session::Account);
+    if matches!(session, Session::Origin | Session::Account) {
+        s.archive_plan.mac_margins = false;
+        s.window_corners = false;
+    }
     s.viewport = s.archive_plan.mac_margins
         || s.page_zoom
         || s.system_scheme

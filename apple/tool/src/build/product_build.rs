@@ -254,10 +254,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         owner.element_scroll = !canvas && (owner.element_scroll || reloadable && origin.is_none());
         let display_corner = enabled(exact_core_plan::uses_display_corner);
         sources.swift(display_corner, "display-corner/DisplayCorner");
-        let window_corners = enabled(selection::window_corners);
-        sources.swift(window_corners, "display-corner/WindowCorners");
         hooks.viewport = is_resident
-            || window_corners
             || display_corner
             || selection::viewport(&plan)
             || fold_env
@@ -280,6 +277,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
+        // A safe-area session can draw concentric cards without reading the window.
+        sources.swift(
+            hooks.viewport && enabled(selection::window_corners),
+            "display-corner/WindowCorners",
+        );
         if fold_env {
             sources.push(root().join("apple/fold/FoldHost.swift"));
             let preferences = enabled(selection::viewport_preferences);

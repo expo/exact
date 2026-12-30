@@ -37,6 +37,7 @@ final class SceneAdmissionObserver {
   private var materialChanges = 0
   private var pairSteps = 0
   private var windowCorners = [[CGFloat]]()
+  private var cornerRescheduled: Bool?
   private var groupReads = 0
   private var innerHits = [Bool]()
   private var openedAlert = false
@@ -154,6 +155,15 @@ final class SceneAdmissionObserver {
       if windowCorners.count < 3 {
         move.sendActions(for: .touchUpInside)
       } else {
+        #if VIEWPORT
+          // A synchronous resize reads the new radii during the pending pass.
+          session.bounds.size.width -= 100
+          session.publishingLayout = true
+          session.viewportUpdatePending = true
+          session.publishPendingViewport()
+          session.publishingLayout = false
+          cornerRescheduled = session.viewportUpdatePending
+        #endif
         observer.write(name, controller)
         observer.link?.invalidate()
       }
@@ -518,6 +528,7 @@ final class SceneAdmissionObserver {
     ]
     if !windowCorners.isEmpty {
       row["windowCorners"] = windowCorners
+      row["cornerRescheduled"] = cornerRescheduled
     } else if CommandLine.arguments.contains("--glass-pair") {
       row["pairSteps"] = pairSteps
     } else if CommandLine.arguments.contains("--glass-group") {
