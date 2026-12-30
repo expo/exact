@@ -9,6 +9,8 @@ use exact_core::{
 };
 use exact_core_layout::{driver_all_without_inline, driver_grid_without_inline};
 
+#[path = "table_sparse_grid/anonymous.rs"]
+mod anonymous;
 #[path = "table_sparse_grid/positions.rs"]
 mod positions;
 

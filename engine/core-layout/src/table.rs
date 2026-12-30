@@ -1,7 +1,7 @@
 //! HTML table layout as one CSS Grid (LLP 1153 D7.3), mirroring `kernel/src/style/table.rs`
 //! and `kernel/src/layout/table.rs` inside `CoreLayoutDriver`.
 use crate::convert::{contains_fixed, POSITION};
-use crate::{slot_key, CoreLayoutDriver};
+use crate::{slot_key, CoreLayoutDriver, NodeMeta};
 use alloc::{
     boxed::Box,
     collections::{BTreeMap, BTreeSet},
@@ -30,6 +30,11 @@ pub(crate) enum Part {
     Group,
     Row,
     Cell,
+}
+
+fn is_absolute(meta: &NodeMeta) -> bool {
+    let position = POSITION[usize::from(meta.style.position)];
+    matches!(position, Position::Absolute | Position::Fixed)
 }
 
 impl Part {
@@ -161,10 +166,9 @@ impl CoreLayoutDriver {
     }
 
     fn is_absolute(&self, part: SlotId) -> bool {
-        self.nodes.find(&slot_key(part)).is_some_and(|meta| {
-            let position = POSITION[usize::from(meta.style.position)];
-            matches!(position, Position::Absolute | Position::Fixed)
-        })
+        self.nodes
+            .find(&slot_key(part))
+            .is_some_and(|meta| is_absolute(meta))
     }
 
     fn table_context(&self, slot: SlotId) -> Option<Context> {
@@ -229,8 +233,8 @@ impl CoreLayoutDriver {
         None
     }
 
-    /// Whether a containing block of `table`, or one further up, is a flex container, a grid
-    /// or a cell.
+    /// Whether a containing block of `table`, or one further up, is a flex container, a grid,
+    /// or a cell, also an anonymous one.
     fn is_nested(&self, table: SlotId) -> bool {
         let meta = |slot| self.nodes.find(&slot_key(slot));
         core::iter::successors(meta(table), |child| {
@@ -245,7 +249,18 @@ impl CoreLayoutDriver {
         .any(|meta| {
             meta.kind == LayoutKind::TableCell
                 || matches!(meta.style.display, CoreDisplay::Flex | CoreDisplay::Grid)
+                || self.fills_anonymous_cell(meta)
         })
+    }
+
+    /// Whether a box is a part of a table that is laid out as a block in an anonymous cell.
+    fn fills_anonymous_cell(&self, meta: &NodeMeta) -> bool {
+        let part = matches!(Part::of(meta.kind), Some(part) if part != Part::Table);
+        let in_table =
+            |up| self.table_context(up) == Some(Context::Table) || self.table_of(up).is_some();
+        part && !is_absolute(meta)
+            && meta.style.written(StylePropId::DISPLAY)
+            && meta.parent.is_some_and(in_table)
     }
 
     /// A box's display or what it contains has changed, and with it what is nested in it.
@@ -488,10 +503,7 @@ impl CoreLayoutDriver {
     }
 
     /// The nearest box with a slot that `meta` is placed in, and its offset there.
-    pub(crate) fn placement_past_tables(
-        &self,
-        meta: &crate::NodeMeta,
-    ) -> (Option<NodeKey>, LayoutPoint) {
+    pub(crate) fn placement_past_tables(&self, meta: &NodeMeta) -> (Option<NodeKey>, LayoutPoint) {
         let (mut parent, mut at) = (meta.placed_parent, meta.placed_offset);
         if !cfg!(exact_grid_solver) {
             return (parent, at);
