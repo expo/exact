@@ -124,6 +124,7 @@ routes nav:
   docsLearnGames3dDrawARippleAtAWorldPosition "/docs/learn/games-3d/draw-a-ripple-at-a-world-position" render=build
   docsLearnGames3dShareOneMeshBetweenNearAndDistantViews "/docs/learn/games-3d/share-one-mesh-between-near-and-distant-views" render=build
   docsLearnGames3dBakeAModelExport "/docs/learn/games-3d/bake-a-model-export" render=build
+  docsLearnGames3dKeepAModels2kTextures "/docs/learn/games-3d/keep-a-models-2k-textures" render=build
   docsLearnGames3dConvertACreatorsGlbWhileTheGameRuns "/docs/learn/games-3d/convert-a-creators-glb-while-the-game-runs" render=build
   docsLearnGames3dPackStaticMeshesForDelivery "/docs/learn/games-3d/pack-static-meshes-for-delivery" render=build
   docsLearnGames3dCatchACharacterWalkingInPlace "/docs/learn/games-3d/catch-a-character-walking-in-place" render=build
