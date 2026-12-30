@@ -568,6 +568,57 @@ pub unsafe extern "C" fn exact_app_module_emit(
     deliver_module(raw, package, name, body, len, false)
 }
 
+/// # Safety
+/// The caller owns the session and lends a JSON record and two ticket bounds for this turn.
+#[cfg(any(not(exact_core_product), exact_push_wakes))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_push_wake(
+    raw: *mut c_void,
+    body: *const u8,
+    len: usize,
+    first: &mut u64,
+    end: &mut u64,
+) -> bool {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_mut() => false);
+    let settle = session.settler();
+    let_or_return!(Some(loaded) = session.engine.as_mut() => false);
+    *first = loaded.engine.next_ticket();
+    let result = loaded.engine.module_wake(
+        exact_core_plan::NOTIFICATIONS_PACKAGE,
+        "pushmessage",
+        |plan, ty| event_value(plan, ty, body, len),
+    );
+    *end = loaded.engine.next_ticket();
+    settle(loaded);
+    result == Verdict::Accepted
+}
+
+/// # Safety
+/// The bounds must come from exact_push_wake on this live session.
+#[cfg(any(not(exact_core_product), exact_push_wakes))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_push_pending(raw: *mut c_void, first: u64, end: u64) -> bool {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => false);
+    session
+        .engine
+        .as_ref()
+        .is_some_and(|loaded| loaded.engine.sends_pending(first..end))
+}
+
+unsafe fn event_value(
+    plan: &Plan,
+    ty: exact_plan::TypesId,
+    body: *const u8,
+    len: usize,
+) -> Option<Value> {
+    let shape = Shape::from_plan(plan, ty).ok()?;
+    if body.is_null() {
+        return None;
+    }
+    let text = std::str::from_utf8(std::slice::from_raw_parts(body, len)).ok()?;
+    exact_js_value::from_json_text(text, &shape).ok()
+}
+
 unsafe fn deliver_module(
     raw: *mut c_void,
     package: *const std::ffi::c_char,
@@ -586,14 +637,7 @@ unsafe fn deliver_module(
     let result = loaded
         .engine
         .module_delivery(package, name, activation, |plan, ty| {
-            let shape = Shape::from_plan(plan, ty).ok()?;
-            let bytes = if len == 0 {
-                &[]
-            } else {
-                std::slice::from_raw_parts(body, len)
-            };
-            let text = std::str::from_utf8(bytes).ok()?;
-            exact_js_value::from_json_text(text, &shape).ok()
+            event_value(plan, ty, body, len)
         });
     settle(loaded);
     result == Verdict::Accepted

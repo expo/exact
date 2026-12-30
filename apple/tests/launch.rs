@@ -495,3 +495,21 @@ fn the_first_window_adopts_the_windowless_session_once() {
         assert!(String::from_utf8_lossy(&seeded.stdout).contains(failure));
     }
 }
+
+#[test]
+fn silent_pushes_finish_once_for_their_own_sends_or_deadline() {
+    let delegate = include_str!("../../modules/packages/notifications/swift/PushWake.swift")
+        .replace("import UIKit", "import Foundation")
+        .replace("DispatchTime.now() + 25", "DispatchTime.now() + 0.2");
+    let probe = include_str!("screen/Push.swift");
+    let output = compile_and_run(
+        "push-wake",
+        &[("Push.swift", probe), ("Delegate.swift", &delegate)],
+        &["-parse-as-library"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

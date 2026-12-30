@@ -385,7 +385,9 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let clicks = local::notification_clicks(plan);
-    let message = if clicks && !matches!(target, "ios" | "macos" | "web") {
+    let message = if local::push_messages(plan) && target != "ios" {
+        local::PUSH_MESSAGE_REFUSAL.into()
+    } else if clicks && !matches!(target, "ios" | "macos" | "web") {
         format!("Remove notificationclick on {target}. Use tapUrl on Android and Linux. iOS, macOS and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())

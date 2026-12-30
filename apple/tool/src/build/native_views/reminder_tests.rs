@@ -425,14 +425,35 @@ fn only_declared_push_buttons_link_their_sender() {
 }
 
 #[test]
-fn remote_notification_follows_the_mode_or_the_root_event() {
+fn remote_notification_requires_the_grant_and_mode_for_a_root_wake() {
     use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
     use exact_apple_stamp::SdkTarget;
     let app = tempfile::tempdir().unwrap();
     let path = app.path().join("app.json");
     let mut doc = serde_json::json!({"app":{"id":"org.example.sync","name":"Sync"},"grants":["notifications.push"]});
-    let base = contract::compile("component App:\n  view:\n    text \"Sync\"\n").unwrap();
-    let mut builder = exact_plan::builder::PlanBuilder::from_plan(base);
+    let plain = contract::compile("component App:\n  view:\n    text \"Sync\"\n").unwrap();
+    let entry = root().join("modules/packages/notifications/tests/wake/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let [event] = plan.module_events.as_slice() else {
+        panic!()
+    };
+    assert_eq!(
+        (plan.str(event.raised), event.hold, event.budget),
+        ("wake", 1, 25000)
+    );
+    for host in ["macos", "android", "web", "linux", "windows"] {
+        let Err(error) = contract::compile_path_ported_for_target(&entry, host) else {
+            panic!("pushmessage was accepted on {host}")
+        };
+        assert!(
+            format!("{error:?}").contains("pushmessage"),
+            "{host}: {error:?}"
+        );
+    }
     let check = |plan: &Plan, doc: &serde_json::Value, enabled: bool| {
         fs::write(&path, doc.to_string()).unwrap();
         let packages = ios(plan, app.path()).unwrap();
@@ -451,27 +472,28 @@ fn remote_notification_follows_the_mode_or_the_root_event() {
         );
         assert_eq!(signing.plist(false).contains("aps-environment"), enabled);
     };
-    check(builder.plan(), &doc, false);
+    check(&plain, &doc, false);
     doc["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
-    check(builder.plan(), &doc, true);
-    doc["host"]["ios"]["backgroundModes"] = serde_json::json!([]);
-    builder.module_event(
-        ("", exact_pkg_notifications::PACKAGE_ID),
-        "pushmessage",
-        exact_plan::ActionsId(0),
-        "wake",
-        1,
-        25000,
-    );
-    check(builder.plan(), &doc, true);
-    doc["grants"] = serde_json::json!([]);
-    fs::write(path, doc.to_string()).unwrap();
-    let errors = ios(builder.plan(), app.path()).err().unwrap();
-    assert!(format!("{errors:?}").contains("notifications.push"));
-    let errors = crate::admit_ios_plan(builder.plan(), app.path(), false).unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|e| e.message.contains("notifications.push")));
+    check(&plain, &doc, true);
+    check(&plan, &doc, true);
+    let errors = crate::admit_ios_plan(&plan, app.path(), true).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("pushmessage")));
+    for missing in ["notifications.push", "remote-notification"] {
+        let mut broken = doc.clone();
+        if missing == "notifications.push" {
+            broken["grants"] = serde_json::json!([]);
+        } else {
+            broken["host"]["ios"]["backgroundModes"] = serde_json::json!([]);
+        }
+        fs::write(&path, broken.to_string()).unwrap();
+        let errors = ios(&plan, app.path()).err().unwrap();
+        assert!(format!("{errors:?}").contains(missing), "{errors:?}");
+        let errors = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(missing)),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

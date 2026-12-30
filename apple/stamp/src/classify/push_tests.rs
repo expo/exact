@@ -38,9 +38,11 @@ fn remote_notification_links_the_app_with_or_without_a_swift_provider() {
         1,
         25000,
     );
+    doc["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
+    write(&doc);
     let event = classify_compiled(
         &req,
-        plain.manifest,
+        contract::Manifest::read(app_dir).unwrap(),
         PortCompiled::Ordinary(builder.plan().clone(), plain.map),
         vec![],
     )

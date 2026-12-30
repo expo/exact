@@ -83,6 +83,15 @@ pub fn check_ios_product(
         refusals.push(app_error(Some(key), message, None));
     }
     let standalone = !is_origin && !canvas && !has_world;
+    if modules::push_messages(plan)
+        && (!standalone || exact_apple_stamp::plist::supports_multiple_scenes(plan))
+    {
+        refusals.push(app_error(
+            Some(modules::PUSH_MESSAGE.into()),
+            modules::PUSH_MESSAGE_REFUSAL.into(),
+            None,
+        ));
+    }
     if release || !standalone || build::widgets::alarms::other_widgets(&manifest) {
         if let Err(message) = classify::alarm_countdown(app_dir, plan, false) {
             refusals.push(app_error(Some("local/alarms".into()), message, None));

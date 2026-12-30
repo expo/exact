@@ -748,6 +748,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         Ok(changed)
     }
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn sends_pending(&self, tickets: core::ops::Range<u64>) -> bool {
+        self.data().is_some_and(|book| book.sends_pending(tickets))
+    }
+
     /// The ticket of the next request. Tickets count up.
     pub fn next_ticket(&self) -> u64 {
         self.data().map_or(0, |data| data.next_ticket())

@@ -168,6 +168,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
         (plan.module_emissions, "exact_module_emissions"),
+        (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
         (plan.app_download, "exact_app_download"),
         (plan.app_socket, "exact_app_socket"),
@@ -604,6 +605,7 @@ pub struct UIKitFeatures {
     /// The app saves values for its widgets from the displayed session.
     pub widget_values: bool,
     pub(super) app_intents: bool,
+    pub(super) push_wakes: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).

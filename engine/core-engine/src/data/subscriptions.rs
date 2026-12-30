@@ -321,6 +321,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.module_delivery(package, name, true, decode)
     }
 
+    /// Bracket a wake with next_ticket() so unrelated reads and sends cannot extend it.
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    pub fn sends_pending(&self, tickets: core::ops::Range<u64>) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.sends_pending(tickets))
+    }
+
     /// A host wake may run while hidden. It never grants user activation.
     pub fn module_wake(
         &mut self,

@@ -35,7 +35,7 @@ impl Packages {
             && !self.mac_viewers && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
-            && !self.reminder_paths && !self.notification_shows
+            && !self.reminder_paths && !self.notification_shows && !self.push_wakes
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
             && !self.has_module("ExactCalls")

@@ -452,8 +452,10 @@ pub fn ios_remote_notification(manifest: &Value, plan: &exact_plan::Plan) -> Res
     if event && !approves(manifest, "notifications.push") {
         return Err("Add notifications.push to app.json grants or remove pushmessage.".into());
     }
-    Ok(event
-        || (requests_remote_notification(manifest) && approves(manifest, "notifications.push")))
+    if event && !requests_remote_notification(manifest) {
+        return Err("Add remote-notification to host.ios.backgroundModes in app.json or remove pushmessage.".into());
+    }
+    Ok(requests_remote_notification(manifest) && approves(manifest, "notifications.push"))
 }
 
 pub fn requests_remote_notification(manifest: &Value) -> bool {

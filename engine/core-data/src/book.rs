@@ -520,6 +520,13 @@ book! {
         }
     }
 
+    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    fn sends_pending(&self, tickets: core::ops::Range<u64>) -> bool {
+        tickets.into_iter().any(|ticket| {
+            matches!(self.live.get(&ticket), Some((_, Target::Mutation { .. })))
+        })
+    }
+
     /// The ticket of the next request.
     fn next_ticket(&self) -> u64 {
         self.next

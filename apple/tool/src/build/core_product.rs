@@ -267,6 +267,7 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.select_vector_features(plan);
+        self.config.uikit.push_wakes = exact_module_schema::local::push_messages(plan);
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
         self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
         self.config.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
@@ -361,6 +362,7 @@ impl Selected {
             && !self.config.playback.needs_own_app()
             && (!standalone || self.config.data_actor.is_empty())
             && (!standalone || self.config.event_streams.is_empty())
+            && !self.config.uikit.push_wakes
             && !self.uses_local_provider(plan)
             && !self.config.field_decorations
             && !self.config.inline_atoms
@@ -870,7 +872,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             tier2_stress_lab: self.has_tier2_stress_lab(),
             text_root: self.text_root,
             host_requires_std,
-            app_modules: self.packages.calls,
+            app_modules: self.packages.calls || self.config.uikit.push_wakes,
             app_module_views: self.packages.local_views(),
             bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,
             ..self.config.clone()
