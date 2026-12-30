@@ -61,7 +61,11 @@ fn a_struct_per_shape_in_declaration_order() {
     .map(|f| to.find(f).unwrap())
     .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    assert!(to.contains("like_count: ContractValue::from_value(&fields[2])?,"));
+    let read = to
+        .find("let field2 = ContractValue::from_value(&fields[2])?;")
+        .unwrap();
+    let build = to.find("Some(Self {").unwrap();
+    assert!(read < build && to[build..].contains("like_count: field2,"));
 }
 
 #[test]

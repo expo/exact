@@ -488,7 +488,7 @@ pub(super) fn link(
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
     let mut libraries = Vec::new();
-    for library in &stage.libraries {
+    for (_, library) in &stage.libraries {
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();

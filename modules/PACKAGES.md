@@ -3361,7 +3361,7 @@ On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declare
 person taps the reminder. The path reaches the running app as an external
 navigation, or starts the app there. If the installed version no longer has
 the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
-[run an action](#hear-a-reminder-tap) on iOS, macOS and Android. On iOS, macOS, Android and Linux the path can end in a section of
+[run an action](#hear-a-reminder-tap). On iOS, macOS, Android and Linux the path can end in a section of
 the page, as in `tapUrl="/notes/1#tasks"`.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
@@ -3439,8 +3439,10 @@ open the app directly at the path. This requires xdg-desktop-portal
 1.20 or later. Each click target works once and expires after seven days
 or when the desktop clears the user runtime directory. The installed app
 keeps up to 128 of the newest targets across exits. If an upgrade removed the
-destination, the app launches at its start page. On exit, the app withdraws
-reminders without a destination and all reminders from uninstalled builds.
+destination, the app launches at its start page. Without `tapUrl`, a click
+[runs an action](#hear-a-reminder-tap) under the same rules. On exit, the app
+withdraws reminders whose click does neither and all reminders from
+uninstalled builds.
 
 To dismiss a reminder on iOS, macOS, Android or Linux, import `cancelLocal`
 from the same package and call `cancelLocal(id="review")`. It uses the same
@@ -3473,12 +3475,12 @@ and on an ordinary tap.
 | Root attribute | Host | When the handler runs |
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
-| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android and web | The person activates a local reminder without a destination |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android, Linux and web | The person activates a local reminder without a destination |
 | [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
 
 #### Hear a reminder tap
 
-On iOS, macOS, Android and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+On iOS, macOS, Android, Linux and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
@@ -3487,13 +3489,21 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. On Linux and Windows, use `tapUrl` to open a page instead.
+the action. On Windows, use `tapUrl` to open a page instead.
 
 On Android a reminder with a handler stays available after the activity
 finishes. A tap starts the app if needed and runs the action once the root
 is ready. It counts as a user action. For the example above, tapping Visitor
 gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
 The body defaults to an empty string, as do `action` and `reply` on Android.
+
+On Linux a click presents the window, even a hidden one, and gives the
+handler the same values. It counts as a user action, so the handler can
+call `copyText`. The copy needs the focus. The handler waits up to one
+second for the desktop to give it, then runs without copying. Install the Debian
+package, with xdg-desktop-portal 1.20 or later, for a click to start the app
+after exit. The action runs once the first page is up. A second click on
+the same reminder, or one after seven days, runs nothing and logs one line.
 
 In standalone iOS and macOS apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.
