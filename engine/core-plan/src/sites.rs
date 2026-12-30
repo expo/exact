@@ -724,6 +724,16 @@ fn reads_viewport(p: &Plan, r: &exact_plan::ResourcesRow, fields: &[&str]) -> bo
     p.str(r.source) == "exactViewport" && fields.iter().any(reads)
 }
 
+/// Whether a font size can follow a reference style's custom font metrics.
+pub fn scales_font(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
+    let scaled = word_test(p, |word| {
+        word.trim_start()
+            .split_once('(')
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case("-exact-scaled"))
+    });
+    move |b| b.is_style(StyleId::FontSize) && scaled(&b)
+}
+
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
     let gap = word_test(p, |word| {
@@ -848,6 +858,15 @@ pub(super) fn authored_scroller(p: &Plan, n: &NodesRow) -> bool {
             && !matches!(b.direct_text(p), Some("visible" | "hidden" | "clip"))
     }) && !clip_choice(p, n)
 }
+pub(super) fn report_scale(tag: &str) -> Option<u32> {
+    match tag {
+        "template" => Some(1),
+        "template@2x" => Some(2),
+        "template@3x" => Some(3),
+        _ => None,
+    }
+}
+
 pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     let scrolls = [NodeType::ScrollView as u8, NodeType::List as u8].contains(&n.node_type);
     if !scrolls && n.node_type != NodeType::View as u8 {
@@ -864,6 +883,11 @@ pub(super) fn view_kind(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
         }
     }
     match tag {
+        // The popover layout gives the report its own containing block, even
+        // under display:none. Only the popover property opens a window.
+        Some(tag) if cfg!(exact_out_of_flow) && report_scale(tag).is_some() => {
+            Some(LayoutKind::Popover)
+        }
         Some("dialog") if !scrolls => Some(LayoutKind::Dialog),
         _ if popover && !sticky => Some(if scrolls {
             LayoutKind::ScrollPopover

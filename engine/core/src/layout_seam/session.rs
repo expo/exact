@@ -437,7 +437,7 @@ impl SessionInputs {
         })
     }
     pub fn session(self) -> CoreSession {
-        self.with_links(Some(read_border), Some(named::NAMED_STYLES))
+        self.with_links(Some(read_border), Some(named::SCALED_STYLES))
     }
     /// Link only the readers for the plan's borders and named text styles.
     pub fn with_links(

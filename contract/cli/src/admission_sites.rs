@@ -136,6 +136,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
     let gaps_lines = exact_core_plan::gaps_lines(plan);
+    let scales_font = exact_core_plan::scales_font(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "windows" | "terminal");
@@ -160,6 +161,9 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
+            }
+            if !matches!(target, "ios" | "macos") && scales_font(b) {
+                return Some((b, crate::terminal::no_scaled_font(target)));
             }
             if corners && follows_box(&b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
@@ -583,6 +587,29 @@ fn check_window_placement(
     }
 }
 
+fn check_templates(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    if target != "ios" {
+        for (index, node) in plan.nodes.iter().enumerate() {
+            if exact_core_plan::presentation::template_scale(plan, &node).is_none() {
+                continue;
+            }
+            let site = map.and_then(|m| m.node(index));
+            let mut error = CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-tag",
+                span: site.map_or_else(Span::default, |(_, (span, _))| span),
+                message: format!("A share `template` needs standalone iOS. On `{target}`, use a visible `column` and share text where pictures are unavailable."),
+            });
+            error.file = site.map(|(file, _)| file.into());
+            errors.push(error);
+        }
+    }
+}
+
 fn check_node_features(
     plan: &Plan,
     target: &str,
@@ -660,6 +687,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(route_result_refusal(plan, target, None));
     check_window_placement(plan, target, None, &mut errors);
     check_sidebar(plan, target, None, &mut errors);
+    check_templates(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));

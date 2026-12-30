@@ -247,4 +247,190 @@ impl Lowerer<'_> {
         crate::overflow::check_clip_margin(tag, expanded)?;
         Ok(())
     }
+
+    /// Refuses children in an element that holds none.
+    pub(super) fn check_holds_children(
+        &self,
+        tag: &str,
+        t: &tags::Tag,
+        children: &[Node],
+    ) -> Result<(), LowerError> {
+        let listed = t.node_type == NodeType::Video && children.iter().all(media::is_source);
+        if !children.is_empty()
+            && t.node_type == NodeType::NativeView
+            && !self.cx.declared_views.get(tag).is_some_and(|v| v.slot)
+        {
+            return err(
+                "lower-leaf-children",
+                format!("`{tag}` cannot hold children. Add a bare `slot` line under its `view` in module.contract or put the children in a column beside it"),
+                children[0].span(),
+            );
+        }
+        if !children.is_empty() && !t.node_type.can_hold_children() && !listed {
+            return err(
+                "lower-leaf-children",
+                format!("`{tag}` cannot hold children"),
+                children[0].span(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Refuses a hit slop where the web cannot draw one.
+pub(super) fn check_hit_slop(
+    tag: &str,
+    t: &tags::Tag,
+    native_button: bool,
+    expanded: &[Attr],
+) -> Result<(), LowerError> {
+    // The web draws a hit slop as a pseudo-element, which an element the browser replaces
+    // cannot have. HTML's `button` can.
+    let replaced = matches!(
+        t.node_type,
+        NodeType::Image
+            | NodeType::TextInput
+            | NodeType::Control
+            | NodeType::Video
+            | NodeType::WebView
+    );
+    if replaced && !native_button {
+        if let Some(a) = expanded
+            .iter()
+            .find(|a| a.name.starts_with("-exact-hit-slop"))
+        {
+            let name = &a.name;
+            let message = if matches!(tag, "input" | "textarea" | "select") {
+                format!("`{name}` on `{tag}`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `{tag}` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only")
+            } else {
+                format!("`{name}` on `{tag}`: the web draws a slop as a pseudo-element, which a replaced element has none of. Put it on the box or button that holds the `{tag}`")
+            };
+            return err("lower-hit-slop", message, a.span);
+        }
+    }
+    Ok(())
+}
+
+/// Refuses what only the navigation root can say on any other element.
+pub(super) fn check_navigation_root(
+    tag: &str,
+    root: bool,
+    expanded: &[Attr],
+    span: Span,
+) -> Result<(), LowerError> {
+    let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
+    // @ref LLP 1038 D8 — only the first root selects navigation; an
+    // iframe's `navigate` is its guest's (LLP 1020.002 D2). The history
+    // swipe and the ways through history offered are the root's too
+    // (LLP 1115.000 D5.5).
+    let elsewhere = !root || !has(&["navigationKey"]) || !has(&["navigationBack"]);
+    for name in ["navigate", "historyswipe", "navigationHistory"] {
+        if (tag != "iframe" || name != "navigate") && has(&[name]) && elsewhere {
+            return err(
+                "lower-navigate-root",
+                format!(
+                    "`{name}` belongs to the navigation root (the first root, with navigationKey)"
+                ),
+                span,
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Refuses the host's states on a `run` of a paragraph, and an authored name that only
+/// lowering writes. `named` are its rows for the children it names.
+pub(super) fn check_state_parts(
+    run: bool,
+    has_state_part: bool,
+    expanded: &[Attr],
+    named: &[Attr],
+) -> Result<(), LowerError> {
+    if run && (has_state_part || !named.is_empty()) {
+        let host = |a: &&Attr| {
+            contract_syntax::state::state_of(&a.name).is_some_and(|(s, _)| {
+                matches!(s, "active" | "hover" | "focus-visible" | "has(:active)")
+            })
+        };
+        if let Some(a) = expanded.iter().chain(named).find(host) {
+            return err(
+                "lower-state-target",
+                "a state part on a run inside a paragraph: a run's press, hover and focus are its paragraph's; put the part on the paragraph or make the run a box",
+                a.span,
+            );
+        }
+    }
+    // The press's absolute opacity is lowering's, from `:active`.
+    if let Some(a) = expanded
+        .iter()
+        .find(|a| a.name == crate::states::PRESS_OPACITY_TO)
+    {
+        return err(
+            "lower-unknown-attr",
+            format!("unknown attribute `{}`: the press's opacity is `opacity` in an `:active` part, or `-exact-press-opacity`, a share of the node's own", a.name),
+            a.span,
+        );
+    }
+    Ok(())
+}
+
+/// Scale sets the resolution of the picture. Applying it as a CSS transform would
+/// scale the report a second time and change its origin.
+pub(super) fn picture_template(
+    attrs: &[Attr],
+    children: &[Node],
+    span: Span,
+    tag: &mut tags::Tag,
+) -> Result<Vec<Attr>, LowerError> {
+    let mut id = false;
+    let mut width = 0.;
+    let mut scale = None;
+    for attr in attrs {
+        match (attr.name.as_str(), &attr.value) {
+            ("id", Expr::Str(s, _)) if !id && !s.trim().is_empty() => id = true,
+            ("width", Expr::Number(n, _)) if width == 0. && (1.0..=8192.0).contains(n) => width = *n,
+            ("scale", Expr::Number(n, _)) if scale.is_none() && matches!(*n, 1.0 | 2.0 | 3.0) => scale = Some(*n as u32),
+            _ => return err("lower-attr-value", "Give a share template only a literal id, width in points (1 to 8192) and optional scale (1, 2 or 3). Style its children.", attr.span),
+        }
+    }
+    if !id || width == 0. || children.is_empty() {
+        return err(
+            "lower-attr-value",
+            "Put the report inside `template id=\"report\" width=360 scale=2:`.",
+            span,
+        );
+    }
+    if width * f64::from(scale.unwrap_or(1)) > 16384. {
+        return err(
+            "lower-attr-value",
+            "Reduce the template width or scale so the picture is at most 16384 pixels wide.",
+            span,
+        );
+    }
+    use exact_kernel_style::PropId::SemanticTag;
+    tag.fixed_props = match scale {
+        Some(2) => &[(SemanticTag, "template@2x")],
+        Some(3) => &[(SemanticTag, "template@3x")],
+        _ => &[(SemanticTag, "template")],
+    };
+    let mut out: Vec<_> = attrs
+        .iter()
+        .filter(|a| a.name != "scale")
+        .cloned()
+        .collect();
+    for (name, value) in [
+        ("position", Expr::Str("absolute".into(), span)),
+        ("left", Expr::Number(0., span)),
+        ("top", Expr::Number(0., span)),
+        ("inert", Expr::Bool(true, span)),
+        ("aria-hidden", Expr::Bool(true, span)),
+    ] {
+        out.push(Attr {
+            name: name.into(),
+            value,
+            span,
+            written: IMPLIED,
+        });
+    }
+    Ok(out)
 }

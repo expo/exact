@@ -29,6 +29,17 @@ pub struct InteractivePreview {
 
 pub struct Resident;
 impl Resident {
+    /// Previews and Canvas hosts read their plan from the stamped bundle.
+    pub fn live_server(preview: bool, draws: bool) -> Option<String> {
+        if preview || draws {
+            return None;
+        }
+        std::env::var("EXACT_IOS_LIVE_SERVER")
+            .ok()
+            .map(|url| url.trim().to_owned())
+            .filter(|url| !url.is_empty())
+    }
+
     pub(crate) fn accepts_edits(plan: &exact_plan::Plan, bundle: &Path) -> bool {
         !super::has_shader(plan)
             && !publication::supports_multiple_scenes(plan)
@@ -644,7 +655,8 @@ fn inspect(
         admission.push(message.into(), message.into());
     }
     let checks = [
-        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
+        sharing::command_refusal(plan, !canvas.drawers.is_empty(), false)
+            .or_else(|| classify::unlinked_template(plan)),
         classify::unlinked_list_strip(plan),
         classify::unlinked_list_placement(plan),
         classify::unlinked_list_pins(plan),
