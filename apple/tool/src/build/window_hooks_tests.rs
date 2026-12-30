@@ -1438,50 +1438,5 @@ fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
     }
 }
 
-#[test]
-fn scene_state_without_routes_links_only_the_record() {
-    for (marker, account_view, selected) in [
-        (" restore", false, true),
-        ("", false, false),
-        (" restore", true, false),
-    ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state selection = \"\"{marker}\n  view:\n    text selection\n"
-        ))
-        .unwrap();
-        let mut hooks = super::super::SwiftHooks {
-            account_view,
-            ..Default::default()
-        };
-        hooks.configure_window_hosts(&plan, false, false, false, false, false);
-        let mut sources = Vec::new();
-        hooks.attach_window_sources(&mut sources);
-        let mut code = String::new();
-        emit_session_hooks(&mut code, &hooks);
-        assert_eq!(
-            sources
-                .iter()
-                .any(|path| path.ends_with("SceneRecord.swift")),
-            selected
-        );
-        assert_eq!(code.contains("SceneRecord.export"), selected);
-        assert_eq!(code.contains("SceneRecord.restore"), selected);
-        let mut header = String::new();
-        let mut aliases = String::new();
-        crate::build::CapturedInputs::CLOCK_SHOWN.emit_for_host(
-            &mut header,
-            &mut aliases,
-            Default::default(),
-            false,
-            hooks.state_only_scene,
-        );
-        for name in ["export_nav", "restore_nav"] {
-            assert_eq!(header.contains(name), selected);
-            assert_eq!(aliases.contains(name), selected);
-        }
-        assert!(!aliases.contains("take_window_intent"));
-        assert!(!sources
-            .iter()
-            .any(|path| path.ends_with("Navigation.swift")));
-    }
-}
+#[path = "window_record_tests.rs"]
+mod records;
