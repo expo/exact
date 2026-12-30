@@ -1108,11 +1108,14 @@ func threeWords(_ folder: URL) throws {
 }
 "#,
     );
+    let pid = three.child.as_ref().unwrap().id();
     let error = three.rebuild(&mut inputs, true).unwrap_err().to_string();
     assert!(error.contains("seed failed"), "{error}");
     assert_eq!(three.generation, 2);
     assert!(three.is_running());
     write("modules/words/previews/threeWords.swift", fixture);
+    three.reload(&mut inputs).unwrap();
+    assert_eq!(three.child.as_ref().unwrap().id(), pid);
     three.rebuild(&mut inputs, true).unwrap();
     assert_ne!(seen(&mut three, "3 one,two,three"), original);
     assert_eq!(seen(&mut empty, "0 "), zero);

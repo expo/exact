@@ -293,7 +293,7 @@ pub fn run(request: &Request) -> Outcome {
                     ios::observe(inputs, &ios);
                 }
                 if manual {
-                    (ios.running, macos.running) = (None, None);
+                    ios.running = None;
                 }
                 if let Err(err) = ios.reload(inputs.changed()) {
                     report_ios_error(request, err);
@@ -1111,7 +1111,12 @@ impl MacosRunner {
         )
         .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
         let built = MacosDigest::of(&product.bundle);
-        if candidate.is_none() && self.is_running() && built.is_some() && built == self.running {
+        if !reset
+            && candidate.is_none()
+            && self.is_running()
+            && built.is_some()
+            && built == self.running
+        {
             Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
             return Ok(());
@@ -1124,7 +1129,7 @@ impl MacosRunner {
             .inspect_err(|_| Self::prune_generation_bundle(&self.cache_dir, &product.bundle))?;
         // macOS checks a program that it has not run yet for half a second. After an edit to
         // app.rs alone, the same program starts again beside the new library.
-        if let (Some(running), Some(new)) = (&self.running, &built) {
+        if let (false, Some(running), Some(new)) = (reset, &self.running, &built) {
             let swaps = running.host == new.host && running.code.is_some() && new.code.is_some();
             let bundle = self.current_bundle.clone().filter(|_| swaps);
             if let Some(bundle) = bundle {
