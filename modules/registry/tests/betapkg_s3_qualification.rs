@@ -48,7 +48,8 @@ struct BetaSlice3Spec {
     web_declared_refusal: Option<&'static str>,
 }
 
-const MEDIA_WEB_REFUSAL: &str = "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.";
+const MEDIA_WEB_REFUSAL: &str =
+    "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.";
 
 const SLICE3_SPECS: &[BetaSlice3Spec] = &[
     BetaSlice3Spec {
@@ -1224,7 +1225,7 @@ fn betapkg_slice3_hostless_digests_parity_codegen_and_honest_declared_only_gate(
         "supported Slice 3 cells derived from HostSupportTable"
     );
     for (slice, targets) in [
-        ("video", &[Target::Ios, Target::Android][..]),
+        ("video", &[Target::Ios, Target::Android, Target::Web][..]),
         ("still", &[Target::Android]),
         ("playback", &[Target::Ios, Target::Android, Target::Web]),
     ] {

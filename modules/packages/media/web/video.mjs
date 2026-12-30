@@ -178,7 +178,7 @@ export function createVideoMediaSession(context = {}, { finders = new Set(), bus
     },
 
     async setVideoRecordingMuted({ muted }) {
-      // Silence also holds for a recording that is about to start.
+      // As on iOS, mute cancels a recording that has not begun.
       if (muted && !take?.recorder) take?.end();
       const mine = current();
       if (mine.over) throw refuse('NotRecording', 'The recording has ended.');
