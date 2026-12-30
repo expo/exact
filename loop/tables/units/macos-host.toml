@@ -144,7 +144,6 @@ paths = [
     "apple/tool/tests/fields/comment.contract",
     "apple/tool/tests/fields/composition-start.contract",
     "apple/tool/tests/fields/decorations.contract",
-    "apple/tool/tests/fields/highlights.contract",
     "apple/tool/tests/fields/fitting.contract",
     "apple/tool/tests/fields/focus-pairs.contract",
     "apple/tool/tests/fields/formats.rs",

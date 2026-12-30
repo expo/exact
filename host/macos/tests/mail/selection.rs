@@ -625,7 +625,7 @@ fn text_decorations_on_appkit() {
     super::exercise_list_fixture(
         false,
         "Highlights",
-        include_str!("../../../../apple/tool/tests/fields/highlights.contract"),
+        include_str!("highlights.contract"),
         include_str!("HighlightsWindow.swift"),
     );
 }

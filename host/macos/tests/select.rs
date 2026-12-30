@@ -1356,10 +1356,7 @@ fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
             }
         }
     }
-    let plan = contract::compile(include_str!(
-        "../../../apple/tool/tests/fields/highlights.contract"
-    ))
-    .unwrap();
+    let plan = contract::compile(include_str!("mail/highlights.contract")).unwrap();
     let selected = select_for_plan(&plan, &config, true);
     assert!(selected.text_decorations && selected.archive_plan.field_decorations);
     let (_, links) = emit_links(&selected);

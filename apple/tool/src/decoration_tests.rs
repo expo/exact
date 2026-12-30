@@ -123,7 +123,14 @@ fn both_apple_links_paint_single_line_fields_and_require_an_input_handler() {
 
 #[test]
 fn text_decorations_link_on_apple_without_a_field() {
-    let source = include_str!("../tests/fields/highlights.contract");
+    let source = r##"decoration found background-color="#ffe08a"
+
+component App:
+  derive line = "The quick brown fox"
+  view:
+    column padding=24:
+      text line decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="found", start=4, end=9)])
+"##;
     let (app, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, app.path(), false).unwrap();
     for emit in [link::emit_uikit, link::emit_appkit] {
