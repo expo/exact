@@ -361,15 +361,13 @@ fn suppliers(plan: &Plan, op: Op, id: u32, scope: Scope, reach: Reach) -> (Vec<B
                         }
                     }
                 }
-                if plan.component_action_prop(action).is_some() {
-                    for (caller, row) in plan.actions.iter().enumerate() {
-                        let calls = exact_plan::bytecode::instructions(&plan.code_at(row.body))
-                            .flatten()
-                            .any(|s| s.op == Op::CallActionProp && s.args[0] as u32 == action.0);
-                        if calls {
-                            let output = Output::Passed(action.0, at);
-                            add(Some(row.body), output, Scope::Action(caller));
-                        }
+                for (caller, row) in plan.actions.iter().enumerate() {
+                    let calls = exact_plan::bytecode::instructions(&plan.code_at(row.body))
+                        .flatten()
+                        .any(|s| s.op == Op::CallActionProp && s.args[0] as u32 == action.0);
+                    if calls {
+                        let output = Output::Passed(action.0, at);
+                        add(Some(row.body), output, Scope::Action(caller));
                     }
                 }
                 #[cfg(exact_route_results)]

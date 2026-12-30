@@ -610,11 +610,12 @@ fn the_painters_charge_against_the_device() {
         .flat_map(|(name, case)| law(name, case, 0))
         .collect();
     assert!(failures.is_empty(), "{failures:#?}");
-    // The seed: the charge that counted staging only while a submission held
-    // it, 6 MiB at rest, is under what the device holds at rest.
+    // The seed: Metal writes small uploads in place and holds no staging at
+    // rest, so 6 MiB of the charge are free there. A charge that leaves out
+    // the 4 MiB atlas as well is under what the device holds at rest.
     let gallery = &cases[1].1;
-    let former = gallery.rest.charged - 6 * MIB;
-    assert!(!law("gallery", gallery, former).is_empty());
+    let left_out = 2 * SUBMISSION_STAGING_BYTES + 2048 * 2048;
+    assert!(!law("gallery", gallery, left_out).is_empty());
     // The overflow case writes all its coverage, more than the atlas holds,
     // each submission at most the 1 MiB its staging holds.
     let overflow = &cases[5].1;

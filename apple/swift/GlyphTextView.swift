@@ -19,6 +19,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
   private(set) var selectedRange: Range<Int>? {
     didSet {
       if oldValue != selectedRange {
+        if selectedRange != nil { prepareSelection() }
         accessibilityValue = document.text(in: selectedRange)
         setNeedsDisplay()
       }
@@ -41,7 +42,11 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     longPress.minimumPressDuration = 0.28
     longPress.delegate = self
     addGestureRecognizer(longPress)
+  }
 
+  /// Adds what only selected text needs. A long page has hundreds of texts, and few are ever selected.
+  private func prepareSelection() {
+    guard editMenu == nil else { return }
     let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
     tap.cancelsTouchesInView = false
     addGestureRecognizer(tap)

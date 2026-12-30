@@ -984,3 +984,50 @@ fn checked_reads_follow_the_selected_action_arm() {
 }}"#
     ));
 }
+
+/// A temporary of a checked read stands only where its own arm or callback has run.
+#[test]
+fn a_checked_read_outside_an_arm_or_a_callback_reads_again() {
+    let compiled = contract::compile(
+        r#"component App:
+  state first = true
+  state code = "A"
+  state result = ""
+  state items: number[] = []
+  state names: string[] = []
+  derive label = code + "!"
+  action join:
+    result = (first ? label : "") + label
+  action list:
+    names = items.map(i => `${i}${label}`)
+    result = label
+  view:
+    column:
+      button press=join:
+        text result
+      button press=list:
+        text `${names.length}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    let mut scope = Scope::default();
+    scope.turns = true;
+    let [join, list] =
+        [0, 1].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let helpers = plan.facts.expr_helpers.get();
+    let helpers = helpers.definitions(&plan, false, true).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{helpers}
+const run=(s0,s3,action)=>{{
+  let reads=0;
+  const results={{}}, d0=()=>++reads===1?"A!":"B!", write=(slot,v)=>results[slot]=v;
+  action(s0,s3,d0,write);
+  return JSON.stringify(results);
+}};
+const join=(s0,s3,d0,write)=>{{ {join} }}, list=(s0,s3,d0,write)=>{{ {list} }};
+const got=[run(true,[],join),run(false,[],join),run(true,[],list)];
+if (got.join(" ")!=='{{"2":"A!B!"}} {{"2":"A!"}} {{"2":"A!","4":[]}}') throw Error(got.join(" "));"#
+    ));
+}

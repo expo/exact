@@ -1358,3 +1358,40 @@ component App:
         assert_eq!(sess.back_top_visit(), Some(detail_visit));
     }
 }
+
+#[path = "../../../engine/core-engine/tests/fixtures/button_hierarchy.rs"]
+mod button_hierarchy;
+
+#[test]
+fn button_core_loading_indicator_hierarchy_parity_on_android() {
+    button_hierarchy::check(&["android"], |plan| {
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let present = |session: &mut Session| {
+            session.take_and_acknowledge_delta().expect("scene delta");
+            button_hierarchy::frame(session.snapshot())
+        };
+        let mut trace = vec![present(&mut session)];
+        for (i, name) in button_hierarchy::PRESSES.into_iter().enumerate() {
+            let id = session
+                .test_ids
+                .iter()
+                .find_map(|(&id, n)| (n == name).then_some(id))
+                .unwrap_or_else(|| panic!("no {name}"));
+            let scene = session.snapshot();
+            let generation = scene.item(id).unwrap().node.generation;
+            assert!(
+                session.press(scene.header.revision, id, generation, (i as u64 + 1) * 10),
+                "{name}"
+            );
+            trace.push(present(&mut session));
+        }
+        trace
+    });
+}
