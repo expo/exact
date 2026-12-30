@@ -385,24 +385,17 @@ fn exceeds_share(cols: &[crate::tracks::Track], spanned: &[crate::tracks::Track]
 /// the flex factors (CSS Grid 2 §12.5).
 #[cold]
 fn held_by_factors(spanned: &[crate::tracks::Track]) -> [i64; 2] {
-    use crate::tracks::{Breadth, Track, ONE_FR};
+    use crate::tracks::{Breadth, Track};
     let shares = || {
         let flexible =
             |col: &&Track| col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_));
         spanned.iter().filter(flexible)
     };
-    let count = shares().count() as i128;
-    let sum: i128 = shares().map(|col| col.weight()).sum();
-    // Factors that sum to less than 1 leave the rest to all columns alike.
-    let weight = |col: &Track| match sum < ONE_FR {
-        true => col.weight() * count + ONE_FR - sum,
-        false => col.weight(),
-    };
-    let total: i128 = shares().map(weight).sum();
+    let total: i128 = shares().map(|col| col.weight()).sum();
     [0, 1].map(|less| {
         let most = |col: &Track| {
             let width = i128::from(col.base.raw()) - less;
-            (weight(col) > 0).then(|| (width * total).div_euclid(weight(col)))
+            (col.weight() > 0).then(|| (width * total).div_euclid(col.weight()))
         };
         let most = shares().filter_map(most).min().unwrap_or(0);
         i64::try_from(most).unwrap_or(i64::MAX / 2)

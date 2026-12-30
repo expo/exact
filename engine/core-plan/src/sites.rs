@@ -1370,24 +1370,16 @@ pub(super) fn progress(p: &Plan, n: &NodesRow) -> Option<LayoutKind> {
     {
         return None;
     }
-    let mut determinate = false;
-    for b in node_bindings(p, n) {
-        if b.is_prop(PropId::Value) || b.is_prop(PropId::Start) {
-            if may_emit_none(&p.code_at(b.expr)) {
-                return None;
-            }
-            determinate = true;
-        }
-    }
+    // The host shows the activity indicator in the bar's box while a computed value is `none`.
+    let determinate = node_bindings(p, n).any(|b| {
+        (b.is_prop(PropId::Value) || b.is_prop(PropId::Start))
+            && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
+    });
     Some(if determinate {
         LayoutKind::ProgressBar
     } else {
         LayoutKind::Progress
     })
-}
-
-fn may_emit_none(code: &[u8]) -> bool {
-    exact_plan::bytecode::instructions(code).any(|step| step.map_or(true, |i| i.op == Opcode::None))
 }
 
 /// The kind a node mounts as, before a text binding is read: a native button, a
