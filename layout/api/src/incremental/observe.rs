@@ -38,6 +38,8 @@ struct Kept {
     same_run: bool,
     /// Another run or parent replaced what an earlier run of the caller's serial asked.
     replaced: bool,
+    /// Such a run had a later serial than the caller's, now or before.
+    later: bool,
 }
 
 /// Whether a boundary held below a box since the box was laid out.
@@ -83,6 +85,8 @@ pub(crate) enum Missed {
     Height,
     /// A run asked more than is recorded.
     Asked,
+    /// So did a run of a later serial than the record's, whose questions it lost.
+    Later,
     /// So did a fast run, which measured the height of the box in one layout and placed another:
     /// the records below the box cover only one of the two. The general solver records both, and
     /// answers the parent once an edit comes up from here.
@@ -619,6 +623,7 @@ impl ObservedNode {
                 questions: 0,
                 same_run: false,
                 replaced: caller.joined && self.parent().is_some(),
+                later: false,
             };
         }
         let (epoch, run) = pending
@@ -628,6 +633,8 @@ impl ObservedNode {
         let same_epoch = epoch == caller.epoch;
         // Under a serial shared since before the box changed, an old question may no longer count.
         // The record starts again, and as an earlier run's questions are gone, it is incomplete.
+        // A lower serial can also be of a later run that joined an older one. The record is then
+        // incomplete already, and stays so.
         let same_run = run == caller.run && same_epoch;
         // A record with standing questions has no pending run.
         let questions = match pending {
@@ -641,13 +648,18 @@ impl ObservedNode {
             same_run,
             replaced: caller.joined
                 && !same_run
-                && (caller.earlier || run == 0 || run >= caller.run),
+                && (caller.earlier
+                    || run == 0
+                    || run >= caller.run
+                    || self.missed == Missed::Later),
+            later: run > caller.run || self.missed == Missed::Later,
         }
     }
     fn miss(&mut self, stands: bool) {
         self.missed = match self.missed {
             Missed::Standing => Missed::Standing,
             _ if stands => Missed::Standing,
+            Missed::Later => Missed::Later,
             _ => Missed::Asked,
         };
     }
@@ -1266,7 +1278,10 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                 ..
             }) => {
                 let Kept {
-                    same_run, replaced, ..
+                    same_run,
+                    replaced,
+                    later,
+                    ..
                 } = kept.expect("of the caller");
                 let same_epoch = obs.parent() == Some(parent)
                     && pending.map_or(obs.parent_epoch, |p| p.0) == parent_epoch;
@@ -1291,7 +1306,7 @@ impl<T: LayoutTree> crate::job::Asking<'_, T> {
                     }
                 }
                 if replaced && obs.missed == Missed::Nothing {
-                    obs.missed = Missed::Asked;
+                    obs.missed = if later { Missed::Later } else { Missed::Asked };
                 }
                 obs.set_parent(Some(parent));
                 obs.parent_epoch = parent_epoch;
