@@ -209,6 +209,7 @@ extension SessionView {
   @discardableResult func nativeInput(
     _ target: ExactSceneTarget, _ kind: SceneNativeEvent, request: UInt64, value: String
   ) -> Bool {
+    if kind == .requestclose { cancels.append(target.node) }
     if kind == .compositionend { completions.append(value) }
     return true
   }
@@ -218,6 +219,7 @@ final class SessionView: UIView {
   let textAreaSelections = TextAreaSelections()
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var postedTexts: [(UInt32, String)] = []
+  var cancels: [UInt32] = []
   var completions: [String] = []
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
@@ -621,12 +623,57 @@ struct Runner {
     host.removeFromSuperview()
   }
 
+  static func inlineCancel(_ window: UIWindow) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    let scroll = UIScrollView(frame: window.bounds)
+    host.addSubview(scroll)
+    let snap = host.snapshot!
+    snap.nodes[1] = makeNode(1, flags: SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldInput)
+    snap.hints[1] = makeHints(1, keyboard: 7, returnkey: 4, search: 1)
+    snap.hints[1]!.editor_events = 256
+    let type = selectedViewType(host, snap.nodes[1]!)!
+    guard let field = makeInlineSearch(host, type) as? UISearchTextField,
+      let bar = mountedEditor(host, field) as? UISearchBar, let events = bar.delegate
+    else { fail("cancel handler needs a search bar") }
+    field.tag = 1
+    host.views[1] = field
+    bar.frame = CGRect(x: 0, y: 0, width: 360, height: 52)
+    scroll.addSubview(bar)
+    bar.layoutIfNeeded()
+    check(field.becomeFirstResponder(), "inline search focus")
+    check(bar.showsCancelButton, "Cancel visible while editing")
+    field.text = "東"
+    field.setMarkedText("きょ", selectedRange: NSRange(2..<2))
+    check(field.markedTextRange != nil, "missing marked text")
+    events.searchBar?(bar, textDidChange: field.text!)
+    host.postedTexts.removeAll()
+    events.searchBarCancelButtonClicked?(bar)
+    events.searchBar?(bar, textDidChange: "東京")
+    events.searchBarCancelButtonClicked?(bar)
+    check(!field.isFirstResponder && !bar.showsCancelButton && field.markedTextRange == nil && field.text == "",
+      "Cancel must discard the mark and dismiss")
+    check(host.cancels == [1] && host.postedTexts.isEmpty, "late candidate or repeated Cancel")
+    check(field.becomeFirstResponder(), "refocus")
+    field.text = ""
+    events.searchBar?(bar, textDidChange: "")
+    check(field.isFirstResponder && host.postedTexts.map { $0.1 } == [""], "clear keeps focus")
+    field.text = "東京"
+    events.searchBar?(bar, textDidChange: "東京")
+    events.searchBarSearchButtonClicked?(bar)
+    check(!field.isFirstResponder && field.text == "東京" && host.cancels == [1],
+      "Search must keep the query and dismiss")
+    check(detachInlineSearch(host, field) && bar.superview == nil, "leaked search bar")
+    host.removeFromSuperview()
+  }
+
   static func main() {
     installKeyboard()
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     keyboard.sendsEdits = true
     limits(window, SessionView.PlatformTextField())
     limits(window, SessionView.PlatformSearchField())
+    inlineCancel(window)
     keyboard.sendsEdits = false
     for rtl in [false, true] {
       exercise(rtl)
@@ -919,6 +966,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         source.push_str(include_str!("../../controls/FieldCompletionReturn.swift"));
         source.push_str(include_str!("../../swift/CompositionEnd.swift"));
         source.push_str(include_str!("../../search/SearchField.swift"));
+        source.push_str(include_str!("../../search/InlineSearch.swift"));
         let (offsets, _) = include_str!("../../search/SearchTokens.swift")
             .split_once("@MainActor func searchQueryRange")
             .unwrap();
@@ -948,6 +996,14 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
     let padded = compile("padded", true, None);
     let plain = compile("plain", false, None);
     let seeds = [
+        (
+            compile(
+                "late",
+                false,
+                Some(("if !cancelled { owner?.edit", "if true { owner?.edit")),
+            ),
+            "late candidate or repeated Cancel",
+        ),
         (
             compile(
                 "mark",

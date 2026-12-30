@@ -820,8 +820,8 @@
         "keeps-class"
       ],
       "infrastructure": false,
-      "find": "      if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {\n",
-      "replace": "      if let held = views[id],\n        (Swift.type(of: held) != type && !seeded(\"keeps-class\")) || hatchBindingLost(self, id, held)\n      {\n"
+      "find": "      if let held = views[id],\n        Swift.type(of: mountedEditor(self, held)) != type || hatchBindingLost(self, id, held)\n      {\n",
+      "replace": "      if let held = views[id],\n        (Swift.type(of: mountedEditor(self, held)) != type && !seeded(\"keeps-class\")) || hatchBindingLost(self, id, held)\n      {\n"
     },
     {
       "file": "ApplierMount.swift",

@@ -217,7 +217,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .and_then(|t| t.try_string().ok());
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
-                crate::native::field(sides, node, margins, site, control, row, linked)?;
+                crate::native::field(sides, node, margins, site, control, row, linked, &self.plan)?;
                 #[cfg(exact_field_decorations)]
                 crate::native::decorations::publish(
                     &self.plan,
