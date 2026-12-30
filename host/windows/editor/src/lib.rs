@@ -51,6 +51,15 @@ pub struct Top {
     pub hidden: f32,
 }
 
+/// What `setRangeText` selects after its edit.
+#[derive(Clone, Copy, Debug)]
+pub enum AfterReplacement {
+    Preserve,
+    Select,
+    Start,
+    End,
+}
+
 // Input can be a password. Keep the inserted text out of diagnostics.
 #[derive(Clone, Eq, PartialEq)]
 pub struct Edit {
@@ -191,6 +200,47 @@ impl Document {
             self.text.char_to_utf16_cu(self.text.utf16_cu_to_char(unit))
         });
         start.min(end)..end
+    }
+
+    /// What `setRangeText` replaces and then selects. Offsets clamp to the text.
+    /// Without offsets the command replaces the current selection.
+    pub fn replacement(
+        &self,
+        offsets: Option<[u32; 2]>,
+        text: &str,
+        after: AfterReplacement,
+    ) -> Result<(Range<usize>, Range<usize>), Refused> {
+        let old = self.selection();
+        let range = match offsets {
+            Some([a, b]) if a <= b => {
+                (a as usize).min(self.units())..(b as usize).min(self.units())
+            }
+            Some(_) => return Err(Refused::Position),
+            None => old.clone(),
+        };
+        self.chars(&range)?;
+        let inserted = text.encode_utf16().count();
+        if inserted > self.available(range.len()) {
+            return Err(Refused::TooLong);
+        }
+        let start = range.start;
+        let end = start + inserted;
+        let shift = |offset, inside| {
+            if offset > range.end {
+                offset - range.end + end
+            } else if offset > start {
+                inside
+            } else {
+                offset
+            }
+        };
+        let selection = match after {
+            AfterReplacement::Preserve => shift(old.start, start)..shift(old.end, end),
+            AfterReplacement::Select => start..end,
+            AfterReplacement::Start => start..start,
+            AfterReplacement::End => end..end,
+        };
+        Ok((range, selection))
     }
 
     pub fn composition(&self) -> Option<Range<usize>> {

@@ -629,13 +629,26 @@ for (const mode of modes) {
   });
 
   test(`${mode} nested action finds the field in its enclosing keyed row`, async () => {
-    const source = nestedRowSource();
-    for (const seeded of [false,true]) await page(mode, source, async p => {
+    const rows = replaceOnce(nestedRowSource(), '["a","b"]', '["a","a,b","b]","b"]');
+    const source = replaceOnce(rows, '        row\n', '        row inert=(shelf=="a,b")\n');
+    const unkeyed = patch('focusRowTargets(group.rows,key,group.nodes)||group.nodes', 'group.nodes');
+    const eager = patch('depth>best&&!blocked(node)', '!blocked(node)&&depth>best');
+    for (const seed of [undefined, unkeyed, eager]) await page(mode, source, async p => {
+      await p.evaluate(`(() => {
+        const closest=Element.prototype.closest;
+        globalThis.ancestorChecks=0;
+        HTMLInputElement.prototype.closest=function(selector){
+          if(selector==='[inert]')ancestorChecks++;
+          return closest.call(this,selector);
+        };
+      })()`);
       for (const shelf of ['b','a']) {
         await press(p, `[data-testid=move-${shelf}]`);
-        expect(await activeTestId(p)).toBe((seeded ? 'move-' : 'entry-') + shelf);
+        expect(await activeTestId(p)).toBe((seed === unkeyed ? 'move-' : 'entry-') + shelf);
       }
-    }, {seed:seeded ? patch('focusRowTargets(group.rows,key,group.nodes)||group.nodes', 'group.nodes') : undefined});
+      // For b, only a and b improve the match. For a, only a does.
+      expect(await p.evaluate('ancestorChecks') <= 3).toBe(seed !== eager);
+    }, {seed});
   });
 
   test(`${mode} a keyed action reaches the nested field with the longest common path`, async () => {
