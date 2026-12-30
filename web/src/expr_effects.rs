@@ -28,7 +28,7 @@ pub(super) fn send(
     let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
     if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
-        // The branch that sends this `share` never runs on the web.
+        // The branch that sends this never runs on the web.
     } else if plan.facts.modules.uses_module_request(plan, name) {
         let call = plan
             .facts
@@ -41,6 +41,10 @@ pub(super) fn send(
         };
         statements.push_str(&format!("moduleSend({key}{id},{call});"));
     } else if crate::text_ranges::sent(plan, i) {
+        let args = args.join(",");
+        statements.push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
+    } else if crate::world::permission::sent(plan, i) {
+        crate::world::permission::check(plan, &args)?;
         let args = args.join(",");
         statements.push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
     } else if crate::outbound::sent(plan, i) {

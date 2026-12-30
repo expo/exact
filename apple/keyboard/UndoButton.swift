@@ -80,14 +80,6 @@ extension ScreenController {
   @objc fileprivate func undo(_: Any?) { undoButtons?.undo() }
   @objc fileprivate func redo(_: Any?) { undoButtons?.redo() }
 
-  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-    switch action {
-    case #selector(undo(_:)): return undoButtons?.canUndo == true
-    case #selector(redo(_:)): return undoButtons?.canRedo == true
-    default: return super.canPerformAction(action, withSender: sender)
-    }
-  }
-
   // VoiceOver offers Undo on every element below a responder with an undo manager, so the screen
   // has this one only during a shake.
   override var undoManager: UndoManager? {

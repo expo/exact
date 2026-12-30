@@ -460,6 +460,21 @@ fn seeded_the_app_hears_what_a_web_page_does() {
     assert_eq!(app.asks(), [(next.document, Ask::Refused)]);
 }
 
+/// The report of a link of a document.
+fn pressed(destination: &str) -> Told {
+    Told {
+        event: Navigate,
+        url: "about:blank".into(),
+        title: String::new(),
+        back: false,
+        forward: false,
+        loading: false,
+        destination: destination.into(),
+        error: "",
+        message: String::new(),
+    }
+}
+
 #[test]
 fn seeded_the_app_takes_the_links_of_a_document() {
     let mut app = open("mail");
@@ -472,19 +487,8 @@ fn seeded_the_app_takes_the_links_of_a_document() {
     });
     let mail = shown(&mut app, "mail");
     assert!(mail.listens && !shown(&mut app, "quiet").listens);
-    let told = |destination: &str| Told {
-        event: Navigate,
-        url: "about:blank".into(),
-        title: String::new(),
-        back: false,
-        forward: false,
-        loading: false,
-        destination: destination.into(),
-        error: "",
-        message: String::new(),
-    };
     let tell = |app: &mut Display<Standard>, link| {
-        let message = app.targets().told(mail.document, Some(7), told(link));
+        let message = app.targets().told(mail.document, Some(7), pressed(link));
         app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
     };
     tell(&mut app, "https://pages.test/two");
@@ -497,9 +501,9 @@ fn seeded_the_app_takes_the_links_of_a_document() {
     assert_eq!(shown(&mut app, "mail"), mail);
     assert!(opened.take().is_empty());
     // The window opens a link only with the press of its own report, whichever message brings it.
-    drop((app.targets()).told(mail.document, Some(8), told("https://pages.test/two")));
+    drop((app.targets()).told(mail.document, Some(8), pressed("https://pages.test/two")));
     assert!((app.targets())
-        .told(mail.document, Some(9), told("https://pages.test/open"))
+        .told(mail.document, Some(9), pressed("https://pages.test/open"))
         .is_none());
     show(&mut app);
     assert_eq!(
@@ -516,6 +520,47 @@ fn seeded_the_app_takes_the_links_of_a_document() {
     assert!(says(
         &mut app,
         "Link 3 https://pages.test/open from about:blank"
+    ));
+}
+
+#[test]
+fn seeded_the_app_takes_the_links_and_the_messages_of_a_document_with_scripts() {
+    let mut app = open("chapter");
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let browser = opened.clone();
+    let targets = app.targets();
+    (app.host).on_browse(move |url| {
+        let opened = (url.to_owned(), targets.told_press());
+        browser.borrow_mut().push(opened);
+    });
+    let chapter = shown(&mut app, "chapter");
+    assert!(chapter.listens && chapter.scripts);
+    hear(&mut app, Heard::Said(chapter.document, "turned".into()));
+    assert!(says(&mut app, "Said turned"));
+    let link = pressed("https://pages.test/open");
+    let message = app.targets().told(chapter.document, Some(7), link);
+    app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    assert!(says(
+        &mut app,
+        "Link 1 https://pages.test/open from about:blank"
+    ));
+    assert_eq!(
+        opened.take(),
+        [("https://pages.test/open".to_owned(), Some(7))]
+    );
+    // The scripts go on in the same document.
+    assert_eq!(shown(&mut app, "chapter"), chapter);
+
+    // A document without a `message` handler hears the app and reports its links too.
+    let notes = shown(&mut app, "notes");
+    assert!(notes.listens && notes.scripts);
+    assert_eq!(app.asks(), [(notes.document, Ask::Post("Noted".into()))]);
+    let link = pressed("https://pages.test/two?notes");
+    let message = app.targets().told(notes.document, Some(8), link);
+    app.deliver(message.unwrap(), |frame, _| Ok(frame)).unwrap();
+    assert!(says(
+        &mut app,
+        "Link 2 https://pages.test/two?notes from about:blank"
     ));
 }
 

@@ -303,6 +303,8 @@ Those instances also run the top level of `app.ts`, but they have no timers and 
 
 On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation, page of results or member of an `each` resource takes one answer.
 
+A mutation ends after the values that the iterators had ready when its source returned, so its `then` action reads the new list.
+
 When the resource leaves the page, its arguments change or navigation resets, Exact calls `return()` even if `next()` is waiting. If the resource stays on screen after a reset, Exact subscribes again on the new client even when the arguments are unchanged. Unsubscribe before the first `await` in `return()`. An async generator waiting for a message can delay its `finally` block until that message arrives.
 
 For example, install `convex` in the app. Set `CONVEX_URL` to your deployment URL before building and grant the matching WebSocket origin in `app.ts`. This setting is public. Keep credentials out of it.
@@ -331,22 +333,24 @@ if (!url) throw Error("Set CONVEX_URL before building")
 const client = new ConvexClient(url, { unsavedChangesWarning: false })
 
 export function messages(channel: string): AsyncIterator<string[]> {
-  const pending: string[][] = []
+  let latest: string[] | undefined
   let wake: (() => void) | undefined
   let failure: Error | undefined
   let closed = false
   const stop = client.onUpdate(api.messages.list, { channel },
-    (rows: string[]) => { pending.push(rows); wake?.() },
+    (rows: string[]) => { latest = rows; wake?.() },
     error => { failure = error; wake?.() })
   return {
     async next(): Promise<IteratorResult<string[]>> {
-      while (!closed && !failure && !pending.length) {
+      while (!closed && !failure && latest === undefined) {
         await new Promise<void>(resolve => { wake = resolve })
       }
       wake = undefined
       if (closed) return { done: true, value: undefined }
       if (failure) throw failure
-      return { done: false, value: pending.shift()! }
+      const value = latest!
+      latest = undefined
+      return { done: false, value }
     },
     async return() {
       closed = true
@@ -359,9 +363,13 @@ export function messages(channel: string): AsyncIterator<string[]> {
 
 export async function send(channel: string) {
   await client.mutation(api.messages.send, { channel })
+  // Wait for the list if the client has just connected again.
+  await client.query(api.messages.list, { channel }).catch(() => {})
   return "ok"
 }
 ```
+
+After a reconnect with a token, the client can end a mutation when the deployment confirms the token, before any query has its results. `client.query` returns at once when the client holds the answer, and otherwise waits for it. Its error is ignored because the write has already happened. Do the same for each query on screen that the mutation changes.
 
 In `app.contract`, a change from another window updates `list` without a `refresh`.
 

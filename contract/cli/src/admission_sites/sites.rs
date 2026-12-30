@@ -62,6 +62,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
+        errors.extend(crate::permission::refusals(full, target, Some(map)));
         errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));

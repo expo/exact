@@ -18,6 +18,9 @@ use exact_schema::PropId::{
 };
 use exact_schema::{NodeType, PropId, StyleId};
 
+mod menus;
+use menus::{menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups};
+
 pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
     selection::has_role(plan, &["tree", "treeitem"])
         || selection::native_property(
@@ -240,6 +243,7 @@ selection_flags! {
         literal_colours: true from true,
         debug_info: false from release,
         appkit_host: true from true,
+        mac_margins: true from selection::appkit::container_margins(plan),
         mac_reader: false,
         reader_fetch: false [shown] derived(!base.illustrations.is_empty()),
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
@@ -323,7 +327,7 @@ selection_flags! {
         paint_order: true,
         ibex_carrier: true from exact_core_plan::has_app_sources(plan)
             && !crate::calls::store_owns_all(plan, config),
-        app_code: true from config.app_code,
+        app_code: true from config.app_code && exact_core_plan::has_app_sources(plan),
         app_http: true,
         app_upload: true,
         app_download: true,
@@ -388,6 +392,7 @@ selection_flags! {
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         localized: false from selection::reads_region(plan),
+        glass_availability: true from selection::glass_availability(plan),
         screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         frame_counts: true from exact_core_plan::host_facts::reads_frames(plan),
@@ -466,7 +471,7 @@ selection_flags! {
         contrast: true from selection::reads_resource(plan, "exactViewport", &["prefersContrast"]),
         color_differentiation: true from selection::reads_resource(plan, "exactViewport", &["differentiateWithoutColor"]),
         show_borders: true from selection::reads_resource(plan, "exactViewport", &["showBorders"]),
-        system_scheme: true derived(base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
+        system_scheme: true derived(base.archive_plan.glass_availability || base.archive_plan.screen_turn || base.screen_reader || base.fullscreen || base.color_scheme
             || base.reduced_motion || base.reduced_transparency || base.contrast
             || base.color_differentiation || base.show_borders || !config.window.traffic_lights),
         default_focus: true from exact_core_plan::default_focus(plan),
@@ -637,9 +642,11 @@ selection_flags! {
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
-        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
+        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan)
+            || plan.pane_slots().next().is_some(),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
+        clear_bars: true from selection::clear_bars(plan),
         fullscreen_toolbar: true derived(base.hidden_title && config.window.traffic_lights && base.hidden_bars
             && (plan.routes.iter().any(|r| r.presentation == exact_plan::RoutePresentation::FullScreen)
                 || plan.bindings.iter().any(|b| b.is_prop(PropId::NavigationPresentation)
@@ -673,6 +680,8 @@ selection_flags! {
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
+        sized_switch: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Switch),
+        sized_checkbox: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Checkbox),
         sized_button: true from sized_control(plan, exact_schema::text::ControlSample::Button),
         sized_field: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Field),
         sized_select: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Select),
@@ -987,162 +996,6 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
     })
 }
 
-// A permanent non-button rules out the whole row. An optional one can disappear.
-fn toolbar_groups(plan: &Plan) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-    use exact_core_plan::{
-        button, button_box, literal_text, native_bars, node_bindings, ComponentCache, Mounts,
-    };
-    use std::collections::BTreeSet;
-    if plan.router.is_none() {
-        return false;
-    }
-    let mut index = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut index);
-    let bars = native_bars(plan, &mounts);
-    let mut actions = BTreeSet::new();
-    let mut mixed = BTreeSet::new();
-    mounts.visit_child_sites(|id, parent, _| {
-        let row = plan.node(parent);
-        if !can_have_role(plan, &row, "group") {
-            return;
-        }
-        let child = plan.node(id);
-        let display = node_bindings(plan, &child)
-            .filter(|b| b.is_style(StyleId::Display))
-            .last();
-        if display.is_some_and(|b| b.direct_text(plan) == Some("none")) {
-            return;
-        }
-        if (button(plan, &child) || button_box(plan, &child))
-            && !matches!(
-                literal_text(plan, &child, PropId::AccessibilityRole),
-                Some("menuitemradio" | "menuitemcheckbox" | "link")
-            )
-        {
-            actions.insert(parent);
-        } else if child.arm == row.arm && display.is_none_or(|b| b.direct_text(plan).is_some()) {
-            mixed.insert(parent);
-        }
-    });
-    actions.difference(&mixed).any(|&id| {
-        let row = plan.node(id);
-        let style = |key| {
-            node_bindings(plan, &row)
-                .filter(|b| b.is_style(key))
-                .last()
-                .and_then(|b| b.direct_text(plan))
-        };
-        last_prop(plan, &row, PropId::AccessibilityLabel)
-            .is_some_and(|b| b.direct_text(plan).is_none_or(|s| !s.trim().is_empty()))
-            && style(StyleId::Display).is_none_or(|s| s == "flex")
-            && style(StyleId::FlexDirection).is_none_or(|s| s == "row")
-            && mounts.ancestors(&row).iter().any(|id| bars.contains(id))
-    })
-}
-
-fn menu_groups(plan: &Plan) -> bool {
-    (selection::menu_commands(plan)
-        || plan_uses_menu_placement(plan, "status")
-        || selection::native_property(plan, &[PropId::ContextPopover]))
-        && role_inside(plan, "group", "menu")
-}
-
-fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
-    if !selection::has_role(plan, &[child]) || !selection::has_role(plan, &[parent]) {
-        return false;
-    }
-    let mut index = exact_core_plan::ComponentCache::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
-    plan.nodes.iter().any(|node| {
-        can_have_role(plan, &node, child)
-            && mounts
-                .ancestors(&node)
-                .into_iter()
-                .any(|id| can_have_role(plan, &plan.node(id), parent))
-    })
-}
-
-// Match literal targets at build time. A computed id can name any mounted menu.
-fn menu_popovers(plan: &Plan, status: bool) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-    use PropId::*;
-    if !status && (!selection::menu_commands(plan) || !selection::has_role(plan, &["menu"])) {
-        return false;
-    }
-    plan.nodes.iter().any(|node| {
-        let prop = |id| last_prop(plan, &node, id);
-        let Some(placement) = prop(MenuPlacement).and_then(|b| b.direct_text(plan)) else {
-            return false;
-        };
-        if status {
-            if placement.trim() != "status" {
-                return false;
-            }
-        } else if !placement.split_whitespace().any(|word| {
-            !matches!(
-                word,
-                "none" | "status" | "dock" | "search" | "separator" | "selection" | "only"
-            )
-        }) {
-            return false;
-        }
-        let target = if let Some(target) = prop(Popovertarget) {
-            if prop(Popovertargetaction).is_some_and(|b| {
-                b.direct_text(plan)
-                    .is_some_and(exact_core_plan::native_tables::is_popover_hide_action)
-            }) {
-                return false;
-            }
-            target
-        } else if let Some(target) = prop(Commandfor) {
-            if prop(Command).is_none_or(|b| {
-                b.direct_text(plan).is_some_and(|cmd| {
-                    !cmd.eq_ignore_ascii_case("show-popover")
-                        && !cmd.eq_ignore_ascii_case("toggle-popover")
-                })
-            }) {
-                return false;
-            }
-            target
-        } else {
-            return false;
-        };
-        plan.nodes.iter().any(|candidate| {
-            let prop = |id| last_prop(plan, &candidate, id);
-            prop(Popover).is_some()
-                && if status {
-                    !prop(AccessibilityRole)
-                        .and_then(|role| role.direct_text(plan))
-                        .is_some_and(|role| role.eq_ignore_ascii_case("menu"))
-                } else {
-                    can_have_role(plan, &candidate, "menu")
-                }
-                && prop(Id).is_some_and(|b| {
-                    b.direct_text(plan)
-                        .zip(target.direct_text(plan))
-                        .is_none_or(|(a, b)| a == b)
-                })
-        })
-    })
-}
-
-fn paragraph_menus(plan: &Plan) -> bool {
-    let mut index = exact_core_plan::ComponentCache::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
-    plan.nodes.iter().enumerate().any(|(i, node)| {
-        let id = exact_plan::NodesId(i as u32);
-        exact_core_plan::selectable_text::<{ u32::MAX }>(plan, id, AdmissionHost::AppKit)
-            && (exact_core_plan::text_context_menu(plan, &node)
-                || mounts.ancestors(&node).into_iter().any(|id| {
-                    let parent = plan.node(id);
-                    exact_core_plan::handles(plan, &parent, EventKind::Contextmenu)
-                        || exact_core_plan::node_bindings(plan, &parent)
-                            .any(|b| b.is_prop(PropId::ContextPopover))
-                }))
-    })
-}
-
 /// The world of a `canvas` that names none. An app lists this name for its updates, so a plan
 /// whose canvases all name a world keeps one name whatever `app.json` declares.
 fn default_world<'a>(plan: &Plan, config: &'a MacosAppConfig) -> &'a str {
@@ -1196,6 +1049,8 @@ fn uses_button(plan: &Plan, look: &str) -> bool {
 
 pub(crate) enum Session {
     App,
+    /// A local collection, whose session takes no window readings.
+    Origin,
     Account,
     Embedded,
 }
@@ -1256,7 +1111,9 @@ pub(crate) fn select_with_modules(
     } else {
         selection::appkit_window_insets(plan)
     };
-    s.viewport = s.page_zoom
+    s.archive_plan.mac_margins &= !matches!(session, Session::Origin | Session::Account);
+    s.viewport = s.archive_plan.mac_margins
+        || s.page_zoom
         || s.system_scheme
         || s.window_content_insets
         || s.screen_insets

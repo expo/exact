@@ -227,7 +227,10 @@ impl Watch {
 impl Viewport {
     /// Keep what a tree needs only while a client reads the page.
     pub(super) fn follow_readers<C: Sources>(&self, host: &mut Host<C>) {
-        host.keep_places(self.targets.tree.0.lock().unwrap().strong_count() > 0);
+        host.keep_places(
+            cfg!(feature = "authored-tests")
+                || self.targets.tree.0.lock().unwrap().strong_count() > 0,
+        );
     }
 
     /// Describe the frame that has just been shown, while `host` still holds it.
@@ -322,6 +325,14 @@ impl Viewport {
 }
 
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
+pub(super) fn visible_text(scene: &Snapshot, node: u32) -> String {
+    let mut all = String::new();
+    words(scene, node, &mut all);
+    // A paragraph with no shown text leaves its separator behind.
+    all.truncate(all.trim_end().len());
+    all
+}
+
 pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
@@ -513,11 +524,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         if !name.is_empty() {
             return name;
         }
-        let mut all = String::new();
-        words(scene, node, &mut all);
-        // A paragraph with no shown text leaves its separator behind.
-        all.truncate(all.trim_end().len());
-        all
+        visible_text(scene, node)
     };
     if SceneKind::of(item.kind) == Some(SceneKind::Field) {
         let secure = meta.is_some_and(|m| m.secure);

@@ -1328,6 +1328,22 @@ export function tabStopTests({test,tab,afterAll}) {
       }
       await key(p,'ArrowDown','First');
     }),300000);
+    test(`tab lists a group with authored keys keeps Up and Down/${mode}`,()=>serve('local-kept-arrows',mode,async p=>{
+      const kept=['grid-keyup','grid-capture','row-capture','row-shared','row-inside','vertical-capture','pair-inside','toolbar-keyup'];
+      const opening=['row-free','own-capture','row-toolbar','alone','pair-alone','pair-beside','toolbar-capture','panel-button','panel-shared','dialog-button'];
+      await p.evaluate(`${node('panel')}.showPopover();${node('dialog')}.show()`);
+      for(const [name,item] of [['ArrowDown','name'],['ArrowUp','date']]){
+        const seen={};
+        for(const id of [...kept,...opening]){
+          await keyFrom(p,id,name);
+          await settle(p);
+          seen[id]=[await active(p),await p.evaluate(`${node('heard')}.textContent`)];
+          await p.evaluate("document.getElementById('sort').hidePopover()");
+        }
+        assert.deepEqual(seen,Object.fromEntries([...kept.map(id=>[id,[id,name]]),...opening.map(id=>[id,[item,name]])]));
+      }
+      await menuKey(p,'grid-keyup','Enter','name','Enter still opens the menu');
+    }),300000);
     test(`tab lists a menu leaves its arrows to a shared item that hears them/${mode}`,()=>serve('local-menus',mode,async p=>{
       await keyFrom(p,'custom-button','ArrowDown','custom-button');
       await settle(p);

@@ -531,7 +531,13 @@ fn lower_expanded<'a>(
     }
     // Collection origins keep both arms.
     let ordinary = origin.is_none();
-    let excluded = full_ex.folded_arms || full_ex.decided_arms;
+    // Removing a call or changing who owns a declaration can make separate copies cheaper.
+    let excluded = full_ex.folded_arms
+        || full_ex.excluded_calls
+        || full_ex.decided_arms
+            && selective
+                .as_ref()
+                .is_none_or(|p| p.has_constant_condition());
     let reusable = !full_ex.too_large && full_ex.decided_arms && full_ex.owning_arms;
     let retry = (ordinary && excluded).then(|| options.clone());
     let undecided =

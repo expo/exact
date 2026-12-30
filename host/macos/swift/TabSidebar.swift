@@ -1,7 +1,5 @@
 import AppKit
 
-@inline(__always) private func macProjectSidebar<T>(_: T, _: NSWindow) -> Bool { false }
-
 /// The tabs of the root `tablist` as the sidebar of a window. The app owns the selection: a click
 /// or an arrow key presses the tab, and the list shows the tab that the app publishes.
 @MainActor
@@ -30,10 +28,7 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   private(set) var tabs: [Tab] = []
   /// Whether the sidebar was hidden when the last page with tabs went away.
   private var closed: Bool?
-  /// Set once the window has shown a sidebar. A constraint then keeps the page under the toolbar.
-  private var tall = false
-  private let minimumHeight: CGFloat
-  private let (below, behind): (NSLayoutConstraint, NSLayoutConstraint)
+  private let body: MacSidebarPage
   /// The time of the event that proposed the last row.
   private var proposed: TimeInterval? = 0
   private var collapse: NSKeyValueObservation?
@@ -47,7 +42,7 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   }
 
   init(_ page: SessionView, minimumHeight: CGFloat) {
-    self.minimumHeight = minimumHeight
+    body = MacSidebarPage(page, minimumHeight: minimumHeight)
     host = page
     let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: page.frame.height))
     scroll.drawsBackground = false
@@ -55,17 +50,7 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     scroll.autohidesScrollers = true
     scroll.documentView = list
     let (edge, content) = (NSViewController(), NSViewController())
-    let body = NSView(frame: page.frame)
     (edge.view, content.view) = (scroll, body)
-    body.addSubview(page)
-    page.translatesAutoresizingMaskIntoConstraints = false
-    below = page.topAnchor.constraint(equalTo: body.safeAreaLayoutGuide.topAnchor)
-    behind = page.topAnchor.constraint(equalTo: body.topAnchor)
-    NSLayoutConstraint.activate([
-      below, page.bottomAnchor.constraint(equalTo: body.bottomAnchor),
-      page.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-      page.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-    ])
     side = NSSplitViewItem(sidebarWithViewController: edge)
     super.init(nibName: nil, bundle: nil)
     let column = NSTableColumn(identifier: .init("tab"))
@@ -120,14 +105,13 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     }
     host.keyViewLoopDirty = true
     if old.isEmpty != next.isEmpty {
-      showButton(!next.isEmpty)
+      body.track(next.isEmpty ? nil : splitView)
       if next.isEmpty {
         closed = side.isCollapsed
         // AppKit saves what the person chose, and not that this page has no tabs.
         splitView.autosaveName = nil
         side.isCollapsed = true
       } else {
-        reachTop()
         side.isCollapsed = false
         splitView.autosaveName = saved
         // The saved state can be older than what this window last showed.
@@ -169,81 +153,6 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     if host.isPrimaryWindow { return "ExactSidebar.main" }
     let name = (host.window?.delegate as? MacWindowRegistry)?.windowName(host.sessionId) ?? ""
     return name.isEmpty ? nil : "ExactSidebar." + name
-  }
-
-  /// AppKit puts the items of the toolbar beside the divider only over full-size content.
-  private func reachTop() {
-    guard !tall, let window = host.window else { return }
-    tall = true
-    let frame = window.frame
-    window.styleMask.insert(.fullSizeContentView)
-    // An opening window loses the height of its title bar here. A page below it needs that height.
-    if below.isActive { window.setContentSize(frame.size) }
-    updateMinimum(window)
-    window.keepTop(of: frame)
-  }
-
-  /// AppKit counts the toolbar as content once the sidebar reaches the title bar.
-  private func updateMinimum(_ window: NSWindow) {
-    guard tall else { return }
-    let inset = below.isActive ? window.frame.height - window.contentLayoutRect.height : 0
-    let height = minimumHeight + inset
-    guard window.contentMinSize.height != height else { return }
-    window.contentMinSize.height = height
-    if window.frame.height < window.minSize.height {
-      window.setFrame(minimumFrame(window, window.frame), display: false)
-    }
-  }
-
-  private func minimumFrame(_ window: NSWindow, _ original: NSRect) -> NSRect {
-    var frame = original
-    frame.origin.y = frame.maxY - window.minSize.height
-    frame.size.height = window.minSize.height
-    return frame
-  }
-
-  override func viewDidLayout() {
-    super.viewDidLayout()
-    if let window = view.window { updateMinimum(window) }
-  }
-
-  /// Places the page, and answers whether the window keeps its full-size content.
-  func fit(_ window: NSWindow, cover: Bool) -> Bool {
-    (cover ? below : behind).isActive = false
-    (cover ? behind : below).isActive = true
-    if tall {
-      window.titlebarAppearsTransparent =
-        cover || window.reservesWindowButtons || window.hasHiddenWindowButtons
-    }
-    updateMinimum(window)
-    return tall
-  }
-
-  private static let items: [NSToolbarItem.Identifier] = [
-    .toggleSidebar, .sidebarTrackingSeparator,
-  ]
-  var toolbarItems: [NSToolbarItem.Identifier]? { tabs.isEmpty ? nil : Self.items }
-
-  private func showButton(_ shown: Bool) {
-    guard let window = host.window else { return }
-    let owner = MacToolbarHost.of(host)
-    let projected = macProjectSidebar(owner, window)
-    if !projected {
-      for (index, item) in Self.items.enumerated() {
-        if shown {
-          owner.toolbar.insertItem(withItemIdentifier: item, at: index)
-        } else {
-          owner.toolbar.removeItem(at: 0)
-        }
-      }
-    }
-    let atMinimum = window.frame.height == window.minSize.height
-    // An empty customized toolbar must still offer the palette.
-    let visible = !owner.toolbar.items.isEmpty || (projected && !owner.items.isEmpty)
-    showMacToolbar(window, owner.toolbar, visible) { before in
-      updateMinimum(window)
-      if atMinimum { before = minimumFrame(window, before) }
-    }
   }
 
   private func icon(_ name: String) -> NSImage? {
@@ -421,36 +330,6 @@ final class MacTabList: NSOutlineView {
   window.contentViewController = sidebar
   // A new content controller gives the window its own size.
   window.setFrame(frame, display: false)
-}
-
-@MainActor func pageBesideSidebar(_ window: NSWindow) -> SessionView? {
-  (window.contentViewController as? MacTabSidebar)?.host
-}
-
-/// Whether a window with a sidebar keeps its full-size content when the page leaves the title bar.
-@MainActor func keepsMacTitleBar(_ window: NSWindow, _ cover: Bool) -> Bool {
-  (window.contentViewController as? MacTabSidebar)?.fit(window, cover: cover) ?? false
-}
-
-@MainActor func macPageBeside(_ window: NSWindow) -> NSView? { pageBesideSidebar(window) }
-
-/// The toolbar items before those of the page, which begin at the divider of the sidebar.
-func macSidebarItems(_ owner: MacToolbarHost) -> [NSToolbarItem.Identifier]? {
-  MainActor.assumeIsolated {
-    guard let host = owner.host, host.toolbarHostStorage === owner else { return nil }
-    return (host.window?.contentViewController as? MacTabSidebar)?.toolbarItems
-  }
-}
-
-/// AppKit makes the button by itself, but asks for the separator when it is inserted.
-func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) -> NSToolbarItem? {
-  MainActor.assumeIsolated {
-    guard id == .sidebarTrackingSeparator,
-      let sidebar = owner.host?.window?.contentViewController as? MacTabSidebar
-    else { return nil }
-    return NSTrackingSeparatorToolbarItem(
-      identifier: id, splitView: sidebar.splitView, dividerIndex: 0)
-  }
 }
 
 @inline(__always) private func sampleTabPresentation<T: NSView>(_: T) {}
