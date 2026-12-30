@@ -461,15 +461,12 @@ impl Display {
             return None;
         }
         let mut layers = Vec::new();
-        let lookup = |o: exact_core_engine::terminal_menus::Occurrence| {
-            widgets
-                .get(&Target {
-                    visit: stack.active,
-                    node: o.node,
-                    generation: o.generation,
-                })
-                .map(|n| n.widget.clone())
+        let target = |o: exact_core_engine::terminal_menus::Occurrence| Target {
+            visit: stack.active,
+            node: o.node,
+            generation: o.generation,
         };
+        let lookup = |o| widgets.get(&target(o)).map(|n| n.widget.clone());
         for (b, anchor) in stack.bindings.iter().zip(&stack.anchors) {
             let opener = lookup(b.opener).filter(|_| b.anchor.is_none());
             let Some(root) = lookup(b.root).filter(|_| opener.is_some() || b.anchor.is_some())
@@ -482,7 +479,9 @@ impl Display {
             // Measure unellipsized labels before the engine chooses a side.
             let mut width = root.width_request();
             let mut buttons = Vec::new();
-            let mut child = root.first_child();
+            // The rows of a menu that scrolls are inside its scroller.
+            let menu = widgets.get(&target(b.root));
+            let mut child = menu.and_then(|n| n.container().first_child());
             while let Some(w) = child {
                 child = w.next_sibling();
                 let Some(button) = w.downcast_ref::<Button>() else {

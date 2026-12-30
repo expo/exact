@@ -36,23 +36,49 @@ fn requests_scroll((name, tag): (&str, &crate::tags::Tag), attrs: &[Attr]) -> bo
     let scrolls = |value| matches!(value, Some("auto" | "scroll"));
     let plain = crate::warnings::BOXES.contains(&name)
         || matches!(name, "blockquote" | "fieldset" | "ul" | "ol" | "li");
-    // A browser scrolls every popover that says nothing else (HTML §15.3.4), and a box that scrolls
-    // keeps its ratio however tall its content is (CSS Box Sizing 4 §5.1).
+    let popover = scrolls_by_default(attrs);
+    let initial = if popover { "auto" } else { "visible" };
+    tag.node_type == NodeType::View
+        && plain
+        && (popover || attrs.iter().any(|a| a.name.starts_with("overflow")))
+        && Overflow::declared(attrs, (initial, initial), style_input)
+            .into_iter()
+            .all(|(x, y)| scrolls(x) || scrolls(y))
+}
+
+/// Whether a popover with no `overflow` can be shorter than its content. A browser scrolls every
+/// such popover (HTML §15.3.4), and a box that scrolls keeps its ratio however tall its content is
+/// (CSS Box Sizing 4 §5.1). One that takes its content's height needs no native scroll view.
+fn scrolls_by_default(attrs: &[Attr]) -> bool {
     let last = |name: &str| {
         let attr = attrs.iter().rev().find(|a| a.name == name);
         attr.map(|a| style_input(&a.value))
     };
-    let ratio_popover = matches!(last("popover"), Some(Expr::Str(..)))
-        && last("aspect-ratio").is_some_and(
-            |e| !matches!(e, Expr::Str(s, _) if matches!(s.trim(), "" | "auto" | "unset")),
-        );
-    let initial = if ratio_popover { "auto" } else { "visible" };
-    tag.node_type == NodeType::View
-        && plain
-        && (ratio_popover || attrs.iter().any(|a| a.name.starts_with("overflow")))
-        && Overflow::declared(attrs, (initial, initial), style_input)
+    let limited = |name| {
+        last(name).is_some_and(|e| match e {
+            Expr::Str(s, _) => !matches!(
+                s.trim(),
+                "" | "auto" | "unset" | "none" | "fit-content" | "max-content" | "min-content"
+            ),
+            Expr::None(_) => false,
+            _ => true,
+        })
+    };
+    last("popover").is_some_and(always_present)
+        && ["height", "max-height", "aspect-ratio"]
             .into_iter()
-            .all(|(x, y)| scrolls(x) || scrolls(y))
+            .any(limited)
+}
+
+/// Whether no literal arm of a choice is `none`. Any other computed value may be `none`.
+fn always_present(e: &Expr) -> bool {
+    match e {
+        Expr::Str(..) | Expr::Some(..) => true,
+        Expr::Ternary(_, yes, no, _) => always_present(yes) && always_present(no),
+        Expr::Match { some, none, .. } => always_present(some) && always_present(none),
+        Expr::Let { body, .. } => always_present(body),
+        _ => false,
+    }
 }
 
 /// A literal `overflow`'s x and y values: `"hidden auto"` is x hidden and y
