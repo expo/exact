@@ -2,7 +2,7 @@
 //!
 //! The window's half, which shows it, is `win32/popover.rs`.
 use super::*;
-use display::{frame::Grid, host::menus::Opened, Rect};
+use display::{frame::Grid, host::menus::Opened, paint::Control, Rect};
 
 /// The part of a menu that stands at a coordinate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,21 +28,38 @@ pub struct Shown {
 }
 
 impl<C: Sources> Display<C> {
-    /// The menu to show at its button, or at the box that it names while that shows.
+    /// The menu to show at its button, or at the box that it names while that shows. None when it
+    /// has no rows, or when neither shows, as with a button that is scrolled away.
     pub fn popover(&self) -> Option<Shown> {
         let host = &self.host;
-        let menu = host.opened_menu()?;
+        let menu = host.opened_menu().filter(|menu| !menu.rows.is_empty())?;
         let frame = host.presented()?;
         let grid = Grid::new(host.size(), self.view.shown);
         let opener = menu.binding.opener.node;
         let opener = frame.controls.iter().rfind(|c| c.node == opener)?;
+        let shows = |c: &&Control| !c.rect.intersect(c.clip).is_empty();
         let named = host.menu_anchor().and_then(|node| {
             let mut places = frame.places.iter();
-            places.rfind(|c| c.node == node && !c.rect.intersect(c.clip).is_empty())
+            places.rfind(|c| c.node == node && shows(c))
         });
-        let at = grid.rect(named.unwrap_or(opener).rect);
+        let at = grid.rect(named.or(Some(opener).filter(shows))?.rect);
         let opener = grid.rect(opener.rect.intersect(opener.clip));
         Some(place(menu, at, opener))
+    }
+
+    /// The menu to show in the window. One that cannot show closes, so that it does not open later.
+    pub fn settle_popover(&mut self, minimized: bool) -> Result<Option<Shown>, String> {
+        let shown = self.popover().filter(|_| !minimized);
+        if shown.is_none() {
+            if let Some(menu) = self.host.opened_menu() {
+                self.host.close_menu(menu.serial, None)?;
+                // No other input has to follow, and a reader heard that the button expanded.
+                if let Some(frame) = self.host.presented() {
+                    self.view.publish_tree(&self.host, &frame.places);
+                }
+            }
+        }
+        Ok(shown)
     }
 }
 

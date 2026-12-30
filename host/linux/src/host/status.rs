@@ -152,7 +152,7 @@ impl Page<'_> {
             let tag = tag.and_then(|m| m.semantic_tag.as_deref());
             if tag == Some("hr") || self.snapshot.role(child) == Some(Role::Separator) {
                 into.push(None);
-            } else if kind == Some(Kind::Button) {
+            } else if matches!(kind, Some(Kind::Button | Kind::Pressable)) {
                 into.extend(self.row(child).map(Some));
             } else {
                 self.rows(child, into);

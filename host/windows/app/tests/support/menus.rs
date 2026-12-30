@@ -27,19 +27,22 @@ fn seeded_a_button_opens_a_menu_that_acts_once_and_returns_the_focus() -> Result
     const PAGE: &str = r##"component App:
   state result = "ready"
   state saves = 0
+  state presses = 0
   action save:
     saves = saves + 1
     result = "saved"
+  action count:
+    presses = presses + 1
   view:
     column gap=12 padding=20 align-items="start":
       row anchor-name="--field" gap=8 width=300 height=60:
         text "Report.pdf"
-        button "Actions" popovertarget="actions"
+        button "Actions" press=count popovertarget="actions"
       column id="actions" popover="auto" role="menu" position-anchor="--field":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
         hr
         button "Pin" disabled=true aria-checked=true
-      text `${result} ${saves}`
+      text `${result} ${saves} ${presses}`
 "##;
     const TAB: (usize, isize) = (0x09, 0x0f);
     const DOWN: (usize, isize) = (0x28, 0x50);
@@ -82,7 +85,7 @@ fn seeded_a_button_opens_a_menu_that_acts_once_and_returns_the_focus() -> Result
         gone();
         folded(ExpandCollapseState_Collapsed);
         focused();
-        window.shows("ready 0");
+        window.shows("ready 0 1");
 
         // Save runs its action once.
         key(app, ENTER)?;
@@ -90,7 +93,7 @@ fn seeded_a_button_opens_a_menu_that_acts_once_and_returns_the_focus() -> Result
         key(menu, DOWN)?;
         key(menu, ENTER)?;
         gone();
-        window.shows("saved 1");
+        window.shows("saved 1 2");
         focused();
 
         // A reader opens and closes the menu.
@@ -100,7 +103,8 @@ fn seeded_a_button_opens_a_menu_that_acts_once_and_returns_the_focus() -> Result
         fold.Collapse()?;
         gone();
         focused();
-        window.shows("saved 1");
+        // To collapse the menu is not a press of the button.
+        window.shows("saved 1 3");
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)

@@ -4,7 +4,7 @@ mod support;
 use exact_scene::state;
 use exact_windows::{
     popover::{Edge, Shown},
-    tree::{Action, Kind},
+    tree::{Action, Id, Kind, Watch},
     Display, Held, Input,
 };
 use exact_windows_app::Standard;
@@ -257,19 +257,109 @@ fn seeded_a_reader_sees_the_button_expand_and_collapse() {
     show(&mut display);
     let button = || {
         let tree = watch.tree();
-        let found = tree.items.iter().find(|e| e.name == "Actions").unwrap();
-        assert_eq!(found.kind, Kind::Button);
+        let (id, folded) = heard(&watch);
+        assert_eq!(tree.at(id).unwrap().kind, Kind::Button);
         assert!(!tree.items.iter().any(|e| e.name == "Save"));
-        (found.id, found.state & (state::EXPANDED | state::COLLAPSED))
+        (id, folded)
     };
     let (id, folded) = button();
     assert_eq!(folded, state::COLLAPSED);
     for expected in [state::EXPANDED, state::COLLAPSED] {
-        let press = display.targets().act(id, Action::Press);
-        display.deliver(press, |frame, _| Ok(frame)).unwrap();
+        act(&mut display, id, Action::Press);
         assert_eq!(button().1, expected);
         assert_eq!(display.popover().is_some(), expected == state::EXPANDED);
     }
+}
+
+/// The state that a reader hears for the button "Actions".
+fn heard(watch: &Watch) -> (Id, u32) {
+    let tree = watch.tree();
+    let found = tree.items.iter().find(|e| e.name == "Actions").unwrap();
+    (found.id, found.state & (state::EXPANDED | state::COLLAPSED))
+}
+
+fn act(display: &mut Display<Standard>, id: Id, action: Action) {
+    let message = display.targets().act(id, action);
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+}
+
+/// The second press of this button calls `preventDefault()`, so a press would leave the menu open.
+#[test]
+fn seeded_a_reader_collapses_a_menu_without_a_press() {
+    let source = PAGE.replace("${saves}`", "${saves} ${asks}`");
+    let mut display = open(&source);
+    let watch = display.targets().watch();
+    show(&mut display);
+    let (id, _) = heard(&watch);
+    act(&mut display, id, Action::Press);
+    assert_eq!(said(&display), "ready 0 1");
+    // A reader can ask twice before the window answers.
+    for _ in 0..2 {
+        act(&mut display, id, Action::Collapse);
+        assert_eq!(display.popover(), None);
+        assert_eq!(heard(&watch).1, state::COLLAPSED);
+        assert_eq!(said(&display), "ready 0 1");
+    }
+}
+
+#[test]
+fn seeded_a_menu_that_cannot_show_closes_and_a_reader_hears_it() {
+    let empty = PAGE.replace(
+        "        button \"Save\"",
+        "        button \"Save\" display=\"none\"",
+    );
+    let empty = empty.replace("        hr\n", "");
+    let empty = empty.replace(
+        "        button \"Pin\"",
+        "        button \"Pin\" display=\"none\"",
+    );
+    let scrolled = PAGE.replace(" position-anchor=\"--field\"", "").replace(
+        "      button \"Actions\" testId=\"open\"",
+        "      scroll height=40 width=120:\n        box height=200\n        button \"Actions\" testId=\"open\"",
+    );
+    for (source, minimized) in [(PAGE, true), (&empty, false), (&scrolled, false)] {
+        let mut display = open(source);
+        let watch = display.targets().watch();
+        show(&mut display);
+        let (id, _) = heard(&watch);
+        act(&mut display, id, Action::Press);
+        assert_eq!(heard(&watch).1, state::EXPANDED);
+        assert_eq!(display.settle_popover(minimized).unwrap(), None, "{source}");
+        assert_eq!(heard(&watch).1, state::COLLAPSED, "{source}");
+        assert_eq!(display.settle_popover(false).unwrap(), None);
+    }
+
+    // The named box shows while the button is scrolled away.
+    let mut display =
+        open(&scrolled.replace("role=\"menu\"", "role=\"menu\" position-anchor=\"--field\""));
+    let watch = display.targets().watch();
+    show(&mut display);
+    act(&mut display, heard(&watch).0, Action::Press);
+    assert_eq!(
+        display
+            .settle_popover(false)
+            .unwrap()
+            .unwrap()
+            .beside
+            .unwrap()
+            .w,
+        300
+    );
+}
+
+/// A button with a style of its own is another kind of element.
+#[test]
+fn seeded_a_styled_button_is_a_row() {
+    let source = PAGE.replace(
+        "button \"Save\"",
+        "button \"Save\" background-color=\"#eeeeee\"",
+    );
+    let source = source.replace("button \"Pin\"", "button \"Pin\" appearance=\"none\"");
+    let mut display = open(&source);
+    let menu = press_open(&mut display);
+    assert_eq!(rows(&menu), ["Save", "-", "*Pin"]);
+    close(&mut display, &menu, Some(0));
+    assert_eq!(said(&display), "saved 1");
 }
 
 #[test]

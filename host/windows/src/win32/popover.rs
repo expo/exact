@@ -33,13 +33,7 @@ pub(super) fn publish<C: crate::Sources>(
     display: &mut Display<C>,
     minimized: bool,
 ) -> Result<(), String> {
-    let shown = display.popover().filter(|_| !minimized);
-    if shown.is_none() {
-        // A menu without a place on the display does not open later.
-        if let Some(menu) = display.host.opened_menu() {
-            display.host.close_menu(menu.serial, None)?;
-        }
-    }
+    let shown = display.settle_popover(minimized)?;
     let slot = display.view.targets.popover.clone();
     let mut state = slot.0.lock().unwrap();
     if state.next == shown {

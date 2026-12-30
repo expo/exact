@@ -167,6 +167,8 @@ pub enum Movement {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Press,
+    /// Close what this element expanded.
+    Collapse,
     CloseDialog,
     Focus,
     Show,
@@ -283,7 +285,10 @@ impl Viewport {
         match request.action {
             Action::Show => host.show_node(node),
             _ if !host.usable(node) => (),
-            Action::Press => host.press(node)?,
+            // A press on the button of a menu would also run its action.
+            #[cfg(feature = "tray")]
+            Action::Collapse if host.unfolds(node).is_some() => host.fold(node),
+            Action::Press | Action::Collapse => host.press(node)?,
             Action::CloseDialog => host.request_dialog_close(node, request.id.opening)?,
             Action::Scroll(moves) => {
                 // Resolve relative moves here so successive calls before a paint add up.

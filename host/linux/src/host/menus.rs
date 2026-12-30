@@ -50,6 +50,15 @@ impl<
         opens.then(|| self.menus.stack.iter().any(|b| b.opener.node == node))
     }
 
+    /// Close the menu of this button, if it is open.
+    #[cfg(feature = "status-item")]
+    pub fn fold(&mut self, node: u32) {
+        let mut open = self.menus.stack.iter();
+        if let Some(depth) = open.position(|b| b.opener.node == node) {
+            self.dismiss_menu(depth);
+        }
+    }
+
     /// The menu for the system to show now.
     #[cfg(feature = "status-item")]
     pub fn opened_menu(&self) -> Option<Opened> {
