@@ -683,10 +683,14 @@ pub fn sized_control(plan: &Plan, kind: exact_schema::text::ControlSample) -> bo
             Button => exact_core_plan::button(plan, &node),
             Field => node.node_type == NodeType::TextInput as u8,
             Select => control_kind(plan, &node) == Some(exact_schema::ControlKind::Select),
+            Switch => control_kind(plan, &node) == Some(exact_schema::ControlKind::Switch),
+            Checkbox => control_kind(plan, &node) == Some(exact_schema::ControlKind::Checkbox),
         };
         matches
-            && exact_core_plan::node_bindings(plan, &node)
-                .any(|b| exact_core_plan::button_size_binding(&b))
+            && exact_core_plan::node_bindings(plan, &node).any(|b| {
+                exact_core_plan::button_size_binding(&b)
+                    || matches!(kind, Switch) && exact_core_plan::implicit_control_size(&b)
+            })
     })
 }
 
