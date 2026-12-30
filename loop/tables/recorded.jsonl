@@ -2095,3 +2095,4 @@
 {"command":"cargo test -p exact-apple-tool --lib build::app_code::tests","seconds":7.95,"build_seconds":0.0,"evidence":"measured"}
 {"command":"cargo test -p exact-slab","seconds":0.219,"build_seconds":0.194,"evidence":"measured"}
 {"command":"cargo test -p exact-slab && cargo test -p exact-library-session && cargo test -p exact-js-value golden_tests && cargo test -p exact-js-api direct && cargo test -p exact-app && cargo test -p exact-library-build direct && cargo test -p exact-js-ts-build direct && cargo test -p exact-js-ibex --lib --features direct capsec_direct::tests && cargo test -p exact-cli --lib all_hosts_accept_direct_functions_in_check && cargo test -p exact-static-web --lib direct_tests::","seconds":34.09,"build_seconds":2.238,"evidence":"measured"}
+{"command":"cargo test -p exact-apple-tool --test origin_startup -- --ignored --nocapture --test-threads=1","seconds":377.16,"build_seconds":0.0,"evidence":"apportioned"}
