@@ -1063,17 +1063,29 @@ fn system_audio_builds_without_microphone_access() {
     let entry = app.join("app.contract");
     fs::write(
         &entry,
-        r#"use startProcessRecording, stopProcessRecording from "local/system-audio"
+        r#"use openProcessAudio, readProcessAudio, ProcessAudioRead, closeProcessAudio, startProcessRecording, stopProcessRecording from "local/system-audio"
 
 component App:
   mutation started as shape bool
   mutation recording as shape bool
+  mutation opened as shape bool
+  mutation level as shape ProcessAudioRead
+  mutation closed as shape bool
+  action monitor:
+    send opened = openProcessAudio(pid=123)
+  action sample:
+    send level = readProcessAudio()
+  action release:
+    send closed = closeProcessAudio()
   action start:
     send started = startProcessRecording(pid=123)
   action stop:
     send recording = stopProcessRecording()
   view:
     column:
+      button "Monitor" press=monitor
+      button "Read" press=sample
+      button "Close" press=release
       button "Record" press=start
       button "Stop" press=stop
 "#,
