@@ -873,10 +873,14 @@ and `panes::default_toolbar`.
 On macOS 26 and later, a primary `listStyle="sidebar"` can use the same
 sidebar item as the tracking separator. When the split fills the window
 and the primary has no background, extend that item to the bottom of the
-window. The list may be only one row tall. Keep the rows and the divider
-in the scene. An embedded split or a middle column keeps its local material.
-Check the glass, top inset and selected row against a system split before
-and after hiding the sidebar in `panes::sidebar_window`.
+window. Compare the split and window edges on the same pixel grid because
+page zoom can put them a fraction of a point apart. The list may be only
+one row tall. Keep the rows and the divider in the scene. An embedded split
+or a middle column keeps its local material sized to the page, even when a
+change of display scale moves an edge without a new list revision.
+In `panes::sidebar_window`, compare the glass, top inset and selected row
+with a system split before and after hiding the sidebar. Check the glass at
+90% and 110% zoom and switch to a page with a colour or a gradient.
 
 #### The subtitle in a native header
 

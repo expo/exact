@@ -40,7 +40,9 @@ import AppKit
     guard edges != nil, entry.column == 0, let parent = UInt32(exactly: scene.parent(entry.node))
     else { return false }
     let split = host.placement(parent, in: scene)
-    return split.parent.convert(split.frame, to: host) == host.bounds
+    // At fractional page zoom the scene and AppKit can round the same edge differently.
+    func snapped(_ rect: CGRect) -> CGRect { split.grid.snapRect(rect, origin: rect.origin) }
+    return snapped(split.parent.convert(split.frame, to: host)) == snapped(host.bounds)
   }
 
   func clear() {
@@ -236,13 +238,18 @@ class MacSidebarBacking: NSVisualEffectView {
     self.material = material
     blendingMode = .behindWindow
     state = .followsWindowActiveState
-    autoresizingMask = []
+    autoresizingMask = material == .sidebar ? [.width, .height] : []
     wantsLayer = true
     layer?.zPosition = -1
     setAccessibilityElement(false)
   }
 
   required init?(coder: NSCoder) { nil }
+
+  // The backing can already have its scene size when the page grows from zero.
+  override func resize(withOldSuperviewSize oldSize: NSSize) {
+    if let page = superview, frame != page.bounds { frame = page.bounds }
+  }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

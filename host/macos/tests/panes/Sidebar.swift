@@ -101,19 +101,39 @@ extension ExactMacAppDelegate {
     host.toggleSidebar(nil)
     reference.isCollapsed = false
     expect(matches(), report())
-    main.press("paint")
-    func painted() -> Bool {
+    func painted(gradient: Bool) -> Bool {
       window.layoutIfNeeded()
       window.displayIfNeeded()
-      guard let id = host.snapshot?.entries.first?.node,
-        let page = host.views[id] as? SceneBoxView, let pane = glass(actual)
+      guard
+        let entry = host.snapshot?.entries.first(where: {
+          $0.column == 0 && host.routeRoots.visible.contains($0.node)
+        }), let page = host.views[entry.node] as? SceneBoxView, let pane = glass(actual)
       else { return false }
-      return macCGColorMatchesRGBA(page.paintSurface.layer?.backgroundColor, 0x1234_56ff)
-        && box(pane).minY == window.contentLayoutRect.maxY
+      let visible =
+        gradient
+        ? NativeGradient.current(page)?.layer.superlayer != nil
+        : macCGColorMatchesRGBA(page.paintSurface.layer?.backgroundColor, 0x1234_56ff)
+      return visible && box(pane).minY == window.contentLayoutRect.maxY
         && first(host, NSVisualEffectView.self) { $0.material == .sidebar } == nil
     }
-    expect(painted(), report())
+    main.press("paint")
+    expect(painted(gradient: false), report())
     expect(host.performNavigationBack(), "Back was refused")
+    expect(matches(), report())
+    main.press("art")
+    expect(painted(gradient: true), "gradient " + report())
+    main.press("library")
+    expect(matches(), report())
+    func zoomed(_ factor: CGFloat) -> Bool {
+      window.layoutIfNeeded()
+      guard host.pageZoom.factor == factor, let pane = glass(actual) else { return false }
+      return box(pane) == NSRect(x: 0, y: 0, width: 320 * factor, height: window.frame.height)
+        && first(host, NSVisualEffectView.self) { $0.material == .sidebar } == nil
+    }
+    for (name, factor) in [("larger", 1.1), ("smaller", 0.9), ("reset", 1.0)] {
+      main.press(name)
+      expect(zoomed(factor), "zoom \(factor) \(report())")
+    }
     expect(matches(), report())
     exit(0)
   }
