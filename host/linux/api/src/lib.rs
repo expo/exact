@@ -352,6 +352,8 @@ use gestures::gesture_kind;
 use gestures::sheet_transitions;
 pub use gestures::*;
 
+/// A window without commands has already refused an app with `decorations`.
+#[cfg(feature = "commands")]
 fn decorations(p: &Plan) -> Result<(), Refusals> {
     use exact_core_plan::AdmissionHost::Gtk;
     if !exact_core_plan::field_decorations(p) {
@@ -568,6 +570,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(&missing).into());
     }
+    #[cfg(feature = "commands")]
     decorations(p)?;
     videos::admit(app, p)?;
     #[cfg(feature = "transfers")]

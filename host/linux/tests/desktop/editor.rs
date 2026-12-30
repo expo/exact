@@ -418,6 +418,7 @@ fn seeded_maxlength_reaches_the_native_editor() {
 }
 
 /// GTK paints ranges in its editors. A `text` has no place for them.
+#[cfg(feature = "commands")]
 #[test]
 fn seeded_decorations_are_admitted_on_fields_alone() {
     let describe = |view: &str| {
@@ -459,6 +460,7 @@ component App
 
 /// Each file has its own `decoration` declarations. A style that Linux cannot draw is wrong for
 /// the fields of its file alone.
+#[cfg(feature = "commands")]
 #[test]
 fn seeded_a_decoration_style_is_refused_where_a_field_can_name_it() {
     let field = |name: &str, style: &str| {
