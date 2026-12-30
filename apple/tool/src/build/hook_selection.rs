@@ -188,7 +188,10 @@ impl SwiftHooks {
             "restoration/CanvasLaunch",
         );
         if self.window_host {
-            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
+            sources.group(
+                "swift",
+                &["Navigation", "BackStack", "ModalPresent", "PageOrigin"],
+            );
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             if self.restoration_lookup {
