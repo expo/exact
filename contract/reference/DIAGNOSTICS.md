@@ -10736,6 +10736,7 @@ keep the app and its Contract source on the same filesystem path root
 ### `contract-use-standard-unavailable`
 
 ```text
+`…` is a TypeScript package. Import it in app.ts and call your own function from Contract, as in `resource list = messages() as shape string[]`.
 cannot verify `…`'s compiled declaration; restore it or rebuild from source
 standard module `…` is not available in this tree; remove its import and uses or restore its pinned checkout declaration and use the package's root name
 ```
