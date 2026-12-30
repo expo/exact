@@ -490,7 +490,9 @@ writes in the same way. To let them write into a drawer on Android, Linux and th
 `inputmode="text"` to its `canvas`:
 
 ```contract
-canvas surface=terminal() inputmode="text" aria-label="Terminal" height=300
+component Editor:
+  view:
+    canvas surface=line() inputmode="text" aria-label="Line" height=48
 ```
 
 The drawer owns its text and its cursor. It keeps the draft apart, and draws it at the cursor:
