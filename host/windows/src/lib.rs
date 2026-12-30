@@ -107,6 +107,11 @@ pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
 #[cfg(all(feature = "titlebar", any(windows, test)))]
 mod caption;
+#[cfg(any(
+    all(windows, feature = "custom-sidebar"),
+    all(test, feature = "titlebar")
+))]
+mod divider;
 #[cfg(all(windows, feature = "titlebar"))]
 pub mod titlebar;
 #[cfg(windows)]
@@ -159,6 +164,8 @@ mod loopback;
 pub use loopback::LocalForm;
 #[cfg(feature = "loopback")]
 pub use loopback::LocalGet;
+#[cfg(feature = "tray")]
+pub mod popover;
 mod preview;
 #[cfg(feature = "semantics")]
 pub mod tree;
@@ -608,7 +615,18 @@ impl Program {
         let links = if audio {
             Links {
                 native: Some(if video {
-                    &const { media_tables::<C>(NativeTables::DESKTOP_VIDEO) }
+                    &const {
+                        let tables = NativeTables::DESKTOP_VIDEO;
+                        #[cfg(feature = "artwork")]
+                        let tables = if C::DATA {
+                            *exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+                                .native
+                                .unwrap()
+                        } else {
+                            tables
+                        };
+                        media_tables::<C>(tables.with_video_parts())
+                    }
                 } else {
                     &const { media_tables::<C>(NativeTables::DESKTOP_AUDIO) }
                 }),
@@ -844,6 +862,8 @@ pub enum Input {
     FieldFocus(bool),
     #[cfg(feature = "fields")]
     FieldTab(bool),
+    #[cfg(feature = "custom-sidebar")]
+    SidebarWidth(u32),
     Expose,
     Tick,
     Close,
@@ -894,6 +914,8 @@ pub struct Targets {
     tray: Arc<win32::tray::Slot>,
     #[cfg(all(windows, feature = "tray"))]
     bar: Arc<win32::bar::Slot>,
+    #[cfg(all(windows, feature = "tray"))]
+    popover: Arc<win32::popover::Slot>,
 }
 
 pub struct Message {
@@ -925,6 +947,9 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
+    /// The menu of a button that the system closed, and the row that the person picked in it.
+    #[cfg(all(windows, feature = "tray"))]
+    popover: Option<win32::popover::Closed>,
     /// The number of a test driver's request to keep the window still.
     #[cfg(all(windows, feature = "authored-tests"))]
     hold: Option<usize>,

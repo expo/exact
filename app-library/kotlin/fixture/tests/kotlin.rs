@@ -363,28 +363,30 @@ fn a_call_that_always_yields_holds_no_other_and_close_is_bounded() {
 }
 
 #[test]
-fn work_that_no_batch_can_hold_fails_alone() {
+fn native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap() {
     let session = careless();
     let large = session.ask("large", vec![]);
-    let post = session.ask("large post", vec![]);
-    assert!(matches!(value(&large), Err(Failure::App { code, .. }) if code == "E_TOO_LARGE"));
-    assert_eq!(value(&post), Ok(Value::Number(1.0)));
+    assert_eq!(value(&large).unwrap().text().len(), 18usize << 20);
 
-    let boundary = session.ask("large boundary", vec![]);
-    let boundary_post = session.ask("large post boundary", vec![]);
-    let short = Duration::from_secs(2);
-    let boundary_ans = boundary
-        .recv_timeout(short)
-        .expect("boundary answer did not spin forever");
-    assert!(
-        matches!(boundary_ans, Err(Failure::App { ref code, .. }) if code == "E_TOO_LARGE"),
-        "expected E_TOO_LARGE, got {boundary_ans:?}"
-    );
-    let post_ans = boundary_post
-        .recv_timeout(short)
-        .expect("boundary post did not spin forever")
-        .map(|bytes| Value::from_bytes(&bytes).unwrap());
-    assert_eq!(post_ans, Ok(Value::Number(1.0)));
+    let post = session.ask("large post", vec![]);
+    let (token, req) = session.sent();
+    assert_eq!(req.body.unwrap().bytes().len(), 18usize << 20);
+    session.replies.give(token, ok(201, ""));
+    assert_eq!(value(&post), Ok(Value::Number(201.0)));
+
+    let chunk = Table::new(&vec![7u8; 96usize << 20]);
+    let mut kept_calls = Vec::new();
+    for _ in 0..3 {
+        let (_, ans) = session.ask_with("keep large", vec![], vec![chunk.clone()]);
+        kept_calls.push(ans);
+    }
+    let tokens: Vec<_> = (0..3).map(|_| session.sent().0).collect();
+    for token in tokens {
+        session.replies.give(token, ok(200, ""));
+    }
+    for ans in kept_calls {
+        assert_eq!(value(&ans), Ok(Value::Number((96usize << 20) as f64)));
+    }
     session.carrier.close();
 }
 
@@ -611,10 +613,7 @@ fn shared_deferred_wakes_all_awaiters() {
     let both = session.ask("shared deferred", vec![]);
     let (token, _) = session.sent();
     session.replies.give(token, ok(200, "tok"));
-    let ans = both
-        .recv_timeout(short)
-        .expect("both child awaiters resumed")
-        .map(|bytes| Value::from_bytes(&bytes).unwrap());
+    let ans = value(&both);
     assert_eq!(ans, Ok(Value::str("tok:tok")));
 
     // Two separate calls awaiting one Deferred cached on App.
@@ -622,17 +621,12 @@ fn shared_deferred_wakes_all_awaiters() {
     let (token2, _) = session.sent();
     let call2 = session.ask("shared token", vec![]);
     session.replies.give(token2, ok(200, "abc"));
-    let a1 = call1
-        .recv_timeout(short)
-        .expect("first caller resumed")
-        .map(|bytes| Value::from_bytes(&bytes).unwrap());
-    let a2 = call2
-        .recv_timeout(short)
-        .expect("second caller resumed")
-        .map(|bytes| Value::from_bytes(&bytes).unwrap());
+    let a1 = value(&call1);
+    let a2 = value(&call2);
     assert_eq!(a1, Ok(Value::str("abc")));
     assert_eq!(a2, Ok(Value::str("abc")));
     close_bounded(session.carrier);
+    let _ = short;
 }
 
 #[test]

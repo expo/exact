@@ -2,7 +2,7 @@
 #![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 pub mod template;
 use exact_core_eval::{Scope, Trap};
 #[cfg(exact_shared_derives)]
@@ -522,6 +522,7 @@ impl Region {
         let mut keys = Keys {
             text: String::new(),
             ends: Vec::with_capacity(items.len()),
+            mono: Mono::Start,
         };
         for (index, value) in items.iter().enumerate() {
             let mut frame = Item::row(scope, Some(region), value, index);
@@ -531,15 +532,13 @@ impl Region {
                 keep.charge_outer(p, bytes)?;
             }
         }
-        let mut addresses = keys
-            .numbered(&template::Fresh(0), 0)
-            .map(|id| template::address(path, &id));
-        let mut buffered = Vec::new();
+        let mut prefixes = Vec::with_capacity(items.len());
+        keys.for_each_numbered(&template::Fresh(0), 0, |id| {
+            prefixes.push(template::address(path, id));
+        });
         if let Some((parts, _)) = scope.siblings() {
-            buffered.extend(addresses.by_ref());
-            parts.occurrences(&buffered, &items, exact_core_eval::equivalent);
+            parts.occurrences(&prefixes, &items, exact_core_eval::equivalent);
         }
-        let prefixes = buffered.into_iter().chain(addresses);
         for ((index, value), prefix) in items.iter().enumerate().zip(prefixes) {
             let mut frame = Item::row(scope, Some(region), value, index);
             emit(0, prefix, &mut frame, run)?;
@@ -596,6 +595,7 @@ impl Region {
         let mut budget = Budget(kept.charged());
         let key_pc = key.return_pc();
         let direct_item_key = key.direct_item0();
+        let empty_identity: alloc::rc::Rc<str> = alloc::rc::Rc::from("");
         for (index, value) in items.iter().enumerate() {
             if keys.ends.is_empty() {
                 if let Some(bytes) = kept.stands(index, value) {
@@ -637,7 +637,7 @@ impl Region {
                     keys.text.reserve(remaining.saturating_mul(12));
                     keyed.reserve(remaining + 1);
                 }
-                String::new()
+                empty_identity.clone()
             };
             keyed.push((
                 index,
@@ -653,9 +653,7 @@ impl Region {
         let from = keyed.len() - keys.ends.len();
         let prefix = items.len() - keys.ends.len();
         if prefix < items.len() {
-            for ((_, row), id) in keyed[from..].iter_mut().zip(keys.numbered(kept, prefix)) {
-                row.identity = id.into_owned();
-            }
+            keys.assign_identities(kept, prefix, &mut keyed[from..]);
         }
         Ok(template::Occurrences {
             len: items.len(),
@@ -694,7 +692,7 @@ impl Region {
                     Some(set) => !set.insert(identity.clone()),
                     None => keyed
                         .iter()
-                        .any(|(_, k): &(usize, template::Keyed)| k.identity == identity),
+                        .any(|(_, k): &(usize, template::Keyed)| &*k.identity == identity),
                 };
             if dup {
                 return Ok(None);
@@ -702,7 +700,7 @@ impl Region {
             keyed.push((
                 index,
                 template::Keyed {
-                    identity,
+                    identity: alloc::rc::Rc::from(identity),
                     key: raw,
                     item: value.clone(),
                     bytes,
@@ -841,33 +839,158 @@ fn write_key(out: &mut String, pc: usize, raw: &Value) -> Result<(), Trap> {
     Ok(())
 }
 
+#[cfg(not(exact_core_no_std))]
+#[derive(Clone, Copy)]
+struct KeyBuildHasher(u64);
+
+#[cfg(not(exact_core_no_std))]
+impl Default for KeyBuildHasher {
+    fn default() -> Self {
+        use core::hash::BuildHasher;
+        let seed = std::collections::hash_map::RandomState::new().hash_one(0u64);
+        Self(seed | 1)
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+struct KeyHasher(u64);
+
+#[cfg(not(exact_core_no_std))]
+impl core::hash::BuildHasher for KeyBuildHasher {
+    type Hasher = KeyHasher;
+    #[inline]
+    fn build_hasher(&self) -> KeyHasher {
+        KeyHasher(self.0)
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+impl core::hash::Hasher for KeyHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        h
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.0 ^ (bytes.len() as u64).wrapping_mul(K);
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+            h = (h.rotate_left(5) ^ word).wrapping_mul(K);
+        }
+        let rem = chunks.remainder();
+        if !rem.is_empty() {
+            let mut tail = 0u64;
+            for &b in rem {
+                tail = (tail << 8) | u64::from(b);
+            }
+            h = (h.rotate_left(5) ^ tail).wrapping_mul(K);
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+enum Mono {
+    #[default]
+    Start,
+    One(f64),
+    Asc(f64),
+    Desc(f64),
+    None,
+}
+
+impl Mono {
+    #[inline]
+    fn push(&mut self, value: &Value) {
+        let Value::Number(n) = *value else {
+            *self = Self::None;
+            return;
+        };
+        *self = match *self {
+            Self::Start => Self::One(n),
+            Self::One(prev) if n > prev => Self::Asc(n),
+            Self::One(prev) if n < prev => Self::Desc(n),
+            Self::Asc(prev) if n > prev => Self::Asc(n),
+            Self::Desc(prev) if n < prev => Self::Desc(n),
+            _ => Self::None,
+        };
+    }
+
+    #[inline]
+    fn is_strict(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 /// Keep the changed keys together so duplicate counts can borrow their text.
 /// A kept prefix already contains the occurrence numbers for its repeated keys.
 #[derive(Default)]
 struct Keys {
     text: String,
     ends: Vec<usize>,
+    mono: Mono,
 }
 
 impl Keys {
     fn push(&mut self, pc: usize, value: &Value) -> Result<(), Trap> {
         write_key(&mut self.text, pc, value)?;
         self.ends.push(self.text.len());
+        self.mono.push(value);
         Ok(())
     }
 
-    fn numbered<'a>(
-        &'a self,
-        kept: &'a dyn template::Kept,
+    fn assign_identities(
+        &self,
+        kept: &dyn template::Kept,
         prefix: usize,
-    ) -> impl Iterator<Item = alloc::borrow::Cow<'a, str>> {
-        use alloc::borrow::Cow;
+        rows: &mut [(usize, template::Keyed)],
+    ) {
+        let mut iter = rows.iter_mut();
+        self.for_each_numbered(kept, prefix, |id| {
+            let (_, row) = iter.next().expect("row per numbered key");
+            row.identity = alloc::rc::Rc::from(id);
+        });
+    }
+
+    fn for_each_numbered(
+        &self,
+        kept: &dyn template::Kept,
+        prefix: usize,
+        mut visit: impl FnMut(&str),
+    ) {
+        // Strictly monotonic finite numeric keys with no standing prefix are guaranteed distinct,
+        // avoiding duplicate-count hashing on ordered numeric tables.
+        if prefix == 0 && self.mono.is_strict() {
+            let mut start = 0;
+            for &end in &self.ends {
+                visit(&self.text[start..end]);
+                start = end;
+            }
+            return;
+        }
         // In a unique list each key occurs at most once in the unchanged prefix, and the
         // index tells where. Look up the changed keys when there are fewer of them.
         let indexed = prefix > self.ends.len() && kept.unique_len(true).is_some();
         let scan = if indexed { 0 } else { prefix };
         #[cfg(not(exact_core_no_std))]
-        let mut counts = std::collections::HashMap::with_capacity(scan + self.ends.len());
+        let mut counts = std::collections::HashMap::with_capacity_and_hasher(
+            scan + self.ends.len(),
+            KeyBuildHasher::default(),
+        );
         #[cfg(exact_core_no_std)]
         let mut counts = BTreeMap::new();
         if indexed {
@@ -876,7 +999,7 @@ impl Keys {
                 let key = &self.text[start..end];
                 start = end;
                 if kept.identity_index(key).is_some_and(|i| i < prefix) {
-                    counts.insert(key, 1);
+                    counts.insert(key, 1usize);
                 }
             }
         }
@@ -891,18 +1014,21 @@ impl Keys {
             *count = (*count).max(next);
         }
         let mut start = 0;
-        self.ends.iter().map(move |&end| {
+        let mut dup = String::new();
+        for &end in &self.ends {
             let key = &self.text[start..end];
             start = end;
             let n = counts.entry(key).or_insert(0usize);
-            let id = if *n == 0 {
-                Cow::Borrowed(key)
+            if *n == 0 {
+                visit(key);
             } else {
-                Cow::Owned(format!("d{n}:{key}"))
-            };
+                dup.clear();
+                use core::fmt::Write;
+                let _ = write!(dup, "d{n}:{key}");
+                visit(&dup);
+            }
             *n += 1;
-            id
-        })
+        }
     }
 }
 pub mod mounted;
