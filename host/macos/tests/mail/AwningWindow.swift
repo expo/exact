@@ -67,11 +67,43 @@ extension ExactMacAppDelegate {
     wait { host.snapshot?.text(id("offset")) != "" }
     let local = host.snapshot!.text(id("offset"))
     if local != "10,30" { errors.append("pointer at \(local), expected 10,30") }
+    let moving = layer("moving")
+    moving.speed = 0
+    moving.timeOffset = 10
     precondition(host.performAccessiblePress(id("resize")))
     wait { layer("scale").transform.m11 == 2 }
     check("shear after resize", layer("none").transform.m21, 2)
     check("new scale X", value("scale").m11, 2)
     check("new scale Y", value("scale").m22, 1.06)
+    func transition() -> CAKeyframeAnimation {
+      moving.animation(forKey: "exact.transform") as! CAKeyframeAnimation
+    }
+    func corner(_ t: Double, _ degrees: Double, _ scale: Double) {
+      let a = transition()
+      let values = a.values!
+      let index = Int((t * Double(values.count - 1)).rounded())
+      let m = (values[index] as! NSValue).caTransform3DValue
+      let point = CGPoint(x: 0, y: 40).applying(CATransform3DGetAffineTransform(m))
+      check("corner x", point.x, tan(degrees * .pi / 180) * scale * 40)
+      check("corner y", point.y, scale * 40)
+    }
+    let start = transition().beginTime
+    check("start", start, 10)
+    moving.timeOffset = start + 0.15
+    let box = host.views[id("moving")]!
+    box.frame.origin.x += 5
+    window.layoutIfNeeded()
+    check("destination after layout", moving.transform.m21, tan(.pi / 3) * 2)
+    corner(0.5, 30, 1.5)
+    let forward = keyframeAnimations(moving)
+    precondition(host.performAccessiblePress(id("reset")))
+    wait { moving.transform.m21 == 0 }
+    check("shortened reversal", transition().duration, 0.15)
+    corner(0, 30, 1.5)
+    corner(0.5, 15, 1.25)
+    drawKeyframes(moving, start, [0.15], device, side: 256, animations: forward) { _, ink in
+      abs(ink.width - 135) <= 1 && abs(ink.height - 60) <= 1
+    }
     _ = placeMacView(pad, pad.frame, id("resize"), host.snapshot!)
     precondition(CATransform3DIsIdentity(pad.layer!.transform))
     if !errors.isEmpty { fatalError(errors.joined(separator: "\n")) }

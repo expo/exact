@@ -715,6 +715,7 @@ selection_flags! {
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
         scale_pairs: true => "macScalePairs" derived(base.fades && exact_core_link::appkit_scale_pairs(plan)),
         transitions: true,
+        list_transitions: true from presentation::uses_list_transition(plan),
         layout_transitions: true,
         height_transitions: true from presentation::uses_height_transition(plan),
         hover: true [input] => "macosHasHover" from handles(plan, &[Hover]) || exact_core_plan::hover_looks(plan),

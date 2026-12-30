@@ -3612,7 +3612,8 @@
         ["has_list", "u32"],
         ["matrix", "f32", {"repeat": 6}],
         ["pivot_x", "f32"],
-        ["pivot_y", "f32"]
+        ["pivot_y", "f32"],
+        ["functions", "str"]
       ],
       "rows": "transforms",
       "exclusive_arena": "positions",

@@ -9,6 +9,8 @@ component App:
   action point(e: PointerEvent):
     offset = `${round(e.offsetX)},${round(e.offsetY)}`
   state big = false
+  action reset:
+    big = false
   action resize:
     big = true
     pair = 2
@@ -27,3 +29,5 @@ component App:
       text offset testId="offset"
       box testId="flip" width=100 height=40 scale=`${pair} 2` animation="swing 1s linear both paused"
       box testId="none" width=100 height=40 scale=2 transform-origin="0 0" transform=(big ? "skewX(45deg)" : "none")
+      button "Reset" testId="reset" press=reset
+      box testId="moving" width=100 height=40 transform-origin="50% 0" transform=(big ? "skewX(60deg) scaleY(2)" : "none") transition="transform 300ms linear"

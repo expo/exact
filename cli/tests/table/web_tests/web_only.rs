@@ -162,6 +162,8 @@ component App:
     };
     for host in ["ios", "macos"] {
         for view in [
+            r#"box transform="skewX(8deg)" transition="transform 300ms, opacity 1s""#,
+            r#"box transform="skewX(8deg)" transition="transform -exact-spring()""#,
             r#"box rotate="10deg" transform-origin="50% 0" animation="swing 1s""#,
             r#"box translate="10px" transform-origin="50% 0" animation="swing 1s""#,
             "box animation=\"grow 1s\":\n      box animation=\"swing 1s\"",
@@ -169,15 +171,23 @@ component App:
             let out = check(host, &source(view));
             assert_eq!(out.exit_code, 0, "{host} {view}: {:?}", out.findings);
         }
-        for view in [
-            r#"box animation="mixed 1s""#,
-            r#"box animation="swing 1s, grow 1s""#,
+        for (view, reason) in [
+            (r#"box animation="mixed 1s""#, "`scale`"),
+            (
+                r#"box transform="skewX(8deg)" transition="transform 1s, scale 1s""#,
+                "`scale`",
+            ),
+            (
+                r#"box transform="skewX(8deg)" transition="transform 1s" animation="swing 1s""#,
+                "transition or keyframes",
+            ),
+            (r#"box animation="swing 1s, grow 1s""#, "`scale`"),
         ] {
             let out = check(host, &source(view));
             assert!(
                 out.findings
                     .iter()
-                    .any(|f| f.message.contains("`transform`") && f.message.contains("`scale`")),
+                    .any(|f| f.message.contains("`transform`") && f.message.contains(reason)),
                 "{host} {view}: {:?}",
                 out.findings
             );
@@ -337,17 +347,7 @@ component App:
     ] {
         for host in ["web", "linux", "ios", "macos"] {
             let out = check(host, &list);
-            if matches!(host, "ios" | "macos") && list.contains("transition=") {
-                assert!(
-                    out.findings
-                        .iter()
-                        .any(|f| f.message.contains("cannot transition `transform`")),
-                    "{host}: {:?}",
-                    out.findings
-                );
-            } else {
-                assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
-            }
+            assert_eq!(out.exit_code, 0, "{host}: {list} {:?}", out.findings);
         }
         for host in ["android", "windows"] {
             let out = check(host, &list);

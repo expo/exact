@@ -561,6 +561,10 @@ impl Host {
         swift_link::vertical_sources(files, vertical);
         if hooks.box_transforms {
             files.group("transform", &["BoxList", "ListHit"]);
+            files.swift(
+                exact_core_plan::presentation::uses_list_transition(plan),
+                "transform/ListTransition",
+            );
         }
         let display_corner = exact_core_plan::uses_display_corner(plan);
         files.swift(display_corner, "display-corner/DisplayCorner");

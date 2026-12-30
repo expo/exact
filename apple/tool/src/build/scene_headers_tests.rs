@@ -321,6 +321,10 @@ fn only_box_lists_extend_the_transform_row() {
         ("", false),
         ("rotate=\"5deg\"", false),
         ("transform=\"skewX(5deg)\"", true),
+        (
+            r#"transform="skewX(5deg)" transition="transform 300ms""#,
+            true,
+        ),
     ] {
         let plan =
             contract::compile(&format!("component App:\n  view:\n    box {style}\n")).unwrap();
@@ -339,6 +343,13 @@ fn only_box_lists_extend_the_transform_row() {
                 .iter()
                 .any(|f| f == "-DEXACT_BOX_TRANSFORMS"),
             uses
+        );
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("ListTransition.swift")),
+            style.contains("transition=")
         );
         for name in ["BoxList.swift", "ListHit.swift"] {
             assert_eq!(

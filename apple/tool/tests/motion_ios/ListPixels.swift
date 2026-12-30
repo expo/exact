@@ -163,4 +163,87 @@
     session.retireMotion(id)
     session.views[id] = nil
   }
+
+  @MainActor func checkListTransition(
+    _ session: SessionView, _ scene: Snapshot, _ cases: [(String, String, [CGFloat])]
+  ) {
+    let id: UInt32 = 405
+    let box = UIView(frame: CGRect(x: 20, y: 20, width: 100, height: 40))
+    session.addSubview(box)
+    session.views[id] = box
+    let layer = box.layer
+    layer.speed = 0
+    layer.timeOffset = 10
+    defer {
+      session.retireTransform(id)
+      scene.transforms[id] = nil
+      scene.listWires[id] = nil
+      session.views[id] = nil
+      box.removeFromSuperview()
+    }
+    var row = ExactSceneTransform()
+    row.node = id
+    row.has_list = 1
+    row.transitions = 256
+    row.pivot_y = -20
+    row.rotate_timing.duration = 0.3
+    func sync(_ text: String) {
+      scene.transforms[id] = row
+      scene.listWires[id] = Array(text.utf8)
+      session.syncTransform(id)
+      CATransaction.flush()
+    }
+    func update(_ angle: Double, _ scale: Double) {
+      row.matrix = (1, 0, Float(tan(angle * .pi / 180) * scale), Float(scale), 0, 0)
+      sync(angle == 0 ? "none" : "skewX(\(angle)deg) scale(1, \(scale))")
+    }
+    func corner(_ elapsed: Double, _ angle: CGFloat, _ scale: CGFloat) {
+      layer.timeOffset += elapsed
+      CATransaction.flush()
+      let live = layer.presentation() ?? layer
+      let p = live.convert(CGPoint(x: 0, y: 40), to: live.superlayer)
+      let reach = 20 - CGFloat(row.pivot_y)
+      let expected = CGPoint(
+        x: 20 + tan(angle * .pi / 180) * scale * reach, y: 60 + (scale - 1) * reach)
+      check(hypot(p.x - expected.x, p.y - expected.y) < 0.02, "corner \(p), expected \(expected)")
+    }
+    update(0, 1)
+    update(60, 2)
+    corner(0.15, 30, 1.5)
+    let inside = boxPoint(box, CGPoint(x: 142, y: 73), session)!
+    let outside = boxPoint(box, CGPoint(x: 30, y: 73), session)!
+    check(box.bounds.contains(inside) && !box.bounds.contains(outside), "hit the moving shear")
+    row.pivot_y = 0
+    update(60, 2)
+    corner(0, 30, 1.5)
+    row.pivot_y = -20
+    update(0, 1)
+    corner(0, 30, 1.5)
+    corner(0.075, 15, 1.25)
+    update(-15, 1.75)
+    corner(0, 15, 1.25)
+    corner(0.15, 0, 1.5)
+    row.rotate_timing.curve = .max
+    update(0, 1)
+    corner(0, 0, 1)
+    row.rotate_timing.curve = 5
+    update(60, 2)
+    corner(0.15, 36.6296, 1.61049)
+    transitionList(layer, row, scene, CATransform3DIdentity, .zero, nil, false, true, []) { _ in }
+    corner(0, 60, 2)
+    row.pivot_y = 0
+    for (from, to, expected) in cases {
+      row.rotate_timing.curve = .max
+      sync(from)
+      row.rotate_timing.curve = 0
+      sync(to)
+      layer.timeOffset += 0.15
+      CATransaction.flush()
+      let m = layer.presentation()!.affineTransform()
+      let actual = [m.a, m.b, m.c, m.d, m.tx, m.ty]
+      check(
+        zip(actual, expected).allSatisfy { abs($0 - $1) < 0.0001 },
+        "\(from) to \(to) gave \(actual), expected \(expected)")
+    }
+  }
 #endif

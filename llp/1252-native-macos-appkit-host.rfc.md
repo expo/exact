@@ -755,10 +755,12 @@ resets it on attachment or a frame change. Stop observing the layer
 when the box loses its list.
 Controls inside the box move with it. Put the list on a box or button
 so its hit test can invert the matrix for presses and pointer offsets.
-A singular matrix takes no press. Keyframes use the
-engine’s samples (LLP 1172.012). A change to either scale factor
+A singular matrix takes no press. A transition owns the layer transform
+through layout and retargets from the displayed list. Keyframes use
+the engine’s samples (LLP 1172.012). A change to either scale factor
 rebuilds the layer track at its current time. Check both factors, a
-half drag and stepped playback with `awning_lists_follow_the_box_and_its_clock`.
+half drag, stepped playback and a reversal halfway through a shear with
+`awning_lists_follow_the_box_and_its_clock`.
 
 For individual properties, core resolves the pivot against the layout box and includes the correction
 in the scene translation. AppKit places the view in its parent using the

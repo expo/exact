@@ -99,6 +99,7 @@ paths = [
     "apple/surface/swift/MouseReader.swift",
     "apple/surface/swift/SurfaceView.swift",
     "apple/transform/BoxList.swift",
+    "apple/transform/ListTransition.swift",
     "apple/transform/SharedLabels.swift",
     "apple/transform/SharedPictures.swift",
     "apple/transform/MotionTransaction.swift",

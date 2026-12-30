@@ -1,3 +1,11 @@
+func macListBase(_ r: ExactSceneTransform, _ size: CGSize) -> CATransform3D {
+  let base = CATransform3DMakeTranslation(
+    CGFloat(r.tx) + CGFloat(r.tx_pct) * size.width / 100,
+    CGFloat(r.ty) + CGFloat(r.ty_pct) * size.height / 100, 0)
+  let turn = CATransform3DRotate(base, r.planarAngle * .pi / 180, 0, 0, 1)
+  return CATransform3DScale(turn, r.factors.x, r.factors.y, 1)
+}
+
 @MainActor func placeList(_ view: NSView, _ row: ExactSceneTransform?, _ size: CGSize) -> Bool {
   guard let layer = view.layer else { return false }
   let previous = layer.value(forKey: "exactList") as? NSKeyValueObservation
@@ -10,11 +18,7 @@
     return false
   }
   let centre = CGPoint(x: size.width / 2, y: size.height / 2)
-  let base = CATransform3DMakeTranslation(
-    CGFloat(r.tx) + CGFloat(r.tx_pct) * size.width / 100,
-    CGFloat(r.ty) + CGFloat(r.ty_pct) * size.height / 100, 0)
-  let turn = CATransform3DRotate(base, r.planarAngle * .pi / 180, 0, 0, 1)
-  let scaled = CATransform3DScale(turn, r.factors.x, r.factors.y, 1)
+  let scaled = macListBase(r, size)
   let matrix = MotionList(r, centre: centre).applying(to: scaled, replacing: MotionList())
   if previous != nil, CATransform3DEqualToTransform(layer.transform, matrix) { return true }
   previous?.invalidate()

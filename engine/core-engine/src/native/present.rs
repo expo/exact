@@ -249,6 +249,14 @@ pub(in super::super) fn present<const SELECT: u32>(
                     }
                 }
             }
+            #[cfg(exact_box_transforms)]
+            if tr.transitions & exact_core_plan::presentation::LIST_TRANSITION != 0 {
+                let functions = paint.and_then(|p| p.transform_list).unwrap_or("none");
+                insert(sides, tr, functions.to_owned());
+            } else {
+                side(sides, tr);
+            }
+            #[cfg(not(exact_box_transforms))]
             side(sides, tr);
         }
     } else {
