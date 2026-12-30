@@ -364,6 +364,12 @@ fn a_document_opens_at_a_place_and_reports_the_next() {
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]
 fn reader_link_reports_the_destination_without_navigating_the_app() {
+    reader_navigation("https://example.com/mail?q=1#reply", "push");
+    reader_navigation("form\nhttps://example.com/mail?q=1#reply", "form");
+}
+
+#[cfg(all(exact_native, exact_host_appkit))]
+fn reader_navigation(value: &str, kind: &str) {
     use exact_engine_api::ShownInputs;
     use exact_scene::NativeEvent;
     let plan = contract::compile(
@@ -397,7 +403,7 @@ fn reader_link_reports_the_destination_without_navigating_the_app() {
         target,
         kind: NativeEvent::Navigate,
         request: 7,
-        value: url.into(),
+        value: value.into(),
     };
     let identity = engine.shown_identity();
     assert_eq!(
@@ -408,7 +414,7 @@ fn reader_link_reports_the_destination_without_navigating_the_app() {
     let shown = received(&mut engine, &mut scene);
     assert_eq!(
         scene.row::<Text>(label).unwrap().1,
-        format!("about:blank|{url}|7|push|false|false")
+        format!("about:blank|{url}|7|{kind}|false|false")
     );
     assert_eq!(engine.url(), "/");
     assert!(engine.take_host_commands().is_empty());
