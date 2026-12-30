@@ -1195,3 +1195,50 @@ fn wide_symbol_captions() {
         include_str!("Captions.swift"),
     );
 }
+
+#[test]
+#[ignore = "reads a row's accessible name in an AppKit window"]
+fn row_name_follows_its_text() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state title = "First title"
+  action rename:
+    title = "Second title"
+  view:
+    column:
+      row role="button" press=rename testId="row" padding=8:
+        text title
+"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-row-name"),
+        "Repro",
+        r#"extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView else { fatalError("no window") }
+    window.layoutIfNeeded()
+    let id = host.testIds.first(where: { $0.value == "row" })!.key
+    guard let row = host.views[id], row.accessibilityRole() == .button else {
+      FileHandle.standardError.write(Data("missing row button".utf8))
+      exit(1)
+    }
+    precondition(row.accessibilityLabel() == "First title")
+    precondition(row.accessibilityPerformPress())
+    window.layoutIfNeeded()
+    precondition(host.views[id] === row && host.snapshot!.name(id) == "Second title")
+    guard row.accessibilityLabel() == "Second title" else {
+      let actual = row.accessibilityLabel() ?? "nil"
+      FileHandle.standardError.write(Data("expected Second title, announced \(actual)".utf8))
+      exit(1)
+    }
+  }
+}
+"#,
+        false,
+    );
+}

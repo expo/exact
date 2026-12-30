@@ -504,7 +504,7 @@ fn a_shared_route_builder_checks_each_segment() {
     let html = build(ROUTE_BUILDER).unwrap();
     assert_eq!(shared(&html).len(), 1);
     assert!(html.contains("PathParameter:"));
-    assert!(html.contains("$step(a.length+b.length)"));
+    assert!(html.contains("$cc($step,"));
 }
 
 const ITEM_ROUTES: &str = r#"routes nav:

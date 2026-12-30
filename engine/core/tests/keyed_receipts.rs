@@ -698,8 +698,9 @@ fn whole_replacement_forgets_unacknowledged_moves() {
         apply(&staged, 4, &[replace(0, 4, &[])]),
         Err(CoreFault::StaleBase)
     ));
-    let replaced = apply(&staged, 4, &[replace(0, 3, &[4, 5])]).unwrap();
-    let after = apply(&replaced, 5, &[swap()]).unwrap();
+    let replaced = apply(&staged, 4, &[replace(0, 3, &[4, 6, 5])]).unwrap();
+    let after = apply(&replaced, 5, &[replace(1, 1, &[]), swap()]).unwrap();
+    assert_eq!(replaced.order().get(1), Some(SlotId::initial(6)));
     assert_eq!(
         after.records(),
         [D2Splice {
