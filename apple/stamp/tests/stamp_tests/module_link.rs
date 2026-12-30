@@ -600,7 +600,7 @@ component App:
   view:
     text value
 
-preview "Words"(setup="words/sample", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+preview "Words"(setup="words/sample", now=1800000000000, width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
   App()
 "#).unwrap();
         let req = StampRequest {
@@ -621,6 +621,10 @@ preview "Words"(setup="words/sample", width=320, height=400, scheme="dark", text
             ..Tools::default()
         };
         let result = assemble_selection(&req, tools, Some("Words")).unwrap();
+        assert_eq!(
+            fs::read_to_string(result.bundle_path.join("preview.now")).unwrap(),
+            "1800000000000"
+        );
         let display = fs::read(result.bundle_path.join("preview.json")).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&display).unwrap(),

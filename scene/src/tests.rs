@@ -1000,3 +1000,26 @@ fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
         assert!(ACCESSIBILITY_SWIFT.contains(&case), "{role} is not{case}");
     }
 }
+
+#[test]
+fn in_place_publication_installs_the_staged_text_buffer() {
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.walked(text("old")).unwrap().unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    let staged = text("new").sides;
+    let buffer = staged.texts[&2].1.as_ptr();
+    let delta = producer
+        .publish_delta_in_place(
+            &[1],
+            &[],
+            staged,
+            vec![],
+            |_, _| {},
+            |tables, rows| tables.sides.texts.extend(rows.texts),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(delta.utf8, b"new");
+    producer.acknowledge(&ack(2)).unwrap();
+    assert_eq!(producer.acknowledged_tables().unwrap().sides.texts[&2].1.as_ptr(), buffer);
+}
