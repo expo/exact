@@ -166,7 +166,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.orientation.open();
         self.session = Some(session);
         #[cfg(not(exact_core_no_std))]
-        self.calls.decoder.clear();
+        self.calls.clear_decoder();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());

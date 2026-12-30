@@ -1245,7 +1245,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The stored image can hold some that this window never had.
     pub(super) fn drop_kept(&mut self) {
         #[cfg(not(exact_core_no_std))]
-        self.calls.decoder.clear();
+        self.calls.clear_decoder();
         if exact_core_plan::kept::has_kept_declared(&self.plan) {
             let store = self.kept.get_or_insert_with(Default::default);
             store.dirty = true;

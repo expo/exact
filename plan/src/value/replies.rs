@@ -26,7 +26,7 @@ struct Group {
 impl ReplyDecoder {
     /// Decode exactly one value. A malformed reply also releases the last list.
     pub fn decode(&mut self, bytes: &[u8]) -> Result<Value, PlanError> {
-        let result = Value::decode_one(bytes, Value::unbounded, Some(self));
+        let result = Value::decode_one::<true, _>(bytes, Value::unbounded, Some(self));
         if result.is_err() {
             self.0 = None;
         }
@@ -39,16 +39,18 @@ impl ReplyDecoder {
     }
 
     /// Release a list when the caller no longer holds its answer.
-    pub fn release_unused(&mut self) {
+    /// Return whether a list remains for the next reply.
+    pub fn release_unused(&mut self) -> bool {
         self.0.take_if(|old| Items::strong_count(&old.items) == 1);
+        self.0.is_some()
     }
 
-    pub(super) fn list<E: From<PlanError>>(
+    pub(super) fn list<const REUSE: bool, E: From<PlanError>>(
         &mut self,
         r: &mut Reader<'_>,
         n: usize,
         depth: u32,
-        pool: &mut Pool<'_>,
+        pool: &mut Pool<'_, REUSE>,
         charge: &mut impl FnMut(u64, usize) -> Result<(), E>,
     ) -> Result<Value, E> {
         // The count is already checked. Reusing the children deeper

@@ -853,7 +853,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.window.seen_auth_epoch = epoch;
         #[cfg(not(exact_core_no_std))]
-        self.calls.decoder.clear();
+        self.calls.clear_decoder();
         #[cfg(exact_restoration_state)]
         self.reset_window_values();
         self.discard_window_launches();
