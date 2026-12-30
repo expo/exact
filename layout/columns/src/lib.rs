@@ -47,24 +47,6 @@ pub fn columns_factory(
     )))
 }
 
-/// The outer column box of a button that fits its inline content. Its
-/// anonymous column-content question still uses the assigned track width.
-pub fn fitted_button(
-    node: NodeKey,
-    kind: &QuestionKind,
-) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-    match kind {
-        QuestionKind::Layout(space) | QuestionKind::Measure(space)
-            if space.fixed[0].is_none() && matches!(space.available[0], Available::Definite(_)) =>
-        {
-            let mut frame = Columns::new(space.clone(), matches!(kind, QuestionKind::Measure(_)));
-            frame.phase = Phase::FitButton;
-            Ok(Box::new(frame))
-        }
-        _ => columns_factory(node, kind),
-    }
-}
-
 struct Tracks {
     width: U,
     count: i64,
@@ -183,7 +165,6 @@ fn spans(style: &BoxStyle) -> bool {
 
 #[derive(Default)]
 enum Phase {
-    FitButton,
     #[default]
     Start,
     Measure,
@@ -992,23 +973,6 @@ impl SolverFrame for Columns {
         }
         let style = ctx.tree.style(ctx.node);
         match self.phase {
-            Phase::FitButton => {
-                if let Some(Ok(FrameAnswer::Intrinsic(sizes))) = ctx.child {
-                    let width = sizes.fit(self.space.available[0]);
-                    self.space.fixed[0] = Some((width, Definite(true)));
-                    self.phase = Phase::Start;
-                    FrameStep::Continue
-                } else {
-                    FrameStep::Ask(Question {
-                        node: ctx.node,
-                        solver: Solver::Columns,
-                        kind: QuestionKind::Intrinsic(
-                            self.space
-                                .intrinsic_input(ctx.tree.epoch(ctx.node), HeightKnown::First),
-                        ),
-                    })
-                }
-            }
             Phase::Start => self.start(ctx).unwrap_or_else(FrameStep::Refuse),
             Phase::Measure => {
                 let Some(Ok(FrameAnswer::Layout(id))) = ctx.child else {

@@ -4,7 +4,8 @@ The optional notes fixture carrier loads GET replies from `fixtures.toml` withou
 any URL in Swift. Scripted checks supply replies individually to control their order.
 
 The build selects the Core product and its optional links from the compiled
-plan (`apple/tool/src/build.rs` and `selection.rs`). The generated `Links.swift`
+plan (`apple/tool/src/build.rs`, `apple/tool/src/build/product_build.rs` and
+`apple/tool/src/selection.rs`). The generated `Links.swift`
 registry and C declarations carry that choice into the host. Check the selected
 product to see which capabilities an app ships.
 
