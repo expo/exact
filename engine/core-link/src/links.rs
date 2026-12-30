@@ -10,7 +10,7 @@ pub(crate) const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     font_math: Some(style::math::resolve_font),
     typography: Some(exact_core_layout::with_text_fit),
     insets: Some(exact_core::layout_seam::enable_insets),
-    named: Some(exact_core::style_ir::named::WITH_LENGTHS),
+    named: Some(exact_core::style_ir::named::SCALED_WITH_LENGTHS),
     metric: Some(style::metric),
     baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
     paint: Some(&const { loader_paint::<BOUND_ROWS, true>() }),

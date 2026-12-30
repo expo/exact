@@ -7,6 +7,9 @@ use crate::{
 };
 use alloc::boxed::Box;
 
+#[path = "../../../../kernel/style/src/style/relative/scaled.rs"]
+mod scaled;
+
 /// A named style's row: its size in points at each of `BODIES`, and its weight and
 /// leading in each column.
 struct Row {
@@ -50,7 +53,13 @@ fn ramp(sizes: &[f32; BODY_COUNT], body: f32) -> f32 {
 pub fn size(id: u16, body: BodyFont) -> Option<f32> {
     let mut style = ComputedStyle::default();
     FontColumn(0, Some(NAMED_STYLES))
-        .start(&mut style, (id, f32::MAX), false, false, body)
+        .start(
+            &mut style,
+            NamedSize::Preferred(id, f32::MAX),
+            false,
+            false,
+            body,
+        )
         .ok()?;
     Some(style.text.size(style.font_size))
 }
@@ -72,14 +81,25 @@ fn id(text: &str) -> Option<u16> {
         .position(|&(_, a)| !a.is_empty() && name.eq_ignore_ascii_case(a))
         .map(|i| i as u16)
 }
+
+#[derive(Clone, Copy)]
+pub enum NamedSize {
+    Preferred(u16, f32),
+    Scaled(u16, f32),
+}
+
 impl StyleValue {
-    pub fn named_font(self) -> Option<(u16, f32)> {
-        let (id, cap) = match self {
-            Self::NamedFont(id) => (id, f32::MAX),
-            Self::CappedFont(id, bits) => (id, f32::from_bits(bits)),
-            _ => return None,
+    pub fn named_font(self) -> Option<NamedSize> {
+        let checked = |id, bits| {
+            let n = f32::from_bits(bits);
+            (valid(id) && n.is_finite() && n > 0.).then_some(n)
         };
-        (valid(id) && cap.is_finite() && cap > 0.).then_some((id, cap))
+        match self {
+            Self::NamedFont(id) if valid(id) => Some(NamedSize::Preferred(id, f32::MAX)),
+            Self::CappedFont(id, bits) => Some(NamedSize::Preferred(id, checked(id, bits)?)),
+            Self::ScaledFont(id, bits) => Some(NamedSize::Scaled(id, checked(id, bits)?)),
+            _ => None,
+        }
     }
 }
 pub(super) fn valid(id: u16) -> bool {
@@ -135,6 +155,15 @@ pub const BODY_READERS: NamedStyles = &Named {
 pub const WITH_LENGTHS: NamedStyles = &Named {
     length: Some(|id, body| LENGTHS.get(usize::from(id)).map(|row| ramp(row, body))),
     ..*NAMED_STYLES
+};
+/// Only a product that scales a base size needs the custom font calculation.
+pub const SCALED_STYLES: NamedStyles = &Named {
+    start: start_scaled,
+    ..*NAMED_STYLES
+};
+pub const SCALED_WITH_LENGTHS: NamedStyles = &Named {
+    start: start_scaled,
+    ..*WITH_LENGTHS
 };
 pub const LENGTHS_ONLY: NamedStyles = &Named {
     length: WITH_LENGTHS.length,
@@ -315,7 +344,7 @@ fn restyle(
 #[derive(Clone, Copy)]
 pub struct Start {
     column: u8,
-    font: (u16, f32),
+    font: NamedSize,
     /// The box's font shorthand names the style: its weight and leading start there too.
     shorthand: bool,
     /// The box declares a line height of its own.
@@ -359,7 +388,7 @@ impl FontColumn {
     pub(super) fn start(
         self,
         style: &mut ComputedStyle,
-        font: (u16, f32),
+        font: NamedSize,
         shorthand: bool,
         own_leading: bool,
         body: BodyFont,
@@ -568,16 +597,29 @@ impl ComputedStyle {
     }
 }
 
+/// Only the size follows the reference style. The chosen face keeps its weight and leading.
+fn start_scaled(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
+    let NamedSize::Scaled(id, base) = named.font else {
+        return start(style, named);
+    };
+    let size = if usize::from(named.column) == IOS_COLUMN {
+        let pitches = &ROWS[usize::from(id)].ios_pitches;
+        scaled::points(base, ramp(pitches, named.body.points()), ramp(pitches, 17.))
+    } else {
+        base
+    };
+    style.inherits &= !2;
+    style.set_font_points(size)
+}
+
 /// Start a style from a named style: its size is the style's row read at the body, kept
 /// in binary32; its weight and leading are the column's, where the box declares none.
 fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
-    let (column, (id, cap), shorthand, own_leading, body) = (
-        named.column,
-        named.font,
-        named.shorthand,
-        named.own_leading,
-        named.body,
-    );
+    let NamedSize::Preferred(id, cap) = named.font else {
+        return Err(MalformedStyle);
+    };
+    let (column, shorthand, own_leading, body) =
+        (named.column, named.shorthand, named.own_leading, named.body);
     let row = ROWS.get(usize::from(id)).ok_or(MalformedStyle)?;
     let index = usize::from(column);
     #[cfg(any(test, exact_material_type))]
@@ -691,7 +733,13 @@ mod schema_parity_tests {
             let mut style = ComputedStyle::default();
             FontColumn::default()
                 .with_named(Some(NAMED_STYLES))
-                .start(&mut style, (id, f32::MAX), false, false, body)
+                .start(
+                    &mut style,
+                    NamedSize::Preferred(id, f32::MAX),
+                    false,
+                    false,
+                    body,
+                )
                 .unwrap();
             let size = style.text.size(style.font_size);
             assert_eq!(size, face, "{name}");
