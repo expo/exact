@@ -5,7 +5,7 @@
 //! `IntrinsicInput` caching, flex single-line definite-cross skip, and single-pass
 //! non-destructive inline min/max intrinsics.
 #![forbid(unsafe_code)]
-mod common;
+use crate::common;
 use common::{block, finish, px as u_px, registry, run, space};
 use exact_layout::*;
 use std::rc::Rc;

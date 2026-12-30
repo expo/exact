@@ -259,6 +259,8 @@ pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwi
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
+    reject_if!(config.workspace.as_ref().is_some_and(|w| w.save_button.is_some()) =>
+        "An embedded session owns its app calls. Remove host.macos.workspace.saveButton or build a standalone app so the Mac can track the save.");
     reject_if!(config.worker_engine || config.store || !config.store_sources.is_empty() =>
         "Set host.macos.workerEngine to false and remove host.macos.store when the app owns its session.");
     let selected =
@@ -896,6 +898,9 @@ fn build_compiled(
     swift_args.extend(swift_imports(work_dir));
     swift_args.extend(swift_job_flags(work_dir, options.release, &help));
     swift_args.extend(swift_defines(&selected));
+    if delivery_json.is_some() && selected.archive_plan.update_refusals {
+        swift_args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
+    }
     if reuse_host {
         let object = apple_tool!("compile macOS Swift development host" =>
             reuse::host_object(work_dir, &swift_args, &swift_sources));
@@ -1102,6 +1107,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "image-pipeline/ExactAppFiles.swift",
         "native-views/AppWorker.swift",
         "native-views/HttpSender.swift",
+        "native-views/LibraryHttp.swift",
         "native-views/HttpUpload.swift",
         "native-views/HttpDownload.swift",
         "video/AudioPlayer.swift",

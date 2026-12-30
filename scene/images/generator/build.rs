@@ -724,6 +724,15 @@ fn main() {
     fs::write(out.join("MotionWire.swift"), motion_swift).unwrap();
     fs::copy("src/revision.rs", out.join("body-images.rs")).unwrap();
     let mut table = read_table("tables/scene.json");
+    // The Apple build tool needs the record layouts before it selects the app's sparse tables.
+    if !images && env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
+        for name in ["HoverFeedback", "FocusFeedback"] {
+            let row = list(&table["tables"]).iter().find(|row| row["name"] == name).unwrap();
+            let mut header = String::new();
+            record(&mut String::new(), &mut header, name, list(&row["fields"]), &[], &[]);
+            fs::write(out.join(format!("{name}.h")), header).unwrap();
+        }
+    }
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
     }

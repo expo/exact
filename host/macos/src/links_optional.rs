@@ -318,6 +318,15 @@ let macKeyFlags = SceneFlag.fieldKey
         } else {
             swift.push_str(include_str!("../swift/ViewInsets.swift"));
         }
+        if selected.window_corners {
+            if selected.worker_engine {
+                bindings! { header, swift, "exact_worker_";
+                    true, "int32_t", "window_corners",
+                        "void *, float, float, float, float, float, float, float, float" => "let exact_session_window_corners";
+                }
+            }
+            swift.push_str(include_str!("../swift/WindowCorners.swift"));
+        }
         swift.push_str(include_str!("../swift/Viewport.swift"));
     } else {
         swift.push_str(

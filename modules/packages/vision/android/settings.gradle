@@ -1,0 +1,2 @@
+rootProject.name = 'faces'
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }

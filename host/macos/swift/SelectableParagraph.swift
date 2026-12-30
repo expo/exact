@@ -13,6 +13,11 @@ import AppKit
   let selectionWatch = MacDocumentSelection()
   private var links: ParagraphLinks?
 
+  override func setFrameSize(_ size: NSSize) {
+    super.setFrameSize(size)
+    resizeReader(textLayoutManager)
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     acceptsPointer ? super.hitTest(point) : nil
   }
@@ -119,3 +124,5 @@ import AppKit
 @inline(__always) private func placeAtoms<T>(_ text: T, _: some NSView) -> T { text }
 
 @inline(__always) private func readerPunctuation<T>(_ source: T, _: NSTextView) -> T { source }
+
+@inline(__always) private func resizeReader<T>(_: @autoclosure () -> T) {}

@@ -1150,7 +1150,7 @@ fn macos_wave6_dogfood_regressions_hold() {
     assert!(world.contains(&format!(
         "extension SessionView {{\n  {flags}\n    if !forwardMacWorldKey(self, event: event, down: false)"
     )));
-    assert!(world.contains("case (var w3cCode, let down)? = Self.worldKey(event, down: down)"));
+    assert!(world.contains("case (let w3cCode, let down)? = Self.worldKey(event, down: down)"));
     assert!(
         world.contains("exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)")
     );

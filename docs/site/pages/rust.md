@@ -129,6 +129,20 @@ target/debug/exact dev macos ../trips
 
 The window shows **Trips: 2, 22 km, fastest: Forest**. Select **Only long trips** to see **Trips: 1, 18 km**. Select **Add 12 km** with an empty field to see **Not saved: E_EMPTY**. When you save an edit of `app.rs`, the app restarts with the new code and stays on the same screen.
 
+To test the app, add this file and run `target/debug/exact test ../trips`. `exact test web ../trips` runs the same test in Chrome:
+
+```contract-test app.test.contract
+test "Adds a trip and refuses an empty name":
+  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
+  tap "save"
+  expect text "save-code" == "Not saved: E_EMPTY"
+  type "draft" "Coast"
+  tap "save"
+  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
+```
+
+A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answer a request from compiled app code](testing.md#answer-a-request-from-compiled-app-code).
+
 - The `export!` line names the functions as Contract does. It starts in the first column, once in the file.
 - Each function is an `async fn` of the struct that the line names. `addTrip` in Contract is `add_trip` in Rust.
 - `exact_types` has a Rust type for each type in your Contract. Exact writes this crate when it builds, so there is nothing to generate or import by hand.
@@ -234,7 +248,30 @@ impl App {
 - A reply has a `status`, `headers`, `header(name)` and `body`. A status such as 404 is a reply and not an error.
 - `reply.json()` uses the names and defaults of your Contract types. It skips fields that the type does not name. If a value does not fit, the error has the code `E_JSON` and says where, as in `at /items/1/title`.
 - A request to a server that `grants` does not list fails with the code `E_NETWORK`.
-- While one function waits for a reply, the others go on.
+- A request ends when its server is silent for 60 seconds. `timeout(duration)` limits the whole request instead, and `no_timeout()` waits for as long as it takes.
+
+### Do several things at once
+
+While one function waits for a reply, the others go on. One function can also wait for several things together, and Exact does not limit how many:
+
+```rust
+use exact_app::{http, join, join_all, spawn};
+
+// Two different things:
+let (user, orders) = join!(load_user(), load_orders());
+
+// Any number of the same thing, with the results in the same order:
+let replies = join_all(ids.iter().map(|id| http::get(format!("{API}/items/{id}")).send())).await;
+
+// Work that goes on after this function has answered:
+spawn(async {
+    let _ = http::post(LOG).body("opened").send().await;
+});
+```
+
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
+
+### Allow web pages
 
 On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). A reply that redirects is an error there.
 
@@ -343,7 +380,7 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 | Mac, iPhone, Android, web | Yes |
 | Linux, Windows | Not yet. Use [Rust data requests](rust-data.md) or `app.ts` |
 | Apple Watch | No |
-| `exact test` | Not yet. Test your Rust code with `cargo test` in a crate of its own |
+| `exact test`, `exact test web` | Yes |
 
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 

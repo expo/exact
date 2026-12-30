@@ -712,6 +712,7 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
+            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux lets the desktop decide whether to show a reminder.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
             "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
@@ -814,6 +815,9 @@ pub const SIGN_IN: &str = "@exact/sign-in";
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
+pub const PUSH_SUBSCRIPTION: &str = "pushSubscription";
+pub const STATUS: &str = "notificationStatus";
+pub const REQUEST_PERMISSION: &str = "requestNotificationPermission";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
@@ -1042,6 +1046,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
+        | (vision::PACKAGE_ID, "faces", _)
         | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
@@ -1054,11 +1059,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT | clipboard::WRITE_PNG) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (device::PACKAGE_ID, device::PIN, device::REQUEST_PIN_WIDGET) => target == "android",
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT | clipboard::WRITE_PNG) => {
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
@@ -1092,9 +1097,13 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (NOTIFICATIONS, "dismiss", CANCEL) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
+            matches!(target, "ios" | "android")
+        }
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS)
+        | (NOTIFICATIONS, "status", STATUS)
+        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {

@@ -107,6 +107,21 @@ pub fn focus_looks(plan: &Plan) -> bool {
     draws_look(plan, 2)
 }
 
+/// The focus properties UIKit paints on the control itself.
+pub fn uikit_focus_looks(plan: &Plan) -> bool {
+    use crate::vocab::StyleId as S;
+    plan.looks.iter().any(|look| {
+        look.held() == 2
+            && look.up() == 0
+            && look.bindings.iter().any(|id| {
+                matches!(
+                    plan.binding(id).style_id(),
+                    Some(S::BackgroundColor | S::Opacity | S::Scale | S::OutlineStyle)
+                )
+            })
+    })
+}
+
 /// Whether a block of the state `held` writes something that a native host draws. It draws no
 /// `box-shadow` and no `outline`.
 pub(super) fn draws_look(plan: &Plan, held: u8) -> bool {

@@ -446,6 +446,7 @@ pub(super) fn project<const MOTION: bool>(
             whole
                 || in_port
                 || (CANVASES && kind == Kind::Canvas)
+                || kind == Kind::Video
                 || material(palette, &meta).is_some()
                 || moving
                 || (over_world
@@ -526,6 +527,8 @@ pub(super) fn project<const MOTION: bool>(
         let mut picker = None;
         #[cfg(feature = "surfaces")]
         let mut drawn = None;
+        #[cfg(feature = "videos")]
+        let mut video = None;
         let title = match kind {
             #[cfg(feature="commands")]
             Kind::Date | Kind::Time | Kind::File | Kind::Color => {
@@ -638,6 +641,15 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas if photo.is_some() => {
                 group = true;
+                String::new()
+            }
+            #[cfg(feature = "videos")]
+            Kind::Video => {
+                video = video::Packet::read(host.engine, scene, companion, node);
+                if video.is_none() {
+                    unsupported = Some(kind);
+                    return false;
+                }
                 String::new()
             }
             Kind::Scroll => {
@@ -817,9 +829,9 @@ pub(super) fn project<const MOTION: bool>(
             .map(|(r, _)| *r);
         // `visibility` comes from the element around it, also where the window puts a fixed box
         // elsewhere. In an app that nests nothing, the boxes hide with the widget that holds them.
-        let within = (MOTION && !root && nests).then(|| {
+        let within = (MOTION && nests).then(|| {
             let around = std::iter::successors(scene.parent(node), |&id| scene.parent(id));
-            let mut around = around.take_while(|&id| Some(id) != card && !companion.menu_root(id));
+            let mut around = around.take_while(|&id| Some(id) != card);
             let has = |id: &u32| {
                 let motion = companion.node(*id).and_then(|m| m.motion.as_ref());
                 motion.is_some_and(|m| m.plays())
@@ -897,6 +909,8 @@ pub(super) fn project<const MOTION: bool>(
                 .and_then(|d| d.packet(host, active, node, rect.w)),
             #[cfg(feature = "surfaces")]
             drawn,
+            #[cfg(feature = "videos")]
+            video,
             #[cfg(feature = "showcase")]
             region,
             port,
