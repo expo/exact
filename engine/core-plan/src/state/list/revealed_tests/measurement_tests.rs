@@ -1162,6 +1162,28 @@ mod replacement {
     }
 
     #[test]
+    fn a_replacement_keeps_the_previous_end_pin_without_placement() {
+        let source = r#"component App
+  state card = false
+  action replace
+    card = true
+  view
+    list virtualized=true scrollFollowEnd=true listStyle="none" height=(card ? 180 : 200) width=120 estimated-item-height=40 testId="window"
+      for i in range(card ? 1 : 128) key=(card ? 128 : i)
+        view height=(card ? 6000 : 40)
+"#;
+        for (top, expected) in [(4920., 5820.), (2600., 2600.)] {
+            let (mut s, id) = uikit_list(source, 200);
+            settle(&mut s, id, 0.);
+            settle(&mut s, id, top);
+            s.action(ActionsId(0), &[]).unwrap();
+            let (at, target) = s.window_preparation(id).unwrap();
+            s.measure_window(id, at, target).unwrap();
+            assert_eq!(s.window_position(id), Some((expected, 5820.)));
+        }
+    }
+
+    #[test]
     fn measuring_new_rows_does_not_move_the_reader_with_their_estimates() {
         let (mut s, id) = scrolled(false);
         replace(&mut s, id, 200..220, false);

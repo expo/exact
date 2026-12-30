@@ -743,8 +743,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let index = list.index.borrow();
         let uikit = self.state.as_ref()?.region.as_ref()?.uikit;
         if uikit {
-            if let Some(top) = list.replacement_top(&index, &port) {
-                return Some((top, WindowTarget::Prepare(Some(top))));
+            if let Some(preparation) = list.replacement_preparation(&index, &port) {
+                return Some(preparation);
             }
         }
         // Android has no separate measurement callback. UIKit can keep its
@@ -1230,6 +1230,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             if report {
                 next.observed_offset = (next.offset + leading).max(0.);
+                // Without placement reports, remember the pin before an edit
+                // makes the estimated end indistinguishable from a clamp.
+                let planner = &mut next.placement.planner;
+                if region.uikit && next.options.follow_end && planner.host_offset().is_none() {
+                    planner.set_follow_end(true, Some(index.max_offset(height) - next.offset));
+                }
                 next.reach_goal(&index, height);
             }
             next.port = Some((height, width, body));
