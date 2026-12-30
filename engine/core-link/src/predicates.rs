@@ -68,8 +68,35 @@ pub fn plan_uses_sidebar_tabs(p: &Plan) -> bool {
     uses_placement(p, "sidebar-adaptable") || exact_core_plan::customizable_tabs(p)
 }
 
+fn sidebar_column(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node)
+        .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
+        && exact_core_plan::literal_text(p, node, PropId::SemanticTag) != Some("aside")
+}
+
 pub fn plan_uses_sidebar_sections(p: &Plan) -> bool {
-    uses_placement(p, "sidebar")
+    p.nodes.iter().any(|node| sidebar_column(p, &node))
+}
+
+/// Whether `p` declares an `aside` with `toolbarPlacement="sidebar"` (without `appearance="none"`)
+/// that projects custom Contract views into a native window sidebar pane.
+pub fn plan_uses_custom_sidebar(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        let mut aside = false;
+        let mut sidebar = false;
+        let mut plain = false;
+        for b in node_bindings(p, &n) {
+            if b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("aside") {
+                aside = true;
+            } else if b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar") {
+                sidebar = true;
+            } else if b.style_id() == Some(StyleId::Appearance) && b.direct_text(p) == Some("none")
+            {
+                plain = true;
+            }
+        }
+        aside && sidebar && !plain
+    })
 }
 
 pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
@@ -85,10 +112,7 @@ pub fn plan_uses_sidebar_content(p: &Plan) -> bool {
                                     .any(|w| w.eq_ignore_ascii_case("toolbar"))
                             })
                     })
-        }) && enclosing_row(p, &n).is_some_and(|id| {
-            node_bindings(p, &p.node(id))
-                .any(|b| b.is_prop(PropId::ToolbarPlacement) && any_word(p, &b, |w| w == "sidebar"))
-        })
+        }) && enclosing_row(p, &n).is_some_and(|id| sidebar_column(p, &p.node(id)))
     })
 }
 
@@ -408,6 +432,10 @@ fn field_command(name: &str, n: u64) -> bool {
         name,
         "focus" | "blur" | "selectText" | "setRangeText" | "format"
     ) || (name == "setSelectionRange" && matches!(n, 3 | 4))
+}
+
+pub fn plan_uses_set_range_text(p: &Plan) -> bool {
+    exact_core_plan::any_command(p, |name, _| name == "setRangeText")
 }
 
 /// UIKit can install field commands independently of app appearance.

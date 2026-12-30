@@ -193,6 +193,8 @@ struct Model {
     offsets: HashMap<Target, f64>,
     /// How far the worker knows the page to have scrolled.
     told_top: i32,
+    /// And each scroller.
+    told: HashMap<Target, i32>,
     placed: Vec<Placed>,
     /// Something scrolled since the controls were placed. They keep their
     /// places until the next paint, so a click lands on what the page shows.
@@ -265,6 +267,7 @@ impl Model {
             keyboard_focus: false,
             offsets: HashMap::new(),
             told_top: 0,
+            told: HashMap::new(),
             placed: Vec::new(),
             moved: false,
             labels: RefCell::default(),

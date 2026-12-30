@@ -28,6 +28,8 @@ pub(super) struct Configuration {
     pub(super) delivery_check: bool,
     pub(super) update_refusals: bool,
     pub(super) update_script: bool,
+    pub(super) app_code: bool,
+    pub(super) app_direct: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
@@ -59,6 +61,10 @@ pub(super) struct Configuration {
     pub(super) scroll_clip: bool,
     pub(super) hover_look: bool,
     pub(super) hover_pointer: bool,
+    pub(super) pointer_events: bool,
+    pub(super) pointer_samples: bool,
+    pub(super) touch_facts: bool,
+    pub(super) context_events: bool,
     pub(super) focus_look: bool,
     pub(super) scroll_zoom: bool,
     pub(super) image_fade: bool,
@@ -130,7 +136,11 @@ impl Configuration {
         let press_detail = resident || plan.reads_mouse_record();
         let box_transforms = resident || exact_core_link::plan_uses_box_lists(plan);
         let access_focus = crate::selection::accessibility_focus(plan);
+        let pointer_events = resident || exact_core_plan::pointer_events(plan);
+        let context_events = resident || crate::selection::context_events(plan);
         let field_events = press_detail
+            || pointer_events
+            || context_events
             || access_focus
             || field_change
             || field_submit
@@ -163,6 +173,10 @@ impl Configuration {
             scroll_clip: resident || exact_core_plan::scroll_clip_margin(plan),
             hover_look,
             hover_pointer: resident || hover_look::pointer(plan),
+            pointer_events,
+            pointer_samples: resident || plan.names_samples(),
+            touch_facts: resident || plan.reads_touch_facts(),
+            context_events,
             focus_look: resident || crate::selection::focus_look(plan),
             scroll_zoom: resident || exact_core_plan::max_zoom(plan),
             image_fade: resident || exact_core_plan::image_fade(plan),
@@ -194,6 +208,8 @@ impl Configuration {
             delivery_check: false,
             update_refusals: exact_core_plan::host_facts::reads_delivery_refusal(plan),
             update_script: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -229,6 +245,8 @@ impl Configuration {
 
     pub(super) fn rust_flags(mut self, host: Host, development: bool) -> String {
         if let Host::Standalone {
+            app_code,
+            app_direct,
             app_http,
             app_upload,
             app_download,
@@ -236,6 +254,7 @@ impl Configuration {
             ..
         } = host
         {
+            (self.app_code, self.app_direct) = (app_code, app_direct);
             (self.app_http, self.app_upload) = (app_http, app_upload);
             (self.app_download, self.app_secrets) = (app_download, app_secrets);
         }
@@ -262,6 +281,8 @@ pub(super) enum Host {
     Standalone {
         declares_activities: bool,
         ibex_carrier: bool,
+        app_code: bool,
+        app_direct: bool,
         app_http: bool,
         app_upload: bool,
         app_download: bool,
@@ -639,4 +660,4 @@ pub(super) fn header() -> String {
 
 #[cfg(test)]
 #[path = "canvas_tests.rs"]
-mod tests;
+pub(super) mod tests;

@@ -325,7 +325,7 @@ fn route_rust_resource<'a>(
         .find_map(|name| rust.get(name.as_str()).copied())
 }
 
-fn exact_root() -> PathBuf {
+pub(super) fn exact_root() -> PathBuf {
     let sdk = contract::root::sdk_root();
     if sdk.join("app-library/sdk/Cargo.toml").is_file() {
         return sdk.canonicalize().unwrap_or_else(|_| sdk.to_path_buf());
@@ -640,146 +640,9 @@ fn hash12(bytes: &[u8]) -> String {
     hex[..12].to_owned()
 }
 
-/// Generates `assets/exact-direct.<hash>.mjs` for `exact:app` and `exact:table`, sharing the
-/// compiled `.wasm` and `carrier.mjs` on the main thread (LLP 1279 D1, D4).
-pub(crate) fn build_direct_module(
-    surface: &exact_js_ts_build::direct::DirectSurface,
-    imported_fns: &BTreeSet<String>,
-    uses_table: bool,
-    wasm_bytes: &[u8],
-) -> Result<(String, BTreeMap<String, Vec<u8>>, String), String> {
-    let wasm_hash = hash12(wasm_bytes);
-    let wasm_file = format!("app.{wasm_hash}.wasm");
-    let wasm_path = format!("assets/{wasm_file}");
-
-    let carrier_hash = hash12(CARRIER_JS);
-    let carrier_file = format!("exact-library.{carrier_hash}.mjs");
-    let carrier_path = format!("assets/{carrier_file}");
-
-    let runtime_js = direct_runtime_js(&carrier_file);
-    let runtime_hash = hash12(runtime_js.as_bytes());
-    let runtime_file = format!("exact-direct-rt.{runtime_hash}.mjs");
-    let runtime_path = format!("assets/{runtime_file}");
-
-    let mut imports_spec = Vec::with_capacity(imported_fns.len());
-    let mut fn_exports = String::new();
-    for name in imported_fns {
-        let func = surface
-            .functions
-            .iter()
-            .find(|f| f.name == *name)
-            .ok_or_else(|| {
-                format!("app.ts imports direct function `{name}`, which app.rs does not offer.")
-            })?;
-        imports_spec.push(format!("[{},{}]", quote(&func.name), quote(&func.digest())));
-        let params: Vec<String> = func
-            .params
-            .iter()
-            .map(|p| match p {
-                exact_js_api::direct::DirectParam::Table(schema) => {
-                    let layout = schema.row_layout();
-                    format!(
-                        "['T',{},{}]",
-                        layout.schema_id as u32,
-                        (layout.schema_id >> 32) as u32
-                    )
-                }
-                exact_js_api::direct::DirectParam::Number => "['N']".into(),
-                exact_js_api::direct::DirectParam::Bool => "['B']".into(),
-                exact_js_api::direct::DirectParam::String => "['S']".into(),
-            })
-            .collect();
-        let ret = match &func.ret {
-            exact_js_api::direct::DirectReturn::Number => "'N'".into(),
-            exact_js_api::direct::DirectReturn::Bool => "'B'".into(),
-            exact_js_api::direct::DirectReturn::Record { fields, .. } => {
-                let c = func.ret.c_layout();
-                let list: Vec<String> = fields
-                    .iter()
-                    .zip(&c.field_offsets)
-                    .map(|(f, off)| {
-                        let k = match f.kind {
-                            exact_js_api::direct::ReturnScalar::Number => "'N'",
-                            exact_js_api::direct::ReturnScalar::Bool => "'B'",
-                        };
-                        format!("[{},{k},{off}]", quote(&f.name))
-                    })
-                    .collect();
-                format!("{{size:{},fields:[{}]}}", c.size, list.join(","))
-            }
-        };
-        writeln!(
-            fn_exports,
-            "export const {name}=$d.bind({},[{}],{ret});",
-            quote(name),
-            params.join(","),
-        )
-        .unwrap();
-    }
-
-    let mut js = String::new();
-    writeln!(
-        js,
-        "import {{openDirect}} from {};",
-        quote(&format!("./{runtime_file}"))
-    )
-    .unwrap();
-    writeln!(
-        js,
-        "const $W=new URL({},import.meta.url),$m=await WebAssembly.compileStreaming(fetch($W)),$d=openDirect($m,[{}]);",
-        quote(&format!("./{wasm_file}")),
-        imports_spec.join(","),
-    )
-    .unwrap();
-    if uses_table {
-        let mut entries = Vec::with_capacity(surface.tables.len());
-        for schema in &surface.tables {
-            let layout = schema.row_layout();
-            let cols: Vec<String> = schema
-                .columns
-                .iter()
-                .zip(&layout.cols)
-                .map(|(col, laid)| {
-                    format!(
-                        "[{},{},{},{}]",
-                        quote(&col.name),
-                        laid.kind as u8,
-                        u8::from(laid.nullable),
-                        laid.offset
-                    )
-                })
-                .collect();
-            entries.push(format!(
-                "[{}]:r=>$d.makeTable({},{},{},{},[{}],r)",
-                quote(&schema.name),
-                layout.schema_id as u32,
-                (layout.schema_id >> 32) as u32,
-                layout.stride,
-                u8::from(layout.has_null_mask),
-                cols.join(","),
-            ));
-        }
-        writeln!(
-            js,
-            "export const table=Object.freeze({{{}}});",
-            entries.join(",")
-        )
-        .unwrap();
-    }
-    js.push_str(&fn_exports);
-    verify_esm(&js)?;
-
-    let direct_hash = hash12(js.as_bytes());
-    let direct_file = format!("exact-direct.{direct_hash}.mjs");
-    let direct_path = format!("assets/{direct_file}");
-
-    let mut assets = BTreeMap::new();
-    assets.insert(direct_path, js.into_bytes());
-    assets.insert(runtime_path, runtime_js.into_bytes());
-    assets.insert(carrier_path, CARRIER_JS.to_vec());
-    assets.insert(wasm_path.clone(), wasm_bytes.to_vec());
-    Ok((direct_file, assets, wasm_path))
-}
+#[path = "app_data_code_direct.rs"]
+mod direct;
+pub(crate) use direct::build_direct_module;
 
 fn direct_runtime_js(carrier_file: &str) -> String {
     DIRECT_RUNTIME_JS.replace("'./carrier.mjs'", &quote(&format!("./{carrier_file}")))
@@ -1023,7 +886,8 @@ fn generate_esm(
     let mut rows = Vec::with_capacity(rust_sources.len());
     let mut needs_writer = false;
     let mut needs_empty_args = false;
-    let mut needs_ibsl = false;
+    let mut needs_ibsl_enc = false;
+    let mut needs_ibsl_dec = false;
     for name in rust_sources {
         let row = plan
             .sources
@@ -1034,10 +898,13 @@ fn generate_esm(
         for pid in row.params.iter() {
             let ty = plan.source_params[pid.0 as usize].ty;
             if exact_slab::flat_list_layout(plan, ty).is_some() {
-                needs_ibsl = true;
+                needs_ibsl_enc = true;
             } else {
                 scalar_count += 1;
             }
+        }
+        if exact_slab::flat_list_layout(plan, row.ty).is_some() {
+            needs_ibsl_dec = true;
         }
         if scalar_count == 0 {
             needs_empty_args = true;
@@ -1054,10 +921,19 @@ fn generate_esm(
         quote(&format!("./{carrier_file}"))
     )
     .unwrap();
+    let needs_ibsl = needs_ibsl_enc || needs_ibsl_dec;
     if needs_ibsl {
+        let mut imports = Vec::new();
+        if needs_ibsl_enc {
+            imports.push("encodeIbsl as $ibsl");
+        }
+        if needs_ibsl_dec {
+            imports.push("decodeIbsl as $dibsl");
+        }
         writeln!(
             js,
-            "import {{encodeIbsl as $ibsl}} from {};",
+            "import {{{}}} from {};",
+            imports.join(","),
             quote(&format!("./{runtime_file}"))
         )
         .unwrap();
@@ -1146,13 +1022,24 @@ fn generate_esm(
             format!(",[{}]", table_exprs.join(","))
         };
         let decode = decode_value(plan, row.ty, 0)?;
-        writeln!(
-            body,
-            "async function $f{i}({}){{{encode}const $r=new $Rd(await $ask({},{args_expr}{tables_arg})),$v={decode};$r.end();return $v;}}",
-            params.join(","),
-            quote(name),
-        )
-        .unwrap();
+        if let Some(ret_layout) = exact_slab::flat_list_layout(plan, row.ty) {
+            let spec = ibsl_spec_js(plan, row.ty, &ret_layout)?;
+            writeln!(
+                body,
+                "async function $f{i}({}){{{encode}const $b=await $ask({},{args_expr}{tables_arg});if($b.byteLength>=64&&$b[0]===73&&$b[1]===66&&$b[2]===83&&$b[3]===76)return $dibsl($b,{spec});const $r=new $Rd($b),$v={decode};$r.end();return $v;}}",
+                params.join(","),
+                quote(name),
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                body,
+                "async function $f{i}({}){{{encode}const $r=new $Rd(await $ask({},{args_expr}{tables_arg})),$v={decode};$r.end();return $v;}}",
+                params.join(","),
+                quote(name),
+            )
+            .unwrap();
+        }
     }
 
     js.push_str(LIBRARY_JS);

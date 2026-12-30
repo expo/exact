@@ -151,7 +151,6 @@ pub fn local_path(path: &str) -> bool {
 }
 
 /// A reminder can name a section of a page.
-#[cfg(feature = "providers")]
 pub fn reminder_path(path: &str) -> bool {
     local_path(&path.replace('#', "-"))
 }

@@ -8,7 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
-const OWN_BUILD_ONLY: [(&str, &str); 18] = [
+const OWN_BUILD_ONLY: [(&str, &str); 19] = [
+    (
+        "apple/swift/BundledPlan.swift",
+        "lends immutable bundle bytes to the decoder where the template owns a copy",
+    ),
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
@@ -265,10 +269,16 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
     fs::write(&geometry, GEOMETRY).unwrap();
     let split = app.path().join("split.contract");
     fs::write(&split, SPLIT).unwrap();
+    let paged = app.path().join("paged.contract");
+    let mut body = String::from("component App\n  state n = 0\n  view\n    column\n");
+    for i in 0..6000 {
+        body.push_str(&format!("      text (n + {i})\n"));
+    }
+    fs::write(&paged, body).unwrap();
     let fixtures = ["apple/tool/tests", "contract/corpus", "host/macos/tests"];
     let fixtures = fixtures.iter().flat_map(|dir| files(dir, "contract"));
     let mut left_out = BTreeMap::new();
-    for fixture in fixtures.chain([geometry, split]) {
+    for fixture in fixtures.chain([geometry, split, paged]) {
         fs::copy(&fixture, &source).unwrap();
         let stamp = classify::classify(&ClassifyRequest {
             app_dir: app.path(),
@@ -545,7 +555,7 @@ fn a_split_detail_alone_selects_its_native_title_and_controls() {
         let build = BuildAction::LinkOwn(Own::Core);
         let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
         assert_eq!(linked.links.contains("func toolbarPage("), projected);
-        for name in ["SidebarList", "SidebarCount"] {
+        for name in ["SidebarList", "SidebarCount", "SidebarSelection"] {
             assert!(
                 !linked.names.contains(&format!("apple/panes/{name}.swift")),
                 "{detail} {name}"

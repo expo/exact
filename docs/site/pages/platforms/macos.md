@@ -69,10 +69,12 @@ Writes to the copy don’t trigger a rebuild. Keep the folder separate from the 
 
 Only providers that use this URL change where they store files. The flag leaves settings, Origin and other providers alone. It requires a Mac launch, so omit `--once`. The property is `nil` in release builds and when you use neither `--data-dir` nor preview setup.
 
+For a private [in-memory SQLite database](ios.md#seed-a-swift-preview), use `setup="words/threeWords:memory"`. Exact calls `threeWords(_ db: OpaquePointer)` in the app before it opens the provider. Use `context.previewDatabase` in that provider. Layout saves keep committed rows and pressing `r` restores the seed.
+
 To start each preview with its own files, give it a Swift setup function. A provider that uses `context.developmentDataDirectory` can read and write those files as usual. For example, if `Words` reads a comma-separated file called `words`, declare two previews.
 
 ```text
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -97,7 +99,9 @@ func empty(_ folder: URL) throws {
 }
 ```
 
-Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. Layout saves keep the two remaining words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
+Run `exact dev macos --preview "Three words"` and `exact dev macos --preview "Empty"` in separate terminals. Archive one word in the first window. If the component has a filter field, type `two` and put the caret after the `t`. Change only `width=320` to `width=1200` and save. The same window keeps the two remaining words, the filter text and the caret. You can also change the height, scheme, text scale or reduced motion this way.
+
+A change to the component layout can reopen the window with the same two words. Press `r` in that terminal to run setup again in a fresh folder. The second window stays empty. If setup throws, the terminal shows the error and the previous window stays open.
 
 The folder lasts until you quit the launcher. Omit `--data-dir` when using setup. The [iOS Simulator](ios.md#seed-a-swift-preview) can run the same setup functions. The hostless verifier checks the declaration without running Swift, and app builds omit the fixture files.
 
@@ -662,6 +666,8 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 ## Capture and measure a hidden window
 
 A build without `--release` accepts commands on a Unix socket. With `--exact-background` the window stays hidden, so this works while the display sleeps and needs no Screen Recording permission.
+
+A release app has no socket. It names the flag on stderr and keeps running, so a script that waits for the socket waits in vain. To drive a release app, use [`--exact-probe` with `--exact-script`](#try-the-app-from-a-script).
 
 ```sh
 app=.exact/build/macos/Notes.app/Contents/MacOS/Notes

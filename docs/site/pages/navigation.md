@@ -289,7 +289,7 @@ On macOS, the buttons stay separate if the row contains a link, a button with `c
 
 Inside a native `role="menu"`, use the same named row without `toolbarPlacement` to [make a submenu](interactions.md#open-a-submenu).
 
-The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux and the web, use a button with a `popovertarget` that opens a menu. Windows refuses that menu too, so keep the buttons in the group without `toolbarPlacement` there.
+The other hosts refuse `toolbarPlacement="menu"`. On Android, Linux, Windows and the web, use a button with a `popovertarget` that opens a menu.
 
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
 
@@ -613,6 +613,10 @@ On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
 
+For a sidebar with your own controls, use [`aside toolbarPlacement="sidebar"`](../../@main/apps/custom-sidebar/app.contract). On macOS, Linux and Windows, the first visible such aside on an uncovered screen gets the pane. A visible native tab sidebar takes precedence. Other asides stay in the page. Use `appearance="none"` to keep an aside in the page everywhere. On the web and on hosts without a native sidebar, all asides stay in the page. On macOS and Linux they also stay there in an app with a collection or an account, and on Linux in one with a drawing, a game or signed updates. A Linux app needs [presenters with the `custom-sidebar` feature](platforms/linux.md#show-a-sidebar).
+
+The page gets the remaining space, but `exactViewport()` reports the full window width. If you show the aside at 700 points or wider, opening it in an 860-point window or dragging the divider leaves the reported width at 860. Narrowing the window below 700 hides the aside.
+
 On macOS and in a wide iPad window on iPadOS 18 or later, the sidebar can list links below the tabs, such as favorites. After the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
 
 ```text
@@ -627,7 +631,7 @@ column toolbarPlacement="sidebar":
 - `sidebar-collapsed` starts the section closed on macOS and iPadOS 26.1 or later. Give each section a stable, unique `id` so a Mac window remembers whether you left it open.
 - On Mac, click the disclosure triangle or use Up and Down to reach the heading. Right opens it and Left closes it. From a link, Left moves to the heading. Hover over the heading to show its buttons, or press Return on the heading for the first action. Opening a sheet keeps the deck selected.
 - These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
-- The web, Android, Linux and Windows refuse `sidebar` and `sidebar-collapsed`. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
+- The web, Android, Linux and Windows refuse `sidebar` on the column and `sidebar-collapsed` on its sections. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
 
 On macOS and iPadOS 18 or later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
 
@@ -775,11 +779,12 @@ On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. 
 routes nav:
   library "/" split Library width=240 minWidth=600 empty=NoDeck:
     deck "/deck/:name" Deck
+    cards "/deck/:name/cards" ?q: string = "" Cards
     compose "/compose" modal Compose
 
 component App:
   action follow(url: string):
-    nav = top(nav).name == "deck" && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
+    nav = (top(nav).name == "deck" || top(nav).name == "cards") && url.startsWith("/deck/") ? replace(nav, url) : go(nav, url)
   view:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
       outlet
@@ -793,8 +798,8 @@ component Library:
         section:
           header:
             text "Decks"
-          link "Birds" href="/deck/birds"
-          link "Trees" href="/deck/trees"
+          link "Birds" id="deck-birds" href="/deck/birds"
+          link "Trees" id="deck-trees" href="/deck/trees"
         section:
           button "New Deck" press=compose
 
@@ -804,7 +809,14 @@ component NoDeck:
 
 component Deck(name: string):
   view:
-    text name
+    column:
+      text name
+      link "Cards" href=path("cards", name, q="owl")
+
+component Cards(name: string, q: string):
+  view:
+    column navigationSource=`deck-${name}`:
+      text `Cards in ${name} matching ${q}`
 
 component Compose:
   action done:
@@ -814,11 +826,14 @@ component Compose:
 ```
 
 - Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
-- A row is selected when its `href` is the whole address of the first page in the next column. If two rows link there, or none does, no row is selected. A sheet or a page pushed by the detail leaves the selection and scroll position in place.
+- By default, the sidebar selects the one link whose `href` matches the whole address of the first page in the next column. Two matches or no matches leave the list unselected.
+- To keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a local link in this list, the whole address decides.
+- A sheet or a page pushed by the detail leaves the selection and scroll position in place.
 - `follow` replaces the open deck. Without it, each row opens a page over the last one, and the row of the first page stays selected.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
-- On a Mac, click a destination to give the list the keyboard. Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
-- On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings. Typing a name does not select a row.
+- On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
+- Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
+- On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).

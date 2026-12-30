@@ -22,7 +22,7 @@ const void * _Nonnull exact_canvas_scene(const void *, size_t *, bool *);
 const ExactCanvasCommand *exact_canvas_row(const void *, size_t, ExactCanvasRow *, size_t *);
 const uint8_t *exact_canvas_row_error(const void *, size_t, size_t *);
 void exact_canvas_free(void *);
-bool exact_canvas_settle(void *, const ExactSceneAcknowledgement *, bool);
+bool exact_canvas_settle(void *, ExactSceneAcknowledgement *, bool);
 uint32_t exact_canvas_backing_limit(uint64_t, uint64_t, uint64_t, uint64_t);
 bool exact_canvas_appearance(void *, bool);
 uint32_t exact_canvas_test_node(void *, const uint8_t *, size_t);

@@ -38,6 +38,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_tab_customization)");
     println!("cargo:rustc-check-cfg=cfg(exact_compact_tabs)");
     println!("cargo:rustc-check-cfg=cfg(exact_sidebar_content)");
+    println!("cargo:rustc-check-cfg=cfg(exact_custom_sidebar)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_editor)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_segments)");
     println!("cargo:rustc-check-cfg=cfg(exact_title_group)");
@@ -198,6 +199,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_hover_pointer)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_samples)");
+    println!("cargo:rustc-check-cfg=cfg(exact_touch_facts)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");

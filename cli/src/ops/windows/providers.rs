@@ -45,6 +45,13 @@ pub fn package() -> Result<Package, String> {
 
 const IMAGE: &str = "src/clipboard.json";
 
+const REMINDERS: &str = r#"
+use exact_windows_app::modules::{reminders::{Reminders, Toasts}, Package};
+pub fn package() -> Result<Package, String> {
+    Package::linked(include_bytes!("schema.json"), || Box::new(Reminders(Toasts::new(ID, NAME, ICON))))
+}
+"#;
+
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -93,13 +100,15 @@ pub(super) fn stage(
 ) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
+    let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
     if uniform {
         drawn(plan)?;
-    } else if !testing
+    } else if !custom_sidebar
+        && !testing
         && !modules
         && plan.surfaces.is_empty()
         && queries.is_none()
@@ -108,6 +117,7 @@ pub(super) fn stage(
         return Ok(None);
     }
     let mut stage = Stage::default();
+    stage.custom_sidebar = custom_sidebar;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -142,6 +152,8 @@ pub(super) fn stage(
                     stage.files.insert(format!("src/login_item/{file}"), bytes);
                 }
                 stage.packages.push("login_item".into());
+            } else if local::provider_interface(id) == exact_pkg_notifications::PACKAGE_ID {
+                reminders(&mut stage, (root, plan, id), app)?;
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -244,6 +256,40 @@ pub(super) fn stage(
     Ok(Some(stage))
 }
 
+/// Link the toasts of `scheduleLocal`, under the name and the icon of the app.
+fn reminders(
+    stage: &mut Stage,
+    (root, plan, id): (&Path, &Plan, &str),
+    app: &api::App,
+) -> Result<(), String> {
+    let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
+    local::finish_selection(id, &mut schema)?;
+    // Development sends its toasts apart from the built app's. An AppUserModelID has at most
+    // 128 characters, as an app.id has.
+    let sender = match app.dev {
+        true => format!("{:.124}-dev", app.id),
+        false => app.id.clone(),
+    };
+    let icon = contract::Manifest::read(root)?.square_png_icon(root)?;
+    let picture = match icon {
+        Some((_, bytes)) => {
+            stage.files.insert("src/reminders/icon.png".into(), bytes);
+            "Some(include_bytes!(\"icon.png\"))"
+        }
+        None => "None",
+    };
+    let source = format!(
+        "{REMINDERS}const ID: &str = {sender:?};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
+        app.name
+    );
+    let schema = serde_json::to_vec(&schema).map_err(|e| e.to_string())?;
+    for (file, bytes) in [("mod.rs", source.into_bytes()), ("schema.json", schema)] {
+        stage.files.insert(format!("src/reminders/{file}"), bytes);
+    }
+    stage.packages.push("reminders".into());
+    Ok(())
+}
+
 fn queries(
     root: &Path,
     plan: &Plan,
@@ -312,14 +358,7 @@ pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    let needs_clang = matches!(
-        runner,
-        api::Runner::Script | api::Runner::ScriptAppCode | api::Runner::ScriptAppCodeHttp
-    ) || (matches!(
-        runner,
-        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
-    ) && script);
-    if needs_clang && clang().is_none() {
+    if needs_clang(runner, script) && clang().is_none() {
         missing.push(&set_clang);
     }
     let cargo = cargo
@@ -327,6 +366,20 @@ pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String
         .ok_or_else(|| missing_tools(&missing))?;
     source()?;
     Ok(cargo)
+}
+
+/// Whether the program has the engine of app.ts, whose C++ needs clang-cl.
+fn needs_clang(runner: api::Runner, script: bool) -> bool {
+    matches!(
+        runner,
+        api::Runner::Script
+            | api::Runner::ScriptAppCode
+            | api::Runner::ScriptAppCodeHttp
+            | api::Runner::Video
+    ) || (matches!(
+        runner,
+        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
+    ) && script)
 }
 
 fn missing_tools(missing: &[&str]) -> String {
@@ -620,11 +673,15 @@ fn program_for(
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
+        api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
+    if stage.custom_sidebar {
+        feature.push_str(r#", "custom-sidebar""#);
+    }
     if let Some((script, http)) = app_code {
         if !matches!(
             runner,
@@ -689,6 +746,9 @@ fn program_for(
     }
     if stage.files.contains_key("src/login_item/mod.rs") {
         feature.push_str(r#", "login-item""#);
+    }
+    if stage.files.contains_key("src/reminders/mod.rs") {
+        feature.push_str(r#", "reminders""#);
     }
     if stage.clipboard_rgba {
         feature.push_str(r#", "clipboard-rgba""#);

@@ -609,8 +609,8 @@ fn build_compiled(
         selected.archive_plan.mac_store_package =
             crate::calls::store_package(app_dir, &config, use_pack)?;
     }
-    let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
-    crate::admit::check_list_placement(plan, linked).map_err(|r| r.message)?;
+    let standalone = !selected.origin && selected.captured.is_some();
+    crate::admit::check_list_strip(plan, standalone).map_err(|r| r.message)?;
     let mut out_dir = options
         .out_dir
         .clone()
@@ -858,6 +858,7 @@ fn build_compiled(
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
+    let code = code_of(app_dir, &config, &manifest.json, Some(plan), &local_work)?;
     widgets::embed(
         packages,
         &contents_dir,
@@ -866,6 +867,7 @@ fn build_compiled(
         &sdk,
         (work_dir, stage_root),
         options,
+        code.as_ref(),
     )?;
     if widget_group.is_some() {
         swift_sources.push(ws.join("apple/widgets/Values.swift"));
@@ -975,7 +977,6 @@ fn build_compiled(
     swift_args.extend(clipboard_links);
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
-    let code = code_of(app_dir, &config, &manifest.json, Some(plan), &local_work)?;
     if let Some(code) = code.as_ref().filter(|_| options.release) {
         swift_args.extend(path_args(code.objects(true)?));
     }

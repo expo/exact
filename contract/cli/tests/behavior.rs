@@ -77,9 +77,13 @@ component App:
         assert!(check(&source).is_empty(), "{source}");
     }
 
-    let blocks = "        view align-items=\"center\":\n          text \"Block\"\n"
-        .repeat(contract_lower::MAX_WARNINGS);
-    let crowded = check(&format!("{reader}{blocks}"));
+    let blocks: String = (0..contract_lower::MAX_WARNINGS)
+        .map(|i| format!("        view class=Look{i}:\n          text \"Block\"\n"))
+        .collect();
+    let looks: String = (0..contract_lower::MAX_WARNINGS)
+        .map(|i| format!("style Look{i}:\n  align-items=\"center\"\n"))
+        .collect();
+    let crowded = check(&format!("{looks}{reader}{blocks}"));
     // The one that did not fit is counted, by its id.
     let (left, crowded) = crowded.split_last().unwrap();
     assert_eq!(left.id, "lower-more-warnings");
@@ -255,6 +259,7 @@ component App:
         admitted,
         [
             ("web", "scheduleLocal"),
+            ("windows", "scheduleLocal"),
             ("macos", "scheduleLocal"),
             ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
@@ -351,11 +356,9 @@ component App:
     button "Remind" press=remind("/notes/1")
 "#;
     let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
-    for host in ["ios", "macos", "android", "linux", "web"] {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
-    let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
-    assert!(errors[0].message.contains("tapUrl"), "{errors:?}");
 }
 
 #[test]
@@ -377,17 +380,11 @@ component App:
         for host in ["ios", "macos", "android"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["linux", "web"] {
+        for host in ["linux", "windows", "web"] {
             let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
             let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
             assert!(errors[0].message.starts_with(&expected), "{errors:?}");
         }
-        let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
-        let message = &errors[0].message;
-        assert!(
-            message.contains("windows") && !message.contains("call runs"),
-            "{errors:?}"
-        );
     }
 }
 

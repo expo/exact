@@ -28,11 +28,11 @@ impl View {
         .is_some()
     }
 
-    /// The engine that a view shows, for an entry that only reads it.
+    /// The engine that a view shows, for an entry that posts nothing.
     fn engine(&mut self) -> Result<Reached<'_>, String> {
         let shown = self.shown()?;
         Ok(Reached {
-            engine: shown.engine(),
+            engine: shown.engine_mut(),
         })
     }
 
@@ -85,7 +85,7 @@ impl View {
 }
 
 struct Reached<'a> {
-    engine: &'a exact_apple_session::CoreEngine,
+    engine: &'a mut exact_apple_session::CoreEngine,
 }
 
 type CommandReceiver = unsafe extern "C" fn(*mut c_void, u32, u32);
@@ -141,6 +141,11 @@ fn location<'a>(url: *const u8, len: usize) -> Result<std::borrow::Cow<'a, str>,
 entry!(exact_origin_view_development_sites | exact_account_view_development_sites(v, bytes: *const u8, len: usize) -> bool {
     let table = if len == 0 { &[] } else { slice::from_raw_parts(bytes, len) };
     v.call(|engine| engine.development_sites(table)).is_some()
+});
+
+#[cfg(target_os = "macos")]
+entry!(exact_origin_view_set_split_width | exact_account_view_set_split_width(s, route: u32, width: u32) -> i32 {
+    s.report_layout(|engine| engine.set_split_width(route, width))
 });
 
 entry!(exact_origin_view_resize | exact_account_view_resize(s, width: f32, height: f32, font: f32) -> bool {
@@ -259,12 +264,9 @@ entry!(exact_origin_view_acknowledge_dialogs | exact_account_view_acknowledge_di
     }).is_some()
 });
 
-// As on the account path, this core neither distinguishes interactive reports
-// nor rebinds a row in place. Keep both callbacks on the origin session.
-// The door's engine reads its scroll reports at rest, so whether a scroll is a person's own
-// changes nothing it does.
+// A list lets go of its end only for a movement of the reader's own.
 entry!(exact_origin_view_scroll_interactive | exact_account_view_scroll_interactive(v, active: bool) -> () {
-    let _ = (v, active);
+    let _ = v.engine().map(|reached| reached.engine.set_scroll_interactive(active));
 });
 
 // The door's engine never rebinds a row to another key, so no image or scroll view of a

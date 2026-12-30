@@ -24,7 +24,9 @@ final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDelegate, 
   private var returnKey: ReadingReturnKey = .newline
   private var reported = CGSize.zero
   private var needsFit = false
-  private(set) var base: [NSAttributedString.Key: Any] = [:]
+  var typography = ReadingFont()
+  var hasRuby = false
+  var base: [NSAttributedString.Key: Any] = [:]
   override var undoManager: UndoManager? { owner?.history }
 
   func prepare(_ editor: Editor) {
@@ -36,6 +38,33 @@ final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDelegate, 
         (field: ReadingView, _: UITraitCollection) in field.updateStyle()
       }
     }
+  }
+
+  func selects(_ range: NSRange) -> Bool {
+    guard isFirstResponder else { return false }
+    if #available(iOS 26, *) { return selectedRanges == [range] }
+    return selectedRange == range
+  }
+
+  func textViewDidChangeSelection(_ textView: UITextView) {
+    owner?.selectionVersion &+= 1
+  }
+
+  @available(iOS 26, *)
+  func textView(
+    _ view: UITextView, editMenuForTextInRanges ranges: [NSValue], suggestedActions: [UIMenuElement]
+  ) -> UIMenu? {
+    guard ranges.count == 1 else { return nil }
+    return textView(
+      view, editMenuForTextIn: ranges[0].rangeValue, suggestedActions: suggestedActions)
+  }
+
+  func textView(
+    _ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
+  ) -> UIMenu? {
+    guard let owner, let choose = owner.readingAction(range) else { return nil }
+    let action = UIAction(title: owner.editReadingTitle) { _ in choose() }
+    return UIMenu(children: suggestedActions + [action])
   }
 
   func setReturnKey(_ key: ReadingReturnKey) {
@@ -141,21 +170,9 @@ final class ReadingView: UITextView, UITextViewDelegate, NSTextStorageDelegate, 
     }
   }
 
-  func updateStyle(replacingText text: String? = nil) {
-    let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
-    let style = NSMutableParagraphStyle()
-    style.lineSpacing = ceil(font.pointSize / 2)
-    textContainerInset.top = 8 + style.lineSpacing
-    base = [
-      .font: font, .paragraphStyle: style, .foregroundColor: UIColor.label,
-    ]
-    if let text {
-      textStorage.setAttributedString(NSAttributedString(string: text, attributes: base))
-    } else {
-      textStorage.addAttributes(base, range: NSRange(0..<textStorage.length))
-    }
-    typingAttributes = base
-    invalidateFit()
+  func applyStyle(font: BodyFont, paragraph: NSParagraphStyle) {
+    textContainerInset.top = 8 + paragraph.lineSpacing
+    base = [.font: font, .paragraphStyle: paragraph, .foregroundColor: UIColor.label]
   }
 
   nonisolated func textStorage(

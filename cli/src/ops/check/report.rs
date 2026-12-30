@@ -636,7 +636,7 @@ pub(super) fn check_report(
         }
         if !is_origin {
             findings.extend(admit::app_module(&ctx, request, bundles.as_mut()));
-            findings.extend(admit::android_driver(&ctx, request.verb));
+            findings.extend(admit::android_tools(&ctx, request.verb));
         }
         if host == "linux" {
             if !is_origin {
@@ -702,18 +702,6 @@ pub(super) fn check_report(
             }
         }
         if host == "windows" {
-            for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
-                let name = key.trim_start_matches("prop.");
-                let hint = format!(
-                    "Remove `{name}` or use a video on the web, iOS, macOS, Android or Linux."
-                );
-                refuse(
-                    format!("The `{host}` host cannot play part of a video. {hint}"),
-                    Some(key.into()),
-                    Some(hint),
-                    [AdmissionSite::Binding(id)].into(),
-                );
-            }
             for refusal in windows::check(
                 app_dir,
                 map,

@@ -318,7 +318,7 @@ impl Node {
             return Err(code(UIA_E_ELEMENTNOTENABLED));
         }
         #[cfg(feature = "copy-text")]
-        let press = action == Action::Press;
+        let press = matches!(action, Action::Press | Action::Collapse);
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
         let mut message = self.root.targets.act(self.id, action);
         // A press in a window in the background cannot reach the clipboard.
@@ -731,7 +731,8 @@ impl Node_Impl {
         }
         match expanded == open {
             true => Ok(()),
-            false => self.act(Action::Press),
+            false if open => self.act(Action::Press),
+            false => self.act(Action::Collapse),
         }
     }
 }

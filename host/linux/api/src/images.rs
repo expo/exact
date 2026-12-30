@@ -933,16 +933,16 @@ pub fn still_size(bytes: &[u8]) -> Result<(u32, u32), String> {
 /// The upright size of a complete file that `still` decodes whole, without decoding it. `None`
 /// for any other, whose limits and errors only decoding tells.
 pub fn plain_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let complete = match image::guess_format(bytes).ok()? {
-        ImageFormat::Jpeg => jpeg_picture(bytes).is_some(),
-        ImageFormat::Png => {
-            let plain = Orientation::NoTransforms;
-            png_ends(bytes) && orientation(png_reader(bytes).ok()?.info()) == plain
+    let size = match image::guess_format(bytes).ok()? {
+        ImageFormat::Jpeg => jpeg_picture(bytes).and_then(jpeg_size)?,
+        ImageFormat::Png if png_ends(bytes) => {
+            let reader = png_reader(bytes).ok()?;
+            let info = reader.info();
+            (orientation(info) == Orientation::NoTransforms).then_some((info.width, info.height))?
         }
-        _ => false,
+        _ => return None,
     };
-    let size = still_size(bytes).ok()?;
-    (complete && bytes.len() <= 8 * MIB && valid_dimensions(size.0, size.1)).then_some(size)
+    (bytes.len() <= 8 * MIB && valid_dimensions(size.0, size.1)).then_some(size)
 }
 
 /// Whether the file has every chunk of its picture (PNG, section 5.3).
@@ -1145,6 +1145,19 @@ fn jpeg_picture(bytes: &[u8]) -> Option<&[u8]> {
             }
         }
     }
+}
+
+/// The upright size of a JPEG, without a copy of its file.
+fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut decoder = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(bytes));
+    decoder.decode_headers().ok()?;
+    let (w, h) = decoder.dimensions()?;
+    let turn = decoder
+        .exif()
+        .and_then(|exif| Orientation::from_exif_chunk(exif));
+    let turned = turn.is_some_and(|turn| turn.to_exif() >= 5);
+    let (w, h) = (w as u32, h as u32);
+    Some(if turned { (h, w) } else { (w, h) })
 }
 
 /// A JPEG of luma and chroma, as a camera writes one, decoded straight to the channels of a

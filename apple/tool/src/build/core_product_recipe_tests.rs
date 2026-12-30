@@ -1121,6 +1121,7 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             package: "sample-data".into(),
             constructor: "sample_data::Queries".into(),
             stateful: false,
+            queries: true,
             drawing: false,
             supply: exact_engine_carrier::Supply::Sdk,
             grants: String::new(),
@@ -1387,5 +1388,36 @@ fn a_world_refuses_the_departure_prompt_at_check_and_build() {
             .unwrap_err();
         let remedy = refusal.guidance.as_ref().unwrap();
         assert_eq!(error.to_string(), format!("{} {remedy}", refusal.message));
+    }
+}
+
+#[test]
+fn only_paged_uikit_products_link_the_bundle_pointer() {
+    let mut plan = contract::compile("component App\n  state n = 0\n  view\n    text n\n").unwrap();
+    for (paged, updates) in [(false, false), (false, true), (true, false)] {
+        if paged {
+            let mut code = plan.code.to_vec();
+            code.resize(320 * 1024, 0);
+            plan.code = code.into();
+        }
+        for own in [Own::Core, Own::Tier2] {
+            let mut selected = Selected::of(&BuildAction::LinkOwn(own));
+            selected.config.uikit.delivery_check = updates;
+            let (_, mut swift) = register(&mut selected, &plan, false, false, false, ("", ""));
+            selected.select_plan_updates(updates, None, &mut swift);
+            let paged = paged || updates;
+            assert!(selected
+                .links
+                .as_ref()
+                .unwrap()
+                .starts_with(exact_plan::code_links::header(paged)));
+            let archive = selected.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_bundled_plan")),
+                paged
+            );
+            assert_eq!(swift.contains("@_cdecl(\"exact_mac_bundled_plan\")"), paged);
+        }
     }
 }

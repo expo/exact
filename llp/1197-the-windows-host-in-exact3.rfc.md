@@ -1135,6 +1135,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   in separate branches. Mount only one media element at a time.
   Use an MP4 snapshot for video. Reject a mismatched file type.
   Keep the window's picture provider exclusive to the player.
+  - For a part of a file (LLP 1042), set the exclusive end on a
+    [timeline](https://learn.microsoft.com/en-us/uwp/api/windows.media.mediatimelinecontroller)
+    owned by the playback worker. Extend it when the next part starts at
+    that end. Report the crossing from the playback clock, without a seek
+    or a round trip through the app. For a jump or repeat, position the
+    next timeline before attaching it to the same player. A completed
+    timeline restarted in place can show frame zero.
+    [Read the numbered pictures](../host/windows/tests/player/parts.rs)
+    across frames 74 and 75 and through two repeats of frames 30 to 59.
+    A repeat sends no `ended`. Keep the last picture when the part ends
+    until the next part, seek or play starts.
   - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
     Check for video dimensions before enabling sound. Accept positive
     dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
@@ -7305,7 +7316,7 @@ loss and signed update qualification remain open.
    - Qualify durable storage on Windows (atomic renames under antivirus/indexer locks, crash recovery) before enabling an update store.
    - An absent `deploy.store.windows` means no update store and zero updater bytes. Requesting a store level the Windows host cannot satisfy fails at **bake time** naming `app.json` (fixing the runtime-only refusal at `exact2` audit pin `9c0431fd5`, `host/windows/src/window.rs:197`).
 2. **Per-user installer, desktop identity, and scoped self-updater (`LLP 1172.014` E4, E7; `LLP 1185.003` D5):**
-   - **Installer and desktop identity:** Signed per-user `%LOCALAPPDATA%` installer (no elevation; registers the app's `AppUserModelID` and Start-menu shortcut for taskbar grouping and toast notifications, with optional sparse MSIX identity on Windows 10 2004+ for share target / WNS; full MSIX is not mandatory) coordinating graceful app shutdown via Restart Manager (`D1`).
+   - **Installer and desktop identity:** Signed per-user `%LOCALAPPDATA%` installer (no elevation; registers the app's `AppUserModelID` and Start-menu shortcut for taskbar grouping and for toast clicks after the app has ended; without an installer, the first toast registers its sender, LLP 1271.008 D14, with optional sparse MSIX identity on Windows 10 2004+ for share target / WNS; full MSIX is not mandatory) coordinating graceful app shutdown via Restart Manager (`D1`).
    - **Scoped self-updater (`direct` profile only):** Updating the host binary or runtime uses versioned side-by-side install directories, atomic activation/relaunch, and rollback bound to `LLP 1172.014` E4's persisted-state compatibility rule. Binary self-update is permitted **only under the `direct` distribution profile** (`LLP 1172.014` E7, `LLP 1185.003` D5—never for Store/MSIX or enterprise-managed distributions) and links as an **opt-in P9 unit** (zero self-updater bytes when outside `direct` or not reached by the generated reachability set). Restart Manager coordinates installer shutdown and does not replace a running binary.
    - Sign both executables and installers; qualify downloaded installation under default Windows security (SmartScreen / Smart App Control), noting that code signing is required but does not by itself establish reputation.
 3. **Unified CRT policy from the complete native artifact closure:**
