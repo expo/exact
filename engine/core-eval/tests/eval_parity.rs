@@ -693,9 +693,14 @@ fn retention_checks_numbers_inside_and_beside_a_measured_list() {
     wire.load_slot(a).list(1).load_slot(b).list(2);
     let steps = lower(&wire.finish()).unwrap();
     let mut scratch = Scratch::default();
-    let dirty = Value::some(Value::Number(f64::from_bits(0xfff8_0000_0000_0001)));
+    let number = Value::Number(f64::from_bits(0xfff8_0000_0000_0001));
+    let option = Value::some(number.clone());
     let zero = Value::Number(-0.0);
-    for (inside, beside) in [(dirty.clone(), zero.clone()), (zero, dirty)] {
+    for (inside, beside) in [
+        (number, zero.clone()),
+        (option.clone(), zero.clone()),
+        (zero, option),
+    ] {
         let mut scope = TestScope::new(vec![Value::list(vec![inside; 64]), beside]);
         let raw = scratch.run(&steps, &plan, &mut scope).unwrap();
         let retained = scratch.run_retained(&steps, &plan, &mut scope).unwrap();
