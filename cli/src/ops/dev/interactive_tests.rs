@@ -1,5 +1,4 @@
 use super::*;
-use std::thread;
 
 mod previews;
 
