@@ -326,7 +326,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 && sites.keeps_scene_wide(core, &self.view.numbers, last, &built)
                                 && (const { SELECT & exact_core_plan::NATIVE_BAR == 0 }
                                     || !sites.navigation
-                                    || built.stage_nav(last, pushed, scene))
+                                    || built.stage_nav(last, pushed, scene, |n| {
+                                        self.view
+                                            .numbers
+                                            .id(n)
+                                            .is_some_and(|id| !core.pending_property_change(id))
+                                    }))
                                 && (!sites.has_dialogs() || built.stage_menus(last, scene))
                         }) {
                             #[cfg(not(target_os = "android"))]
@@ -818,7 +823,7 @@ impl<const SELECT: u32> publication::Sites<SELECT> {
                 let (kind, site) = self.site(core, id).ok_or("missing mounted site")?;
                 if !discard {
                     let inputs = self.stacking_inputs(core, row, kind, site);
-                    if stacking::can_change(&self.plan, site) {
+                    if site.dynamic_stacking {
                         fresh.push((id, inputs));
                     }
                     order.visit(inputs);

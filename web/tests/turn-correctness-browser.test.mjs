@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {beforeAll,afterAll,describe,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -27,7 +28,16 @@ function serveCase(name,mutate){
  const scripts=routeScripts();
  const site=resolve(temp,name);
  let html,boot;
- if(name==='blur-shell-release'||name.startsWith('blur-store')&&!source.includes('const loadNav=')){
+ // Sharing row keys can leave the shell too small to split into route modules.
+ const session=name==='blur-shell-release'&&source.match(/<script src="(\/assets\/session\.[0-9a-f]{12}\.js)" integrity="(sha256-[^"]+)">/);
+ if(session){
+  const [,path,integrity]=session;
+  const script=readFileSync(resolve(site,path.slice(1)),'utf8');
+  const digest=text=>'sha256-'+createHash('sha256').update(text).digest('base64');
+  expect(digest(script)).toBe(integrity);
+  boot={path,body:mutate(script)};
+  html=source.replace(integrity,digest(boot.body));
+ }else if(name==='blur-shell-release'||name.startsWith('blur-store')&&!source.includes('const loadNav=')){
   const map=JSON.parse(source.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
   const text=path=>readFileSync(resolve(site,path.slice(1)),'utf8');
   const paths=Object.keys(map.integrity).filter(path=>text(path).includes('function routeReceive('));
@@ -104,7 +114,7 @@ test('the active split tab takes clicks and owns its divider in both directions'
 
 test('omitting the enclosing container navigation input fails the same tab check',async()=>{
  // The split and its panes each keep their rows until the navigation or the split's own count changes.
- const inputs=/(\bkept\('n\d+',k,\[s0,)nav,routeSplitRevision,(?=items\])/g;
+ const inputs=/(\bkept\('n\d+',k,\[s0,)nav,routeSplitRevision,(?=(?:routeOver,)?items\])/g;
  const omit=s=>{expect(s).toMatch(inputs);return s.replace(inputs,'$1');};
  expect(await page('enclosed',enclosed,s=>captureColdPanels(omit(s)))).not.toEqual(wantedEnclosed);
 });

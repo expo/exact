@@ -29,17 +29,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return targets;
         };
         let reader = session.reader();
-        let mut mounted = Vec::new();
-        let mut add = |row: &exact_core::scene_delta::TextNode, place: usize| {
-            let id = row.properties.string(StringProperty::Id);
-            let Some(id) = id.filter(|id| only.is_none_or(|only| *id == only)) else {
-                return;
-            };
-            let Ok(id) = id.try_string() else {
-                return;
-            };
-            let slot = row.id;
-            let node = self.view.numbers.held(slot).unwrap_or(row.number);
+        let rows = self.published_rows();
+        let order = |slot| {
             let depth = if scope.is_empty() {
                 0
             } else {
@@ -49,30 +40,49 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .take_while(|(a, b)| *a == b.as_str())
                     .count()
             };
-            let unique = true;
-            mounted.push((id, CommandTarget { node, slot, unique }, depth, place));
+            (core::cmp::Reverse(depth), rows.and_then(|r| r.index(slot)))
         };
-        if let Some(rows) = self.published_rows() {
-            // This visit is not in tree order, so each row brings its published place.
+        let mut add = |row: &exact_core::scene_delta::TextNode| {
+            let id = row.properties.string(StringProperty::Id);
+            let Some(id) = id.filter(|id| only.is_none_or(|only| *id == only)) else {
+                return;
+            };
+            let Ok(id) = id.try_string() else {
+                return;
+            };
+            let slot = row.id;
+            let node = self.view.numbers.held(slot).unwrap_or(row.number);
+            let candidate = || CommandTarget {
+                node,
+                slot,
+                unique: true,
+            };
+            targets
+                .entry(id)
+                .and_modify(|best| {
+                    let scene = self.view.scene.snapshot();
+                    let inert = scene.inert(node);
+                    if inert == scene.inert(best.node) {
+                        if order(slot) < order(best.slot) {
+                            *best = candidate();
+                        }
+                        best.unique = false;
+                    } else if !inert {
+                        *best = candidate();
+                    }
+                })
+                .or_insert_with(candidate);
+        };
+        if let Some(rows) = rows {
             reader.for_each_named(|row| {
-                if let Some(place) = rows.index(row.id) {
-                    add(row, place);
+                if rows.index(row.id).is_some() {
+                    add(row);
                 }
             });
         } else {
             for row in self.mounted_slots(&reader).filter_map(|id| reader.get(id)) {
-                add(&row, 0);
+                add(&row);
             }
-        }
-        let covered = |target: &CommandTarget| self.view.scene.snapshot().inert(target.node);
-        mounted.small_sort_by_key(|(_, target, depth, place)| {
-            (covered(target), core::cmp::Reverse(*depth), *place)
-        });
-        for (id, target, ..) in mounted {
-            let entry = targets.entry(id);
-            entry
-                .and_modify(|t| t.unique &= covered(t) != covered(&target))
-                .or_insert(target);
         }
         targets
     }

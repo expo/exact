@@ -34,6 +34,7 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-visibility",
         "--has-sizing-titles",
         "--has-select",
         "--has-live-options",
@@ -67,6 +68,7 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_canvas_visibility ",
             "--cfg exact_sizing_titles ",
             "--cfg exact_select_control ",
             "--cfg exact_live_options ",

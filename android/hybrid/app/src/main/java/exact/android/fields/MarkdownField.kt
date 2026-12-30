@@ -19,7 +19,7 @@ import java.nio.ByteBuffer
 
 internal const val MARKDOWN_FIELD = true
 
-private const val MARKDOWN_BIT = 1 shl 24
+internal const val MARKDOWN_BIT = 1 shl 24
 
 // The bits of a look (`src/fields/markdown.rs`). The level of a heading stands above them.
 private const val BOLD = 1
@@ -32,13 +32,16 @@ private const val QUOTE = 128
 private const val HEADING_SHIFT = 8
 
 internal object MarkdownNative {
-    @JvmStatic external fun style(source: String, start: Int, end: Int): IntArray?
+    @JvmStatic external fun style(source: String, start: Int, end: Int, kinds: String?, faces: String?): IntArray?
     @JvmStatic external fun format(source: String, start: Int, end: Int, words: String): Array<String>?
 }
 
 /** The shared engine. A test without the native library answers in its place. */
 internal open class MarkdownEngine {
-    open fun style(source: String, start: Int, end: Int): IntArray? = MarkdownNative.style(source, start, end)
+    open fun style(source: String, start: Int, end: Int): IntArray? = MarkdownNative.style(source, start, end, null, null)
+    open fun styleAtoms(source: String, start: Int, end: Int, tables: Pair<String, String>): IntArray? =
+        MarkdownNative.style(source, start, end, tables.first, tables.second)
+
     open fun format(source: String, start: Int, end: Int, words: String): Array<String>? =
         MarkdownNative.format(source, start, end, words)
 }
@@ -126,7 +129,7 @@ internal open class MarkdownEditText(context: Context) : ExactFieldHost.ExactEdi
 internal open class MarkdownBinding {
     /** The editor's buffer and the source that its spans were made for. */
     var styledText: Editable? = null
-    var styledSource: String? = null
+    var styledSource: Any? = null
     var revealedLines: IntRange? = null
 
     /** Runs once when the keyboard's batch of edits ends or the field goes away. */
@@ -237,6 +240,12 @@ internal class MarkdownSpan(override val look: Int) : MetricAffectingSpan(), Mar
     }
 }
 
+internal fun Spanned.pillPaint(range: IntRange, ink: TextPaint): TextPaint {
+    val marks = getSpans(range.first, range.last + 1, MarkdownSpan::class.java)
+    if (marks.isEmpty()) return ink
+    return TextPaint(ink).apply { marks.forEach { it.updateDrawState(this) } }
+}
+
 private val ExactFieldHost.FieldBinding.showsMarkdown
     get() = isMultiline && fieldHints and MARKDOWN_BIT != 0
 
@@ -258,10 +267,16 @@ internal fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {
     } else source.lastIndexOf('\n', at - 1) + 1
     val lines = if (start < 0) null else line(start)..line(maxOf(start, end - 1))
     val from = BaseInputConnection.getComposingSpanStart(text)
-    if (from < 0 && binding.styledText === text && binding.styledSource == source && binding.revealedLines == lines) return
+    val tables = if (INLINE_ATOMS) scene.nodes[binding.id]?.atomTables else null
+    val key = if (tables == null) source else source to tables
+    if (from < 0 && binding.styledText === text && binding.styledSource == key && binding.revealedLines == lines) return
     val spans = text.getSpans(0, text.length, MarkdownLook::class.java)
     val held = spans.map { MarkdownRow(text.getSpanStart(it), text.getSpanEnd(it), it.look) }
-    val wanted = if (source.isEmpty()) emptyList() else markdownRows(markdown.style(source, start, end) ?: return)
+    val wanted = if (source.isEmpty()) emptyList() else {
+        val rows = if (tables == null) markdown.style(source, start, end)
+            else markdown.styleAtoms(source, start, end, tables)
+        markdownRows(rows ?: return)
+    }
     val to = BaseInputConnection.getComposingSpanEnd(text)
     val composing = (minOf(from, to) until maxOf(from, to)).takeIf { from >= 0 && !it.isEmpty() }
     val (stale, missing) = restyle(held, wanted, composing)
@@ -274,7 +289,7 @@ internal fun ExactFieldHost.syncMarkdown(binding: ExactFieldHost.FieldBinding) {
     binding.revealedLines = lines
     binding.styledText = text.takeIf { shows || composing != null }
     // The end of a composition changes no text, and the composed text then needs its styles.
-    binding.styledSource = source.takeIf { composing == null }
+    binding.styledSource = key.takeIf { composing == null }
 }
 
 /** Read past the texts of the `format` rows, which stand after the last row in the same order. */

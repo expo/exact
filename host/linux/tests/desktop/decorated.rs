@@ -170,8 +170,16 @@ impl Field {
 
 /// Pixels with much more green than red and blue.
 fn greens(pixels: &[u8]) -> usize {
-    let green = |p: &&[u8]| p[1] > p[0].saturating_add(24) && p[1] > p[2].saturating_add(24);
-    pixels.chunks_exact(4).filter(green).count()
+    tinted(pixels, 1)
+}
+
+/// Pixels with much more of one channel than of the others, in the order blue, green and red.
+fn tinted(pixels: &[u8], channel: usize) -> usize {
+    let more = |p: &&[u8]| {
+        let mut others = (0..3).filter(|c| *c != channel);
+        others.all(|c| p[channel] > p[c].saturating_add(24))
+    };
+    pixels.chunks_exact(4).filter(more).count()
 }
 
 const ITALIC: &str = r#"font-style="italic""#;
@@ -330,14 +338,15 @@ fn seeded_decorations_paint_backgrounds_lines_and_schemes() {
             Field::new(&source, "a // note")
         };
         let bare = field(r##"color="#ff0000""##);
-        let red = count(&bare.pixels(), 0xff0000);
+        let red = tinted(&bare.pixels(), 2);
         bare.window.close();
-        // A line is as long as the comment, so it adds more pixels than its letters vary by.
+        // A line is as long as the comment, so it adds more pixels than its letters vary by. It
+        // can lie between two rows of pixels, which then share its colour.
         for lines in ["underline", "line-through", "underline line-through"] {
             let lined = field(&format!(
                 r##"color="#ff0000" text-decoration-line="{lines}""##
             ));
-            let drawn = count(&lined.pixels(), 0xff0000);
+            let drawn = tinted(&lined.pixels(), 2);
             assert!(drawn > red + 20, "{kind} {lines}: {drawn} after {red}");
             lined.window.close();
         }
