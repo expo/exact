@@ -475,6 +475,8 @@ type Present = Box<dyn Fn(Notice) -> bool + Send>;
 pub struct Services {
     #[cfg(all(feature = "script", feature = "providers"))]
     script: Option<script::Script>,
+    #[cfg(all(feature = "queries", feature = "providers"))]
+    queries: Option<crate::live::Queries>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     methods: BTreeMap<String, Method>,
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
@@ -499,6 +501,19 @@ impl Services {
         let script = script::Script::open(plan.clone(), module, self.gate.clone())?;
         self.script = Some(script);
         Ok(())
+    }
+
+    /// Answer the plan's other sources with the worker in `file`. The caller joins its supervisor
+    /// once the window has dropped these services.
+    #[cfg(all(feature = "queries", feature = "providers"))]
+    pub(crate) fn run_queries(
+        &mut self,
+        file: std::path::PathBuf,
+    ) -> Result<std::thread::JoinHandle<()>, String> {
+        let host = Box::new(exact_engine_carrier::Nothing);
+        let (queries, supervisor) = crate::live::Queries::start(file, host)?;
+        self.queries = Some(queries);
+        Ok(supervisor)
     }
 
     #[cfg(feature = "providers")]
@@ -667,6 +682,8 @@ impl Services {
         Ok(Self {
             #[cfg(all(feature = "script", feature = "providers"))]
             script: None,
+            #[cfg(all(feature = "queries", feature = "providers"))]
+            queries: None,
             foreground: foreground.clone(),
             #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
             mounts: Mounts::default(),
@@ -835,6 +852,10 @@ impl Calls for Services {
         if let Some(script) = &self.script {
             script.cancel(key);
         }
+        #[cfg(all(feature = "queries", feature = "providers"))]
+        if let Some(queries) = &mut self.queries {
+            queries.cancel(key);
+        }
         self.gate.cancel(key);
     }
 
@@ -847,6 +868,12 @@ impl Calls for Services {
         #[cfg(all(feature = "script", feature = "providers"))]
         if let Some(script) = self.script.as_ref().filter(|_| !self.answers(source)) {
             return script.call(source, args, answer);
+        }
+        #[cfg(all(feature = "queries", feature = "providers"))]
+        if !self.answers(source) {
+            if let Some(queries) = &mut self.queries {
+                return queries.call(source, args, answer);
+            }
         }
         let export = self.gate.exports.get(source);
         let Some((package, job)) = self.gate.admit(export, args, answer) else {

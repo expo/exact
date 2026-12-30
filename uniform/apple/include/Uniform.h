@@ -4,6 +4,9 @@
 #include <stdint.h>
 // The uniform renderer in a view (LLP 1172.023.007). Call these on one thread.
 
+// Has the GPU ready sooner for the first view. Call it as the app starts, before what takes long.
+void exact_uniform_prepare(void);
+
 // Opens a view that draws the page in the sublayers of a CALayer, which nothing else changes. Returns
 // null, and says why in the log, where no GPU can draw it. Close it once.
 void *exact_uniform_open(void *layer);

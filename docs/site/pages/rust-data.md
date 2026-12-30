@@ -18,7 +18,7 @@ There are two forms, and an app uses one of them:
 
 Windows needs an `app.ts` export or a local module for these calls.
 
-On iOS, macOS, Android, Linux and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
+On iOS, macOS, Android, Linux and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module can use live queries and no fixed answers.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
@@ -256,7 +256,7 @@ On iOS, macOS and Android, a resource or mutation can also call [a local module]
     page = page + 1
 ```
 
-On Linux, leave out local modules when using live queries. Windows needs an `app.ts` export or a local module in place of the live Rust query.
+On Linux, an app can also have local modules or `copyText` beside its live queries. It then has no `app.ts`, collection or reminders, and its data crate keeps no secrets or files. Windows needs an `app.ts` export or a local module in place of the live Rust query.
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
 
@@ -418,9 +418,19 @@ impl DataSource for Reader {
 - **Write the grants as one string,** quoted or raw, because the build reads them without running your code. A name outside them fails the query with `secret reader.token is not granted`.
 - **Exact reads the secrets before each query of the source.** While the device refuses them, every query of the source fails, also one that uses no secret.
 - **iOS and macOS** use the Keychain, under the `app.id` in `app.json`. For a Mac app, [sign it as for `exact:secrets`](platforms/macos.md#keep-a-secret-on-the-mac).
-- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot keep a secret in Rust.
+- **Linux** uses the desktop keyring. Install the presenter with the `query-secrets` feature, which needs `libsecret`: add it after `query-clock` in the command under [Live queries](#live-queries). A query fails while the keyring is locked or does not run. An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot keep a secret in Rust.
 - **`exact test`** starts each test with an empty store. Set a value with [`stored secret`](testing.md#steps), or make the next read fail with `fail secret`.
-- **`exact open`, Android and Apple Watch** refuse the grant or the query by name. On Android, keep the secret from [`app.ts`](typescript.md#keep-a-secret).
+- **Android** seals each value with a key in Android Keystore. A standalone app keeps the values across launches. Clearing the app’s data removes them.
+- **`exact open` and Apple Watch** refuse the grant or the query by name.
+
+To try this in the reader without a sign-in service, replace `&new_token()?` with `"sample"`. To see which launch saves the value, add `return Ok(Value::Bool(false).into());` just after `store.set`. Use this view and run `exact build android`:
+
+```contract
+component App:
+  resource signedIn = signedIn() as shape bool
+  view:
+    text (signedIn ? "Found the token" : "Saved the token")
+```
 
 A policy after the name, such as `user-presence`, works only in `app.ts`.
 
@@ -468,12 +478,12 @@ impl DataSource for Notes {
 | `fs.stat` | | `size`, `isFile`, `isDirectory`, `modifiedMs` |
 | `fs.readdir` | | The names |
 
-- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On iOS and macOS an `image` can show a picture that you save under `app:/data/`.
+- **A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`.** Make a folder with `fs.mkdir` before you write in it. On Android, iOS and macOS an `image` can show a picture that you save under `app:/data/`.
 - **A query that the app no longer waits for stops at its next operation,** and `parse` does not run. An operation that has started finishes, so replace an important file with `fs.atomicWriteFile`.
 - **A path outside the grants** reaches `parse` as an error, such as `fs.read app:/data/note.txt is not granted`. Write the grants as one string, as for a secret.
-- **iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate) or signed updates cannot use them there.
+- **Android, iOS and macOS** serve these requests in a standalone build. **Linux** needs a presenter with the `query-files` feature: add it after `query-clock` in the command under [Live queries](#live-queries). An app with live activities, a [canvas drawn in Rust](#draw-a-canvas-with-the-same-crate), signed updates, a local module or `copyText` cannot use them there.
 - **`exact test`** gives each test empty folders.
-- **`exact open`, Android and Apple Watch** refuse the grant or the request by name.
+- **`exact open` and Apple Watch** refuse the grant or the request by name.
 
 ## What a query can do
 

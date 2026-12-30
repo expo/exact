@@ -172,6 +172,21 @@ impl Collecting {
         self.dispatch(|engine| engine.test_preference(name, value))
     }
 
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn prefer_midi(
+        &mut self,
+        state: Option<&str>,
+        inputs: Option<&[String]>,
+        outputs: Option<&[String]>,
+    ) -> Result<(), String> {
+        self.dispatch(|engine| engine.prefer_midi(state, inputs, outputs))
+    }
+
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn deliver_midi(&mut self, input: &str, offsets: &[(f64, Vec<u8>)]) -> Result<(), String> {
+        self.dispatch(|engine| engine.deliver_midi(input, offsets))
+    }
+
     /// Read the app's data source again as `CoreEngine::refresh_app_sources` does, then
     /// publish what its turn left owed.
     #[cfg(feature = "development")]

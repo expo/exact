@@ -213,7 +213,7 @@ fn grapheme_boundary_needs_an_apple_text_limit() {
 }
 
 #[test]
-fn find_in_textarea_requires_a_macos_editor() {
+fn find_in_textarea_requires_an_apple_editor() {
     for (field, valid) in [
         ("textarea -exact-find=true", true),
         ("textarea -exact-find=false", true),
@@ -226,7 +226,7 @@ fn find_in_textarea_requires_a_macos_editor() {
                 &format!("exact check {host}"),
                 &[("app.contract", source.as_bytes())],
             );
-            if valid && host == "macos" {
+            if valid && matches!(host, "ios" | "macos") {
                 assert!(out.findings.is_empty(), "{host} {field} {:?}", out.findings);
             } else {
                 assert!(

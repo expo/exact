@@ -428,6 +428,40 @@ fn redirected_save() {
 }
 
 #[test]
+fn windows_test_packages_an_unnamed_app() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    let package = super::super::compile_for(app.path(), false, true).unwrap();
+    assert!(package.app.providers.is_some());
+    assert_eq!(package.app.id, "local.exact.test");
+    assert_ne!(
+        package.app.id,
+        super::super::compile(app.path(), false).unwrap().app.id
+    );
+}
+
+#[test]
+fn windows_test_links_the_picture_cache_runner() {
+    let (files, manifest) = super::program(
+        (&Default::default(), false, false),
+        &contract::root::checkout(),
+        super::api::Runner::PictureCache,
+        "cache",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("\"picture-cache\""));
+    assert!(std::str::from_utf8(&files.files["src/main.rs"])
+        .unwrap()
+        .contains("Runner::PictureCache"));
+}
+
+#[test]
 fn portable_program_includes_only_its_own_package_and_libraries() {
     let stage = super::Stage::default();
     let source = contract::root::checkout();
@@ -496,4 +530,14 @@ fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
     let drawn = flags(true, true);
     assert_eq!(drawn[..uniform.len()], uniform);
     assert_eq!(drawn[uniform.len()..], release[1..]);
+}
+
+#[test]
+fn plain_windows_tests_name_the_build_prerequisites() {
+    let tools = super::missing_tools(&["Rust"]);
+    let source = super::missing_source(std::path::Path::new("windows-sdk"));
+    assert!(
+        tools.contains("Windows tests") && source.contains("Windows tests"),
+        "{tools} {source}"
+    );
 }

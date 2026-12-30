@@ -310,7 +310,14 @@ impl Lowerer<'_> {
         if let Some(sites) = &mut self.sites {
             sites.pane_choice.get_or_insert_with(|| (call.into(), span));
         }
-        // The system's own controls hide any list, so one call gives every split its choice.
+        self.declare_pane_slots(span)?;
+        let mut slots = self.b.plan().pane_slots();
+        let slot = slots.find(|(row, _)| *row == index).unwrap().1;
+        Ok(slot)
+    }
+
+    /// A system sidebar control can hide the list in any split.
+    pub(super) fn declare_pane_slots(&mut self, span: Span) -> Result<(), LowerError> {
         if self.b.plan().pane_slots().next().is_none() {
             let boolean = self.ty_id(&Ty::Bool)?;
             let shown = self.b.constant(&exact_plan::Value::Bool(false));
@@ -327,9 +334,7 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let mut slots = self.b.plan().pane_slots();
-        let slot = slots.find(|(row, _)| *row == index).unwrap().1;
-        Ok(slot)
+        Ok(())
     }
 
     /// The panes that an action shows or hides are among its writes.
