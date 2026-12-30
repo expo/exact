@@ -9,6 +9,8 @@ pub(crate) mod accents;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
+#[cfg(all(exact_native, exact_window_rotors))]
+pub(crate) mod rotors;
 mod sites;
 mod structure;
 mod typeset;
@@ -93,11 +95,24 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
-            insert(
-                sides,
-                exact_scene::ListRotor::new(node),
-                name.try_string().map_err(fault)?,
-            );
+            let name = name.try_string().map_err(fault)?;
+            #[cfg(exact_window_rotors)]
+            // Escape a mounted name so a single leading newline always marks a window.
+            let name = if name.starts_with('\n') && cfg!(target_os = "ios") {
+                format!("\n{name}")
+            } else if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+                let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+                if exact_core_plan::node_bindings(&self.plan, &declaration)
+                    .any(|b| exact_core_plan::window_rotor(&b))
+                {
+                    rotors::project(core, row.id, name)
+                } else {
+                    name
+                }
+            } else {
+                name
+            };
+            insert(sides, exact_scene::ListRotor::new(node), name);
         }
         #[cfg(all(exact_native, exact_keyboard_context))]
         if kind == Kind::Field {
@@ -411,7 +426,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 isolates
             });
         #[cfg(exact_native)]
-        if kind == Kind::Select || cfg!(exact_host_appkit) && kind == Kind::Field {
+        if kind == Kind::Select
+            || cfg!(exact_host_appkit)
+                && matches!(kind, Kind::Field | Kind::Switch | Kind::Checkbox)
+        {
             #[cfg(any(not(exact_core_product), exact_search_tokens))]
             if kind == Kind::Select && row.properties.flag(PropId::Multiple as u16) == Some(true) {
                 // The label row and the edit both use NUL to separate strings.

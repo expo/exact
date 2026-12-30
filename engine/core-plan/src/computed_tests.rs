@@ -135,7 +135,7 @@ fn open_paint_and_text_bindings_parse_runtime_values() {
 }
 
 #[test]
-fn open_line_height_rejects_unitless_text_without_publishing() {
+fn open_line_height_never_publishes_unitless_text() {
     let source = r#"component App
   state unit = "40px"
   action change(next: string)
@@ -156,12 +156,10 @@ fn open_line_height_rejects_unitless_text_without_publishing() {
     };
     let space = exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64);
     let invalid = contract::compile(&source.replace("40px", "40.px")).unwrap();
-    let Err(error) = boot_selected(&invalid, 1, space, "/", 0., links) else {
-        panic!("invalid initial height mounted");
-    };
-    assert!(
-        error.contains("line-height") && !error.contains("40.px"),
-        "{error}"
+    let session = boot_selected(&invalid, 1, space, "/", 0., links).unwrap();
+    assert_eq!(
+        session.journal(),
+        ["view 1: invalid line-height value; unset"]
     );
     let mut session = boot_selected(&plan, 1, space, "/", 0., links).unwrap();
     let epoch = session.reader().epoch();

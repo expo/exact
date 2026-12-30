@@ -2,14 +2,19 @@
 # expect: assertion failed: queue.is_empty()
 --- a/layout/api/src/child_list.rs
 +++ b/layout/api/src/child_list.rs
-@@ -90,7 +90,9 @@ pub struct ChildList {
- /// A copy holds nothing.
- impl Clone for ChildList {
-     fn clone(&self) -> Self {
--        Self::of(self.chunks.clone(), self.len())
-+        let mut copy = Self::of(self.chunks.clone(), self.len());
-+        copy.held = self.held;
-+        copy
+@@ -160,7 +160,14 @@
+             Chunks::Empty { .. } => Chunks::Empty { hint: 0 },
+             Chunks::Inline { len, buf, .. } => Chunks::inline_from(&buf[..usize::from(*len)]),
+             Chunks::One { chunk, .. } => Chunks::one(chunk.clone()),
+-            Chunks::Many { len, chunks, .. } => Chunks::many(*len as usize, chunks.clone()),
++            Chunks::Many {
++                held, len, chunks, ..
++            } => Chunks::Many {
++                held: *held,
++                hint: 0,
++                len: *len,
++                chunks: chunks.clone(),
++            },
+         })
      }
  }
- impl Drop for ChildList {

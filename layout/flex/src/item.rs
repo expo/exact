@@ -1370,7 +1370,7 @@ fn compute_natural_width_item(
         || !s.max_size[0].is_auto()
         || !non_scrolling_overflow(s)
         || s.block.is_some()
-        || !matches!(s.position, Position::Static | Position::Relative)
+        || !in_flow(s)
         || s.float != FloatSide::None
     {
         return false;
@@ -1438,7 +1438,7 @@ fn natural_width_flex(
             continue;
         }
         if cs.display == Display::Contents
-            || !matches!(cs.position, Position::Static | Position::Relative)
+            || !in_flow(cs)
             || cs.float != FloatSide::None
             || cs.writing.mode != WritingMode::HorizontalTb
             || cs.uses_ratio()

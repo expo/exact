@@ -224,6 +224,35 @@ describe(engine, () => {
     expect(unchanged).toBe(true);
   });
 
+  test('a run boundary cannot split a selected character', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    const result = await page.evaluate(async source => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.body.appendChild(document.createElement('div'));
+      const kana = (id, base) => ({id, base, spans: [{id: id + '-part', start: 0, end: 1}]});
+      const props = {runs: [kana('a', 'が')], revealed: []};
+      const view = new roster['reading-text'].view({element, props});
+      getSelection().selectAllChildren(element.querySelector('[role=button]'));
+      const refuse = runs => {
+        try {
+          view.setProps({...props, runs});
+          return 'accepted';
+        } catch (error) {
+          return error.message;
+        }
+      };
+      const stale = refuse([kana('a', 'か\u3099')]);
+      const split = refuse([kana('lead', 'か'), kana('mark', '\u3099')]);
+      const spill = refuse([{id: 'a', base: '東', spans: [{id: 'both', start: 0, end: 2}]}, kana('b', '京')]);
+      return {stale, split, spill, selected: getSelection().toString()};
+    }, source);
+    expect(result.stale).toContain('a-part');
+    expect(result.split).toContain('lead');
+    expect(result.split).toContain('one run');
+    expect(result.spill).toContain('both');
+    expect(result.selected).toBe('が');
+  });
+
   test('a reveal keeps the lines, the selection and the scroll position', async () => {
     await narrow();
     await select();

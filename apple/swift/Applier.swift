@@ -788,8 +788,8 @@ final class SessionView: UIView {
       }
     #endif
     #if VIEWPORT
-      let covered = launching && viewportCover
-      if covered, let error = prepareOpeningViewport() { return refuse(error) }
+      let sampled = launching && samplesBeforeOpen
+      if sampled, let error = prepareOpeningViewport() { return refuse(error) }
     #endif
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
@@ -807,7 +807,7 @@ final class SessionView: UIView {
     if launching { pumpAppTransport(self) }
     _ = pumpIbexCarrier(self)
     #if VIEWPORT
-      if !covered, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
+      if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure = nil
     take()
