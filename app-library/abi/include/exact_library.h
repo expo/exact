@@ -14,7 +14,7 @@ typedef struct {
 } exact_bytes;
 
 typedef struct {
-    uint64_t handle; /* 0 in work: Exact copies; nonzero in work: Exact borrows until drop_view(handle) */
+    uint64_t handle; /* 0 in work: bytes that Exact copies */
     exact_bytes bytes;
 } exact_view;
 
@@ -41,9 +41,6 @@ typedef struct {
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
     void (*close)(void *app);
-    /* Called once, from any thread, also after close, for each nonzero work view handle.
-     * Null when the library only gives handle 0. */
-    void (*drop_view)(uint64_t handle);
 } exact_library;
 
 /* What a language needs from the system. Null except on Android. Valid until the process ends. */
@@ -59,11 +56,9 @@ typedef const exact_library *exact_library_entry(const exact_platform *platform)
 #define EXACT_LIBRARY_VERSION 1
 #define EXACT_SESSION 0 /* Cause of a request that belongs to the library rather than to a single call (LLP 1279.000 D3). */
 
-#ifdef __wasm__
-#define EXACT_WASM_RECORDS 4096 /* The most records one WebAssembly batch of work holds. More ends the library, so split with EXACT_AGAIN. */
-#define EXACT_WASM_BYTES 16777216 /* The most bytes of records and all views together in one WebAssembly batch. */
-#define EXACT_WASM_KEPT_BYTES 268435456 /* The most bytes one open WebAssembly library may keep at a time. */
-#endif
+#define EXACT_RECORDS 4096 /* The most records one batch of work holds. More ends the library, so split with EXACT_AGAIN. */
+#define EXACT_BYTES 16777216 /* The most bytes of records and all views together in one batch. */
+#define EXACT_KEPT_BYTES 268435456 /* The most bytes one open library may keep at a time. */
 
 enum {
     EXACT_EXPORT_SOURCE = 1,
@@ -86,9 +81,7 @@ enum {
     EXACT_KEEP = 4, /* a handle from this turn's events */
     EXACT_RELEASE = 5, /* handle, once however often it was kept */
     EXACT_AGAIN = 6, /* another turn, after the events that wait */
-    EXACT_REOPEN = 7, /* close this library, and open a new one at the next call. Of the same batch, only answers and failures still count */
-    EXACT_ANSWER_VIEW = 8, /* call, place of the table */
-    EXACT_ANSWER_HANDLE = 9 /* call, handle of a table Exact holds */
+    EXACT_REOPEN = 7 /* close this library, and open a new one at the next call. Of the same batch, only answers and failures still count */
 };
 
 enum {

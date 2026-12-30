@@ -314,6 +314,21 @@ impl Presentation {
         self.started.door()
     }
 
+    fn scrolled(&mut self, record: Observation, value: Vec<u8>) -> bool {
+        // A timed origin's scroll waits behind waiting input; alone, it runs after the clock
+        // reaches its arrival.
+        #[cfg(any(test, feature = "timer"))]
+        if let Some(at) = self.arrival() {
+            let scroll = Arrival::Scroll { at, record, value };
+            if self.clock.waiting.is_empty() {
+                return self.arrive(scroll);
+            }
+            self.clock.waiting.push_back(scroll);
+            return true;
+        }
+        self.post_scroll(record, value)
+    }
+
     fn post_scroll(&mut self, record: Observation, value: Vec<u8>) -> bool {
         let verdict = self
             .started
@@ -573,19 +588,12 @@ entry!(exact_origin_view_scroll_quiet(s, node: u32, min: *mut f64, max: *mut f64
 entry!(exact_origin_view_scrolled(s, session: u64, generation: u32, target: *const Target, offset: f64, maximum: f64, completed: bool) -> bool {
     let (record, value) =
         exact_engine_api::scroll_observation(session, generation, *target, offset, maximum, completed);
-    // A timed origin's scroll waits behind waiting input; alone, it runs after the clock
-    // reaches its arrival.
-    #[cfg(any(test, feature = "timer"))]
-    if let Some(at) = s.arrival() {
-        let scroll = Arrival::Scroll { at, record, value };
-        if s.clock.waiting.is_empty() {
-            return s.arrive(scroll);
-        }
-        s.clock.waiting.push_back(scroll);
-        return true;
-    }
-    s.post_scroll(record, value)
+    s.scrolled(record, value)
 });
+
+#[cfg(exact_native)]
+exact_apple_session::list_entries!("exact_origin_view_", Presentation, |s, record, value| s
+    .scrolled(record, value));
 
 entry!(exact_origin_view_field_edit_queued(s, node: u32, generation: u32) -> bool {
     #[cfg(any(test, feature = "timer"))]

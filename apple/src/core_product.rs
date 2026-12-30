@@ -341,12 +341,12 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
-/// A worker constructs its engine asynchronously. Canvas construction also starts a drawer.
-/// Inspect the staged plan with the engine's links before either can start.
+/// Inspect the staged plan with the engine's links before starting a worker,
+/// a canvas drawer or a Mac window.
 ///
 /// # Safety
 /// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
-#[cfg(exact_delivery_check)]
+#[cfg(any(exact_delivery_check, exact_check_update))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_check_update(
     bytes: *const u8,

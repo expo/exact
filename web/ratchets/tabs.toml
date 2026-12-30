@@ -17,6 +17,6 @@
 [tabs]
 document = { raw = 3653, brotli = 850 }
 loader = { raw = 703, brotli = 324 }
-runtime = { raw = 32747, brotli = 9495 }
+runtime = { raw = 32747, brotli = 9505 }
 home = { raw = 14261, brotli = 4843 }
 deferred = { raw = 13655, brotli = 4492 }

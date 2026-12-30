@@ -88,7 +88,7 @@ fn compiles_goal_example_and_reports_all_four_signature_errors_with_app_rs_spans
     let plans = notes_plans();
 
     let goal = r#"#![deny(warnings)]
-use exact_app::{http, Error, State, Table};
+use exact_app::{http, Error, State};
 use exact_types::Note;
 
 const NOTES: &str = "https://api.example.com/notes";
@@ -101,7 +101,7 @@ struct App {
 }
 
 impl App {
-    async fn notes(&self) -> Result<Table<Note>, Error> {
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
         let _ = self.count.get();
         http::get(NOTES).send().await?.json()
     }
@@ -144,11 +144,11 @@ impl App {
         "wrong arg error should point to app.rs export/method and name String/f64:\n{bad_arg}"
     );
 
-    // 2. Wrong result type: `notes(&self) -> Result<String, Error>` instead of `Result<Table<Note>, Error>`.
+    // 2. Wrong result type: `notes(&self) -> Result<String, Error>` instead of `Result<Vec<Note>, Error>`.
     fs::write(
         app.path().join(FILE),
         goal.replace(
-            "async fn notes(&self) -> Result<Table<Note>, Error> {\n        let _ = self.count.get();\n        http::get(NOTES).send().await?.json()\n    }",
+            "async fn notes(&self) -> Result<Vec<Note>, Error> {\n        let _ = self.count.get();\n        http::get(NOTES).send().await?.json()\n    }",
             "async fn notes(&self) -> Result<String, Error> { Ok(String::new()) }",
         ),
     )
@@ -156,15 +156,15 @@ impl App {
     let bad_ret = pkg.check(false).unwrap_err();
     assert!(
         bad_ret.contains("app.rs:7:")
-            && bad_ret.contains("Table<Note>")
+            && bad_ret.contains("Vec<Note>")
             && bad_ret.contains("String"),
-        "wrong result error should point to app.rs export and name Table<Note>/String:\n{bad_ret}"
+        "wrong result error should point to app.rs export and name Vec<Note>/String:\n{bad_ret}"
     );
 
     // 3. Missing method: remove `add_note`.
     fs::write(
         app.path().join(FILE),
-        r#"use exact_app::{Error, State, Table};
+        r#"use exact_app::{Error, State};
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -173,9 +173,9 @@ exact_app::export!(App: notes, addNote);
 struct App { count: State<u32> }
 
 impl App {
-    async fn notes(&self) -> Result<Table<Note>, Error> {
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
         let _ = self.count.get();
-        Ok(Table::new())
+        Ok(Vec::new())
     }
 }
 "#,
@@ -187,12 +187,12 @@ impl App {
         "missing method error should name add_note and point to app.rs:\n{missing}"
     );
 
-    // 4. Non-async method: `fn notes(&self) -> Result<Table<Note>, Error>`.
+    // 4. Non-async method: `fn notes(&self) -> Result<Vec<Note>, Error>`.
     fs::write(
         app.path().join(FILE),
         goal.replace(
-            "async fn notes(&self) -> Result<Table<Note>, Error> {\n        let _ = self.count.get();\n        http::get(NOTES).send().await?.json()\n    }",
-            "fn notes(&self) -> Result<Table<Note>, Error> { Ok(Table::new()) }",
+            "async fn notes(&self) -> Result<Vec<Note>, Error> {\n        let _ = self.count.get();\n        http::get(NOTES).send().await?.json()\n    }",
+            "fn notes(&self) -> Result<Vec<Note>, Error> { Ok(Vec::new()) }",
         ),
     )
     .unwrap();
@@ -236,7 +236,7 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
     fs::write(
         app.path().join(FILE),
         r#"#![deny(warnings)]
-use exact_app::{Error, Table};
+use exact_app::Error;
 use exact_types::{MacInfo, Note};
 
 exact_app::export!(App: notes, macOnly);
@@ -245,8 +245,8 @@ exact_app::export!(App: notes, macOnly);
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Table<Note>, Error> {
-        Ok(Table::new())
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
+        Ok(Vec::new())
     }
 
     async fn mac_only(&self) -> Result<MacInfo, Error> {
@@ -298,7 +298,7 @@ fn cargo_toml_supports_path_and_cached_crates_io_deps_locks_and_refuses_other_ta
     let target = host_target();
     let plans = notes_plans();
 
-    let app_rs = r#"use exact_app::{Error, Table};
+    let app_rs = r#"use exact_app::Error;
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -307,13 +307,13 @@ exact_app::export!(App: notes, addNote);
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Table<Note>, Error> {
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
         let mut buf = itoa::Buffer::new();
         let id = buf.format(42u32).to_owned();
         Ok(vec![Note {
             id,
             title: tiny_helper::tag("ok"),
-        }].into())
+        }])
     }
 
     async fn add_note(&self, title: String) -> Result<Note, Error> {
@@ -415,7 +415,7 @@ fn p9_unused_json_links_zero_json_code_in_release_wasm() {
     let root = root();
     let plans = notes_plans();
 
-    let no_json = r#"use exact_app::{Error, Table};
+    let no_json = r#"use exact_app::Error;
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -424,8 +424,8 @@ exact_app::export!(App: notes, addNote);
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Table<Note>, Error> {
-        Ok(vec![Note { id: "1".into(), title: "hi".into() }].into())
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
+        Ok(vec![Note { id: "1".into(), title: "hi".into() }])
     }
 
     async fn add_note(&self, title: String) -> Result<Note, Error> {
@@ -450,7 +450,7 @@ impl App {
         "release wasm without .json() must not link JSON decoder"
     );
 
-    let with_json = r#"use exact_app::{http, Error, Table};
+    let with_json = r#"use exact_app::{http, Error};
 use exact_types::Note;
 
 exact_app::export!(App: notes, addNote);
@@ -459,7 +459,7 @@ exact_app::export!(App: notes, addNote);
 struct App;
 
 impl App {
-    async fn notes(&self) -> Result<Table<Note>, Error> {
+    async fn notes(&self) -> Result<Vec<Note>, Error> {
         http::get("https://api.example.com/notes").send().await?.json()
     }
 
