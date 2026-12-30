@@ -129,6 +129,7 @@ paths = [
     "modules/apple-runtime/ExactAppModules.swift",
     "modules/packages/webview/swift",
     "apple/src/mac_calls.rs",
+    "apple/src/mac_calls/save.rs",
     "apple/tool/src/build/delivery.rs",
     "delivery/tests/common/mod.rs",
     "apple/tool/src/build/images.rs",

@@ -394,6 +394,11 @@ fn open_scroll_edge_binding_parses_schema_enum_and_fails_closed_on_invalid_value
         Some(ScrollEdgeEffect::None as u32)
     );
 
+    // An unreadable value cannot replace a visible effect.
+    let bad_btn = node_id(&mut engine, "btn-bad");
+    assert_eq!(engine.post(Event::Press { node: bad_btn }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::CommitRefused);
+
     press(&mut engine, "btn-unset");
     let rev_clear = apply_next(&mut engine, &mut snap).expect("unset rev");
     assert!(rev_clear
@@ -402,13 +407,10 @@ fn open_scroll_edge_binding_parses_schema_enum_and_fails_closed_on_invalid_value
         .any(|r| r.table == Table::ScrollEdge as u32 && r.key == u64::from(id)));
     assert_eq!(snap.row::<ScrollEdge>(id), None);
 
-    let bad_btn = node_id(&mut engine, "btn-bad");
-    assert_eq!(engine.post(Event::Press { node: bad_btn }), Verdict::Queued);
-    assert_eq!(
-        engine.run(),
-        Verdict::CommitRefused,
-        "invalid runtime -exact-scroll-edge-effect string must fail closed"
-    );
+    // With no effect to preserve, the same error leaves it unset.
+    press(&mut engine, "btn-bad");
+    apply_next(&mut engine, &mut snap);
+    assert_eq!(snap.row::<ScrollEdge>(id), None);
 }
 
 #[test]
