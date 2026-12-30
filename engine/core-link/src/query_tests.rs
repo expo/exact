@@ -200,6 +200,11 @@ fn android_visibility_selects_only_drawn_subtrees() {
         contract::compile(&format!("component Drawer:\n  state open = true\n  view:\n    column:\n      column {style}:\n        {child}\n")).unwrap()
     };
     let bound = r#"visibility=(open ? "visible" : "hidden")"#;
+    let inherited = panel(
+        bound,
+        r#"text "Settings" visibility=(open ? some("hidden") : none)"#,
+    );
+    crate::emit_android(&inherited).unwrap();
     for style in ["", bound] {
         let plan = panel(style, r#"text "Settings""#);
         let source = crate::emit_android(&plan).unwrap();
@@ -219,4 +224,70 @@ fn android_visibility_selects_only_drawn_subtrees() {
             .unwrap();
         assert!(refusal.repair.contains(repair), "{}", refusal.repair);
     }
+}
+
+#[test]
+fn android_visibility_reports_every_independent_child_and_surface() {
+    let source = r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      text "A" visibility="visible"
+      text "B" visibility="visible"
+      canvas surface=world() width=40 height=40
+      progress value=1 id="options" popover="auto"
+      text:
+        text "Run" visibility="hidden"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let gaps: Vec<_> = crate::android_presenter_refusals(&plan)
+        .filter(|r| r.key == "host.android.visibility")
+        .map(|r| (r.repair, r.sites.len()))
+        .collect();
+    for (repair, count) in [
+        ("unset", 2),
+        ("canvas", 1),
+        ("popover", 1),
+        ("paragraph", 1),
+    ] {
+        assert!(
+            gaps.iter()
+                .any(|(text, sites)| text.contains(repair) && *sites == count),
+            "{gaps:?}"
+        );
+    }
+}
+
+#[test]
+fn android_visibility_allows_fields_when_the_parent_cannot_hide() {
+    for word in ["visible", "unset"] {
+        let plan = contract::compile(&format!(
+            r#"component Drawer:
+  view:
+    column visibility="{word}":
+      input aria-label="Name" value="Settings"
+"#
+        ))
+        .unwrap();
+        crate::emit_android(&plan).unwrap();
+    }
+}
+
+#[test]
+fn android_visibility_checks_the_values_written_to_state() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  state word = "visible"
+  action hide:
+    word = "bogus"
+  view:
+    button "Hide" press=hide visibility=word
+"#,
+    )
+    .unwrap();
+    let refusal = crate::emit_android(&plan).unwrap_err();
+    assert!(
+        refusal.contains("visibility") && refusal.contains("hidden"),
+        "{refusal}"
+    );
 }

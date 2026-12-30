@@ -49,7 +49,7 @@ pub fn at(p: &Plan, id: NodesId) -> bool {
 /// With `controls`, only a `visible` one counts, and only with something other than a plain box
 /// from it to the hidden element.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-fn nested(p: &Plan, controls: bool) -> Option<NodesId> {
+fn nested(p: &Plan, controls: bool) -> Vec<NodesId> {
     let steps = |v: exact_plan::Value, visible: bool| {
         let list = crate::named_animations(p, v.as_str()?)?;
         let mut values = (list.0.iter()).flat_map(|a| a.keyframes.0.iter().flat_map(|f| &f.values));
@@ -63,7 +63,10 @@ fn nested(p: &Plan, controls: bool) -> Option<NodesId> {
     };
     let can = |n: &NodesRow, visible: bool| {
         node_bindings(p, n).any(|b| {
-            let other = |v: exact_plan::Value| (word(v.as_str()?) != Some(visible)).then_some(());
+            let other = |v: exact_plan::Value| {
+                (matches!(v, exact_plan::Value::Option(None)) || word(v.as_str()?) != Some(visible))
+                    .then_some(())
+            };
             declaration(&b) && crate::binding_closed_values(p, &b, other).is_none()
                 || keyframes(&b, visible)
         })
@@ -89,7 +92,7 @@ fn nested(p: &Plan, controls: bool) -> Option<NodesId> {
     };
     let mut index = Default::default();
     let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
-    let child = p.nodes.iter().position(|n| {
+    let independent = |n: NodesRow| {
         if !can(&n, true) && (controls || !lasts(&n) && !fixed(&n)) {
             return false;
         }
@@ -112,20 +115,24 @@ fn nested(p: &Plan, controls: bool) -> Option<NodesId> {
             let within = |id: &NodesId| around.contains(id) && hides(id);
             !plain(&control) && (hides(id) || mounts.ancestors(&control).iter().any(within))
         })
-    });
-    child.map(|i| NodesId(i as u32))
+    };
+    p.nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| independent(n).then_some(NodesId(i as u32)))
+        .collect()
 }
 
-/// The first element that needs a separate visibility decision from its ancestor.
+/// Elements that need a separate visibility decision from their ancestors.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-pub fn independent_child(p: &Plan) -> Option<NodesId> {
+pub fn independent_children(p: &Plan) -> Vec<NodesId> {
     nested(p, false)
 }
 
 /// Whether an element can need its own answer to whether it shows inside a hidden one.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn outlasts_hidden(p: &Plan) -> bool {
-    independent_child(p).is_some()
+    !independent_children(p).is_empty()
 }
 
 /// Whether an element that can be `visible` is in one that can be hidden, with something other
@@ -133,7 +140,7 @@ pub fn outlasts_hidden(p: &Plan) -> bool {
 /// scroller or a hint goes with all of its content.
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn shows_inside_hidden_control(p: &Plan) -> bool {
-    nested(p, true).is_some()
+    !nested(p, true).is_empty()
 }
 
 /// This checks the declaration. Callers check for children and admission

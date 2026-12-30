@@ -210,6 +210,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     enum Gap {
         Transition(Property),
         Visibility(String),
+        VisibilityValue,
         ListTransition,
         ListExit,
         ListControl(&'static str),
@@ -260,6 +261,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     if !crate::plan_uses_video(p) && commands(|name, _| name.ends_with("PictureInPicture")) {
         gaps.entry(Gap::Picture).or_default();
     }
+    let mut hides = BTreeSet::new();
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for (i, node) in p.nodes.iter().enumerate() {
         use exact_core_plan::{native_tables::unsupported_field_type, vocab};
@@ -276,6 +278,27 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             );
         }
         for b in exact_core_plan::node_bindings(p, &node) {
+            if exact_core_plan::visibility::declaration(&b) {
+                let id = NodesId(i as u32);
+                let valid = binding_closed_values(p, &b, |v| {
+                    if matches!(v, exact_plan::Value::Option(None)) {
+                        return Some(());
+                    }
+                    let text = v.as_str()?;
+                    if text.trim().eq_ignore_ascii_case("unset")
+                        || text.trim().eq_ignore_ascii_case("inherit")
+                    {
+                        return Some(());
+                    }
+                    if !exact_core_plan::visibility::word(text)? {
+                        hides.insert(id);
+                    }
+                    Some(())
+                });
+                if valid.is_none() {
+                    record(Gap::VisibilityValue, AdmissionSite::Node(id));
+                }
+            }
             let kind = if field {
                 unsupported_field_type(p, &b)
             } else {
@@ -382,19 +405,9 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         }
     }
-    let hides: BTreeSet<_> = p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, node)| {
-            exact_core_plan::node_bindings(p, &node)
-                .any(|b| exact_core_plan::visibility::declaration(&b))
-                .then_some(NodesId(i as u32))
-        })
-        .collect();
     #[cfg(not(exact_core_product))]
     if !hides.is_empty() {
-        if let Some(child) = exact_core_plan::visibility::independent_child(p) {
+        for child in exact_core_plan::visibility::independent_children(p) {
             let repair = "Write visibility=\"unset\" on the child and remove its delay, or move a visible or fixed child beside the hidden box.";
             record(Gap::Visibility(repair.into()), AdmissionSite::Node(child));
         }
@@ -416,7 +429,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 Some(NodeType::NativeView) => "native view",
                 Some(NodeType::Control) => {
                     match exact_core_plan::literal_text(p, &node, PropId::Type) {
-                        Some("button" | "progress") => continue,
+                        Some("button" | "progress") => "",
                         _ => "input",
                     }
                 }
@@ -430,6 +443,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
             let kind = if !native.is_empty() {
                 native
+            } else if node.node_type == NodeType::Canvas as u8 && node.surface.is_some() {
+                "canvas surface"
             } else if exact_core_plan::node_bindings(p, &node).any(|b| b.is_prop(PropId::Popover)) {
                 "popover"
             } else if exact_core_plan::literal_text(p, &node, PropId::SemanticTag) == Some("dialog")
@@ -441,7 +456,10 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     .iter()
                     .any(|n| p.node(*n).node_type == NodeType::Text as u8)
             {
-                "text run"
+                let repair =
+                    "Set visibility on the whole paragraph, or use an if to remove the text run.";
+                record(Gap::Visibility(repair.into()), AdmissionSite::Node(id));
+                continue;
             } else {
                 continue;
             };
@@ -545,6 +563,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     }
     gaps.into_iter().map(|(gap, sites)| {
         let (key, message, repair) = match gap {
+            Gap::VisibilityValue => (
+                "host.android.visibility.value".into(),
+                "Android needs to know the possible values of visibility.".into(),
+                "Write visibility=(open ? \"visible\" : \"hidden\") or a literal visibility keyword.".into(),
+            ),
             Gap::Visibility(repair) => (
                 "host.android.visibility".into(),
                 "Android hides a canvas box and all its contents together.".into(),

@@ -79,7 +79,7 @@ internal open class FocusGroups {
         if (!canvas.hasFocus()) return
         // A modal owns the next key. Do not send it to a neighbour under the modal.
         val node = canvas.scene.nodes[active.id]
-        if (node?.generation == active.generation && (node.inert || node.isCovered)) return
+        if (node?.generation == active.generation && node.inert) return
         // A sibling can become eligible without changing the accessibility tree.
         val next = groupOf(canvas, old.owner.id, active)
         if (next == null || next.owner != old.owner) return
