@@ -163,11 +163,11 @@ On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 - It cannot have a collection, a Contract HTTP source, remote images, kept secrets, clipboard calls or a module that uses the camera.
 - An operation in `linux/lib.rs` cannot take or return `bytes`. One [in Rust for every host](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) can.
 
-A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`, or a request and the parts of its reply from [`exact:fetch`](#read-a-reply-as-it-arrives). In ibex, other promises must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
+A [session actor](#share-typescript-state-across-calls) can also await a request from `exact:http`, or a request and the parts of its reply from [`exact:fetch`](#read-a-reply-as-it-arrives). Outside an actor, other promises in ibex must settle from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
 ## Share TypeScript state across calls
 
-For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets, streaming reads and iterators below require an app without a collection.
+For an app with a collection, a [single-window iOS or macOS account app](sign-in.md#keep-records-per-account) in development can share module state and await `fetch` from `exact:http`. The host adds credentials for the issuer origin, shares a token refresh across requests and clears the actor when the login changes. Timers, WebSockets and async iterators work in that actor too. Reading an HTTP response in parts with `exact:fetch` requires an app without a collection.
 
 The web, iOS and macOS support this declaration. **On iOS and macOS only development builds do. Their release builds refuse it.** For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos` for the Mac. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
@@ -280,13 +280,41 @@ Name `latest` in `dataActor.sources`. The socket is the one of the web, with its
 
 In a function that `dataActor` does not name, `new WebSocket` throws a `ReferenceError`. To show a feed without code of your own, [declare the socket](../../@main/contract/reference/docs/recipes/socket-ticket.md) in `app.json`.
 
+**With a host login**, the host adds the bearer to the WebSocket handshake when the socket matches the issuer’s host, port and security scheme. For example, an issuer of `https://chat.example.com` matches `wss://chat.example.com`. Another granted origin gets no token. If a message echoes the bearer, the host disconnects before the script sees it. A refresh leaves open sockets alone. A new connection uses the current token. Signing in, signing out or switching accounts ends the actor and all its subscriptions.
+
+To follow a conversation, add `"messages"` to `dataActor.sources` and put [`newest.ts` below](#keep-a-client-on-the-web) beside `app.ts`. This source in `app.ts` sends the conversation name. The server sends the complete list as a JSON array of strings whenever it changes.
+
+```ts feed.ts
+import { newest } from "./newest"
+export const grants = "net.websocket wss://chat.example.com"
+
+export function messages(channel: string): AsyncIterator<string[]> {
+  return newest<string[]>((push, fail) => {
+    const socket = new WebSocket("wss://chat.example.com/live")
+    socket.onopen = () => socket.send(channel)
+    socket.onmessage = ({ data }) => {
+      try { push(JSON.parse(String(data))) }
+      catch { fail(new Error("Invalid message list")) }
+    }
+    socket.onclose = () => fail(new Error("Conversation disconnected"))
+    return () => socket.close()
+  })
+}
+```
+
+In the root component, read the list while the account is signed in.
+
+```text
+resource list = messages("general") when account.state == "signed-in" as shape string[] else empty()
+```
+
 **Without a host login, reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state leaves the previous user’s client in memory. A guard can redirect to the login page without resetting navigation. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, iOS and macOS release builds stay closed until the owner decides whether this contract protects users.
 
 Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
-In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. Pending mutations, pages and members of a resource declared with `for` fail without a retry. Calls outside the actor still deliver their replies.
+In standalone iOS and macOS development apps and in `exact test`, a reset discards pending replies from the old actor. A resource still waiting for an answer asks the new client again if it stays open, even if the first call was still queued. So does each item of a resource declared with `for`. Pending mutations and pages of results fail without a retry. Calls outside the actor still deliver their replies.
 
-A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action.
+A reset clears the last value of an active iterator even if its `when` condition becomes false in the same action. In a resource declared with `for`, one active iterator makes the reset clear every item and ask for each again.
 
 In a standalone iOS or macOS window, use [`restartSession(path("login"))`](platforms/macos.md#check-the-window-lifetimes) after revoking the account to discard pending replies and replace the Swift providers. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
@@ -300,6 +328,8 @@ The limits, events and grants of timers and sockets are those above, with these 
 
 - When the person leaves the page, its sockets close. If the browser kept the page and shows it again, each open socket fires `error` and `close` with code 1006, so a client that connects again after a drop has one connection.
 - A hidden tab keeps its sockets. The browser can delay its timers.
+- A reset keeps the last value of a resource in the root component that has no `for`, until the new client answers. If it can show private data, hide it in the same action.
+- A resource whose first call is still running during a reset fails with `[js:retired]`. Refresh it to ask again.
 - If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 
@@ -307,7 +337,9 @@ In the browser, `app.ts` cannot import npm packages or send HTTP requests unless
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation, page of results or member of an `each` resource takes one answer. So does a resource that a route's screen declares, because each open screen is a member. Declare a live resource in the root component.
+On the web, in standalone iOS and macOS development apps and in `exact test`, a resource can keep receiving answers from a source in `dataActor.sources`. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation or page of results takes one answer.
+
+A resource in a [route's screen](#follow-a-list-in-each-screen) has an iterator for each open screen. A resource with `for` has one for each item. When a screen or an item goes away, Exact calls `return()` on its iterator alone.
 
 A mutation ends after the values that the iterators had ready when its source returned, so its `then` action reads the new list.
 
@@ -407,6 +439,42 @@ component App:
 With `unsavedChangesWarning: false`, the client skips a page listener that a reset cannot remove. The client connects again after a drop.
 
 In standalone iOS and macOS development apps, omit `app-sources`. The same client uses the clock for timeouts and randomness for its session ID and retry delays. Leave `reportDebugInfoToConvex` off. Its HTTP fallback would call global `fetch`, which the native actor cannot use.
+
+#### Follow a list in each screen
+
+A chat screen can declare its own list. The subscription starts when the screen opens and ends when it leaves the navigation stack. Two open chats have a subscription each, and a chat below another one stays up to date. This `app.contract` uses the `app.ts` above.
+
+```contract
+routes nav:
+  home "/" Home
+  chat "/chat/:channel" Chat
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      outlet
+
+component Home:
+  view:
+    column:
+      link "General" href=path("chat", "general")
+      link "Random" href=path("chat", "random")
+
+component Chat:
+  props:
+    channel: string
+  resource list = messages(channel) as shape string[] else empty()
+  mutation sent as shape string
+  action post:
+    send sent = send(channel)
+  view:
+    column:
+      for message in list key=message:
+        text message
+      button "Send" press=post
+```
 
 ### Sign in to Convex
 

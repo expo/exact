@@ -226,6 +226,8 @@ pub struct Sites {
     pub sheet_placement: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
+    /// The literal canvas argument of each motion request, independent of its mutation key.
+    pub motion_canvases: std::collections::BTreeMap<(exact_plan::ActionsId, usize), String>,
     /// Calls that can share app files. A computed list has no literal entries.
     pub share_files:
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
@@ -246,8 +248,6 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
-    /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
-    pub apple_atoms: Option<Span>,
     /// First field whose decorations change its font, with the name of one and its property.
     pub decoration_font: Option<(Span, String, &'static str)>,
     /// The `::backdrop` of each dialog that has one, for host admission.

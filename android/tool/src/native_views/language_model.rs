@@ -157,7 +157,7 @@ pub(super) fn project<'a>(
     credentials: Option<Credentials>,
     shared: Option<&'a SharedLock>,
 ) -> Option<[(&'static str, &'a str); 5]> {
-    let faces = vision::provider(plan).is_some();
+    let faces = vision::faces(plan);
     macro_rules! variant {
         ($folder:literal, $prefix:literal, $partner:literal $(, $lock:literal)?) => {{
             let [immediate, signal, plain @ ..] = files![$folder:
@@ -297,7 +297,7 @@ pub(super) fn link_shared(
     if let Some(credentials) = credentials {
         packages.push((credentials.manifest(), None));
     }
-    let faces = vision::provider(plan).is_some();
+    let faces = vision::faces(plan);
     if faces {
         packages.push((vision::MANIFEST, Some(vision::NATIVE)));
     }

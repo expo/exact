@@ -163,10 +163,100 @@ fn video_options() -> Vec<FieldDecl> {
     ]
 }
 
+fn camera_reports() -> Vec<ShapeDecl> {
+    let shape = |name: &str, fields, doc: &str| ShapeDecl {
+        name: name.into(),
+        fields,
+        doc: doc.into(),
+    };
+    let named = |name: &str| TypeRef::Named { name: name.into() };
+    let field = |name, ty, doc| FieldDecl {
+        optional: false,
+        ..option(name, ty, doc)
+    };
+    let pixels = TypeRef::Int {
+        min: Some(1),
+        max: None,
+    };
+    let rate = TypeRef::Float {
+        min: Some(0.0),
+        max: None,
+    };
+    let width = field("width", pixels.clone(), "Picture width in pixels.");
+    let height = field("height", pixels, "Picture height in pixels.");
+    vec![
+        shape(
+            "FrameRateRange",
+            vec![
+                field("min", rate.clone(), "Lowest rate."),
+                field("max", rate.clone(), "Highest rate."),
+            ],
+            "Frames per second.",
+        ),
+        shape(
+            "CameraFormat",
+            vec![
+                width.clone(),
+                height.clone(),
+                field(
+                    "frameRate",
+                    named("FrameRateRange"),
+                    "Exposure range at this size.",
+                ),
+            ],
+            "One recording size and rate range.",
+        ),
+        shape(
+            "CameraSettings",
+            vec![
+                width,
+                height,
+                option("frameRate", rate, "Nominal preview rate."),
+                option(
+                    "facingMode",
+                    TypeRef::String {
+                        max_bytes: Some(32),
+                    },
+                    "Direction reported by the camera.",
+                ),
+            ],
+            "Current camera track.",
+        ),
+        shape(
+            "CameraCapabilities",
+            vec![
+                option(
+                    "frameRate",
+                    named("FrameRateRange"),
+                    "Limits across formats.",
+                ),
+                field(
+                    "formats",
+                    TypeRef::List {
+                        item: Box::new(named("CameraFormat")),
+                        max_len: None,
+                    },
+                    "Known recording combinations.",
+                ),
+            ],
+            "What the active camera offers.",
+        ),
+        shape(
+            "CameraReport",
+            vec![
+                field("settings", named("CameraSettings"), "Current preview."),
+                field(
+                    "capabilities",
+                    named("CameraCapabilities"),
+                    "Supported formats.",
+                ),
+            ],
+            "The live picture and the active lens.",
+        ),
+    ]
+}
+
 pub fn schema() -> ModuleSchema {
-    let video_hint = format!(
-        "Use {START_VIDEO} and {STOP_VIDEO} on iOS, macOS or Android. Use {MUTE_VIDEO} on iOS or macOS."
-    );
     let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS, macOS or Android app.");
     let still_hint =
         format!("Use {STILL_PHOTO} on Android or {PHOTO} for a preview frame on iOS or the web.");
@@ -514,6 +604,10 @@ pub fn schema() -> ModuleSchema {
                 name: "unavailable".into(),
                 payload: TypeRef::String { max_bytes: Some(32) },
                 doc: "Why the view could not show a picture. The codes are denied, missing, busy, failed and expired.".into(),
+            }, ViewEventDecl {
+                name: "settingschange".into(),
+                payload: TypeRef::Named { name: "CameraReport".into() },
+                doc: "The camera opened, the web video changed size or the Android preview rate changed.".into(),
             }],
             grants: vec![GrantSpec::Capability {
                 name: "media.camera".into(),
@@ -522,6 +616,7 @@ pub fn schema() -> ModuleSchema {
         }],
         activation_roots: vec![],
     };
+    schema.shapes.extend(camera_reports());
     let mut video = schema.slice(AUDIO).unwrap().clone();
     video.name = VIDEO.into();
     video.link_unit = "exact_pkg_media_video".into();
@@ -534,7 +629,7 @@ pub fn schema() -> ModuleSchema {
         (
             STOP_VIDEO,
             STOP,
-            "Finish both tracks and return the temporary MP4.",
+            "Finish both tracks and return the temporary file.",
         ),
         (
             MUTE_VIDEO,
@@ -592,17 +687,12 @@ pub fn schema() -> ModuleSchema {
         if !target.supported || target.target == Target::Android {
             continue;
         }
-        let mut served = vec![AUDIO.into(), PLAYBACK.into()];
+        let mut served = vec![AUDIO.into(), PLAYBACK.into(), VIDEO.into()];
         let mut hint = still_hint.clone();
         if matches!(target.target, Target::Web | Target::Ios) {
             served.push(CAMERA.into());
         } else {
             hint = format!("{hint} Use Viewfinder with takePhoto on iOS, Android or the web.");
-        }
-        if matches!(target.target, Target::Ios | Target::Macos) {
-            served.push(VIDEO.into());
-        } else {
-            hint = format!("{video_hint} {hint}");
         }
         target.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),

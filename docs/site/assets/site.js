@@ -675,7 +675,7 @@
     const from = new URLSearchParams(location.search).get('from') ?? '';
     if (from) {
       loadSiteData().then(data => {
-        if (data.redirects[from] === location.pathname) {
+        if (Object.hasOwn(data.redirects, from) && data.redirects[from].split('#')[0] === location.pathname) {
           const textEl = redirectedBanner.querySelector('[data-testid="redirected-text"]');
           if (textEl) textEl.textContent = `You were redirected from ${from}.`;
           redirectedBanner.style.display = 'flex';
@@ -700,8 +700,9 @@
         location.replace(archived.fallback + location.search + location.hash);
         return;
       }
-      if (data.redirects[clean]) {
-        location.replace(`${data.redirects[clean]}?from=${encodeURIComponent(clean)}${location.hash}`);
+      if (Object.hasOwn(data.redirects, clean)) {
+        const [path, fragment] = data.redirects[clean].split('#');
+        location.replace(`${path}?from=${encodeURIComponent(clean)}${fragment ? `#${fragment}` : location.hash}`);
         return;
       }
       if (clean !== raw && data.pages.some(p => p.path === clean)) {

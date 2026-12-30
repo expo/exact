@@ -849,6 +849,73 @@ component App:
 }
 
 #[test]
+fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |file: &str, text: &str| fs::write(root.join(file), text).unwrap();
+    fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    write("assets/clip.mp4", "clip");
+    write("modules/meter/linux/lib.rs", "// boundary double");
+    let module = "module:\n  async read(name: string) -> string\n";
+    write("modules/meter/module.contract", module);
+    let video = r#"video "assets/clip.mp4" width=320 height=180"#;
+    let row = "type Note = { id: string }\ncollection notes: Note key id origin:\n  order (id)\n";
+    let meter = (
+        r#"["local/meter"]"#,
+        "use read from \"local/meter\"\n",
+        "  mutation reading as shape string\n  action go:\n    send reading = read(name=\"a\")\n",
+        ("Provider.lock", r#"desktop"#),
+    );
+    let copy = "  action go:\n    copyText(\"tea\")\n";
+    let writer = (
+        "[]",
+        "",
+        copy,
+        ("clipboard-Provider.lock", r#"desktop", "clipboard"#),
+    );
+    let notes = (
+        "[]",
+        row,
+        copy,
+        (
+            "clipboard-commands-origin-Provider.lock",
+            r#"desktop", "commands", "origin", "clipboard"#,
+        ),
+    );
+    for (packages, head, action, (lock, features)) in [meter, writer, notes] {
+        write(
+            "app.json",
+            &format!(
+                r#"{{"app":{{"id":"dev.example.reader","name":"Reader"}},"packages":{packages},"grants":["clipboard.write"]}}"#
+            ),
+        );
+        let list = match head == row {
+            true => "      list virtualized=true height=200 estimated-item-height=48:\n        for note in notes:\n          text note.id height=48\n",
+            false => "",
+        };
+        for (view, prefix, feature) in [
+            (r#"text "No film""#, "", ""),
+            (video, "videos-", r#"", "videos"#),
+        ] {
+            write(
+                "app.contract",
+                &format!("{head}component Reader:\n{action}  view:\n    column:\n      button \"Go\" press=go\n      {view}\n{list}"),
+            );
+            let (app, plan, _) = super::compile(root, false, None).unwrap();
+            super::tests::open(&app, &plan, root).unwrap();
+            let (sources, _) = Sources::verified(root, &plan, &app).unwrap();
+            assert_eq!(
+                linked(&sources, &app, &plan),
+                (format!("{features}{feature}"), format!("{prefix}{lock}"))
+            );
+            let packages = super::debian_dependencies(&app, &plan, false);
+            assert_eq!(packages.contains("gstreamer"), view == video, "{packages}");
+        }
+    }
+}
+
+#[test]
 fn an_app_links_the_search_for_nearby_services() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../modules/packages/local-network/tests");
@@ -924,28 +991,8 @@ fn services(app: &api::App, plan: &Plan, script: bool) -> (String, String) {
     (features, lock)
 }
 
-pub(super) fn link(
-    root: &Path,
-    app: &api::App,
-    plan: &Plan,
-    release: bool,
-    output: &Path,
-) -> Result<(), String> {
-    let (mut sources, input) = Sources::verified(root, plan, app)?;
-    if !sources.stage.libraries.is_empty() {
-        let cache = root.join("target/exact-linux/modules/rust");
-        for library in &sources.stage.libraries {
-            library.build(root, &cache, exact_toolchain_api::TARGET, output)?;
-        }
-        // Cargo read the app's own files.
-        Sources::verified(root, plan, app)?;
-    }
-    let sdk = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("linux-sdk");
-    let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
-    let host = sdk.join("host/linux");
-    sources.bind_standard(&host)?;
+/// The features of the presenter that `app` links, and the lockfile that fits them.
+fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     let (collection, script) = match &app.payload {
         Some(api::Payload::Providers(data)) => (data.collection.is_some(), data.module.is_some()),
         // `services` reads whether an account has app.ts.
@@ -981,6 +1028,7 @@ pub(super) fn link(
         features.push_str(r#"", "event-streams"#);
     }
     let turns = exact_core_plan::plan_reads_orientation(plan);
+    let videos = api::videos::used(plan);
     // The sanitizer is in the package that the writer of `copyText` links, so one lockfile fits both.
     for (name, feature, package) in [
         ("camera", sources.camera, sources.camera),
@@ -991,6 +1039,7 @@ pub(super) fn link(
         ),
         // It links a client of the X server.
         ("orientation", turns, turns),
+        ("videos", videos, videos),
     ] {
         if feature {
             features.push_str(&format!(r#"", "{name}"#));
@@ -999,6 +1048,32 @@ pub(super) fn link(
             lock = format!("{name}-{lock}");
         }
     }
+    (features, lock)
+}
+
+pub(super) fn link(
+    root: &Path,
+    app: &api::App,
+    plan: &Plan,
+    release: bool,
+    output: &Path,
+) -> Result<(), String> {
+    let (mut sources, input) = Sources::verified(root, plan, app)?;
+    if !sources.stage.libraries.is_empty() {
+        let cache = root.join("target/exact-linux/modules/rust");
+        for library in &sources.stage.libraries {
+            library.build(root, &cache, exact_toolchain_api::TARGET, output)?;
+        }
+        // Cargo read the app's own files.
+        Sources::verified(root, plan, app)?;
+    }
+    let sdk = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("linux-sdk");
+    let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
+    let host = sdk.join("host/linux");
+    sources.bind_standard(&host)?;
+    let (mut features, mut lock) = linked(&sources, app, plan);
     let uniform = uniform(root)?;
     if uniform {
         features.push_str(r#"", "uniform"#);

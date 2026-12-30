@@ -130,8 +130,8 @@ fn a_whole_module_import_is_refused_only_for_a_call_that_it_reads() {
         None
     );
     for body in [
-        "export const go = () => media.stopVideoRecording();",
-        "const { stopVideoRecording: go } = media;\nexport { go };",
+        "export const go = () => media.takeStillPhoto();",
+        "const { takeStillPhoto: go } = media;\nexport { go };",
         "export { media };",
     ] {
         let error = media(body).expect(body);
@@ -139,7 +139,7 @@ fn a_whole_module_import_is_refused_only_for_a_call_that_it_reads() {
             error.contains("contract-module-target-unsupported"),
             "{error}"
         );
-        assert!(error.contains("`video`"), "{error}");
+        assert!(error.contains("`still`"), "{error}");
     }
 }
 

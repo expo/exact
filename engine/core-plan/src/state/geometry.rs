@@ -748,13 +748,7 @@ fn targets<'a>(
             slot
         });
     }
-    for index in 0..reader.len() {
-        if missing == 0 {
-            break;
-        }
-        let Some(row) = reader.node_at(index) else {
-            continue;
-        };
+    reader.visit_named(|row| {
         if let Some(id) = row.properties.string(StringProperty::Id) {
             id.with_str(|name| {
                 if let Some(slot @ None) = ids.get_mut(name) {
@@ -763,7 +757,8 @@ fn targets<'a>(
                 }
             });
         }
-    }
+        missing != 0
+    });
     Some(ids)
 }
 

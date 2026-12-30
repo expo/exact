@@ -11,6 +11,7 @@ use commands::{
     into_view_args, picker_args, root_font_size_args, save_file_args, share_args, show_file_args,
 };
 mod midi;
+pub(crate) mod models;
 mod observe;
 mod open_url;
 pub(crate) mod permission;

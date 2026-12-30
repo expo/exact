@@ -3,8 +3,12 @@ use super::*;
 
 pub(super) fn tick(window: &Targets, sender: &Option<std::sync::Weak<Sender<Message>>>) {
     if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
+        let turn = window.capture(Input::Tick);
+        #[cfg(feature = "fields")]
+        tx.wake(turn);
         // A full channel already has a turn waiting to drain the mailbox.
-        let _ = tx.try_send(window.capture(Input::Tick));
+        #[cfg(not(feature = "fields"))]
+        let _ = tx.try_send(turn);
     }
 }
 
@@ -218,7 +222,7 @@ pub(super) fn engine<C: crate::Sources>(
             done.recv().map_err(|_| "presenter stopped")?
         };
         #[cfg(feature = "authored-tests")]
-        let mut buttons = Some(0);
+        let (mut buttons, mut hold) = (Some(0), None);
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
@@ -240,6 +244,10 @@ pub(super) fn engine<C: crate::Sources>(
             None => ("Exact".to_owned(), None),
         };
         loop {
+            #[cfg(feature = "authored-tests")]
+            {
+                hold = input.hold.take().or(hold);
+            }
             #[cfg(feature = "slider")]
             if let Some(drag) = input.drag.take() {
                 if let Some(x) = drag.lock().unwrap().take() {
@@ -254,10 +262,11 @@ pub(super) fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "controls")]
             if let Some(files) = &mut files {
-                if files.finish(&mut display.host)?
-                    && unsafe { PostMessageW(handle as HWND, options::FAILED, 0, 0) } == 0
-                {
-                    return Err(error("posting a file import error"));
+                if let Some(why) = files.finish(&mut display.host)? {
+                    let why = options::failure(why);
+                    if unsafe { PostMessageW(handle as HWND, options::FAILED, why, 0) } == 0 {
+                        return Err(error("posting a file import error"));
+                    }
                 }
             }
             #[cfg(feature = "system-theme")]
@@ -326,8 +335,6 @@ pub(super) fn engine<C: crate::Sources>(
             };
             #[cfg(feature = "shell")]
             {
-                #[cfg(feature = "authored-tests")]
-                observations::publish(&display, handle, buttons)?;
                 shell::point(handle, &targets, display.host.cursor());
                 if let Some(opened) = opened.take() {
                     opened(shell::Window::new(handle));
@@ -480,6 +487,11 @@ pub(super) fn engine<C: crate::Sources>(
                         pending.get_or_insert_with(|| targets.capture(Input::Tick));
                     }
                 }
+            }
+            // The window has its messages about fields and documents by now.
+            #[cfg(feature = "authored-tests")]
+            if observations::publish(&display, handle, buttons, !elsewhere, hold)? {
+                observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();
             let deadline = display

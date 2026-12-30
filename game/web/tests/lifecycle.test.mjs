@@ -13,7 +13,7 @@ import { compile, deferred, gameWorker, turns } from './lifecycle-cases.mjs';
 import { webGpuDeviceDescriptor } from '../../../gpu/ring/ring.mjs';
 
 const sources = { host: await readFile('game/web/host.mjs', 'utf8'), sound: await readFile('game/web/sound.mjs', 'utf8') };
-const flags = { LOOKS: false, FRAME_RATE: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false };
+const flags = { LOOKS: false, FRAME_RATE: false, SOUND: false, ASSETS: false, MARKS: false, BRIDGE: false, EMBED: false, GAMEPAD: false, OS_TEXT: false, MODELS: false };
 
 function target(extra = {}) {
   const map = new Map();

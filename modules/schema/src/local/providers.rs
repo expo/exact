@@ -334,11 +334,18 @@ pub fn passkeys_provider(
     Ok(linked)
 }
 
+pub(super) fn omit_reminder_actions(schema: &mut ModuleSchema) {
+    for op in &mut schema.operations {
+        op.args.retain(|field| field.name != REMINDER_ACTIONS);
+    }
+}
+
 pub fn reminder_provider(
     plan: &exact_plan::Plan,
     id: &str,
-    schema: ModuleSchema,
+    mut schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
+    omit_reminder_actions(&mut schema);
     linked_slice(
         plan,
         id,
@@ -387,6 +394,9 @@ pub fn recording_schema(
         include_bytes!("../../../registry/declarations/media.json"),
     )?;
     for view in &mut schema.views {
+        if target == Target::Ios {
+            view.events.retain(|event| event.name != "settingschange");
+        }
         view.props
             .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));
     }

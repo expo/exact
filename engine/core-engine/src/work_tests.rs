@@ -1024,6 +1024,63 @@ fn label_projection_shares_stacking_inputs_until_opacity_changes() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn repeated_rows_share_their_declarations_paint_classification() {
+    let plan = contract::compile(
+        r#"component App
+  state dim = true
+  view
+    column
+      for n in range(8) key=n
+        view opacity=(dim ? 0.5 : 1)
+        view opacity=0.5
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    present_revision(&mut engine, 7);
+    let sites = &engine.view.sites;
+    let core = engine.session.as_ref().unwrap().core();
+    let rows = core.reader();
+    assert_eq!(rows.len(), 17);
+    for i in 1..rows.len() {
+        let row = rows.node_at(i).unwrap();
+        let (_, site) = sites.site(core, row.id).unwrap();
+        assert_eq!(site.dynamic_stacking, i % 2 == 1);
+    }
+    assert_eq!(sites.repeated_reads.get(), 2);
+}
+
+#[cfg(all(exact_native, debug_assertions))]
+#[test]
+fn ranking_reads_the_parent_only_for_order_or_an_unpositioned_z_index() {
+    let plan = contract::compile(
+        r#"component App
+  view
+    row
+      view
+      view order=1
+      view z-index=0
+      view position="relative" z-index=2
+"#,
+    )
+    .unwrap();
+    let mut engine = grid_engine(&plan, 7, 640.);
+    engine.open("/").unwrap();
+    present_revision(&mut engine, 7);
+    let core = engine.session.as_ref().unwrap().style_reader();
+    let rows = core.reader();
+    for (at, expected) in [0, 1, 1, 0].into_iter().enumerate() {
+        let row = rows.node_at(at as u32 + 1).unwrap();
+        let (_, site) = engine.view.sites.site(&core, row.id).unwrap();
+        let before = core.counters().reader_row_reads;
+        crate::stacking::read(&core, &row, site, false, Default::default());
+        assert_eq!(core.counters().reader_row_reads - before, expected, "{at}");
+    }
+}
+
 /// The page of the scrolls below: a list in the first entry's panel of each of two declared
 /// tabs, or of none, with `rows` nodes beside the panels.
 #[cfg(not(exact_native))]

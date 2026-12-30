@@ -3,7 +3,7 @@
 
 mod source;
 
-use exact_gpu_cells::{Cell, Grid, PIPELINES, Selection};
+use exact_gpu_cells::{Cell, Cursor, Grid, PIPELINES, Selection, Shape, cell_flag};
 use exact_gpu_surface::*;
 use source::Source;
 use std::time::Duration;
@@ -108,20 +108,23 @@ impl Terminal {
         for row in 0..rows {
             let line = log.line(first + row).unwrap_or_default();
             let foreground = if line.contains(" 500 ") { FAILED } else { INK };
-            let mut cells = vec![Cell::default(); columns];
-            for (cell, letter) in cells.iter_mut().zip(line.chars()) {
-                *cell = Cell {
-                    glyph: letter.into(),
-                    foreground,
-                    ..Cell::default()
-                };
-            }
+            let letters = line.chars().take(columns).map(|letter| (letter, false));
+            let mut cells = cells(letters, foreground);
+            cells.resize(columns, Cell::default());
             self.grid.set(row, 0, &cells);
         }
+        self.grid.cursor = None;
         if self.top.is_none() {
             let mut column = 0;
             if !self.line.is_empty() || !self.draft.is_empty() {
                 let (cells, end) = self.prompt(columns);
+                self.grid.cursor = Some(Cursor {
+                    row: shown - 1,
+                    column: end,
+                    shape: Shape::Bar,
+                    blinks: false,
+                    color: INK,
+                });
                 self.grid.set(shown - 1, 0, &cells);
                 column = end;
             }
@@ -134,8 +137,8 @@ impl Terminal {
         }
     }
 
+    /// A row with the end of the line that is typed, and the column of the cursor after it.
     fn prompt(&self, columns: usize) -> (Vec<Cell>, usize) {
-        let mut cells = vec![Cell::default(); columns];
         let mut offset = 0;
         let draft = self.draft.chars().map(|letter| {
             let marked = (self.marked[0]..self.marked[1]).contains(&offset);
@@ -143,17 +146,16 @@ impl Terminal {
             (letter, marked)
         });
         let line = "$ ".chars().chain(self.line.chars());
-        let length = line.clone().count() + self.draft.chars().count();
-        let skip = length.saturating_sub(columns);
-        let letters = line.map(|c| (c, false)).chain(draft).skip(skip);
-        for (cell, (letter, marked)) in cells.iter_mut().zip(letters) {
-            cell.glyph = letter.into();
-            cell.foreground = INK;
-            if marked {
-                cell.flags = exact_gpu_cells::cell_flag::UNDERLINE;
-            }
+        let mut cells = cells(line.map(|letter| (letter, false)).chain(draft), INK);
+        let mut cut = (cells.len() + 1).saturating_sub(columns);
+        // The second cell of a wide letter goes with the first.
+        if cut > 0 && cells[cut - 1].flags & cell_flag::WIDE != 0 {
+            cut += 1;
         }
-        (cells, length.min(columns))
+        cells.drain(..cut);
+        let end = cells.len();
+        cells.resize(columns, Cell::default());
+        (cells, end)
     }
 
     /// The prompt stays at the end of the line, so a forward delete has no target.
@@ -260,6 +262,29 @@ impl Terminal {
         self.measure = None;
         false
     }
+}
+
+/// Two cells for a letter of Chinese, Japanese or Korean and for a picture, and one for any other.
+/// A marked letter has a line under it.
+fn cells(letters: impl Iterator<Item = (char, bool)>, foreground: [u8; 4]) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for (letter, marked) in letters {
+        let wide = matches!(u32::from(letter),
+            0x1100..=0x115f | 0x2e80..=0x303e | 0x3041..=0xa4cf | 0xac00..=0xd7a3
+            | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff01..=0xff60 | 0xffe0..=0xffe6
+            | 0x1f300..=0x1faff | 0x20000..=0x3fffd);
+        let line = if marked { cell_flag::UNDERLINE } else { 0 };
+        cells.push(Cell {
+            glyph: letter.into(),
+            foreground,
+            flags: line | if wide { cell_flag::WIDE } else { 0 },
+            ..Cell::default()
+        });
+        if wide {
+            cells.push(Cell::default());
+        }
+    }
+    cells
 }
 
 impl Surface for Terminal {
@@ -409,16 +434,40 @@ mod tests {
             text: "a🙂éb".into(),
             marked: [3, 4],
         }));
-        let (cells, end) = stage.surface().prompt(3);
-        assert_eq!(end, 3);
-        assert_eq!(stage.surface().prompt(10).1, 6);
-        assert_eq!(cells[0].glyph, '🙂' as u32);
-        assert_eq!(cells[1].glyph, 'é' as u32);
-        assert_eq!(cells[2].glyph, 'b' as u32);
+        let (cells, end) = stage.surface().prompt(5);
+        assert_eq!(end, 4);
+        let shown = cells.iter().map(|c| (c.glyph, c.flags));
         assert_eq!(
-            cells.iter().map(|c| c.flags).collect::<Vec<_>>(),
-            [0, exact_gpu_cells::cell_flag::UNDERLINE, 0]
+            shown.collect::<Vec<_>>(),
+            [
+                ('🙂' as u32, cell_flag::WIDE),
+                (0, 0),
+                ('é' as u32, cell_flag::UNDERLINE),
+                ('b' as u32, 0),
+                (0, 0),
+            ]
         );
+    }
+
+    #[test]
+    fn a_letter_that_is_cut_leaves_no_half() {
+        let mut stage = stage("rest");
+        stage.input(Input::Edit(&Edit::Commit("日本".into())));
+        let (cells, end) = stage.surface().prompt(4);
+        assert_eq!((cells[0].glyph, end), ('本' as u32, 2));
+    }
+
+    #[test]
+    fn the_prompt_covers_the_line_under_it() {
+        let mut stage = written(100);
+        stage.read(true);
+        for (line, prompt) in [("a longer line", "$ n"), ("another", "$ nn")] {
+            stage.surface().source.log.lock().unwrap().add(line.into());
+            stage.input(Input::Edit(&Edit::Commit("n".into())));
+            stage.run(2 * SECOND).unwrap();
+            let shown = stage.description().unwrap();
+            assert_eq!(shown.trim_end().lines().last(), Some(prompt));
+        }
     }
 
     #[test]
@@ -447,9 +496,9 @@ mod tests {
         });
         terminal.fill(&view, [12, 24]);
         assert_eq!(terminal.grid.offset, 0.);
-        assert_eq!(link.text_cursor(), Some([20., 16., 8.]));
+        assert_eq!(link.text_cursor(), Some([32., 16., 8.]));
         terminal.fill(&view, [30, 42]);
-        assert_eq!(link.text_cursor(), Some([119. / 3., 14., 14.]));
+        assert_eq!(link.text_cursor(), Some([20., 14., 14.]));
     }
 
     #[test]

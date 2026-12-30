@@ -1,7 +1,8 @@
 //! A component whose root is a `list` or a `scroll`, or an `if` with one in an arm.
 
 use super::bare_actions::{shares_alike, uses};
-use super::{accepted, assert_both_refused, compile_both_source};
+use super::framed_bodies::lowered_for;
+use super::{accepted, assert_both_refused, compare, compile_both_source, Outcome};
 
 const LISTS: &str = r#"component App:
   state end = false
@@ -153,6 +154,312 @@ component Box(n: number):
         compile_both_source(source).unwrap(),
         "lower-scroll-unbounded",
     );
+}
+
+/// A page with four calls of a component that draws its `children`. The body has a place of its
+/// own for boxes that leave the flow, as every shared scroller with `children` has.
+fn boxes(body: &str, children: &str) -> String {
+    let nest = |text: &str, by: usize| -> String {
+        (text
+            .lines()
+            .map(|line| format!("{}{line}\n", " ".repeat(by))))
+        .collect()
+    };
+    format!(
+        r#"component App:
+  state end = false
+  state items = ["x", "y"]
+  state log = ""
+  action flip:
+    end = !end
+  action add:
+    items = items.concat([`n${{items.length}}`])
+  action pick(id: string):
+    log = `${{log}}${{id}} `
+  view:
+    column:
+      text log
+      button "Flip" press=flip testId="flip"
+      button "Add" press=add testId="add"
+      Box(id="a", end=end, more=pick("a")):
+{first}      Box(id="b", end=!end, more=pick("b")):
+        text "b"
+      Box(id="c", more=pick("c")):
+        text "c"
+      Box(id="d", end=true, more=pick("d")):
+        text "d"
+component Row(name: string, pick: action(string)):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+    pick(name)
+  view:
+    button press=tap testId=name appearance="none":
+      text `${{name}}${{taps}}`
+component Box:
+  props:
+    id: string
+    end: bool = false
+    more: action
+  slot
+{seen}  view:
+{body}test "rows and arms":
+  tap "x"
+  tap "add"
+  tap "n2"
+  tap "flip"
+  tap "y"
+  tap "add"
+  tap "n3"
+"#,
+        seen = if body.contains("=seen") { SEEN } else { "" },
+        first = nest(children, 8),
+        body = nest(body, 4),
+    )
+}
+
+const ROWS: &str = "for item in items key=item:\n  Row(name=item, pick=pick)";
+const PLAIN: &str =
+    "for item in items key=item:\n  button item press=pick(item) testId=item appearance=\"none\"";
+const SEEN: &str =
+    "  action seen(e: IntersectionObserverEntry):\n    if e.isIntersecting:\n      more()\n";
+const VIRTUALIZER: &str = "\
+if end:
+  list id=id height=90 position=\"relative\" scrollFollowEnd=true:
+    view height=1 intersect=seen
+    children
+else:
+  list id=id height=90 position=\"relative\":
+    children
+    view height=1 intersect=seen";
+
+/// The web shares a body whose scroller holds the `children` of each call. A native host reads
+/// the list of a row from the plan, so its calls stay inline.
+#[test]
+fn children_in_a_scroller_share_its_body_on_the_web() {
+    let list = "list id=id height=90 position=\"relative\" LOOK:\n  children";
+    let scroll = "scroll max-height=90 position=\"relative\":\n  column:\n    children";
+    let own = VIRTUALIZER.replace("id=id", "id=id listStyle=\"none\"");
+    let shared_rows = format!("{ROWS}\nRow(name=\"z\", pick=pick)");
+    for (body, children, calls, rows) in [
+        (VIRTUALIZER, PLAIN, 4, 0),
+        (&own, &shared_rows, 4, 2),
+        // A row of the platform's list stays inline, and one that owns state keeps its call inline.
+        (&list.replace(" LOOK", ""), PLAIN, 4, 0),
+        (&list.replace(" LOOK", ""), ROWS, 3, 0),
+        (
+            &list.replace("LOOK", "listStyle=\"none\""),
+            &shared_rows,
+            4,
+            2,
+        ),
+        (scroll, &shared_rows, 4, 2),
+    ] {
+        let source = boxes(body, children);
+        let (shared, inline) = lowered_for(&source, true);
+        let mut expected = vec![("Box", calls), ("Row", rows)];
+        expected.retain(|(_, count)| *count > 0);
+        assert_eq!(uses(&shared), expected, "{body}");
+        let tests = contract_syntax::parse(&source).unwrap().tests;
+        let plans = (Outcome::Accepted(shared), Outcome::Accepted(inline));
+        // Equal plans compare no presses.
+        let compared = compare(body, plans, &tests).unwrap();
+        assert_eq!(compared > 0, calls + rows > 0, "{body}");
+        let native = lowered_for(&source, false).0;
+        assert!(
+            uses(&native).iter().all(|(name, _)| *name != "Box"),
+            "{body}"
+        );
+    }
+}
+
+/// Each call here has a row that its list reads, or a list that reads what is around it.
+#[test]
+fn a_call_whose_children_and_scroller_read_each_other_stays_inline() {
+    let list = "list id=id height=90 position=\"relative\":\n  children";
+    let scroll = "scroll max-height=90 position=\"relative\":\n  children";
+    let windowed = "list virtualized=true display=\"block\" max-height=\"none\" estimated-item-height=20:\n  for item in items key=item:\n    text item";
+    let section = "section:\n  for item in items key=item:\n    text item";
+    let delete = "for item in items key=item:\n  row delete=pick(item):\n    text item";
+    for (body, children, shared) in [
+        (list, section, 3),
+        (list, delete, 3),
+        (scroll, delete, 3),
+        (scroll, windowed, 3),
+        (scroll, "Feed(items=items)\nFeed(items=items)", 3),
+        (scroll, "scroll height=40:\n  text \"in\"", 4),
+        // The children are rows in one arm and not in the other.
+        (
+            "if end:\n  list height=90:\n    children\nelse:\n  column:\n    children",
+            ROWS,
+            0,
+        ),
+        (
+            "scroll max-height=90 -exact-max-zoom=4:\n  children",
+            "text \"one\"",
+            0,
+        ),
+    ] {
+        let mut source = boxes(body, children);
+        source.truncate(source.find("test \"").unwrap());
+        if children.contains("Feed") {
+            source += &format!(
+                "component Feed(items: string[]):\n  view:\n    {}\n",
+                windowed.replace('\n', "\n    ")
+            );
+        }
+        let (plan, inline) = lowered_for(&source, true);
+        let calls = uses(&plan)
+            .iter()
+            .find(|(name, _)| *name == "Box")
+            .map_or(0, |(_, n)| *n);
+        assert_eq!(calls, shared, "{body}\n{children}");
+        compare(
+            children,
+            (Outcome::Accepted(plan), Outcome::Accepted(inline)),
+            &[],
+        )
+        .unwrap();
+    }
+}
+
+/// What a shared and an inline web build of `source` refuse.
+fn refusals(source: &str) -> [Option<Vec<(String, String, contract_syntax::Span)>>; 2] {
+    let file = contract_syntax::parse(source.split("test \"").next().unwrap()).unwrap();
+    let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    [
+        contract_lower::ComponentTier::Frames,
+        contract_lower::ComponentTier::Inline,
+    ]
+    .map(|tier| {
+        let mut options = contract_lower::LowerOptions::default();
+        options.web_target = true;
+        let profile = contract_lower::Profile::default();
+        contract_lower::lower_all_with_options(
+            &checked, &analysis, None, false, profile, None, tier, options, None,
+        )
+        .err()
+        .map(|errors| {
+            errors
+                .into_iter()
+                .map(|e| (e.id.to_string(), e.message, e.span))
+                .collect()
+        })
+    })
+}
+
+/// `Outer` has no list of its own: one arm hands its `children` to the list of `Inner`. Both forms
+/// lower the children by the checks of a row, so they refuse and draw the same.
+#[test]
+fn children_that_are_rows_through_a_component_in_one_arm_share_its_body() {
+    let page = |child: &str| {
+        format!(
+            r#"component App:
+  state end = false
+  state taps = 0
+  action flip:
+    end = !end
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      text `${{taps}}`
+      button "Flip" press=flip
+      Outer(end=end):
+        {child}
+      Outer(end=!end):
+        text "b"
+      Outer(end=false):
+        {child}
+      Inner():
+        text "d"
+      Inner():
+        text "e"
+component Outer(end: bool):
+  slot
+  view:
+    column:
+      if end:
+        Inner():
+          children
+      else:
+        column:
+          children
+component Inner:
+  slot
+  view:
+    list height=90:
+      children
+"#
+        )
+    };
+    let source = page("button \"a\" press=tap");
+    let (shared, inline) = lowered_for(&source, true);
+    assert_eq!(uses(&shared), [("Inner", 3), ("Outer", 3)]);
+    let plans = (Outcome::Accepted(shared), Outcome::Accepted(inline));
+    assert!(compare("forwarded", plans, &[]).unwrap() > 0);
+    let hover = "view aria-label=\"a\" role=\"group\":\n          :hover:\n            background-color=\"red\"";
+    let [shared, inline] = refusals(&page(hover));
+    assert_eq!(shared, inline);
+    assert!(shared.is_some());
+}
+
+/// A row of the platform's list takes no hover look of its own, also through a call.
+#[test]
+fn a_row_among_children_is_a_row_of_the_list() {
+    let row = "for item in items key=item:\n  view aria-label=item role=\"group\":\n    :hover:\n      background-color=\"red\"";
+    let refused = |look: &str| refusals(&boxes(&format!("list height=90{look}:\n  children"), row));
+    let [shared, inline] = refused("");
+    assert_eq!(shared, inline);
+    assert!(shared.is_some());
+    assert_eq!(refused(" listStyle=\"none\""), [None, None]);
+}
+
+/// The element around `children` in the component is their parent, not the one around the call.
+#[test]
+fn children_lower_by_the_element_that_holds_them() {
+    let legend = "legend:\n  text \"one\"";
+    let search = "input type=\"search\" aria-label=\"find\" hidesNavigationBar=true";
+    let scroll = "scroll max-height=90:\n  children";
+    for (body, around, children, accepted) in [
+        (scroll, "fieldset", legend, false),
+        (
+            "scroll max-height=90:\n  column:\n    children",
+            "fieldset",
+            legend,
+            false,
+        ),
+        (
+            "list height=90 listStyle=\"none\":\n  children",
+            "fieldset",
+            legend,
+            false,
+        ),
+        (
+            "if end:\n  scroll max-height=90:\n    children\nelse:\n  column:\n    children",
+            "fieldset",
+            legend,
+            false,
+        ),
+        (
+            "scroll max-height=90:\n  fieldset:\n    children",
+            "column",
+            legend,
+            true,
+        ),
+        (scroll, "header", search, false),
+        (scroll, "header", "text \"one\"", true),
+    ] {
+        let mut source = boxes(body, children);
+        let from = source.find("      Box(id=\"a\"").unwrap();
+        let to = source.find("      Box(id=\"b\"").unwrap();
+        let call = source[from..to].replace("\n      ", "\n        ");
+        source.replace_range(from..to, &format!("      {around}:\n  {call}"));
+        let [shared, inline] = refusals(&source);
+        assert_eq!(shared, inline, "{body}\n{around}");
+        assert_eq!(shared.is_none(), accepted, "{body}\n{around}");
+    }
 }
 
 /// A route finds its scroller by id, and a grouped list in a route gives it its ground.

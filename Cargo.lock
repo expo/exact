@@ -1732,6 +1732,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-module-schema",
+ "exact-origin-start",
  "exact-plan",
  "exact-scene",
  "exact-secrets",

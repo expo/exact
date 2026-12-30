@@ -195,22 +195,28 @@ impl NodeSets {
         Ok(())
     }
 
-    /// Visit each slot of one set in order.
-    pub(super) fn for_each(&self, set: Members, mut visit: impl FnMut(u32)) {
+    /// Visit slots in order until the callback returns false.
+    pub(super) fn visit(&self, set: Members, mut visit: impl FnMut(u32) -> bool) {
         self.read(set, |d| {
             for (start, page) in (0u32..).step_by(PAGE_SLOTS as usize).zip(&d.pages) {
                 let Some(page) = page else {
                     continue;
                 };
-                page.read(|pg| {
+                let more = page.read(|pg| {
                     for (base, &word) in (start..).step_by(64).zip(&pg.words) {
                         let mut rest = word;
                         while rest != 0 {
-                            visit(base + rest.trailing_zeros());
+                            if !visit(base + rest.trailing_zeros()) {
+                                return false;
+                            }
                             rest &= rest - 1;
                         }
                     }
+                    true
                 });
+                if !more {
+                    break;
+                }
             }
         });
     }
@@ -262,6 +268,12 @@ mod tests {
         assert_eq!(set.pages.allocated_slots(), 4);
         assert_eq!(set.rank(4096), 3);
         assert_eq!(held.rank(4096), 4);
+        let mut prefix = alloc::vec::Vec::new();
+        held.visit(Directed, |slot| {
+            prefix.push(slot);
+            slot < 63
+        });
+        assert_eq!(prefix, [0, 63]);
         assert_eq!(set.rank(SLOT_LIMIT), 5);
         assert!(held.contains(Directed, 63) && !set.contains(Directed, 63));
         assert!(!held.contains(Directed, 128) && set.contains(Directed, 128));
@@ -276,7 +288,10 @@ mod tests {
 
     fn slots(set: &NodeSets, of: Members) -> alloc::vec::Vec<u32> {
         let mut slots = alloc::vec::Vec::new();
-        set.for_each(of, |slot| slots.push(slot));
+        set.visit(of, |slot| {
+            slots.push(slot);
+            true
+        });
         slots
     }
 

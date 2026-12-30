@@ -221,17 +221,18 @@ pub(super) fn check_collection(
 ) -> Result<(), api::Refusals> {
     let (app, plan) = collection(map, bytes, plan, false, false)?;
     let more = surface::library(map, &plan, &app)?.is_some();
-    Ok(draws(map.compiled_app_root(), &app, more)?)
+    Ok(draws(map.compiled_app_root(), &app, &plan, more)?)
 }
 
 /// Refuses what the uniform renderer does not draw on Linux yet (LLP 1172.023.007 D18). `more` says
 /// whether the app has canvases or signed updates.
-fn draws(root: &Path, app: &api::App, more: bool) -> Result<(), String> {
+fn draws(root: &Path, app: &api::App, plan: &exact_plan::Plan, more: bool) -> Result<(), String> {
+    let more = more || api::videos::used(plan);
     let plain = matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_none() && data.queries.is_none());
     if plain && !more || !providers::uniform(root)? {
         return Ok(());
     }
-    Err("The uniform renderer draws no Linux app with a canvas, a collection, live activities, a Rust query worker or signed updates yet. Remove `renderer` from app.json.".into())
+    Err("The uniform renderer draws no Linux app with a video, a canvas, a collection, live activities, a Rust query worker or signed updates yet. Remove `renderer` from app.json.".into())
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -244,12 +245,12 @@ pub(super) fn check(
 ) -> Result<api::App, api::Refusals> {
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
-        draws(map.compiled_app_root(), &app, true)?;
+        draws(map.compiled_app_root(), &app, plan, true)?;
         return Ok(app);
     }
     let (app, _) = ordinary(map, plan, false, None)?;
     let more = surface::library(map, plan, &app)?.is_some();
-    draws(map.compiled_app_root(), &app, more)?;
+    draws(map.compiled_app_root(), &app, plan, more)?;
     Ok(app)
 }
 
@@ -442,7 +443,7 @@ fn compile(
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
     let (app, plan, extras) = compiled(root, dev, release)?;
     let more = extras.surfaces.is_some() || extras.updates.is_some();
-    draws(root, &app, more)?;
+    draws(root, &app, &plan, more)?;
     Ok((app, plan, extras))
 }
 
@@ -520,6 +521,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::names_client(plan)
         || api::asks_by_post(plan)
         || api::opens_browser(plan)
+        || api::videos::used(plan)
         || api::reads_with_headers(plan)
         || api::reads_formats(plan)
         || exact_core_plan::uses_motion_results(plan)

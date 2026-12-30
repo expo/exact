@@ -154,7 +154,7 @@ pub(crate) fn is_length_prop(attr: &str) -> bool {
             | "refX"
             | "refY"
             | "orient"
-    ) || FE_ATTRS.contains(&attr)
+    ) || crate::style_names::contains!(FE_ATTRS, attr)
 }
 
 /// A filter primitive's attributes, as props holding authored text.
@@ -746,6 +746,18 @@ impl Lowerer<'_> {
             },
             None => Vec::new(),
         };
+        // Every literal item is checked, also one that no animation uses or
+        // that joins a computed part. Names are checked against the keyframes.
+        for a in longs
+            .iter()
+            .filter(|a| a.name != "animation-name" && literal(&a.value))
+        {
+            for item in items(&text(&a.value)) {
+                Animation::default()
+                    .set_longhand(&a.name, &item)
+                    .map_err(|e| bad(a.span, format!("`{}`: {e}", a.name)))?;
+            }
+        }
         let value = if (short.is_none_or(|s| literal(&s.value)) || rm_ternary.is_some())
             && longs.iter().all(|a| literal(&a.value))
         {

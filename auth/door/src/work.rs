@@ -183,6 +183,13 @@ where
         });
     }
 
+    #[cfg(feature = "account-actor")]
+    pub(crate) fn actor_credential(&self, url: &str) -> bool {
+        let origin = |url: &str| exact_auth_oauth::parse_endpoint(url).map(|u| u.origin());
+        self.controller.snapshot().state == exact_auth_oauth::AccountState::SignedIn
+            && origin(&self.config.auth.issuer).is_some_and(|issuer| Some(issuer) == origin(url))
+    }
+
     /// Queue one grant-checked hop under the calling actor's login. Its answer
     /// resumes the promise. Only the eventual source result spends the engine ticket.
     #[cfg(feature = "account-actor")]
@@ -205,16 +212,13 @@ where
             });
             return;
         }
-        let Some(engine) = self.stage.asked(&capability.inner) else {
-            return;
-        };
         if let Some(fragment) = url.find('#') {
             url.truncate(fragment);
         }
-        let origin = |url: &str| exact_auth_oauth::parse_endpoint(url).map(|u| u.origin());
-        let authenticated = self.controller.snapshot().state
-            == exact_auth_oauth::AccountState::SignedIn
-            && origin(&self.config.auth.issuer).is_some_and(|issuer| Some(issuer) == origin(&url));
+        let authenticated = self.actor_credential(&url);
+        let Some(engine) = self.stage.asked(&capability.inner) else {
+            return;
+        };
         if authenticated {
             let Some(handle) = engine.sealed_handle(&self.config.auth.access_secret) else {
                 return;

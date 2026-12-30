@@ -434,6 +434,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 Kind::Heading(level) => (HeadingLevel_None.0 + i32::from(level)).into(),
                 _ => VARIANT::default(),
             },
+            UIA_OrientationPropertyId => orientation(e).0.into(),
             UIA_LiveSettingPropertyId => live(e).0.into(),
             UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId => match (e.kind, e.parent) {
                 (Kind::Row, Some(list)) => {
@@ -463,6 +464,13 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
         // Naming the editor's window here makes Windows look for the field
         // inside itself. The root maps that window to this element instead.
         Err(Error::empty())
+    }
+}
+
+fn orientation(e: &Element) -> OrientationType {
+    match e.state & state::VERTICAL {
+        0 => OrientationType_None,
+        _ => OrientationType_Vertical,
     }
 }
 
@@ -1032,6 +1040,10 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
             let (from, to) = (on(p, state::EXPANDED), on(e, state::EXPANDED));
             let property = UIA_ExpandCollapseExpandCollapseStatePropertyId;
             turned(property, fold(from), fold(to));
+        }
+        let (from, to) = (orientation(p), orientation(e));
+        if from != to {
+            turned(UIA_OrientationPropertyId, from.0.into(), to.0.into());
         }
     }
 }

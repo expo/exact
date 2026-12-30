@@ -27,10 +27,12 @@ gate = true
 package = "exact-macos"
 paths = [
     "modules/packages/vision/tests/corners.png",
+    "modules/packages/vision/tests/visitor/app.ts",
     "modules/schema/src/local/install/fit-actions/row.contract",
     "host/macos",
     "docs/site/pages/platforms/macos.md",
     "web/tests/fixtures/video-part/assets/numbers.mp4",
+    "apple/account-origin/swift",
     "apple/glass/Availability.swift",
     "apple/haptics/HapticCommands.swift",
     "apple/preview/PreviewDisplay.swift",
@@ -182,6 +184,8 @@ paths = [
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/tests/native_views/frames",
     "apple/tool/tests/native_views/restart",
+    "apple/tool/tests/navigation/departure/app.contract",
+    "apple/tool/tests/navigation/departure/app.json",
     "apple/tool/tests/nested_paging/shelf.contract",
     "apple/tool/tests/reader/menu.contract",
     "apple/tool/tests/reader/taps.html",

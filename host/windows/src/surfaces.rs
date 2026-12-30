@@ -49,6 +49,10 @@ impl Output for Out {
     fn describe(&self, _text: String) {
         // The Windows accessibility tree uses the canvas's aria-label.
     }
+
+    fn caret(&self, _place: [f32; 3]) {
+        // The host passes on no drafts, whose list of words would go there.
+    }
 }
 
 struct Live {
@@ -331,6 +335,14 @@ impl Canvases {
             }
         }
         Ok(())
+    }
+
+    /// The canvases whose picture in the window can still change without another input.
+    #[cfg(feature = "authored-tests")]
+    pub fn drawing(&self) -> impl Iterator<Item = u32> + '_ {
+        let live = self.live.iter();
+        live.filter(|l| l.shown && !l.ended && !l.inbox.resting())
+            .map(|l| l.node)
     }
 
     pub fn post<C: Sources>(&mut self, host: &mut Host<C>) {
