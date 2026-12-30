@@ -60,7 +60,12 @@ impl AppLibraryState {
         self.http_next.clone()
     }
 
-    #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
+    #[cfg(all(
+        exact_app_http,
+        exact_app_direct,
+        feature = "ibex-carrier",
+        exact_local_calls
+    ))]
     pub(crate) fn direct_libraries(&self) -> Vec<exact_library_session::Library> {
         match &self.state {
             State::Ready(libraries) => libraries.libraries(),

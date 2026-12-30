@@ -313,24 +313,24 @@ fn containment_oom_timeout_retirement_and_stateless_dispatcher_replacement() {
     )
     .unwrap();
 
-    let Reply::Called(Err(fail)) = dispatcher.answer(&Call {
-        capability: (),
-        target: "spin".into(),
-        source: "spin".into(),
-        args: Value::list(vec![]).to_bytes(),
-    }) else {
+    let Reply::Called(Err(fail)) = dispatcher.answer(&Call::new(
+        (),
+        "spin".into(),
+        "spin".into(),
+        Value::list(vec![]).to_bytes(),
+    )) else {
         panic!("expected timeout failure");
     };
     assert!(fail.message.starts_with("[js:timeout]"), "{}", fail.message);
     assert_eq!(dispatcher.live_vm_count(), 0, "0 retained dead VMs");
 
     // Next call replaces the retired VM automatically and succeeds via call_stateless_bytes!
-    let Reply::Called(Ok(bytes)) = dispatcher.answer(&Call {
-        capability: (),
-        target: "ok".into(),
-        source: "ok".into(),
-        args: Value::list(vec![Value::Number(21.0)]).to_bytes(),
-    }) else {
+    let Reply::Called(Ok(bytes)) = dispatcher.answer(&Call::new(
+        (),
+        "ok".into(),
+        "ok".into(),
+        Value::list(vec![Value::Number(21.0)]).to_bytes(),
+    )) else {
         panic!("expected recovery after replacement");
     };
     assert_eq!(Value::from_bytes(&bytes).unwrap(), Value::Number(43.0));
@@ -349,12 +349,12 @@ fn containment_oom_timeout_retirement_and_stateless_dispatcher_replacement() {
         sigs.clone(),
     )
     .unwrap();
-    let Reply::Called(Err(fail)) = oom_dispatcher.answer(&Call {
-        capability: (),
-        target: "oomArrayBuffer".into(),
-        source: "oomArrayBuffer".into(),
-        args: Value::list(vec![]).to_bytes(),
-    }) else {
+    let Reply::Called(Err(fail)) = oom_dispatcher.answer(&Call::new(
+        (),
+        "oomArrayBuffer".into(),
+        "oomArrayBuffer".into(),
+        Value::list(vec![]).to_bytes(),
+    )) else {
         panic!("expected OOM failure");
     };
     assert!(
@@ -554,20 +554,15 @@ fn seeded_hostile_wire_counts_refused_without_retiring_vm_and_count_crossings() 
         sigs,
     )
     .unwrap();
-    let _ = dispatcher.answer(&Call {
-        capability: (),
-        target: "echo".into(),
-        source: "echo".into(),
-        args: vec![0x00],
-    });
+    let _ = dispatcher.answer(&Call::new((), "echo".into(), "echo".into(), vec![0x00]));
     assert_eq!(dispatcher.records()[0].engine_crossings, 0);
 
-    let _ = dispatcher.answer(&Call {
-        capability: (),
-        target: "echo".into(),
-        source: "echo".into(),
-        args: vec![0x06, 0x01, 0x00, 0x00, 0x00, 0x06, 0xff, 0xff, 0xff, 0xff],
-    });
+    let _ = dispatcher.answer(&Call::new(
+        (),
+        "echo".into(),
+        "echo".into(),
+        vec![0x06, 0x01, 0x00, 0x00, 0x00, 0x06, 0xff, 0xff, 0xff, 0xff],
+    ));
     assert_eq!(dispatcher.records()[1].engine_crossings, 0);
     assert!(!dispatcher.records()[1].vm_retired);
     assert_eq!(dispatcher.live_vm_count(), 0);
@@ -696,23 +691,23 @@ fn dispatcher_refuses_non_list_before_replacing_retired_engine() {
     .unwrap();
 
     // First retire the engine via OOM.
-    let _ = dispatcher.answer(&Call {
-        capability: (),
-        target: "blow".into(),
-        source: "blow".into(),
-        args: Value::list(vec![]).to_bytes(),
-    });
+    let _ = dispatcher.answer(&Call::new(
+        (),
+        "blow".into(),
+        "blow".into(),
+        Value::list(vec![]).to_bytes(),
+    ));
     assert!(dispatcher.records()[0].vm_retired);
     assert_eq!(dispatcher.replacements(), 0);
     assert_eq!(dispatcher.live_vm_count(), 0);
 
     // The dispatcher rejects a non-list frame before replacing the retired engine.
-    let reply = dispatcher.answer(&Call {
-        capability: (),
-        target: "echo".into(),
-        source: "echo".into(),
-        args: Value::Unit.to_bytes(),
-    });
+    let reply = dispatcher.answer(&Call::new(
+        (),
+        "echo".into(),
+        "echo".into(),
+        Value::Unit.to_bytes(),
+    ));
     assert!(matches!(reply, exact_engine_api::Reply::Called(Err(_))));
     assert!(matches!(
         dispatcher.records()[1].fault,

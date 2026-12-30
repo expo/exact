@@ -254,7 +254,7 @@ impl<D: DataSource> Runner<D> {
                 return;
             }
             for (call, forced, owner) in calls {
-                let Ok(Value::List(items)) = Value::from_bytes(&call.args) else {
+                let Ok(Value::List(items)) = Value::from_bytes(&call.args()) else {
                     panic!("invalid arguments for {}", call.source);
                 };
                 let answer = self.data.answer(&mut self.store, &call.source, &items);

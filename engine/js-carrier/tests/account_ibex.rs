@@ -398,7 +398,7 @@ fn released(host: &mut Host<'_>, id: &str) -> Call<DoorCapability> {
     let [call]: [_; 1] = calls.try_into().expect("one app call");
     for bearer in bearers(host) {
         let found = call
-            .args
+            .args()
             .windows(bearer.len())
             .any(|w| w == bearer.as_bytes());
         assert!(!found, "a bearer reached app.ts's arguments");

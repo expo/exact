@@ -332,7 +332,7 @@ fn an_explicit_activity_update_sends_the_changed_state() {
     press_raw(&mut app, "start-activity");
     let start = take_activity_call(&mut app);
     assert_eq!(start.source, "startActivity");
-    let args = Value::from_bytes(&start.args).unwrap();
+    let args = Value::from_bytes(&start.args()).unwrap();
     let args_debug = format!("{args:?}");
     assert!(
         args_debug.contains(&format!("{}", LAUNCHED + 600_000.0)),
@@ -343,7 +343,7 @@ fn an_explicit_activity_update_sends_the_changed_state() {
     press_raw(&mut app, "delay-train");
     let early = take_activity_call(&mut app);
     assert_eq!(early.source, "updateActivity");
-    let early_args = format!("{:?}", Value::from_bytes(&early.args).unwrap());
+    let early_args = format!("{:?}", Value::from_bytes(&early.args()).unwrap());
     assert!(early_args.contains("train-id"), "{early_args}");
 
     press_raw(&mut app, "end-activity");
@@ -363,7 +363,7 @@ fn an_explicit_activity_update_sends_the_changed_state() {
     let calls = app.take_calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].source, "updateActivity");
-    let payload = format!("{:?}", Value::from_bytes(&calls[0].args).unwrap());
+    let payload = format!("{:?}", Value::from_bytes(&calls[0].args()).unwrap());
     assert!(payload.contains("Delayed by 10 minutes"), "{payload}");
     assert!(
         payload.contains(&format!("{}", LAUNCHED + 1_200_000.0)),
@@ -413,7 +413,7 @@ fn service_alert_controls_end_their_own_activity_after_recovery() {
     press_raw(&mut app, "start-alert");
     let start = take_activity_call(&mut app);
     assert_eq!(start.source, "startActivity");
-    let payload = format!("{:?}", Value::from_bytes(&start.args).unwrap());
+    let payload = format!("{:?}", Value::from_bytes(&start.args()).unwrap());
     assert!(payload.contains("service-alert"), "{payload}");
     assert!(payload.contains(&format!("{LAUNCHED}")), "{payload}");
     reply_activity_id(&mut app, &start, "alert-id");
@@ -421,7 +421,7 @@ fn service_alert_controls_end_their_own_activity_after_recovery() {
     press_raw(&mut app, "end-alert");
     let end = take_activity_call(&mut app);
     assert_eq!(end.source, "endActivity");
-    let end_payload = format!("{:?}", Value::from_bytes(&end.args).unwrap());
+    let end_payload = format!("{:?}", Value::from_bytes(&end.args()).unwrap());
     assert!(end_payload.contains("alert-id"), "{end_payload}");
     assert_eq!(app.slot_by_name("alertStarted"), Some(&Value::Bool(false)));
 
@@ -437,7 +437,7 @@ fn service_alert_controls_end_their_own_activity_after_recovery() {
     press_raw(&mut app, "end-alert");
     let end = take_activity_call(&mut app);
     assert_eq!(end.source, "endActivity");
-    let payload = format!("{:?}", Value::from_bytes(&end.args).unwrap());
+    let payload = format!("{:?}", Value::from_bytes(&end.args()).unwrap());
     assert!(payload.contains("recovered-alert"), "{payload}");
     assert!(!payload.contains("train-id"), "{payload}");
 }

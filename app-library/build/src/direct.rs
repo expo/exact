@@ -144,10 +144,10 @@ fn collect_contract_shapes(
         } else {
             for name in &u.names {
                 if let Some(shape) = imported.iter().find(|s| s.name == name.name) {
-                    let local = name.local().to_owned();
-                    if seen.insert(local.clone()) {
+                    let alias = name.alias.as_deref().unwrap_or(&name.name).to_owned();
+                    if seen.insert(alias.clone()) {
                         let mut aliased = shape.clone();
-                        aliased.name = local;
+                        aliased.name = alias;
                         shapes.push(aliased);
                     }
                 }

@@ -171,12 +171,12 @@ fn carrier_over(store: Store) -> (IbexAppCarrier, Arc<Store>) {
 }
 
 fn issued(target: &str, source: &str, args: Vec<Value>) -> Call<CapabilityInfo> {
-    Call {
-        capability: ReplyEpoch::default().issue_for_owner(1, 2, 3).0,
-        target: target.into(),
-        source: source.into(),
-        args: Value::list(args).to_bytes(),
-    }
+    Call::new(
+        ReplyEpoch::default().issue_for_owner(1, 2, 3).0,
+        target.into(),
+        source.into(),
+        Value::list(args).to_bytes(),
+    )
 }
 
 fn call(carrier: &mut IbexAppCarrier, target: &str, source: &str, args: Vec<Value>) -> String {
