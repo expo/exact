@@ -144,7 +144,8 @@ typealias UniformFont =
       exact_uniform_picture(
         view, $0.baseAddress, $0.count, Unmanaged.passUnretained(image).toOpaque())
     }
-    if !applying { refresh() }
+    // Pictures come in bursts, and each would have the page made again. The next step shows them all.
+    if !applying { link?.isPaused = false }
   }
 
   /// Shows the scene that was applied, in the pages and sheets that are up.
