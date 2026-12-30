@@ -139,9 +139,9 @@ pub fn render_rust_abi_constants() -> String {
     writeln!(out, "/// {ABI_SESSION_DOC}").unwrap();
     writeln!(out, "pub const SESSION: u64 = {ABI_SESSION};\n").unwrap();
     out.push_str(
-        "/// WebAssembly batch and memory limits derived from `capabilities.toml`.\n/// Native hosts impose no batch or kept-table limit of Exact's own.\npub mod wasm_limit {\n",
+        "/// Batch and memory limits derived from `capabilities.toml`.\npub mod limit {\n",
     );
-    for lim in ABI_WASM_LIMITS {
+    for lim in ABI_LIMITS {
         writeln!(out, "    /// {}", lim.doc).unwrap();
         writeln!(out, "    pub const {}: usize = {};", lim.name, lim.value).unwrap();
     }
@@ -173,8 +173,7 @@ pub fn render_c_header_constants() -> String {
         "#define EXACT_SESSION {ABI_SESSION} /* {ABI_SESSION_DOC} */\n"
     )
     .unwrap();
-    out.push_str("#ifdef __wasm__\n");
-    for lim in ABI_WASM_LIMITS {
+    for lim in ABI_LIMITS {
         writeln!(
             out,
             "#define {} {} /* {} */",
@@ -182,7 +181,6 @@ pub fn render_c_header_constants() -> String {
         )
         .unwrap();
     }
-    out.push_str("#endif\n");
     for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS] {
         out.push_str("\nenum {\n");
         for (i, c) in rows.iter().enumerate() {
@@ -203,7 +201,7 @@ pub fn render_js_constants() -> String {
     let mut out = String::new();
     writeln!(out, "const VERSION = {ABI_VERSION};").unwrap();
     writeln!(out, "const SESSION = {ABI_SESSION};").unwrap();
-    for lim in ABI_WASM_LIMITS {
+    for lim in ABI_LIMITS {
         let prefix = if lim.js_name == "LIMIT_BYTES" {
             "export const "
         } else {
@@ -239,7 +237,7 @@ pub fn render_kotlin_abi() -> String {
     );
     writeln!(out, "    const val VERSION = {ABI_VERSION}").unwrap();
     writeln!(out, "    const val SESSION = {ABI_SESSION}L").unwrap();
-    for lim in ABI_WASM_LIMITS {
+    for lim in ABI_LIMITS {
         writeln!(out, "    const val {} = {}", lim.kt_name, lim.value).unwrap();
     }
     for (prefix, rows) in [
@@ -286,9 +284,9 @@ pub fn render_matrix_markdown() -> String {
     }
 
     out.push_str(
-        "\n## WebAssembly memory limits\n\nNative hosts impose no batch size, record count, or kept-table limit of Exact's own; tables are limited only by IBSL v1's 32-bit offsets (4 GiB) and host memory.\n\n| Limit | Value | Reason |\n| --- | --- | --- |\n",
+        "\n## Batch and memory limits\n\n| Limit | Value | Reason |\n| --- | --- | --- |\n",
     );
-    for lim in ABI_WASM_LIMITS {
+    for lim in ABI_LIMITS {
         writeln!(out, "| `{}` | {} | {} |", lim.c_name, lim.value, lim.reason).unwrap();
     }
 

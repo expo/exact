@@ -78,7 +78,6 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
     const largeErr = await large.catch((e) => e);
     expect(largeErr.kind).toBe('app');
     expect(largeErr.code).toBe('E_TOO_LARGE');
-    expect(largeErr.message).toContain('WebAssembly memory limit');
     expect(decodeValue(await post)).toEqual(num(1));
 
     const boundary = session.ask('large boundary');
