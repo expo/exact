@@ -107,6 +107,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("sends_http={}", u8::from(info.sends_http));
             println!("plain_http={}", u8::from(info.plain_http));
             println!("uses_timers={}", u8::from(info.services.timers));
+            println!("uses_life={}", u8::from(info.services.life));
             println!("keeps_secrets={}", u8::from(info.services.secrets));
             println!("uses_files={}", u8::from(info.services.files));
             println!("has_background={}", u8::from(info.services.background));

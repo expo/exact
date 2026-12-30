@@ -131,6 +131,16 @@ impl AssetBackend for DirAssetBackend {
 /// Platform-specific picker and persistent security-scoped / SAF bookmark backend.
 pub trait PickedBackend: Send + Sync {
     fn pick(&self, request: &PickRequest) -> Result<Vec<PickedItem>, FileError>;
+    fn pick_for(
+        &self,
+        _opening: u64,
+        _request_id: u64,
+        request: &PickRequest,
+    ) -> Result<Vec<PickedItem>, FileError> {
+        self.pick(request)
+    }
+    fn cancel_pick(&self, _opening: u64, _request_id: u64) {}
+    fn cancel_opening(&self, _opening: u64) {}
     fn open_picked(&self, bookmark: &str, writable: bool) -> Result<PickedItem, FileError>;
     fn release_picked(&self, lease_id: u64);
 }
@@ -244,6 +254,23 @@ impl HostFileService {
 
     pub fn pick(&self, request: &PickRequest) -> Result<Vec<PickedItem>, FileError> {
         self.picker.pick(request)
+    }
+
+    pub fn pick_for(
+        &self,
+        opening: u64,
+        request_id: u64,
+        request: &PickRequest,
+    ) -> Result<Vec<PickedItem>, FileError> {
+        self.picker.pick_for(opening, request_id, request)
+    }
+
+    pub fn cancel_pick(&self, opening: u64, request_id: u64) {
+        self.picker.cancel_pick(opening, request_id);
+    }
+
+    pub fn cancel_opening(&self, opening: u64) {
+        self.picker.cancel_opening(opening);
     }
 
     pub fn open_picked(&self, bookmark: &str, writable: bool) -> Result<PickedItem, FileError> {

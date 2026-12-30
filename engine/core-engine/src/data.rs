@@ -10,10 +10,10 @@ pub mod stream;
 pub(crate) mod subscriptions;
 mod surfaces;
 use crate::input::WindowCommit;
-use exact_core::door::DoorVerdict;
 use exact_core::CoreVerdict;
+use exact_core::door::DoorVerdict;
 use exact_core_plan::{
-    host_facts::HostFacts, kept, ActionError, Due, TicketState, WorkCapability, WorkTarget,
+    ActionError, Due, TicketState, WorkCapability, WorkTarget, host_facts::HostFacts, kept,
 };
 use exact_plan::page::Page;
 pub(super) use surfaces::SurfaceCommand;
@@ -1383,7 +1383,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let mut resource_write = None;
-        let mut held_resource_write = None;
+        let mut held_resource_write: Option<(usize, Value)> = None;
         if let Some(answer) = committed.filter(|_| !http) {
             let mut value = String::new();
             let landed = match target {

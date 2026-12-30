@@ -6,14 +6,15 @@
 //! (`eciesEncryptionStandardX963SHA256AESGCM`), `agree` (ECDH), and `delete`.
 
 use crate::native_secrets::{
-    cf_data, cf_dict, cf_string, make_access_control, map_os_status, unlock_flags,
-    LaContextFactory, Owned,
+    LaAuthHost, Owned, cf_data, cf_dict, cf_string, make_access_control, map_os_status,
+    unlock_flags,
 };
 use exact_service_secrets::native::{
     Accessible, HardwareKeyStore, KeyInfo, KeyOptions, SecretError, UnlockPolicy,
 };
 use std::ffi::c_void;
 use std::ptr::null;
+use std::sync::Arc;
 
 type CFTypeRef = *const c_void;
 type CFIndex = isize;
@@ -31,6 +32,8 @@ extern "C" {
     fn CFErrorGetCode(err: CFTypeRef) -> CFIndex;
     fn CFErrorCopyDescription(err: CFTypeRef) -> CFTypeRef;
     fn CFStringGetCString(s: CFTypeRef, buf: *mut u8, size: CFIndex, encoding: u32) -> u8;
+    fn CFDictionaryGetValue(dictionary: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+    fn CFEqual(first: CFTypeRef, second: CFTypeRef) -> u8;
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -67,6 +70,7 @@ extern "C" {
         error: *mut CFTypeRef,
     ) -> CFTypeRef;
     fn SecKeyCopyPublicKey(key: CFTypeRef) -> CFTypeRef;
+    fn SecKeyCopyAttributes(key: CFTypeRef) -> CFTypeRef;
     fn SecKeyCopyExternalRepresentation(key: CFTypeRef, error: *mut CFTypeRef) -> CFTypeRef;
     fn SecKeyCreateSignature(
         key: CFTypeRef,
@@ -137,19 +141,19 @@ fn cf_error(err: CFTypeRef, op: &str) -> SecretError {
 pub struct SecureEnclaveKeyStore {
     tag_prefix: String,
     default_access_group: Option<String>,
-    la_factory: Option<LaContextFactory>,
+    la_host: Option<Arc<dyn LaAuthHost>>,
 }
 
 impl SecureEnclaveKeyStore {
     pub fn new(
         tag_prefix: impl Into<String>,
         default_access_group: Option<String>,
-        la_factory: Option<LaContextFactory>,
+        la_host: Option<Arc<dyn LaAuthHost>>,
     ) -> Self {
         Self {
             tag_prefix: tag_prefix.into(),
             default_access_group,
-            la_factory,
+            la_host,
         }
     }
 
@@ -168,13 +172,27 @@ impl SecureEnclaveKeyStore {
         if options.unlock == UnlockPolicy::None && options.prompt.is_none() {
             return Ok(None);
         }
-        if let Some(factory) = &self.la_factory {
-            let ptr = factory(options.unlock, options.prompt.as_deref())?;
+        if let Some(host) = &self.la_host {
+            let (opening, request) = options.scope;
+            let ptr =
+                host.make_context(opening, request, options.unlock, options.prompt.as_deref())?;
             if !ptr.is_null() {
                 return Ok(Some(Owned(ptr)));
             }
         }
         Ok(None)
+    }
+
+    fn is_secure_enclave(priv_key: &Owned) -> bool {
+        // SAFETY: `priv_key.0` is a valid SecKeyRef.
+        let attrs = Owned(unsafe { SecKeyCopyAttributes(priv_key.0) });
+        if attrs.0.is_null() {
+            return false;
+        }
+        unsafe {
+            let token = CFDictionaryGetValue(attrs.0, kSecAttrTokenID);
+            !token.is_null() && CFEqual(token, kSecAttrTokenIDSecureEnclave) != 0
+        }
     }
 
     fn find_private_key(
@@ -324,7 +342,7 @@ impl HardwareKeyStore for SecureEnclaveKeyStore {
         let public_key = Self::export_public(&priv_key)?;
         Ok(Some(KeyInfo {
             public_key,
-            hardware_backed: true,
+            hardware_backed: Self::is_secure_enclave(&priv_key),
             strong_box: false,
         }))
     }
@@ -439,6 +457,18 @@ impl HardwareKeyStore for SecureEnclaveKeyStore {
             Ok(())
         } else {
             Err(map_os_status(st, "SecItemDelete(key)"))
+        }
+    }
+
+    fn cancel_request(&self, opening: u64, request: u64) {
+        if let Some(host) = &self.la_host {
+            host.cancel_request(opening, request);
+        }
+    }
+
+    fn cancel_opening(&self, opening: u64) {
+        if let Some(host) = &self.la_host {
+            host.cancel_opening(opening);
         }
     }
 }

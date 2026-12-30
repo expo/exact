@@ -10,17 +10,17 @@ mod table;
 pub use exact_library_abi as abi;
 use exact_plan::Value;
 pub use service_ops::{
-    refuse_unsupported_service, BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply,
-    FileRequest, LifeEvent, LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest,
-    ServiceError, ServiceOp, ServiceReply,
+    BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply, FileRequest, LifeEvent,
+    LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
+    ServiceReply, refuse_unsupported_service,
 };
 use std::{
     ffi::c_void,
     fmt,
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
-        mpsc::{channel, Sender},
         Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc::{Sender, channel},
     },
     thread::JoinHandle,
 };
@@ -223,9 +223,12 @@ impl Token {
     pub fn call_id(self) -> u64 {
         self.call
     }
-}
 
-impl Token {
+    /// The per-opening request sequence number.
+    pub fn request_id(self) -> u64 {
+        self.request
+    }
+
     pub fn opening(self) -> u64 {
         self.opening
     }

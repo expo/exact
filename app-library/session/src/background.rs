@@ -8,16 +8,23 @@
 
 use exact_library_carrier::{Answer, Carrier, Failure, Library, Replies, Services};
 use exact_plan::Value;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
-};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
+
+enum BgSignal {
+    Done(Answer),
+    Cancelled,
+}
+
+#[derive(Default)]
+struct CancelInner {
+    cancelled: bool,
+    waiters: Vec<mpsc::Sender<BgSignal>>,
+}
 
 /// Cancellation handle passed from OS background expiration hooks into [`run_background_task`].
 #[derive(Clone, Default)]
-pub struct BackgroundCancel(Arc<AtomicBool>);
+pub struct BackgroundCancel(Arc<Mutex<CancelInner>>);
 
 impl BackgroundCancel {
     pub fn new() -> Self {
@@ -25,11 +32,27 @@ impl BackgroundCancel {
     }
 
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        let waiters = {
+            let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            inner.cancelled = true;
+            std::mem::take(&mut inner.waiters)
+        };
+        for tx in waiters {
+            let _ = tx.send(BgSignal::Cancelled);
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).cancelled
+    }
+
+    fn subscribe(&self, tx: mpsc::Sender<BgSignal>) -> bool {
+        let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.cancelled {
+            return true;
+        }
+        inner.waiters.push(tx);
+        false
     }
 }
 
@@ -47,39 +70,43 @@ pub fn run_background_task<S: Services + 'static>(
             "background handler `{source}` is not exported by the compiled library"
         )));
     }
+    if cancel.as_ref().is_some_and(BackgroundCancel::is_cancelled) {
+        return Err(Failure::Unavailable(
+            "background task expired before starting".into(),
+        ));
+    }
     let carrier = Carrier::start(library, services);
     let (tx, rx) = mpsc::channel();
+    if let Some(cancel) = &cancel {
+        if cancel.subscribe(tx.clone()) {
+            carrier.close();
+            return Err(Failure::Unavailable(
+                "background task expired before starting".into(),
+            ));
+        }
+    }
     let args = Value::list(Vec::new()).to_bytes();
     let call_id = carrier.ask(source, args, Vec::new(), move |answer| {
-        let _ = tx.send(answer);
+        let _ = tx.send(BgSignal::Done(answer));
     });
 
-    let deadline = std::time::Instant::now() + timeout;
-    let poll_slice = Duration::from_millis(25);
-    let outcome = loop {
-        if cancel.as_ref().is_some_and(BackgroundCancel::is_cancelled) {
+    let outcome = match rx.recv_timeout(timeout) {
+        Ok(BgSignal::Done(answer)) => answer,
+        Ok(BgSignal::Cancelled) => {
             carrier.drop_call(call_id);
-            break Err(Failure::Unavailable(
+            Err(Failure::Unavailable(
                 "background task expired before finishing".into(),
-            ));
+            ))
         }
-        let now = std::time::Instant::now();
-        if now >= deadline {
+        Err(mpsc::RecvTimeoutError::Timeout) => {
             carrier.drop_call(call_id);
-            break Err(Failure::Unavailable(
+            Err(Failure::Unavailable(
                 "background task exceeded its time budget".into(),
-            ));
+            ))
         }
-        let wait = (deadline - now).min(poll_slice);
-        match rx.recv_timeout(wait) {
-            Ok(answer) => break answer,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break Err(Failure::Unavailable(
-                    "background library closed without answering".into(),
-                ));
-            }
-        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Failure::Unavailable(
+            "background library closed without answering".into(),
+        )),
     };
     carrier.close();
     outcome

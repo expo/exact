@@ -76,6 +76,8 @@ LaunchQueueStubKt.class
 LaunchingApplicationStubKt.class
 LayerPlacesStubKt.class
 LayoutPanStubKt.class
+LibraryHttpStubKt.class
+LibraryServicesStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class

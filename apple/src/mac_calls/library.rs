@@ -17,6 +17,22 @@ pub(super) struct Libraries {
     _wake: Arc<Wake>,
     #[cfg(exact_app_http)]
     http: Arc<std::sync::OnceLock<crate::library_http::Hooks>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    services: Arc<std::sync::OnceLock<crate::library_services::AppleServiceConfig>>,
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    life_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>>,
 }
 
 impl Libraries {
@@ -34,11 +50,27 @@ impl Libraries {
             _wake: wake.clone(),
             #[cfg(exact_app_http)]
             http: Arc::default(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            services: Arc::default(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            life_targets: Arc::default(),
         }
     }
 
-    /// An empty sibling sharing this instance's wake target and HTTP pool hooks, used to stage
-    /// installation and roll back automatically if open-time checks fail.
+    /// An empty sibling sharing this instance's wake target, HTTP pool hooks, and Step 5a
+    /// service configuration, used to stage installation and roll back automatically on failure.
     pub fn sibling(&self) -> Self {
         Self {
             inner: SessionLibraries::new({
@@ -54,6 +86,22 @@ impl Libraries {
             _wake: self._wake.clone(),
             #[cfg(exact_app_http)]
             http: self.http.clone(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            services: self.services.clone(),
+            #[cfg(any(
+                exact_app_timers,
+                exact_app_life,
+                exact_app_library_secrets,
+                exact_app_files,
+                exact_app_background
+            ))]
+            life_targets: self.life_targets.clone(),
         }
     }
 
@@ -79,6 +127,7 @@ impl Libraries {
     pub unsafe fn install(&mut self, app: &AppLibraries) -> Result<(), String> {
         #[cfg(any(
             exact_app_timers,
+            exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
             exact_app_background
@@ -86,7 +135,9 @@ impl Libraries {
         {
             #[cfg(exact_app_http)]
             let http = self.http.clone();
-            let config = crate::library_services::AppleServiceConfig::default();
+            let config = self.services.get().cloned().unwrap_or_default();
+            let staged_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>> =
+                Arc::default();
             self.inner.install(app, &abi::Platform::NONE, |grants| {
                 #[cfg(exact_app_http)]
                 let (make_http, closes) = {
@@ -103,7 +154,12 @@ impl Libraries {
                 let (make_http, closes) = (NoNetwork, ());
                 let grants_owned = grants.to_owned();
                 let cfg = config.clone();
+                let targets = staged_targets.clone();
                 let make = move |replies: exact_library_session::Replies| {
+                    targets
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(replies.clone());
                     let base = make_http(replies.clone());
                     crate::library_services::compose_apple_services_full(
                         base,
@@ -114,10 +170,15 @@ impl Libraries {
                     .expect("valid Apple Step 5a service grants")
                 };
                 Ok((make, closes))
-            })
+            })?;
+            let new_targets =
+                std::mem::take(&mut *staged_targets.lock().unwrap_or_else(|e| e.into_inner()));
+            *self.life_targets.lock().unwrap_or_else(|e| e.into_inner()) = new_targets;
+            Ok(())
         }
         #[cfg(not(any(
             exact_app_timers,
+            exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
             exact_app_background
@@ -148,6 +209,36 @@ impl Libraries {
     #[cfg(exact_app_http)]
     pub fn send_with(&self, hooks: crate::library_http::Hooks) {
         let _ = self.http.set(hooks);
+    }
+
+    #[cfg(any(
+        exact_app_timers,
+        exact_app_life,
+        exact_app_library_secrets,
+        exact_app_files,
+        exact_app_background
+    ))]
+    pub fn install_services(
+        &self,
+        config: crate::library_services::AppleServiceConfig,
+    ) -> crate::library_services::bridge::LifePusher {
+        let _ = self.services.set(config);
+        crate::library_services::bridge::LifePusher::new(self.life_targets.clone())
+    }
+
+    /// Clears shared lifecycle delivery targets when the owning session closes.
+    pub fn clear_life_targets(&self) {
+        #[cfg(any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        ))]
+        self.life_targets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// Asks the libraries for the calls that are theirs, and leaves the others in `calls`.
@@ -183,11 +274,6 @@ impl Libraries {
 
     pub fn idle(&self) -> bool {
         self.inner.idle()
-    }
-
-    /// Pushes a host lifecycle event (foreground, background, memory warning) to installed libraries.
-    pub fn push_life(&self, event: exact_library_session::LifeEvent) {
-        self.inner.push_life(event);
     }
 }
 

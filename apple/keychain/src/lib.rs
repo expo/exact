@@ -26,7 +26,7 @@ pub use lease::{
     create_private, identity, keep_readable, open_directory, open_lease_directory, open_lease_file,
 };
 #[cfg(all(target_vendor = "apple", feature = "native-services"))]
-pub use native_secrets::{AppleNativeSecretStore, LaContextFactory};
+pub use native_secrets::{AppleNativeSecretStore, LaAuthHost};
 #[cfg(feature = "live-queries")]
 pub use queries::KeptQueries;
 #[cfg(target_vendor = "apple")]

@@ -313,12 +313,16 @@ impl TimerBackend for OsTimerBackend {
 #[cfg(feature = "secrets")]
 pub struct NativeSecretBackend {
     secrets: std::sync::Arc<exact_service_secrets::native::GrantedSecrets>,
+    in_flight: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(u64, u64)>>>,
 }
 
 #[cfg(feature = "secrets")]
 impl NativeSecretBackend {
     pub fn new(secrets: std::sync::Arc<exact_service_secrets::native::GrantedSecrets>) -> Self {
-        Self { secrets }
+        Self {
+            secrets,
+            in_flight: std::sync::Arc::default(),
+        }
     }
 
     fn map_accessible(code: u8) -> exact_service_secrets::native::Accessible {
@@ -347,6 +351,7 @@ impl NativeSecretBackend {
 
     fn run_request(
         secrets: &exact_service_secrets::native::GrantedSecrets,
+        scope: (u64, u64),
         req: SecretRequest,
     ) -> exact_library_carrier::ServiceReply {
         use exact_library_carrier::abi::secret_action as act;
@@ -361,6 +366,7 @@ impl NativeSecretBackend {
             unlock: Self::map_unlock(req.options.unlock),
             prompt: req.options.prompt.clone(),
             access_group: req.options.access_group.clone(),
+            scope,
         };
         let kopts = KeyOptions {
             algorithm: KeyAlgorithm::P256,
@@ -368,6 +374,7 @@ impl NativeSecretBackend {
             prompt: opts.prompt.clone(),
             access_group: opts.access_group.clone(),
             require_hardware: req.options.require_hardware,
+            scope,
         };
         let map_err = |e: SecretError| ServiceError::new(e.code, e.message);
         let key_meta = |info: &KeyInfo| {
@@ -458,26 +465,53 @@ impl NativeSecretBackend {
 impl SecretBackend for NativeSecretBackend {
     fn handle(&mut self, token: Token, req: SecretRequest, replies: &Replies) {
         use exact_library_carrier::abi::secret_unlock as su;
+        let scope = (token.opening(), token.request_id());
         // Interactive unlock prompts (biometry/passcode) wait for user action, so run them off
         // the library's turn thread; non-interactive store reads/writes run directly without
         // thread-spawn overhead.
         if req.options.unlock != su::NONE {
             let secrets = self.secrets.clone();
             let replies = replies.clone();
+            let in_flight = self.in_flight.clone();
+            in_flight
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(scope);
             let _ = std::thread::Builder::new()
                 .name("exact-secret-unlock".into())
                 .spawn(move || {
-                    let reply = Self::run_request(&secrets, req);
+                    let reply = Self::run_request(&secrets, scope, req);
+                    in_flight
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&scope);
                     replies.give_service(token, reply);
                 });
         } else {
-            let reply = Self::run_request(&self.secrets, req);
+            let reply = Self::run_request(&self.secrets, scope, req);
             replies.give_service(token, reply);
         }
     }
 
-    fn stop(&mut self, _: Token) {}
-    fn close_opening(&mut self, _: u64) {}
+    fn stop(&mut self, token: Token) {
+        let scope = (token.opening(), token.request_id());
+        if self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&scope)
+        {
+            self.secrets.cancel_request(scope.0, scope.1);
+        }
+    }
+
+    fn close_opening(&mut self, opening: u64) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&(op, _)| op != opening);
+        self.secrets.cancel_opening(opening);
+    }
 }
 
 /// Native host file service backend wrapping [`exact_service_files::HostFileService`].
@@ -485,6 +519,7 @@ impl SecretBackend for NativeSecretBackend {
 pub struct NativeFileBackend {
     service: std::sync::Arc<exact_service_files::HostFileService>,
     watch_owners: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<u64, u64>>>,
+    in_flight_picks: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<(u64, u64)>>>,
     opening_leases: std::collections::BTreeMap<u64, Vec<u64>>,
 }
 
@@ -524,6 +559,7 @@ impl NativeFileBackend {
         Self {
             service,
             watch_owners,
+            in_flight_picks: std::sync::Arc::default(),
             opening_leases: std::collections::BTreeMap::new(),
         }
     }
@@ -570,10 +606,18 @@ impl FileBackend for NativeFileBackend {
             }
             let service = self.service.clone();
             let replies = replies.clone();
+            let in_flight = self.in_flight_picks.clone();
+            let opening = token.opening();
+            let request_id = token.request_id();
+            let scope = (opening, request_id);
+            in_flight
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(scope);
             let _ = std::thread::Builder::new()
                 .name("exact-file-pick".into())
                 .spawn(move || {
-                    let res = service.pick(&pick).map(|items| {
+                    let res = service.pick_for(opening, request_id, &pick).map(|items| {
                         let encoded = items
                             .into_iter()
                             .map(|item| {
@@ -590,6 +634,10 @@ impl FileBackend for NativeFileBackend {
                             meta: Value::List(encoded).to_bytes(),
                         }
                     });
+                    in_flight
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&scope);
                     replies.give_service(token, ServiceReply::File(res.map_err(map_err)));
                 });
             return;
@@ -718,9 +766,24 @@ impl FileBackend for NativeFileBackend {
         replies.give_service(token, ServiceReply::File(res.map_err(map_err)));
     }
 
-    fn stop(&mut self, _: Token) {}
+    fn stop(&mut self, token: Token) {
+        let scope = (token.opening(), token.request_id());
+        if self
+            .in_flight_picks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&scope)
+        {
+            self.service.cancel_pick(scope.0, scope.1);
+        }
+    }
 
     fn close_opening(&mut self, opening: u64) {
+        self.in_flight_picks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&(op, _)| op != opening);
+        self.service.cancel_opening(opening);
         if let Some(leases) = self.opening_leases.remove(&opening) {
             for lease in leases {
                 self.service.release_picked(lease);

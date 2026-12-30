@@ -77,6 +77,9 @@ pub struct SecretOptions {
     pub prompt: Option<String>,
     /// Shared Keychain access group for sharing items across the author's apps (Apple).
     pub access_group: Option<String>,
+    /// Carrier `(opening, request)` scope used to cancel an active interactive unlock prompt when
+    /// a call drops, the opening closes, or the session ends.
+    pub scope: (u64, u64),
 }
 
 /// Algorithm for a key that never leaves secure hardware.
@@ -109,6 +112,8 @@ pub struct KeyOptions {
     /// Fail if discrete secure hardware (Secure Enclave / StrongBox / TPM) is absent instead of
     /// falling back to a TEE-backed keystore.
     pub require_hardware: bool,
+    /// Carrier `(opening, request)` scope used to cancel an active interactive unlock prompt.
+    pub scope: (u64, u64),
 }
 
 /// Metadata returned when creating or inspecting a hardware-backed key.
@@ -172,6 +177,8 @@ pub trait NativeSecretStore: Send + Sync {
     fn read(&self, name: &str, options: &SecretOptions) -> Result<Option<Vec<u8>>, SecretError>;
     fn write(&self, name: &str, value: &[u8], options: &SecretOptions) -> Result<(), SecretError>;
     fn delete(&self, name: &str, options: &SecretOptions) -> Result<(), SecretError>;
+    fn cancel_request(&self, _opening: u64, _request: u64) {}
+    fn cancel_opening(&self, _opening: u64) {}
 }
 
 /// Platform store for keys that never leave secure hardware (Secure Enclave, Android Keystore
@@ -193,6 +200,8 @@ pub trait HardwareKeyStore: Send + Sync {
         options: &KeyOptions,
     ) -> Result<Vec<u8>, SecretError>;
     fn delete(&self, name: &str, options: &KeyOptions) -> Result<(), SecretError>;
+    fn cancel_request(&self, _opening: u64, _request: u64) {}
+    fn cancel_opening(&self, _opening: u64) {}
 }
 
 /// Fallback hardware-key backend for hosts without a hardware-key implementation yet.
@@ -346,7 +355,9 @@ impl GrantedSecrets {
         if name.starts_with(PRESENCE_PREFIX) || self.reserved.contains(name) {
             return Err(SecretError::new(
                 "E_DENIED",
-                format!("`{name}` is reserved for Exact's account door; declare a separate secret.keep name"),
+                format!(
+                    "`{name}` is reserved for Exact's account door; declare a separate secret.keep name"
+                ),
             ));
         }
         if !self.grants.permits(&Operation::SecretKeep {
@@ -431,5 +442,17 @@ impl GrantedSecrets {
     pub fn key_delete(&self, name: &str, options: &KeyOptions) -> Result<(), SecretError> {
         self.admit(name)?;
         self.keys.delete(name, options)
+    }
+
+    /// Cancels an active interactive unlock prompt belonging to `(opening, request)`.
+    pub fn cancel_request(&self, opening: u64, request: u64) {
+        self.secrets.cancel_request(opening, request);
+        self.keys.cancel_request(opening, request);
+    }
+
+    /// Cancels all active interactive unlock prompts belonging to `opening`.
+    pub fn cancel_opening(&self, opening: u64) {
+        self.secrets.cancel_opening(opening);
+        self.keys.cancel_opening(opening);
     }
 }

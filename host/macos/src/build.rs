@@ -22,25 +22,26 @@ pub(crate) mod symbols;
 use publish::{copy_dir_recursive, directory_bytes};
 
 pub use crate::links::emit_links;
-use crate::package::{self, run_tool, MacosPackage, ReleaseOptions};
+use crate::package::{self, MacosPackage, ReleaseOptions, run_tool};
 pub use crate::select::{
-    macos_target_triple, select_for_plan, swift_defines, swift_target_triple, SelectedPlan,
+    SelectedPlan, macos_target_triple, select_for_plan, swift_defines, swift_target_triple,
 };
-use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions, MacosProduct};
+use crate::{MacosAppConfig, MacosBuildOptions, MacosProduct, plist::render_plan_plist, select};
 use exact_apple_tool::{
     build::{
-        account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
+        EmbeddedSwift,
+        account_origin::{ACCOUNT_SIGNING_REMEDY, Account},
         app_code, build_target_core_archive,
         build_target_origin_archive_with_options as build_origin,
         build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
-        uniform_archive, EmbeddedSwift,
+        uniform_archive,
     },
     reject_if, root, run_swift, sdk_tool, strings,
 };
-use exact_diag::{ids, Diagnostic, Range};
+use exact_diag::{Diagnostic, Range, ids};
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 use std::{
@@ -151,8 +152,9 @@ macro_rules! apple_tool {
 mod dev;
 use dev::preview_links;
 pub use dev::{
-    build_dev_generation_observing, build_dev_launch, build_dev_selection, build_or_stamp_dev_host,
-    build_or_stamp_dev_host_generation, dev_host_cache_key, preview_recipe_args, Preview,
+    Preview, build_dev_generation_observing, build_dev_launch, build_dev_selection,
+    build_or_stamp_dev_host, build_or_stamp_dev_host_generation, dev_host_cache_key,
+    preview_recipe_args,
 };
 
 pub(super) fn resolve(path: &Path) -> Result<PathBuf, String> {
@@ -593,6 +595,7 @@ fn build_compiled(
         reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
+        selected.archive_plan.app_services = app_code::services_need(app_dir, &manifest.json);
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http =

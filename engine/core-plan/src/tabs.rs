@@ -19,22 +19,28 @@
 //! Every entry here is inline, generic or a constant, and reaches the kept rows through their
 //! entries ([`rows::FNS`]) and the region's forest through its public entries, so a product
 //! without the link holds none of its code and compiles the rest as without it.
-use crate::sites::{node_bindings, BindingKey};
+use crate::sites::{BindingKey, node_bindings};
 use crate::state::rows::{self, Failure, Patch, Program, Rows};
 use crate::vocab::PropId;
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::{borrow::ToOwned, boxed::Box, string::String, vec, vec::Vec};
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use core::any::Any;
 use core::cell::RefCell;
+use exact_core::SmallSort;
 use exact_core::keyed::instances::{Instances, LocalWrites};
 use exact_core::keyed::schedule::Site;
 use exact_core::keyed::tree::{Node, Subscriptions};
 use exact_core::scene_delta::{Field, StringProperty};
-use exact_core::SmallSort;
 use exact_core::{SlotId, Turn};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template::gated::{self, Gate, Stand};
-use exact_core_regions::template::{address, Forest, Hook, Occurrence, Rendered, Sole, SoleSite};
+use exact_core_regions::template::{Forest, Hook, Occurrence, Rendered, Sole, SoleSite, address};
 use exact_plan::{BindingKind, NodesId, Plan, Value};
 
 /// Only a literal opt-in can supply a stable scope for system customization.
@@ -677,8 +683,8 @@ fn collecting<T>(tabbed: &Tabbed, render: impl FnOnce() -> T) -> (T, Vec<(String
 }
 
 mod windows;
-pub(crate) use windows::{kept_window, WindowLink, WindowSelection};
-use windows::{window_selection, WindowFacts};
+use windows::{WindowFacts, window_selection};
+pub(crate) use windows::{WindowLink, WindowSelection, kept_window};
 
 impl Facts {
     pub(crate) fn informs_selection(&self) -> bool {

@@ -10,7 +10,7 @@
 use super::super::Result;
 use super::{DeliveryHooks, SwiftHooks};
 use exact_apple_stamp::plist::{
-    background_tasks_from_manifest, physical_slot_suffix, BackgroundTaskSpec,
+    BackgroundTaskSpec, background_tasks_from_manifest, physical_slot_suffix,
 };
 use exact_plan::TypeKind;
 use std::collections::BTreeSet;
@@ -207,33 +207,56 @@ pub(super) fn emit_hooks_for_host(
                 "    _ = exactStartBackgroundHost(\n      self,\n      tasks: exactDeclaredBackgroundTasks,\n      invokeHandler: { name, context in exactInvokeCompiledBackgroundHandler(name, context) }\n    )\n",
             );
         }
+        let http_bind = if http {
+            "  var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n  let rc = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n    withUnsafePointer(to: &httpHooks) { httpPtr in\n      handlerName.withCString { exact_library_background_run(libs, $0, 25_000, cancel.pointer, folders, nil, 0, httpPtr) }\n    }\n  }\n"
+        } else {
+            "  let rc = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n    handlerName.withCString { exact_library_background_run(libs, $0, 25_000, cancel.pointer, folders, nil, 0, nil) }\n  }\n"
+        };
         let _ = write!(
             out,
             "import BackgroundTasks\n\
              import ExactBackgroundAdapter\n\
-             @_silgen_name(\"exact_library_app\")\n\
-             private func exactCompiledBgEntry(_ platform: UnsafeRawPointer?) -> UnsafeRawPointer?\n\
-             @_silgen_name(\"exact_library_background_run\")\n\
-             private func exactLibraryBackgroundRun(\n\
-             \x20 _ entry: @convention(c) (UnsafeRawPointer?) -> UnsafeRawPointer?,\n\
-             \x20 _ source: UnsafePointer<CChar>,\n\
-             \x20 _ timeoutMs: UInt64,\n\
-             \x20 _ cancel: UnsafeMutableRawPointer?\n\
-             ) -> Int32\n\
-             @_silgen_name(\"exact_library_background_cancel_new\")\n\
-             private func exactLibraryBackgroundCancelNew() -> UnsafeMutableRawPointer?\n\
-             @_silgen_name(\"exact_library_background_cancel_free\")\n\
-             private func exactLibraryBackgroundCancelFree(_ cancel: UnsafeMutableRawPointer?)\n\
              {table}\
              private func exactInvokeCompiledBackgroundHandler(\n\
              \x20 _ handlerName: String,\n\
              \x20 _ context: ExactBackgroundWakeContext\n\
              ) -> ExactBackgroundHandlerOutcome {{\n\
-             \x20 guard context.isAuthorized else {{ return .retry }}\n\
-             \x20 let cancel = exactLibraryBackgroundCancelNew()\n\
-             \x20 defer {{ exactLibraryBackgroundCancelFree(cancel) }}\n\
-             \x20 let rc = handlerName.withCString {{ exactLibraryBackgroundRun(exactCompiledBgEntry, $0, 25_000, cancel) }}\n\
-             \x20 return rc == 0 ? .success : .retry\n\
+             \x20 guard context.isAuthorized, let libs = loadAppCodeLibraries() else {{ return .retry }}\n\
+             \x20 let cancel = ExactBgCancel()\n\
+             \x20 defer {{ cancel.close() }}\n\
+             \x20 context.onExpire {{ cancel.trigger() }}\n\
+             {http_bind}\
+             \x20 return rc == 0 ? .done : .retry\n\
+             }}\n\
+             func exactLibraryBackgroundOp(\n\
+             \x20 _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,\n\
+             \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
+             ) -> String? {{\n\
+             \x20 let coordinator: ExactBackgroundCoordinator? = (host as? ExactLibraryServicesHost)?.runOnMainAbortable {{\n\
+             \x20   ExactBackgroundCoordinator.serving(UIApplication.shared.delegate)\n\
+             \x20 }} ?? nil\n\
+             \x20 guard let coordinator else {{ return \"background coordinator is not started\" }}\n\
+             \x20 do {{\n\
+             \x20   switch action {{\n\
+             \x20   case 1:\n\
+             \x20     let net: ExactBackgroundNetworkConstraint = reqNet ? .connected : .any\n\
+             \x20     let interval = max(ExactBackgroundCoordinator.minSyncIntervalMs, earliestMs > 0 ? earliestMs : 900_000)\n\
+             \x20     try coordinator.registerSync(ExactBackgroundSyncRequest(\n\
+             \x20       taskId: taskId, accountId: \"default\", minIntervalMs: interval,\n\
+             \x20       constraints: ExactBackgroundConstraints(network: net, charging: reqPower, requiresProcessing: kind == \"processing\")\n\
+             \x20     ))\n\
+             \x20   case 2:\n\
+             \x20     let delay = max(Int64(0), earliestMs)\n\
+             \x20     try coordinator.requestSync(ExactBackgroundOneShotRequest(taskId: taskId, accountId: \"default\", minDelayMs: delay))\n\
+             \x20   case 3:\n\
+             \x20     _ = try coordinator.unregisterSync(taskId: taskId)\n\
+             \x20   default:\n\
+             \x20     return \"unknown background action\"\n\
+             \x20   }}\n\
+             \x20   return nil\n\
+             \x20 }} catch {{\n\
+             \x20   return error.localizedDescription\n\
+             \x20 }}\n\
              }}\n"
         );
         if !start.is_empty() {

@@ -297,3 +297,299 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
         Some("workmanager-ran")
     );
 }
+
+#[test]
+fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_failure() {
+    use exact_library_session::services::LifeBackend;
+    use std::sync::Condvar;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct BlockingSecrets {
+        entered: mpsc::Sender<(u64, u64)>,
+        state: Mutex<(BTreeSet<(u64, u64)>, Vec<(u64, u64)>)>,
+        cond: Condvar,
+    }
+    impl NativeSecretStore for BlockingSecrets {
+        fn read(&self, _: &str, opts: &SecretOptions) -> Result<Option<Vec<u8>>, SecretError> {
+            let _ = self.entered.send(opts.scope);
+            let mut g = self.state.lock().unwrap();
+            while !g.0.contains(&opts.scope) && !g.0.contains(&(opts.scope.0, 0)) {
+                g = self.cond.wait(g).unwrap();
+            }
+            Err(SecretError::new("E_CANCELLED", "biometric cancelled"))
+        }
+        fn write(&self, _: &str, _: &[u8], _: &SecretOptions) -> Result<(), SecretError> {
+            Ok(())
+        }
+        fn delete(&self, _: &str, _: &SecretOptions) -> Result<(), SecretError> {
+            Ok(())
+        }
+        fn cancel_request(&self, opening: u64, request: u64) {
+            let mut g = self.state.lock().unwrap();
+            g.0.insert((opening, request));
+            g.1.push((opening, request));
+            self.cond.notify_all();
+        }
+        fn cancel_opening(&self, opening: u64) {
+            let mut g = self.state.lock().unwrap();
+            g.0.insert((opening, 0));
+            g.1.push((opening, 0));
+            self.cond.notify_all();
+        }
+    }
+
+    struct BlockingSafPicker {
+        entered: mpsc::Sender<(u64, u64)>,
+        opened: mpsc::Sender<u64>,
+        state: Mutex<(BTreeSet<(u64, u64)>, Vec<(u64, u64)>)>,
+        cond: Condvar,
+        next_lease: AtomicU64,
+        released: Arc<Mutex<Vec<u64>>>,
+    }
+    impl PickedBackend for BlockingSafPicker {
+        fn pick(&self, req: &PickRequest) -> Result<Vec<PickedItem>, FileError> {
+            self.pick_for(0, 0, req)
+        }
+        fn pick_for(
+            &self,
+            opening: u64,
+            request_id: u64,
+            _: &PickRequest,
+        ) -> Result<Vec<PickedItem>, FileError> {
+            let scope = (opening, request_id);
+            let _ = self.entered.send(scope);
+            let mut g = self.state.lock().unwrap();
+            while !g.0.contains(&scope) && !g.0.contains(&(opening, 0)) {
+                g = self.cond.wait(g).unwrap();
+            }
+            Err(FileError::new("E_CANCELLED", "SAF picker cancelled"))
+        }
+        fn cancel_pick(&self, opening: u64, request_id: u64) {
+            let mut g = self.state.lock().unwrap();
+            g.0.insert((opening, request_id));
+            g.1.push((opening, request_id));
+            self.cond.notify_all();
+        }
+        fn cancel_opening(&self, opening: u64) {
+            let mut g = self.state.lock().unwrap();
+            g.0.insert((opening, 0));
+            g.1.push((opening, 0));
+            self.cond.notify_all();
+        }
+        fn open_picked(&self, uri: &str, _: bool) -> Result<PickedItem, FileError> {
+            let lease_id = self.next_lease.fetch_add(1, Ordering::Relaxed);
+            let _ = self.opened.send(lease_id);
+            Ok(PickedItem {
+                lease_id,
+                bookmark: uri.into(),
+                name: "doc.txt".into(),
+                is_dir: false,
+                path: None,
+                fd: Some(42),
+            })
+        }
+        fn release_picked(&self, lease_id: u64) {
+            self.released.lock().unwrap().push(lease_id);
+        }
+    }
+
+    #[derive(Default)]
+    struct LifecycleAndroidApp;
+    impl exact_app::__private::App for LifecycleAndroidApp {
+        fn call(
+            self: std::rc::Rc<Self>,
+            source: &str,
+            _: Vec<exact_app::__private::Value>,
+            _: Vec<exact_app::__private::RawTable>,
+        ) -> exact_app::__private::Answering {
+            let source = source.to_owned();
+            Box::pin(async move {
+                match source.as_str() {
+                    "prompt" => {
+                        let opts = secrets::Options::new()
+                            .unlock(secrets::UnlockPolicy::UserPresence)
+                            .prompt("Unlock");
+                        let _ = secrets::read_with("token", &opts).await?;
+                        Ok(exact_app::__private::Value::Text("unexpected".into()).into())
+                    }
+                    "picker" => {
+                        let _ = files::pick(&files::PickOptions::default()).await?;
+                        Ok(exact_app::__private::Value::Text("unexpected".into()).into())
+                    }
+                    "hold_all" => {
+                        let dirs = files::dirs().await?;
+                        let _lease = files::open_picked("content://doc/1", false).await?;
+                        let _watch = files::watch(&dirs.data, false).await?;
+                        exact_app::sleep(Duration::from_secs(60)).await;
+                        Ok(exact_app::__private::Value::Text("unexpected".into()).into())
+                    }
+                    "fail_panic" => panic!("simulated library crash"),
+                    "reopen_ok" => {
+                        exact_app::sleep(Duration::from_millis(5)).await;
+                        let mut s = exact_app::life();
+                        let ev = exact_app::timeout(Duration::from_secs(2), s.next())
+                            .await
+                            .ok()
+                            .flatten();
+                        Ok(exact_app::__private::Value::Text(format!("ok:{ev:?}")).into())
+                    }
+                    _ => Err(Error::code("E_UNKNOWN", source)),
+                }
+            })
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("files");
+    std::fs::create_dir_all(&data).unwrap();
+    let folders = AppFolders {
+        data,
+        caches: tmp.path().join("cache"),
+        temp: tmp.path().join("cache/tmp"),
+        shared: None,
+        assets: None,
+    };
+
+    let (pr_tx, pr_rx) = mpsc::channel();
+    let (pk_tx, pk_rx) = mpsc::channel();
+    let (lease_tx, lease_rx) = mpsc::channel();
+    let released = Arc::new(Mutex::new(Vec::new()));
+    let secrets_store = Arc::new(BlockingSecrets {
+        entered: pr_tx,
+        state: Mutex::new((BTreeSet::new(), Vec::new())),
+        cond: Condvar::new(),
+    });
+    let picker = Arc::new(BlockingSafPicker {
+        entered: pk_tx,
+        opened: lease_tx,
+        state: Mutex::new((BTreeSet::new(), Vec::new())),
+        cond: Condvar::new(),
+        next_lease: AtomicU64::new(50),
+        released: released.clone(),
+    });
+    let grants = "secret.keep token";
+    let granted = Arc::new(
+        GrantedSecrets::new(
+            grants,
+            BTreeSet::new(),
+            secrets_store.clone(),
+            Arc::new(MemoryHardwareKeys::new()),
+        )
+        .unwrap(),
+    );
+
+    let table: &'static abi::Library = Box::leak(Box::new(exact_app::__private::library::<
+        LifecycleAndroidApp,
+    >(
+        exact_app::__private::exports(&["prompt", "picker", "hold_all", "fail_panic", "reopen_ok"]),
+        &[],
+    )));
+    let targets: Arc<Mutex<Vec<Replies>>> = Arc::default();
+    let targets_c = targets.clone();
+    let picker_c = picker.clone();
+    let carrier = Carrier::start(unsafe { Library::new(table) }.unwrap(), move |replies| {
+        targets_c.lock().unwrap().push(replies.clone());
+        compose_android_services(NoNetwork(replies.clone()), replies.clone(), None)
+            .with_secrets(NativeSecretBackend::new(granted))
+            .with_files(NativeFileBackend::new(
+                folders,
+                Arc::new(DirAssetBackend::new(None)),
+                picker_c,
+                replies,
+            ))
+    });
+    let pusher = LifePusher::new(targets);
+
+    // 1. Account change (reset) cancels prompt, picker, lease, watch, and timer.
+    let (h_tx, h_rx) = mpsc::channel();
+    carrier.ask(
+        "hold_all",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = h_tx.send(a);
+        },
+    );
+    carrier.ask("prompt", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    carrier.ask("picker", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    let lease1 = lease_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op1, _) = pr_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op1_p, _) = pk_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(op1, op1_p);
+    carrier.reset("the account changed");
+    assert!(h_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
+    assert!(secrets_store.state.lock().unwrap().1.contains(&(op1, 0)));
+    assert!(picker.state.lock().unwrap().1.contains(&(op1, 0)));
+    assert!(released.lock().unwrap().contains(&lease1));
+
+    // 2. Library failure (panic) cleans up the failed opening, then reopens cleanly and still
+    //    receives LifePusher events.
+    carrier.ask("hold_all", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    carrier.ask("prompt", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    carrier.ask("picker", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    let lease2 = lease_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op2, _) = pr_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op2_p, _) = pk_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(op2, op2_p);
+    let (crash_tx, crash_rx) = mpsc::channel();
+    carrier.ask(
+        "fail_panic",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = crash_tx.send(a);
+        },
+    );
+    assert!(
+        crash_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .is_err()
+    );
+    assert!(secrets_store.state.lock().unwrap().1.contains(&(op2, 0)));
+    assert!(picker.state.lock().unwrap().1.contains(&(op2, 0)));
+    assert!(released.lock().unwrap().contains(&lease2));
+
+    // Next call opens a fresh opening and receives LifePusher events!
+    let (re_tx, re_rx) = mpsc::channel();
+    carrier.ask(
+        "reopen_ok",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = re_tx.send(a);
+        },
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let reopened = loop {
+        pusher.push(LifeEvent {
+            kind: abi::life_kind::MEMORY_WARNING,
+            task_id: 0,
+        });
+        if let Ok(ans) = re_rx.recv_timeout(Duration::from_millis(20)) {
+            break ans.unwrap();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "reopened opening missed LifePusher event"
+        );
+    };
+    assert_eq!(
+        Value::from_bytes(reopened.bytes()).unwrap().as_str(),
+        Some("ok:Some(MemoryWarning)")
+    );
+
+    // 3. Session close cleans up active resources and returns promptly without hanging.
+    carrier.ask("hold_all", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    carrier.ask("prompt", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    carrier.ask("picker", Value::list(vec![]).to_bytes(), vec![], |_| {});
+    let lease3 = lease_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op3, _) = pr_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op3_p, _) = pk_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(op3, op3_p);
+    carrier.close();
+    assert!(secrets_store.state.lock().unwrap().1.contains(&(op3, 0)));
+    assert!(picker.state.lock().unwrap().1.contains(&(op3, 0)));
+    assert!(released.lock().unwrap().contains(&lease3));
+    let _ = AndroidLifeBackend.close_opening(op3);
+}

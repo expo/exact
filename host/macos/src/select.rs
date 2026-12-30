@@ -7,10 +7,10 @@ use exact_apple_tool::selection::appkit::{
 };
 use exact_apple_tool::selection::sized_control;
 use exact_apple_tool::{
-    build::{native_views::local, scene_catalogue, CapturedInputs, CoreArchivePlan},
+    build::{CapturedInputs, CoreArchivePlan, native_views::local, scene_catalogue},
     selection,
 };
-use exact_core_plan::{presentation, AdmissionHost, BindingKey};
+use exact_core_plan::{AdmissionHost, BindingKey, presentation};
 use exact_plan::{EventKind, Plan};
 use exact_scene::Role;
 use exact_schema::PropId::{
@@ -205,6 +205,7 @@ macro_rules! selection_flags {
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("core.app_timers", app_services.timers);
+                add("core.app_life", app_services.life);
                 add("core.app_library_secrets", app_services.secrets);
                 add("core.app_files", app_services.files);
                 add("core.app_background", app_services.background);

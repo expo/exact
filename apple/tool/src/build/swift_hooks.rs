@@ -58,11 +58,7 @@ impl SwiftSource for String {
 }
 
 pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> &'a str {
-    if selected {
-        enabled
-    } else {
-        disabled
-    }
+    if selected { enabled } else { disabled }
 }
 
 #[path = "background.rs"]
@@ -70,10 +66,10 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub use control_hooks::{
-    emit_slider_limits, length_override, standalone_search_hooks, text_input_hints,
-    HEADER_SELECTION,
+    HEADER_SELECTION, emit_slider_limits, length_override, standalone_search_hooks,
+    text_input_hints,
 };
-pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
+pub(super) use control_hooks::{NO_SELECTION, link_markdown, markdown_source};
 #[path = "field_hooks.rs"]
 mod field_hooks;
 pub(super) use field_hooks::FieldScope;
@@ -83,7 +79,7 @@ mod hook_selection;
 mod host_hooks;
 #[path = "row_raster.rs"]
 mod row_raster;
-pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
+pub use row_raster::{WORKER_ENGINE_C_HEADER, emit_row_raster_list_links};
 #[path = "page_ground.rs"]
 mod page_ground;
 #[path = "window_hooks.rs"]
@@ -692,6 +688,8 @@ pub(super) struct SwiftHooks {
     pub ibex_carrier: bool,
     pub app_code: bool,
     pub app_code_loaded: bool,
+    pub app_services: bool,
+    pub app_group: Option<String>,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
@@ -795,7 +793,11 @@ pub(super) fn launch_hooks(
         let _ = writeln!(out, "typealias LaunchScreen = {screen}");
         let _ = writeln!(out, "typealias LaunchAppDelegate = {delegate}");
         out += "@inline(__always) func observeLaunchForeground(_ screen: ScreenController) {}\n";
-        out += swift(origin_observation, "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n", "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n");
+        out += swift(
+            origin_observation,
+            "@MainActor @inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) { originEditApplied(view, revision) }\n",
+            "@inline(__always) func observeLaunchCommit(_ view: SessionView, _ revision: UInt64) {}\n",
+        );
     } else if !audit {
         out += "@inline(__always) func readLaunchAudit(_ view: SessionView) {}\n";
     }
@@ -980,7 +982,11 @@ impl SwiftHooks {
         let _ = writeln!(
             out,
             "typealias PlatformControl = {}\ntypealias PlatformScroll = {}\ntypealias PlatformBox = {}\ntypealias PlatformLabel = {}",
-            swift(self.press_activation && !self.appearance, "PressControl", swift(self.appearance, "SceneControl", self.plain_control())),
+            swift(
+                self.press_activation && !self.appearance,
+                "PressControl",
+                swift(self.appearance, "SceneControl", self.plain_control())
+            ),
             swift(self.appearance, "SceneScroll", scroll),
             swift(self.appearance, "SceneBox", "UIView"),
             swift(self.typography, "TypographyLabel", label)
@@ -1349,7 +1355,9 @@ pub fn frame_layer_hook(viewport: bool, transform: bool) -> String {
     );
     let f = format!("if l.frame != f {{ {j}{{ l.frame = f }} }}");
     let body = if transform {
-        format!("if CATransform3DIsIdentity(l.transform) {{ {f} }} else {{ let c = CGPoint(x: f.midX, y: f.midY); if l.bounds.size != f.size || l.position != c {{ {j}{{ (l.bounds.size, l.position) = (f.size, c) }} }} }}")
+        format!(
+            "if CATransform3DIsIdentity(l.transform) {{ {f} }} else {{ let c = CGPoint(x: f.midX, y: f.midY); if l.bounds.size != f.size || l.position != c {{ {j}{{ (l.bounds.size, l.position) = (f.size, c) }} }} }}"
+        )
     } else {
         f
     };

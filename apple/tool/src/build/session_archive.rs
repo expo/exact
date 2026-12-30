@@ -2,7 +2,7 @@
 use super::{
     catalogue, catalogue_flags, core_product, push_rustflags, rust_archive_in, swift_hooks,
 };
-use crate::{root, Result};
+use crate::{Result, root};
 use exact_core_plan::host_facts::PRODUCTION;
 use std::path::{Path, PathBuf};
 
@@ -372,6 +372,7 @@ impl SessionArchive {
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
             (self.app_services.timers, "-timers", "exact_app_timers"),
+            (self.app_services.life, "-life", "exact_app_life"),
             (
                 self.app_services.secrets,
                 "-lib-secrets",

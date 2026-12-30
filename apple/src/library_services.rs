@@ -7,8 +7,8 @@
 //! Links zero JS engine (`exact-js-ibex`).
 
 use exact_library_session::{
-    BgReply, BgRequest, LifeEvent, LifeTaskReply, Replies, ServiceError, ServiceReply, Services,
-    Token, abi,
+    AppLibraries, BgReply, BgRequest, LifeEvent, LifeTaskReply, Replies, ServiceError,
+    ServiceReply, Services, Token, abi,
     background::{BackgroundCancel, run_background_task},
     services::{BackgroundBackend, LifeBackend, ServiceBundle},
 };
@@ -17,6 +17,9 @@ use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[path = "library_services_bridge.rs"]
+pub mod bridge;
 
 /// Callback hooks installed by Apple's Swift host (`LibraryServices.swift`) per session (P12).
 #[derive(Clone, Default)]
@@ -119,6 +122,19 @@ impl LifeBackend for AppleLifeBackend {
                 }
             }
         }
+    }
+}
+
+impl Drop for AppleLifeBackend {
+    fn drop(&mut self) {
+        if let Some(end) = &self.hooks.end_task {
+            for ids in self.active_by_opening.values() {
+                for &id in ids {
+                    end(id);
+                }
+            }
+        }
+        self.active_by_opening.clear();
     }
 }
 
@@ -269,13 +285,13 @@ impl BackgroundBackend for AppleBackgroundBackend {
 pub struct AppleServiceConfig {
     pub life: Option<AppleLifeHooks>,
     pub background: Option<AppleBackgroundHooks>,
-    #[cfg(all(exact_app_library, exact_app_library_secrets))]
+    #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
     pub access_group: Option<String>,
-    #[cfg(all(exact_app_library, exact_app_library_secrets))]
-    pub la_factory: Option<exact_apple_keychain::native_secrets::LaContextFactory>,
-    #[cfg(all(exact_app_library, exact_app_files))]
+    #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+    pub la_host: Option<Arc<dyn exact_apple_keychain::LaAuthHost>>,
+    #[cfg(any(test, all(exact_app_library, exact_app_files)))]
     pub folders: Option<exact_service_files::AppFolders>,
-    #[cfg(all(exact_app_library, exact_app_files))]
+    #[cfg(any(test, all(exact_app_library, exact_app_files)))]
     pub picker: Option<Arc<dyn exact_service_files::PickedBackend>>,
 }
 
@@ -306,6 +322,7 @@ pub fn compose_apple_services<H: Services>(
 #[cfg(any(
     test,
     exact_app_timers,
+    exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
     exact_app_background
@@ -327,22 +344,32 @@ pub fn compose_apple_services_full<H: Services>(
             None
         },
     );
-    #[cfg(all(exact_app_library, exact_app_library_secrets))]
+    #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
     {
-        let service = crate::app_bundle::bundle_identifier()
+        #[cfg(all(
+            target_vendor = "apple",
+            any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+        ))]
+        let bundle_id = crate::app_bundle::bundle_identifier();
+        #[cfg(not(all(
+            target_vendor = "apple",
+            any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+        )))]
+        let bundle_id: Option<String> = None;
+        let service = bundle_id
             .map(|id| format!("{id}/exact.secrets"))
             .unwrap_or_else(|| "dev.exact.app/exact.secrets".to_owned());
         let store = Arc::new(
             exact_apple_keychain::native_secrets::AppleNativeSecretStore::new(
                 service.clone(),
                 config.access_group.clone(),
-                config.la_factory.clone(),
+                config.la_host.clone(),
             ),
         );
         let keys = Arc::new(exact_apple_keychain::enclave::SecureEnclaveKeyStore::new(
             service,
             config.access_group.clone(),
-            config.la_factory.clone(),
+            config.la_host.clone(),
         ));
         let granted = exact_service_secrets::native::GrantedSecrets::new(
             grants,
@@ -354,7 +381,7 @@ pub fn compose_apple_services_full<H: Services>(
             Arc::new(granted),
         ));
     }
-    #[cfg(all(exact_app_library, exact_app_files))]
+    #[cfg(any(test, all(exact_app_library, exact_app_files)))]
     {
         let folders = config.folders.clone().unwrap_or_else(|| {
             let tmp = std::env::temp_dir();
@@ -391,47 +418,122 @@ pub fn compose_apple_services_full<H: Services>(
 }
 
 /// C ABI entry point invoked by Swift's `BGTaskScheduler` handler (`ExactBackgroundAppHost`) to
-/// open a compiled app library headlessly (no UI scene, no JS engine), call `source`, cancel on
-/// OS expiration, and return `0` on success, `1` on retryable failure, or `2` on invalid input.
+/// open a compiled app library headlessly (no UI scene, no JS engine), attach the app's grants,
+/// folders, Keychain, timers, and optional HTTP client, call `source`, cancel on OS expiration,
+/// and return `0` on success, `1` on retryable failure, or `2` on invalid input.
 ///
 /// # Safety
-/// `entry`, `source`, and optional `cancel_ptr` must be valid pointers for the duration of the call.
+/// `libraries`, `source`, and optional `cancel_ptr`, `folders`, `access_group`, and `http_hooks`
+/// must be valid pointers for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn exact_library_background_run(
-    entry: abi::Entry,
+    libraries: *const AppLibraries,
     source: *const c_char,
     timeout_ms: u64,
     cancel_ptr: *mut c_void,
+    folders: *const bridge::ExactAppleFolders,
+    access_group: *const u8,
+    access_group_len: usize,
+    http_hooks: *const bridge::ExactAppleHttpHooks,
 ) -> i32 {
-    if source.is_null() {
+    if libraries.is_null() || source.is_null() {
         return 2;
     }
     let Ok(source_str) = CStr::from_ptr(source).to_str() else {
         return 2;
     };
-    let Ok(library) = exact_library_session::Library::new(entry(&abi::Platform::NONE)) else {
+    let app = &*libraries;
+    let Ok((library, grants_owned)) = app.open_source(&abi::Platform::NONE, source_str) else {
         return 2;
     };
+    let grants = grants_owned.as_str();
     let cancel = if cancel_ptr.is_null() {
         None
     } else {
         Some((&*(cancel_ptr as *const BackgroundCancel)).clone())
     };
+    let _ = (folders, access_group, access_group_len, http_hooks);
+    let config = AppleServiceConfig {
+        life: None,
+        background: None,
+        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+        access_group: bridge::access_group_from_c(access_group, access_group_len),
+        #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
+        la_host: None,
+        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+        folders: bridge::folders_from_c(folders),
+        #[cfg(any(test, all(exact_app_library, exact_app_files)))]
+        picker: None,
+    };
     let budget = Duration::from_millis(timeout_ms.max(100));
-    let outcome = run_background_task(
-        library,
-        |replies| {
-            compose_apple_services(
-                exact_library_session::NoNetwork(replies.clone()),
-                replies,
-                None,
-                None,
+    #[cfg(all(exact_app_library, exact_app_http))]
+    let outcome = {
+        let http_opt = http_hooks.as_ref().copied();
+        if let Some(h) = http_opt {
+            let hooks = crate::library_http::Hooks {
+                open: h.open,
+                start: h.start,
+                cancel: h.cancel,
+                close: h.close,
+            };
+            match exact_library_session::network::Network::new(
+                grants,
+                Arc::new(move || hooks.open_client()),
+            ) {
+                Ok((make_http, _closes)) => {
+                    let grants_owned = grants.to_owned();
+                    run_background_task(
+                        library,
+                        move |replies| {
+                            let base = make_http(replies.clone());
+                            compose_apple_services_full(base, replies, &grants_owned, &config)
+                                .expect("valid Apple Step 5a background grants")
+                        },
+                        source_str,
+                        budget,
+                        cancel,
+                    )
+                }
+                Err(_) => return 1,
+            }
+        } else {
+            let grants_owned = grants.to_owned();
+            run_background_task(
+                library,
+                move |replies| {
+                    compose_apple_services_full(
+                        exact_library_session::NoNetwork(replies.clone()),
+                        replies,
+                        &grants_owned,
+                        &config,
+                    )
+                    .expect("valid Apple Step 5a background grants")
+                },
+                source_str,
+                budget,
+                cancel,
             )
-        },
-        source_str,
-        budget,
-        cancel,
-    );
+        }
+    };
+    #[cfg(not(all(exact_app_library, exact_app_http)))]
+    let outcome = {
+        let grants_owned = grants.to_owned();
+        run_background_task(
+            library,
+            move |replies| {
+                compose_apple_services_full(
+                    exact_library_session::NoNetwork(replies.clone()),
+                    replies,
+                    &grants_owned,
+                    &config,
+                )
+                .expect("valid Apple Step 5a background grants")
+            },
+            source_str,
+            budget,
+            cancel,
+        )
+    };
     match outcome {
         Ok(_) => 0,
         Err(_) => 1,

@@ -176,7 +176,10 @@ pub(crate) fn compile_mapped(
                     ..Default::default()
                 });
             }
-            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts.").into());
+            return Err(format!(
+                "Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."
+            )
+            .into());
         }
         return Err(format!(
             "Missing app.ts for {}. Provide an exported function for each app source.",
@@ -424,6 +427,35 @@ void exact_mac_calls_close(void *);
         header.push_str(exact_apple_tool::build::LIBRARY_HTTP_HEADER);
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
+    }
+    let library_services = archive.app_code && archive.app_services.any();
+    if library_services {
+        header.push_str(exact_apple_tool::build::LIBRARY_SERVICES_HEADER);
+        swift.push_str("@inline(__always) func exactLibraryAppGroupId() -> String? { nil }\n");
+        if archive.app_services.background {
+            let http_run = if library_http {
+                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, httpPtr) }\n        }\n      }"
+            } else {
+                "_ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        src.withCString { exact_library_background_run(libs, $0, 25_000, nil, folders, nil, 0, nil) }\n      }"
+            };
+            let _ = write!(
+                swift,
+                "func exactLibraryBackgroundOp(\n\
+                 \x20 _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,\n\
+                 \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
+                 ) -> String? {{\n\
+                 \x20 guard let host = host as? ExactLibraryServicesHost else {{ return \"missing services host\" }}\n\
+                 \x20 return host.macBackgroundOp(action: action, taskId: taskId, source: source, earliestMs: earliestMs) {{ src in\n\
+                 \x20   guard let libs = loadAppCodeLibraries() else {{ return }}\n\
+                 \x20   {http_run}\n\
+                 \x20 }}\n\
+                 }}\n"
+            );
+        } else {
+            swift.push_str(exact_apple_tool::build::LIBRARY_BG_OP_STUB);
+        }
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_SERVICES_STUB);
     }
     if archive.app_code {
         header.push_str(app_code::HEADER);

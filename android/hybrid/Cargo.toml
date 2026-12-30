@@ -66,6 +66,9 @@ exact-library-session = { path = "../../app-library/session", features = ["http"
 exact-library-session = { path = "../../app-library/session", features = ["timers"] }
 exact-service-timers = { path = "../../services/timers" }
 
+[target.'cfg(all(exact_app_library, exact_app_life))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["life"] }
+
 [target.'cfg(all(exact_app_library, exact_app_library_secrets))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["secrets"] }
 exact-service-secrets = { path = "../../services/secrets" }
@@ -310,6 +313,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_library)',
   'cfg(exact_app_direct)',
   'cfg(exact_app_timers)',
+  'cfg(exact_app_life)',
   'cfg(exact_app_library_secrets)',
   'cfg(exact_app_files)',
   'cfg(exact_app_background)',

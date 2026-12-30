@@ -168,6 +168,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
         (plan.app_services.timers, "exact_app_timers"),
+        (plan.app_services.life, "exact_app_life"),
         (plan.app_services.secrets, "exact_app_library_secrets"),
         (plan.app_services.files, "exact_app_files"),
         (plan.app_services.background, "exact_app_background"),

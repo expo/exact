@@ -232,9 +232,8 @@ impl exact_app::__private::App for AppleServicesApp {
 }
 
 fn test_library() -> Library {
-    static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-    let lib = LIB.get_or_init(|| {
-        exact_app::__private::library::<AppleServicesApp>(
+    let lib: &'static abi::Library =
+        Box::leak(Box::new(exact_app::__private::library::<AppleServicesApp>(
             exact_app::__private::exports(&[
                 "timers_check",
                 "life_check",
@@ -245,9 +244,8 @@ fn test_library() -> Library {
                 "bg_hang",
             ]),
             &[],
-        )
-    });
-    // SAFETY: static library table produced by `exact_app`.
+        )));
+    // SAFETY: leaked test library table produced by `exact_app`.
     unsafe { Library::new(lib) }.unwrap()
 }
 
@@ -454,4 +452,571 @@ fn apple_host_services_timers_life_secrets_files_and_headless_background() {
         Some(cancel),
     );
     assert!(expired.is_err());
+}
+
+struct BlockingAuthSecrets {
+    entered: mpsc::Sender<(u64, u64)>,
+    state: Mutex<(BTreeSet<(u64, u64)>, Vec<(u64, u64)>)>,
+    cond: std::sync::Condvar,
+}
+
+impl BlockingAuthSecrets {
+    fn new(entered: mpsc::Sender<(u64, u64)>) -> Self {
+        Self {
+            entered,
+            state: Mutex::new((BTreeSet::new(), Vec::new())),
+            cond: std::sync::Condvar::new(),
+        }
+    }
+
+    fn cancelled_scopes(&self) -> Vec<(u64, u64)> {
+        self.state.lock().unwrap().1.clone()
+    }
+}
+
+impl NativeSecretStore for BlockingAuthSecrets {
+    fn read(&self, _: &str, options: &SecretOptions) -> Result<Option<Vec<u8>>, SecretError> {
+        let scope = options.scope;
+        let _ = self.entered.send(scope);
+        let mut guard = self.state.lock().unwrap();
+        while !guard.0.contains(&scope) && !guard.0.contains(&(scope.0, 0)) {
+            guard = self.cond.wait(guard).unwrap();
+        }
+        Err(SecretError::new("E_CANCELLED", "auth cancelled"))
+    }
+
+    fn write(&self, _: &str, _: &[u8], _: &SecretOptions) -> Result<(), SecretError> {
+        Ok(())
+    }
+
+    fn delete(&self, _: &str, _: &SecretOptions) -> Result<(), SecretError> {
+        Ok(())
+    }
+
+    fn cancel_request(&self, opening: u64, request: u64) {
+        let mut guard = self.state.lock().unwrap();
+        guard.0.insert((opening, request));
+        guard.1.push((opening, request));
+        self.cond.notify_all();
+    }
+
+    fn cancel_opening(&self, opening: u64) {
+        let mut guard = self.state.lock().unwrap();
+        guard.0.insert((opening, 0));
+        guard.1.push((opening, 0));
+        self.cond.notify_all();
+    }
+}
+
+struct BlockingPicker {
+    path: PathBuf,
+    entered: mpsc::Sender<(u64, u64)>,
+    state: Mutex<(BTreeSet<(u64, u64)>, Vec<(u64, u64)>)>,
+    cond: std::sync::Condvar,
+    next_lease: std::sync::atomic::AtomicU64,
+    released: Arc<Mutex<Vec<u64>>>,
+}
+
+impl BlockingPicker {
+    fn new(
+        path: PathBuf,
+        entered: mpsc::Sender<(u64, u64)>,
+        released: Arc<Mutex<Vec<u64>>>,
+    ) -> Self {
+        Self {
+            path,
+            entered,
+            state: Mutex::new((BTreeSet::new(), Vec::new())),
+            cond: std::sync::Condvar::new(),
+            next_lease: std::sync::atomic::AtomicU64::new(100),
+            released,
+        }
+    }
+
+    fn cancelled_scopes(&self) -> Vec<(u64, u64)> {
+        self.state.lock().unwrap().1.clone()
+    }
+}
+
+impl PickedBackend for BlockingPicker {
+    fn pick(&self, req: &PickRequest) -> Result<Vec<PickedItem>, FileError> {
+        self.pick_for(0, 0, req)
+    }
+
+    fn pick_for(
+        &self,
+        opening: u64,
+        request_id: u64,
+        _: &PickRequest,
+    ) -> Result<Vec<PickedItem>, FileError> {
+        let scope = (opening, request_id);
+        let _ = self.entered.send(scope);
+        let mut guard = self.state.lock().unwrap();
+        while !guard.0.contains(&scope) && !guard.0.contains(&(opening, 0)) {
+            guard = self.cond.wait(guard).unwrap();
+        }
+        Err(FileError::new("E_CANCELLED", "picker cancelled"))
+    }
+
+    fn cancel_pick(&self, opening: u64, request_id: u64) {
+        let mut guard = self.state.lock().unwrap();
+        guard.0.insert((opening, request_id));
+        guard.1.push((opening, request_id));
+        self.cond.notify_all();
+    }
+
+    fn cancel_opening(&self, opening: u64) {
+        let mut guard = self.state.lock().unwrap();
+        guard.0.insert((opening, 0));
+        guard.1.push((opening, 0));
+        self.cond.notify_all();
+    }
+
+    fn open_picked(&self, bookmark: &str, _: bool) -> Result<PickedItem, FileError> {
+        let lease_id = self
+            .next_lease
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(PickedItem {
+            lease_id,
+            bookmark: bookmark.into(),
+            name: "picked.txt".into(),
+            is_dir: false,
+            path: Some(self.path.clone()),
+            fd: None,
+        })
+    }
+
+    fn release_picked(&self, lease_id: u64) {
+        self.released.lock().unwrap().push(lease_id);
+    }
+}
+
+#[derive(Default)]
+struct LifecycleApp;
+
+impl exact_app::__private::App for LifecycleApp {
+    fn call(
+        self: Rc<Self>,
+        source: &str,
+        _: Vec<exact_app::__private::Value>,
+        _: Vec<exact_app::__private::RawTable>,
+    ) -> exact_app::__private::Answering {
+        let source = source.to_owned();
+        Box::pin(async move {
+            match source.as_str() {
+                "hold_prompt" => {
+                    let opts = secrets::Options::new()
+                        .unlock(secrets::UnlockPolicy::UserPresence)
+                        .prompt("Confirm");
+                    let _ = secrets::read_with("vault", &opts).await?;
+                    Ok(exact_app::__private::Value::Text("unexpected".into()).into())
+                }
+                "hold_picker" => {
+                    let _ = files::pick(&files::PickOptions::default()).await?;
+                    Ok(exact_app::__private::Value::Text("unexpected".into()).into())
+                }
+                "hold_resources" => {
+                    let dirs = files::dirs().await?;
+                    let _lease = files::open_picked("bm-1", false).await?;
+                    let _watcher = files::watch(&dirs.data, false).await?;
+                    let _task = life::begin_background_task("flush").await?;
+                    // Hold lease, watcher, OS timer, and finish task open until opening closes.
+                    exact_app::sleep(Duration::from_secs(60)).await;
+                    Ok(exact_app::__private::Value::Text("unexpected".into()).into())
+                }
+                "probe_fresh" => {
+                    exact_app::sleep(Duration::from_millis(5)).await;
+                    let dirs = files::dirs().await?;
+                    let lease = files::open_picked("bm-fresh", false).await?;
+                    lease.close();
+                    let mut watcher = files::watch(&dirs.data, false).await?;
+                    let ping = dirs.data.join("fresh-ping.txt");
+                    exact_app::blocking(move || std::fs::write(&ping, b"ok").unwrap()).await?;
+                    let saw = exact_app::timeout(Duration::from_secs(2), watcher.next())
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                    let mut life_stream = exact_app::life();
+                    let ev = exact_app::timeout(Duration::from_secs(2), life_stream.next())
+                        .await
+                        .ok()
+                        .flatten();
+                    Ok(
+                        exact_app::__private::Value::Text(format!("fresh:watch={saw}:life={ev:?}"))
+                            .into(),
+                    )
+                }
+                "fail_panic" => panic!("simulated library crash"),
+                "hold_task_only" => {
+                    let _task = life::begin_background_task("drop-check").await?;
+                    exact_app::sleep(Duration::from_secs(60)).await;
+                    Ok(exact_app::__private::Value::Text("unexpected".into()).into())
+                }
+                _ => Err(Error::code("E_UNKNOWN", source)),
+            }
+        })
+    }
+}
+
+#[test]
+fn apple_services_cancel_and_clean_up_on_drop_reset_failure_and_close() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let picked_file = tmp.path().join("picked.txt");
+    std::fs::write(&picked_file, "ok").unwrap();
+
+    let (prompt_tx, prompt_rx) = mpsc::channel();
+    let (pick_tx, pick_rx) = mpsc::channel();
+    let (task_tx, task_rx) = mpsc::channel();
+    let released_leases = Arc::new(Mutex::new(Vec::new()));
+    let ended_tasks = Arc::new(Mutex::new(Vec::new()));
+    let next_task = Arc::new(AtomicU64::new(10));
+
+    let auth_secrets = Arc::new(BlockingAuthSecrets::new(prompt_tx));
+    let picker = Arc::new(BlockingPicker::new(
+        picked_file,
+        pick_tx,
+        released_leases.clone(),
+    ));
+    let grants = "secret.keep vault";
+    let granted = Arc::new(
+        GrantedSecrets::new(
+            grants,
+            BTreeSet::new(),
+            auth_secrets.clone(),
+            Arc::new(MemoryHardwareKeys::new()),
+        )
+        .unwrap(),
+    );
+
+    let ended_c = ended_tasks.clone();
+    let next_task_c = next_task.clone();
+    let life_hooks = AppleLifeHooks {
+        begin_task: Some(Arc::new(move |_name, _on_expire| {
+            let id = next_task_c.fetch_add(1, Ordering::Relaxed);
+            let _ = task_tx.send(id);
+            Ok((id, Some(25_000)))
+        })),
+        end_task: Some(Arc::new(move |id| {
+            ended_c.lock().unwrap().push(id);
+        })),
+    };
+
+    let folders = AppFolders {
+        data: data_dir,
+        caches: tmp.path().join("caches"),
+        temp: tmp.path().join("temp"),
+        shared: None,
+        assets: None,
+    };
+
+    let inner: &'static abi::Library =
+        Box::leak(Box::new(exact_app::__private::library::<LifecycleApp>(
+            exact_app::__private::exports(&[
+                "hold_prompt",
+                "hold_picker",
+                "hold_resources",
+                "probe_fresh",
+                "fail_panic",
+                "hold_task_only",
+            ]),
+            &[],
+        )));
+    let picker_c = picker.clone();
+    let carrier = Carrier::start(unsafe { Library::new(inner) }.unwrap(), |replies| {
+        compose_apple_services(
+            NoNetwork(replies.clone()),
+            replies.clone(),
+            Some(life_hooks),
+            None,
+        )
+        .with_secrets(NativeSecretBackend::new(granted))
+        .with_files(NativeFileBackend::new(
+            folders,
+            Arc::new(DirAssetBackend::new(None)),
+            picker_c,
+            replies,
+        ))
+    });
+
+    // 1. Single call drop cancels ONLY that prompt/picker request.
+    let call_prompt = carrier.ask(
+        "hold_prompt",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    let call_picker = carrier.ask(
+        "hold_picker",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    let (op1, req_prompt) = prompt_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op1_pick, req_pick) = pick_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(op1, op1_pick);
+    carrier.drop_call(call_prompt);
+    let wait_until = std::time::Instant::now() + Duration::from_secs(3);
+    while !auth_secrets.cancelled_scopes().contains(&(op1, req_prompt)) {
+        assert!(
+            std::time::Instant::now() < wait_until,
+            "prompt cancel not delivered on drop_call"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        picker.cancelled_scopes().is_empty(),
+        "dropping prompt call must not cancel sibling picker call"
+    );
+    carrier.drop_call(call_picker);
+    let wait_until = std::time::Instant::now() + Duration::from_secs(3);
+    while !picker.cancelled_scopes().contains(&(op1, req_pick)) {
+        assert!(
+            std::time::Instant::now() < wait_until,
+            "picker cancel not delivered on drop_call"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    // 2. Account change (reset) cancels prompts, pickers, leases, watchers, timers, and finish tasks,
+    //    and a fresh opening works cleanly afterwards including receiving new OS life events.
+    let (res_tx, res_rx) = mpsc::channel();
+    let (pr_tx, pr_rx) = mpsc::channel();
+    let (pk_tx, pk_rx) = mpsc::channel();
+    carrier.ask(
+        "hold_resources",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = res_tx.send(a);
+        },
+    );
+    carrier.ask(
+        "hold_prompt",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = pr_tx.send(a);
+        },
+    );
+    carrier.ask(
+        "hold_picker",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = pk_tx.send(a);
+        },
+    );
+    let task1 = task_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op_r1, _) = prompt_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op_p1, _) = pick_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(op_r1, op_p1);
+
+    carrier.reset("the account changed");
+    assert!(
+        res_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .is_err()
+    );
+    assert!(pr_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
+    assert!(pk_rx.recv_timeout(Duration::from_secs(3)).unwrap().is_err());
+    assert!(auth_secrets.cancelled_scopes().contains(&(op_r1, 0)));
+    assert!(picker.cancelled_scopes().contains(&(op_p1, 0)));
+    assert!(ended_tasks.lock().unwrap().contains(&task1));
+    assert!(released_leases.lock().unwrap().contains(&100));
+
+    // Fresh opening after account change still receives OS life events, timers, leases, and watches.
+    let (fresh_tx, fresh_rx) = mpsc::channel();
+    carrier.ask(
+        "probe_fresh",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = fresh_tx.send(a);
+        },
+    );
+    // Deliver a life event once the new opening is running.
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let fresh_ans = loop {
+        carrier.push_life(LifeEvent {
+            kind: abi::life_kind::BACKGROUND,
+            task_id: 0,
+        });
+        if let Ok(ans) = fresh_rx.recv_timeout(Duration::from_millis(20)) {
+            break ans.unwrap();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fresh opening did not receive life event"
+        );
+    };
+    assert_eq!(
+        Value::from_bytes(fresh_ans.bytes()).unwrap().as_str(),
+        Some("fresh:watch=true:life=Some(Background)")
+    );
+
+    // 3. Library failure (panic) cancels and releases every active resource, then reopens cleanly.
+    carrier.ask(
+        "hold_resources",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    carrier.ask(
+        "hold_prompt",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    carrier.ask(
+        "hold_picker",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    let task_crash = task_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op_crash, _) = prompt_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op_crash_p, _) = pick_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(op_crash, op_crash_p);
+    let (crash_tx, crash_rx) = mpsc::channel();
+    carrier.ask(
+        "fail_panic",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = crash_tx.send(a);
+        },
+    );
+    assert!(
+        crash_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .is_err()
+    );
+    assert!(auth_secrets.cancelled_scopes().contains(&(op_crash, 0)));
+    assert!(picker.cancelled_scopes().contains(&(op_crash, 0)));
+    assert!(ended_tasks.lock().unwrap().contains(&task_crash));
+    assert!(released_leases.lock().unwrap().contains(&102));
+
+    // Reopen after failure and verify timers, watches, leases, and life events still work.
+    let (re_tx, re_rx) = mpsc::channel();
+    carrier.ask(
+        "probe_fresh",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        move |a| {
+            let _ = re_tx.send(a);
+        },
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let re_ans = loop {
+        carrier.push_life(LifeEvent {
+            kind: abi::life_kind::MEMORY_WARNING,
+            task_id: 0,
+        });
+        if let Ok(ans) = re_rx.recv_timeout(Duration::from_millis(20)) {
+            break ans.unwrap();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "reopened opening missed life event"
+        );
+    };
+    assert_eq!(
+        Value::from_bytes(re_ans.bytes()).unwrap().as_str(),
+        Some("fresh:watch=true:life=Some(MemoryWarning)")
+    );
+
+    // 4. Session close cancels active prompt, picker, lease, watcher, timer, and finish task cleanly.
+    carrier.ask(
+        "hold_resources",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    carrier.ask(
+        "hold_prompt",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    carrier.ask(
+        "hold_picker",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    let task2 = task_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op2, _) = prompt_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (op2_p, _) = pick_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(op2, op2_p);
+    assert_ne!(op2, op1);
+
+    carrier.close();
+    assert!(auth_secrets.cancelled_scopes().contains(&(op2, 0)));
+    assert!(picker.cancelled_scopes().contains(&(op2, 0)));
+    assert!(ended_tasks.lock().unwrap().contains(&task2));
+    assert!(released_leases.lock().unwrap().contains(&104));
+}
+
+#[test]
+fn apple_life_backend_drop_ends_active_finish_tasks() {
+    use exact_library_session::services::LifeBackend;
+    use exact_library_session::{Request, ServiceOp};
+
+    struct SkipCloseOpening {
+        life: AppleLifeBackend,
+        replies: Replies,
+    }
+    impl Services for SkipCloseOpening {
+        fn send(&mut self, _: Token, _: Request) {}
+        fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+        fn clock(&mut self) -> Option<exact_library_session::ClockSample> {
+            None
+        }
+        fn service(&mut self, op: ServiceOp) {
+            if let ServiceOp::LifeBeginTask { token, name } = op {
+                self.life.begin_task(token, name, &self.replies);
+            }
+        }
+    }
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    let ended_c = ended.clone();
+    let hooks = AppleLifeHooks {
+        begin_task: Some(Arc::new(move |_, _| {
+            let _ = started_tx.send(77u64);
+            Ok((77, Some(20_000)))
+        })),
+        end_task: Some(Arc::new(move |id| ended_c.lock().unwrap().push(id))),
+    };
+    let inner: &'static abi::Library =
+        Box::leak(Box::new(exact_app::__private::library::<LifecycleApp>(
+            exact_app::__private::exports(&["hold_task_only"]),
+            &[],
+        )));
+    let carrier = Carrier::start(unsafe { Library::new(inner) }.unwrap(), move |replies| {
+        SkipCloseOpening {
+            life: AppleLifeBackend::new(hooks),
+            replies,
+        }
+    });
+    carrier.ask(
+        "hold_task_only",
+        Value::list(vec![]).to_bytes(),
+        vec![],
+        |_| {},
+    );
+    assert_eq!(started_rx.recv_timeout(Duration::from_secs(3)).unwrap(), 77);
+    assert!(ended.lock().unwrap().is_empty());
+    // Closing the carrier drops `AppleLifeBackend` without calling `LifeBackend::close_opening`.
+    carrier.close();
+    assert_eq!(*ended.lock().unwrap(), vec![77]);
 }

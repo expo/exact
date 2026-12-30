@@ -19,10 +19,10 @@ pub use c::c_headers;
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
 pub use desktop::{
-    build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
+    DesktopAppCode, EXPORT as DESKTOP_EXPORT, build_shared, check_desktop, library_file, uses_any,
 };
-pub use host_test::{build_host_library, BuiltHostLibrary};
-pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
+pub use host_test::{BuiltHostLibrary, build_host_library};
+pub use kotlin::{KotlinDevCompiler, check_kotlin_tools, check_kotlin_wasm_tools};
 
 use oxc_allocator::Allocator;
 use oxc_parser::Parser as OxcParser;
@@ -667,6 +667,7 @@ pub fn has_background_tasks(manifest: &serde_json::Value) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServicesNeed {
     pub timers: bool,
+    pub life: bool,
     pub secrets: bool,
     pub files: bool,
     pub background: bool,
@@ -674,7 +675,7 @@ pub struct ServicesNeed {
 
 impl ServicesNeed {
     pub const fn any(self) -> bool {
-        self.timers || self.secrets || self.files || self.background
+        self.timers || self.life || self.secrets || self.files || self.background
     }
 }
 
@@ -694,6 +695,12 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
         || text.contains("timeout")
         || text.contains("EXACT_TIMER_SET")
         || text.contains("TIMER_SET");
+    let life = has_cargo
+        || text.contains("life::")
+        || text.contains("exact_app::life")
+        || text.contains("life()")
+        || text.contains("EXACT_LIFE")
+        || text.contains("LIFE_BEGIN_TASK");
     let files = has_cargo
         || has_assets
         || background
@@ -704,6 +711,7 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
         || text.contains("FILE_PRIVATE");
     ServicesNeed {
         timers,
+        life,
         secrets,
         files,
         background,

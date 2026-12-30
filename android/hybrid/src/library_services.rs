@@ -7,18 +7,36 @@
 //! `inotify` watcher, and WorkManager headless background execution.
 
 use exact_library_session::{
-    abi,
-    background::{run_background_task, BackgroundCancel},
+    Answer, BgReply, BgRequest, Library, LifeEvent, Replies, ServiceError, ServiceReply, Services,
+    Token, abi,
+    background::{BackgroundCancel, run_background_task},
     services::{BackgroundBackend, LifeBackend, ServiceBundle},
-    Answer, BgReply, BgRequest, Library, Replies, ServiceError, ServiceReply, Services, Token,
 };
 use exact_plan::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Thread-safe handle returned to Kotlin (`LibraryServicesHost`) for delivering OS lifecycle
+/// events (`onStart`, `onStop`, `onTrimMemory`) without aliasing `&mut Session`.
+pub struct LifePusher {
+    targets: Arc<Mutex<Vec<Replies>>>,
+}
+
+impl LifePusher {
+    pub fn new(targets: Arc<Mutex<Vec<Replies>>>) -> Self {
+        Self { targets }
+    }
+
+    pub fn push(&self, event: LifeEvent) {
+        let list = self.targets.lock().unwrap_or_else(|e| e.into_inner());
+        for replies in list.iter() {
+            replies.push_life(None, event);
+        }
+    }
+}
+
 /// Exact table refusal sentence for `life::begin_background_task` on Android 12+.
-pub const ANDROID_BEGIN_BG_TASK_REFUSAL: &str =
-    "Android 12+ has no silent equivalent to UIApplication.beginBackgroundTask; schedule a WorkManager task through exact_app::background or use a foreground service for user-visible work.";
+pub const ANDROID_BEGIN_BG_TASK_REFUSAL: &str = "Android 12+ has no silent equivalent to UIApplication.beginBackgroundTask; schedule a WorkManager task through exact_app::background or use a foreground service for user-visible work.";
 
 /// Android lifecycle backend: lifecycle transitions arrive through `Libraries::push_life`;
 /// `begin_background_task` is explicitly refused with WorkManager / foreground-service guidance.
@@ -218,6 +236,7 @@ pub fn compose_android_services<H: Services>(
 #[cfg(any(
     test,
     exact_app_timers,
+    exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
     exact_app_background

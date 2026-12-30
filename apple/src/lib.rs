@@ -1406,6 +1406,7 @@ mod library_http;
         exact_app_library,
         any(
             exact_app_timers,
+            exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
             exact_app_background

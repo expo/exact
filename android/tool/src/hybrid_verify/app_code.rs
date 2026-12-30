@@ -1,13 +1,13 @@
 //! APK verification for compiled Rust app code (`libexact_app_code.so`, LLP 1279).
 
-use super::{collection, delivery, native, HybridTools, HybridVerifyOptions, HYBRID_LIB};
+use super::{HYBRID_LIB, HybridTools, HybridVerifyOptions, collection, delivery, native};
+use crate::Result;
 use crate::app_code::{
-    self, DEV_CLASS, EXPORT, JNI_EXPORTS, JNI_EXPORT_PREFIX, KOTLIN_DEV_CLASS, LIB, NATIVE_CLASS,
+    self, DEV_CLASS, EXPORT, JNI_EXPORT_PREFIX, JNI_EXPORTS, KOTLIN_DEV_CLASS, LIB, NATIVE_CLASS,
     STUB_CLASS,
 };
 use crate::game::check_needed;
 use crate::verify;
-use crate::Result;
 use exact_plan::Plan;
 use std::collections::{HashMap, HashSet};
 
@@ -32,17 +32,23 @@ pub(super) fn check(
             "app directory has compiled app code but APK is missing {LIB}; rebuild the APK");
         reject_if!(dex.contains(NATIVE_CLASS) =>
             "APK without compiled app code leaked {NATIVE_CLASS} in DEX (violates P9)");
+        reject_if!(dex.contains("exact.android.LibraryServicesNative") =>
+            "APK without compiled app code leaked exact.android.LibraryServicesNative in DEX (violates P9)");
+        reject_if!(dex.contains("exact.android.LibraryServicesStubKt") =>
+            "DEX leaked compile-only exact.android.LibraryServicesStubKt");
         reject_if!(dex.contains("exact.app.JniBridge") =>
             "APK without app.kt leaked exact.app.JniBridge in DEX (violates P9)");
         reject_if!(dex.contains(KOTLIN_DEV_CLASS) =>
             "APK without app.kt leaked {KOTLIN_DEV_CLASS} in DEX (violates P9)");
         reject_if!(dex.contains(STUB_CLASS) =>
             "DEX leaked compile-only {STUB_CLASS}");
-        if let Some(leaked) = android_exports
-            .iter()
-            .find(|&&sym| sym.starts_with(JNI_EXPORT_PREFIX))
-        {
-            bail!("APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
+        if let Some(leaked) = android_exports.iter().find(|&&sym| {
+            sym.starts_with(JNI_EXPORT_PREFIX)
+                || sym.starts_with("Java_exact_android_LibraryServicesNative_")
+        }) {
+            bail!(
+                "APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)"
+            );
         }
         return Ok(None);
     };
@@ -181,14 +187,18 @@ mod tests {
         );
 
         let leaked_jni = HashSet::from(["Java_exact_android_AppCodeNative_install"]);
-        assert!(check(&options, &plan, &empty, &no_dex, &leaked_jni, &tools)
-            .unwrap_err()
-            .contains("violates P9"));
+        assert!(
+            check(&options, &plan, &empty, &no_dex, &leaked_jni, &tools)
+                .unwrap_err()
+                .contains("violates P9")
+        );
 
         let dev = HashSet::from([DEV_CLASS.to_owned()]);
-        assert!(check(&options, &plan, &empty, &dev, &no_exports, &tools)
-            .unwrap_err()
-            .contains("development build"));
+        assert!(
+            check(&options, &plan, &empty, &dev, &no_exports, &tools)
+                .unwrap_err()
+                .contains("development build")
+        );
         let shared = HybridVerifyOptions {
             app_dir: options.app_dir.clone(),
             host_dev: true,
@@ -214,9 +224,11 @@ mod tests {
             check(&options, &unused_plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
             None
         );
-        assert!(check(&options, &plan, &empty, &no_dex, &no_exports, &tools)
-            .unwrap_err()
-            .contains("missing"));
+        assert!(
+            check(&options, &plan, &empty, &no_dex, &no_exports, &tools)
+                .unwrap_err()
+                .contains("missing")
+        );
 
         let with_lib = HashMap::from([(LIB, &b"elf"[..])]);
         let with_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
@@ -227,32 +239,36 @@ mod tests {
         );
         // Non-Kotlin APK must not carry the Kotlin DEX loader class (P9).
         let leaked_kt_dev = HashSet::from([NATIVE_CLASS.to_owned(), KOTLIN_DEV_CLASS.to_owned()]);
-        assert!(check(
-            &options,
-            &plan,
-            &with_lib,
-            &leaked_kt_dev,
-            &with_jni,
-            &tools
-        )
-        .unwrap_err()
-        .contains("violates P9"));
+        assert!(
+            check(
+                &options,
+                &plan,
+                &with_lib,
+                &leaked_kt_dev,
+                &with_jni,
+                &tools
+            )
+            .unwrap_err()
+            .contains("violates P9")
+        );
 
         // Extra symbol leaked by libexact_app_code.so is refused.
         let bad_exports = FakeTools {
             needed: tools.needed.clone(),
             exported: "exact_app_libraries T 0 0\nexact_library_app T 0 0\n".into(),
         };
-        assert!(check(
-            &options,
-            &plan,
-            &with_lib,
-            &with_dex,
-            &with_jni,
-            &bad_exports
-        )
-        .unwrap_err()
-        .contains("expected"));
+        assert!(
+            check(
+                &options,
+                &plan,
+                &with_lib,
+                &with_dex,
+                &with_jni,
+                &bad_exports
+            )
+            .unwrap_err()
+            .contains("expected")
+        );
 
         // Kotlin APK must keep JniBridge, JniSession, and ExactAppEntry past R8.
         std::fs::remove_file(dir.path().join("app.rs")).unwrap();

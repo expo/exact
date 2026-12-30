@@ -14,6 +14,7 @@ bench = false
 http = ["dep:exact-grants", "dep:exact-service-authority", "dep:exact-service-http"]
 host-load = ["dep:libloading"]
 timers = ["dep:exact-service-timers"]
+life = []
 secrets = ["dep:exact-service-secrets"]
 files = ["dep:exact-service-files"]
 background = ["dep:exact-pkg-background"]

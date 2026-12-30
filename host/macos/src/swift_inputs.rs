@@ -1,4 +1,4 @@
-use super::{root, strings, Path, PathBuf, SelectedPlan, HOST_SOURCES};
+use super::{HOST_SOURCES, Path, PathBuf, SelectedPlan, root, strings};
 
 pub(super) fn swift_imports(work: &Path) -> Vec<String> {
     strings(&[
@@ -192,9 +192,11 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     let ibex_http =
         s.archive_plan.app_http && (s.archive_plan.ibex_carrier || !s.archive_plan.app_code);
     let library_http = s.archive_plan.app_http && s.archive_plan.app_code;
+    let library_services = s.archive_plan.app_code && s.archive_plan.app_services.any();
     for (enabled, name) in [
         (ibex_http, "HttpSender"),
         (library_http, "LibraryHttp"),
+        (library_services, "LibraryServices"),
         (s.archive_plan.app_upload, "HttpUpload"),
         (s.archive_plan.app_download, "HttpDownload"),
     ] {
@@ -210,7 +212,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
 
 #[test]
 fn only_a_named_sound_can_supply_playback_levels() {
-    use crate::{admit_plan, select::select_for_plan, MacosAppConfig};
+    use crate::{MacosAppConfig, admit_plan, select::select_for_plan};
     use exact_module_schema::local::media::PACKAGE_ID;
     use std::fs;
 
@@ -265,10 +267,12 @@ component App:
         };
         let admission = admit_plan(&plan, app, false);
         if id == "missing" {
-            assert!(admission
-                .unwrap_err()
-                .iter()
-                .any(|r| r.message.contains("playbackLevel needs a sound")));
+            assert!(
+                admission
+                    .unwrap_err()
+                    .iter()
+                    .any(|r| r.message.contains("playbackLevel needs a sound"))
+            );
             continue;
         }
         admission.unwrap();
@@ -282,9 +286,11 @@ component App:
         );
         let config = MacosAppConfig::defaults_for("Note");
         let shared = super::select::dynamic_dev_selection(&config.minimum_os);
-        assert!(!host_sources(&shared, app, false)
-            .iter()
-            .any(|p| p.ends_with("AudioLevel.swift")));
+        assert!(
+            !host_sources(&shared, app, false)
+                .iter()
+                .any(|p| p.ends_with("AudioLevel.swift"))
+        );
         #[cfg(target_os = "macos")]
         super::tests::typecheck_sources(
             &config,
@@ -296,7 +302,7 @@ component App:
 
 #[test]
 fn only_a_poster_links_the_video_image_and_its_overlay() {
-    use crate::{build::emit_links, select::select_for_plan, MacosAppConfig};
+    use crate::{MacosAppConfig, build::emit_links, select::select_for_plan};
 
     let config = MacosAppConfig::defaults_for("Film");
     for (props, poster, overlay) in [

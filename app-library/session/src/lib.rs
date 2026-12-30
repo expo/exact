@@ -16,6 +16,7 @@ use std::{
 #[cfg(any(
     test,
     feature = "timers",
+    feature = "life",
     feature = "secrets",
     feature = "files",
     feature = "background"
@@ -26,6 +27,7 @@ pub mod network;
 #[cfg(any(
     test,
     feature = "timers",
+    feature = "life",
     feature = "secrets",
     feature = "files",
     feature = "background"
@@ -86,6 +88,31 @@ impl AppLibraries {
             length => std::slice::from_raw_parts(self.sources.data, length),
         };
         std::str::from_utf8(sources).map_err(|e| e.to_string())
+    }
+
+    /// Opens the library in `self` that exports `source`, returning it alongside the app's grants.
+    ///
+    /// # Safety
+    /// `self` was created by the build's `entry.c` or [`Self::linked`].
+    pub unsafe fn open_source(
+        &self,
+        platform: &abi::Platform,
+        source: &str,
+    ) -> Result<(Library, String), String> {
+        if self.entries.is_null() || self.count == 0 {
+            return Err("no compiled app libraries are linked".into());
+        }
+        let grants = self.grants_str()?.to_owned();
+        let entries = std::slice::from_raw_parts(self.entries, self.count);
+        for &entry in entries {
+            let lib = Library::new(entry(platform))?;
+            if lib.sources().any(|name| name == source) {
+                return Ok((lib, grants));
+            }
+        }
+        Err(format!(
+            "background handler `{source}` is not exported by any compiled library"
+        ))
     }
 }
 

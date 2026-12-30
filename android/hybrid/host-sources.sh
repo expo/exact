@@ -32,6 +32,12 @@ for f in "$host_dir"/*.kt; do
                 f="$host_dir/appcode/LibraryHttp.kt"
             fi
             ;;
+        LibraryServicesStub.kt)
+            if [ "${has_library_services:-0}" = 1 ]; then
+                [ "${app_code_background:-0}" = 0 ] || set -- "$@" "$host_dir/appcode/LibraryBackgroundService.kt"
+                f="$host_dir/appcode/LibraryServices.kt"
+            fi
+            ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \

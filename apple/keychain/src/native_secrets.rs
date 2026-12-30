@@ -17,10 +17,21 @@ type CFIndex = isize;
 const UTF8: u32 = 0x0800_0100;
 const SUCCESS: i32 = 0;
 
-/// Optional platform hook that creates a retained `LAContext` configured with custom
-/// `localizedReason` prompt words (released via `CFRelease` when dropped).
-pub type LaContextFactory =
-    Arc<dyn Fn(UnlockPolicy, Option<&str>) -> Result<*const c_void, SecretError> + Send + Sync>;
+/// Per-session platform hook that creates retained `LAContext` instances configured with custom
+/// `localizedReason` prompt words (released via `CFRelease` when dropped) and invalidates active
+/// contexts when a call drops, the opening closes, or the session ends.
+pub trait LaAuthHost: Send + Sync {
+    fn make_context(
+        &self,
+        opening: u64,
+        request: u64,
+        policy: UnlockPolicy,
+        prompt: Option<&str>,
+    ) -> Result<*const c_void, SecretError>;
+
+    fn cancel_request(&self, opening: u64, request: u64);
+    fn cancel_opening(&self, opening: u64);
+}
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
@@ -184,19 +195,19 @@ pub(crate) fn map_os_status(status: i32, op: &str) -> SecretError {
 pub struct AppleNativeSecretStore {
     service: String,
     default_access_group: Option<String>,
-    la_factory: Option<LaContextFactory>,
+    la_host: Option<Arc<dyn LaAuthHost>>,
 }
 
 impl AppleNativeSecretStore {
     pub fn new(
         service: impl Into<String>,
         default_access_group: Option<String>,
-        la_factory: Option<LaContextFactory>,
+        la_host: Option<Arc<dyn LaAuthHost>>,
     ) -> Self {
         Self {
             service: service.into(),
             default_access_group,
-            la_factory,
+            la_host,
         }
     }
 
@@ -211,8 +222,10 @@ impl AppleNativeSecretStore {
         if options.unlock == UnlockPolicy::None && options.prompt.is_none() {
             return Ok(None);
         }
-        if let Some(factory) = &self.la_factory {
-            let ptr = factory(options.unlock, options.prompt.as_deref())?;
+        if let Some(host) = &self.la_host {
+            let (opening, request) = options.scope;
+            let ptr =
+                host.make_context(opening, request, options.unlock, options.prompt.as_deref())?;
             if !ptr.is_null() {
                 return Ok(Some(Owned(ptr)));
             }
@@ -372,6 +385,18 @@ impl NativeSecretStore for AppleNativeSecretStore {
             Ok(())
         } else {
             Err(map_os_status(st, "SecItemDelete"))
+        }
+    }
+
+    fn cancel_request(&self, opening: u64, request: u64) {
+        if let Some(host) = &self.la_host {
+            host.cancel_request(opening, request);
+        }
+    }
+
+    fn cancel_opening(&self, opening: u64) {
+        if let Some(host) = &self.la_host {
+            host.cancel_opening(opening);
         }
     }
 }

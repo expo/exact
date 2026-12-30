@@ -3,11 +3,12 @@
 //! A release links it.
 use super::*;
 use exact_library_build::{
-    apple_target, apple_triple, grants, lock_work, run, write_entry, xcrun_sdk_path, Built,
-    CrateType, Package, WorkLock,
+    Built, CrateType, Package, WorkLock, apple_target, apple_triple, grants, lock_work, run,
+    write_entry, xcrun_sdk_path,
 };
 pub use exact_library_build::{
-    capabilities, check_sources, detect, detect_for, direct, file, sends, sources, Host, Language,
+    Host, Language, capabilities, check_sources, detect, detect_for, direct, file, sends,
+    services_need, sources,
 };
 use std::{process::Command, result::Result};
 
@@ -24,7 +25,8 @@ pub fn standalone(file: &str) -> String {
 
 pub fn ios_standalone(file: &str) -> String {
     format!(
-        "An app with {file} needs a standalone iOS build with the direct profile. Build from source without a host pack. {} Add `--release` for an unsigned release.", exact_apple_stamp::classify::STANDALONE_BUILD
+        "An app with {file} needs a standalone iOS build with the direct profile. Build from source without a host pack. {} Add `--release` for an unsigned release.",
+        exact_apple_stamp::classify::STANDALONE_BUILD
     )
 }
 
@@ -49,7 +51,9 @@ pub fn no_canvas(file: &str) -> String {
 }
 
 pub fn no_press(file: &str) -> String {
-    format!("Export the source that `press` in live_activities names from app.ts. {file} cannot answer it yet.")
+    format!(
+        "Export the source that `press` in live_activities names from app.ts. {file} cannot answer it yet."
+    )
 }
 
 pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
@@ -89,13 +93,13 @@ pub fn file_name_in(app: &Path) -> &'static str {
         .map_or("app.rs", |(lang, _)| lang.file_name())
 }
 
-pub const HEADER: &str =
-    "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
+pub const HEADER: &str = "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
 /// A statically linked build calls the entry that is linked into it.
 pub const LINKED: &str = r#"let hasAppCode = true
+func loadAppCodeLibraries() -> UnsafeRawPointer? { exact_app_libraries() }
 func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
-  exact_app_libraries_install(worker, exact_app_libraries())
+  exact_app_libraries_install(worker, loadAppCodeLibraries())
 }
 "#;
 
@@ -103,19 +107,24 @@ func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
 /// without compiled app code has no such file.
 pub const LOADED: &str = r#"private let appCode = Bundle.main.privateFrameworksPath.map { $0 + "/AppCode.dylib" }
 let hasAppCode = appCode.map(FileManager.default.fileExists(atPath:)) ?? false
-func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
-  guard hasAppCode, let appCode else { return true }
+func loadAppCodeLibraries() -> UnsafeRawPointer? {
+  guard hasAppCode, let appCode else { return nil }
   typealias Entry = @convention(c) () -> UnsafeRawPointer?
   guard let library = dlopen(appCode, RTLD_NOW), let entry = dlsym(library, "exact_app_libraries")
   else {
     fputs("exact: \(dlerror().map { String(cString: $0) } ?? "AppCode.dylib has no entry")\n", stderr)
-    return false
+    return nil
   }
-  return exact_app_libraries_install(worker, unsafeBitCast(entry, to: Entry.self)())
+  return unsafeBitCast(entry, to: Entry.self)()
+}
+func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
+  guard hasAppCode else { return true }
+  guard let libs = loadAppCodeLibraries() else { return false }
+  return exact_app_libraries_install(worker, libs)
 }
 "#;
 
-pub const NONE: &str = "let hasAppCode = false\n@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
+pub const NONE: &str = "let hasAppCode = false\n@inline(__always) func loadAppCodeLibraries() -> UnsafeRawPointer? { nil }\n@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
 
 /// Refuses iOS combinations that compiled app code cannot run yet, and returns its exported source
 /// names.

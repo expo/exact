@@ -1,8 +1,8 @@
 #![cfg(feature = "ibex-carrier")]
 
 use exact_apple_session::ibex_carrier::{
-    exact_ibex_carrier_call, exact_ibex_carrier_create, exact_ibex_carrier_error,
-    exact_ibex_carrier_free, exact_ibex_carrier_pump_session, AppleIbexCarrier,
+    AppleIbexCarrier, exact_ibex_carrier_call, exact_ibex_carrier_create, exact_ibex_carrier_error,
+    exact_ibex_carrier_free, exact_ibex_carrier_pump_session,
 };
 #[cfg(exact_update_script)]
 use exact_apple_session::update_script;
@@ -132,7 +132,7 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
 
 #[test]
 fn ibex_carrier_pumps_session_app_calls_end_to_end() {
-    use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
+    use exact_apple_session::{DEFAULT_VIEWPORT, Session, core_engine};
     use exact_engine_api::Platform;
     use exact_scene::Metrics;
 
@@ -190,7 +190,7 @@ fn ibex_carrier_pumps_session_app_calls_end_to_end() {
 #[cfg(target_os = "macos")]
 #[test]
 fn swift_ibex_carrier_host_runs_real_app_ts_off_main_thread() {
-    use std::ffi::{c_char, c_void, CString};
+    use std::ffi::{CString, c_char, c_void};
     use std::{fs, path::Path, process::Command};
 
     extern "C" {
@@ -244,6 +244,8 @@ void exact_mac_calls_close(void *);\n",
             "import Foundation\n\
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
 func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n\
+func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
+func closeLibraryServices(_ services: AnyObject?) {}\n\
 func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\
 let hasAppCode = false\n\
 func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n\
@@ -536,7 +538,7 @@ export function formatCount(count: number): { label: string } {
 
 #[cfg(any(target_os = "macos", feature = "app-modules"))]
 fn worker_session(plan: &[u8]) -> exact_apple_session::Session {
-    use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
+    use exact_apple_session::{DEFAULT_VIEWPORT, Session, core_engine};
     use exact_engine_api::Platform;
     use exact_scene::Metrics;
 
@@ -558,11 +560,11 @@ fn worker_session(plan: &[u8]) -> exact_apple_session::Session {
 #[test]
 fn mac_worker_wakes_the_owner_and_delivers_a_typed_reply() {
     use exact_apple_session::{
+        Session,
         mac_calls::{
             exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump,
             exact_mac_calls_start,
         },
-        Session,
     };
     use std::{ffi::c_void, sync::mpsc, thread, time::Duration};
 
@@ -631,17 +633,19 @@ fn mac_worker_wakes_the_owner_and_delivers_a_typed_reply() {
     result.expect("invalid bytecode must not count as a healthy launch");
     let mut snapshot = exact_scene::Snapshot::default();
     snapshot.apply(&session.take().unwrap()).unwrap();
-    assert!(snapshot
-        .tables()
-        .sides
-        .texts
-        .values()
-        .any(|(_, s)| s == "Count: 10"));
+    assert!(
+        snapshot
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, s)| s == "Count: 10")
+    );
 }
 
 #[cfg(feature = "app-modules")]
 mod native {
-    use exact_apple_session::{app_modules::exact_app_modules_take, Session};
+    use exact_apple_session::{Session, app_modules::exact_app_modules_take};
     use std::ffi::c_void;
 
     type Starts = Vec<(u64, Vec<u8>)>;
@@ -681,7 +685,7 @@ mod native {
 fn swift_refusals_expose_only_public_codes_and_adapter_messages_to_contract() {
     use exact_apple_session::app_modules::exact_app_modules_reply;
     use exact_engine_api::Acknowledgement;
-    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use exact_plan::{SourcesId, builder::PlanBuilder};
 
     let source = r#"
 component App:
@@ -757,7 +761,7 @@ component App:
 fn a_sample_starts_its_wait_on_arrival_and_shows_the_timer_that_closes_its_stream() {
     use exact_apple_session::app_modules::exact_app_modules_publish;
     use exact_engine_api::{Acknowledgement, Deadlines, Engine, Verdict};
-    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use exact_plan::{SourcesId, builder::PlanBuilder};
     use std::{cell::Cell, rc::Rc};
 
     let source = r#"
@@ -850,7 +854,7 @@ component App:
 fn a_refresh_ends_the_shared_call_of_a_stream_as_it_starts_the_next() {
     use exact_apple_session::app_modules::exact_app_modules_publish;
     use exact_engine_api::{Acknowledgement, Deadlines, Verdict};
-    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use exact_plan::{SourcesId, builder::PlanBuilder};
     use std::{cell::Cell, rc::Rc};
 
     let source = r#"
@@ -908,7 +912,7 @@ fn nested_imports_finish_while_the_scene_and_ordinary_replies_wait() {
         },
     };
     use exact_engine_api::{Acknowledgement, Engine};
-    use exact_plan::{builder::PlanBuilder, TypeKind};
+    use exact_plan::{TypeKind, builder::PlanBuilder};
     use native::{raw, take};
     use std::{ffi::c_void, ptr::null_mut, sync::mpsc, time::Duration};
 
@@ -1032,12 +1036,14 @@ export async function write() {
     // close clears the Swift handle. A late wake must never use the freed address.
     assert!(!unsafe { exact_mac_calls_transfer(null_mut(), raw(&mut session)) });
     snapshot.apply(&session.take().unwrap()).unwrap();
-    assert!(snapshot
-        .tables()
-        .sides
-        .texts
-        .values()
-        .any(|(_, text)| text == "Saved: 21"));
+    assert!(
+        snapshot
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, text)| text == "Saved: 21")
+    );
 }
 
 #[cfg(feature = "app-modules")]
@@ -1048,7 +1054,7 @@ fn background_local_calls_support_concurrent_promises_errors_and_cancellation() 
         exact_ibex_local_bridge_complete, exact_ibex_local_bridge_create,
         exact_ibex_local_bridge_free,
     };
-    use exact_plan::{builder::PlanBuilder, TypeKind};
+    use exact_plan::{TypeKind, builder::PlanBuilder};
     use std::ffi::c_void;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1385,12 +1391,14 @@ fn identical_activations_reach_only_the_bound_session() {
     assert!(send(c"notificationclick", answer));
     assert!(send(c"notificationclick", answer));
     scene.apply(&session.take().unwrap()).unwrap();
-    assert!(scene
-        .tables()
-        .sides
-        .texts
-        .values()
-        .any(|(_, text)| text == "gateVisitorHerereplyyes{}gateVisitorHerereplyyes{}"));
+    assert!(
+        scene
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, text)| text == "gateVisitorHerereplyyes{}gateVisitorHerereplyyes{}")
+    );
     assert!(peer.engine().unwrap().next_turn_index() < session.engine().unwrap().next_turn_index());
 
     // A handler that ignores the event needs no payload.
@@ -1468,12 +1476,14 @@ fn reminder_show_runs_only_in_view_and_never_as_an_activation() {
         .unwrap();
     assert!(send(&mut session, false));
     scene.apply(&session.take().unwrap()).unwrap();
-    assert!(scene
-        .tables()
-        .sides
-        .texts
-        .values()
-        .any(|(_, text)| text == "gateVisitorHere{}"));
+    assert!(
+        scene
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, text)| text == "gateVisitorHere{}")
+    );
 }
 
 #[cfg(feature = "app-modules")]
