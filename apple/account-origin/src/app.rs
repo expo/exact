@@ -32,6 +32,9 @@ pub(crate) struct App {
 
 struct Worker {
     scope: Scope,
+    // A callback may briefly hold the sender. Only this worker owns the login.
+    #[cfg(feature = "account-sockets")]
+    _login: Arc<()>,
     inbox: Arc<Inbox>,
     #[cfg(not(feature = "account-actor"))]
     sender: mpsc::Sender<Work>,
@@ -212,6 +215,10 @@ impl App {
             let sender = Arc::new(sender);
             #[cfg(feature = "account-actor")]
             let worker = Arc::downgrade(&sender);
+            #[cfg(feature = "account-sockets")]
+            let login = Arc::new(());
+            #[cfg(feature = "account-sockets")]
+            let sockets = sockets::Connections::new(Arc::downgrade(&login));
             let (plan, script) = (self.plan.clone(), self.script.clone());
             let _ = std::thread::Builder::new().spawn(move || {
                 let carrier = IbexAppCarrier::from_plan(
@@ -226,6 +233,10 @@ impl App {
                 let mut carrier = carrier;
                 #[cfg(feature = "account-actor")]
                 let mut actor = actor::Actor::default();
+                #[cfg(feature = "account-sockets")]
+                {
+                    actor.sockets = sockets;
+                }
                 loop {
                     #[cfg(feature = "account-actor")]
                     let work = actor.next(&receiver);
@@ -266,6 +277,8 @@ impl App {
             });
             Worker {
                 scope,
+                #[cfg(feature = "account-sockets")]
+                _login: login,
                 inbox,
                 sender,
                 #[cfg(feature = "account-actor")]

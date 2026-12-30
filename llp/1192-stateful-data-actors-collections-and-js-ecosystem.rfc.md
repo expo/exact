@@ -52,7 +52,9 @@ reset action itself belong to the new epoch. The worker checks the issuing
 epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
 The account worker runs timers, socket events and iterator pulls as
-serial turns. Each iterator step waits for the door to commit the previous
+serial turns. When a timer and a queued event are both ready, they alternate.
+The host checks that the login still owns the socket before handing each
+message to the transport. Each iterator step waits for the door to commit the previous
 one on its original ticket under the login lease. The actor owns the
 socket and closes it when its realm ends. Only the handshake visits the
 door. The actor needs a `net.websocket` grant, and the door adds the bearer

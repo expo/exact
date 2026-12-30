@@ -1110,6 +1110,13 @@ fn account_actor_uses_the_sources_in_the_archive() {
 let heard = 0
 let current: WebSocket | undefined
 let n = 0
+function connect(url: string): Promise<void> {{
+  return new Promise<void>((resolve, reject) => {{
+    const socket = new WebSocket(url)
+    socket.onopen = () => resolve()
+    socket.onerror = () => reject(new Error("Connection failed"))
+  }})
+}}
 export async function visit(): Promise<number> {{
   const response = await fetch("{0}/api/me", {{}})
   if (response.status !== 200) return -1
@@ -1117,14 +1124,13 @@ export async function visit(): Promise<number> {{
   if (n === 1) current?.send("check")
   if (n === 2) {{
     if (heard !== 2) return -1
-    await new Promise<void>(resolve => {{
-      const socket = new WebSocket("{public}/public")
-      socket.onopen = () => resolve()
-    }})
+    await connect("{1}/api/me")
+    await connect("{public}/public")
   }}
   return ++n
 }}"#,
-            idp.issuer()
+            idp.issuer(),
+            idp.issuer().replace("http:", "ws:")
         ),
     )
     .unwrap();
@@ -1153,17 +1159,24 @@ export async function visit(): Promise<number> {{
         let (kind, text) = socket::receive(&mut stream).unwrap();
         assert_eq!(kind, socket::TEXT);
         assert!(text == b"next");
+        // The next tap must refresh before sending on this same connection.
+        idp.expire_access();
         socket::send(&mut stream, socket::TEXT, br#"["one","two"]"#).unwrap();
         let (kind, text) = socket::receive(&mut stream).unwrap();
         assert_eq!(kind, socket::TEXT);
         assert!(text == b"check");
+        assert_eq!(idp.refreshes(), 1);
         socket::send(
             &mut stream,
             socket::TEXT,
             format!(r#"["{token}"]"#).as_bytes(),
         )
         .unwrap();
-        // The next socket belongs to the same login but to a different origin.
+        // The provider accepts an upgrade only with a current token.
+        let (mut renewed, key, fresh) = connections.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert!(fresh != token);
+        socket::accept(&mut renewed, &key, "").unwrap();
+        // A different granted origin gets no bearer.
         let (mut stream, _) = other.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(60)))
@@ -1171,10 +1184,15 @@ export async function visit(): Promise<number> {{
         let request = socket::Request::read(&mut stream).unwrap();
         assert!(request.header("Authorization").is_none());
         request.accept(&mut stream, "").unwrap();
-        let (kind, bytes) = socket::receive(&mut stream).unwrap();
-        assert_eq!(kind, socket::CLOSE);
-        assert_eq!(bytes, 1000_u16.to_be_bytes());
-        socket::send(&mut stream, socket::CLOSE, &bytes).unwrap();
+        for mut stream in [renewed, stream] {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            let (kind, bytes) = socket::receive(&mut stream).unwrap();
+            assert_eq!(kind, socket::CLOSE);
+            assert_eq!(bytes, 1000_u16.to_be_bytes());
+            socket::send(&mut stream, socket::CLOSE, &bytes).unwrap();
+        }
     });
     driver.drive(
         &device,

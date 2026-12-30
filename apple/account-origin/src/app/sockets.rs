@@ -26,7 +26,10 @@ impl Drop for Slot {
 }
 
 #[derive(Default)]
-pub(super) struct Connections(BTreeMap<u64, Arc<Slot>>);
+pub(super) struct Connections {
+    slots: BTreeMap<u64, Arc<Slot>>,
+    login: Weak<()>,
+}
 
 pub(crate) struct Opening {
     url: String,
@@ -88,20 +91,27 @@ impl Opening {
 }
 
 impl Connections {
+    pub(super) fn new(login: Weak<()>) -> Self {
+        Self {
+            login,
+            slots: BTreeMap::new(),
+        }
+    }
+
     pub(super) fn clear(&mut self) {
-        self.0.clear();
+        self.slots.clear();
     }
 
     pub(super) fn hear(&mut self, vm: &mut IbexActorRuntime, id: u64, event: SocketEvent) {
         let read = matches!(event, SocketEvent::Message(_));
         if matches!(event, SocketEvent::Closed { .. } | SocketEvent::Failed(_)) {
-            if let Some(slot) = self.0.remove(&id) {
+            if let Some(slot) = self.slots.remove(&id) {
                 slot.0.lock().unwrap().take();
             }
         }
         vm.hear_socket(id, event);
-        if read {
-            if let Some(slot) = self.0.get(&id) {
+        if read && self.login.strong_count() != 0 {
+            if let Some(slot) = self.slots.get(&id) {
                 if let Some(socket) = slot.0.lock().unwrap().as_ref() {
                     socket.read();
                 }
@@ -118,7 +128,7 @@ impl Connections {
         for (id, request) in vm.take_sockets() {
             if let SocketRequest::Open { url, protocols } = request {
                 let Some(queue) = inbox.upgrade() else { return };
-                let slot = self.0.entry(id).or_default();
+                let slot = self.slots.entry(id).or_default();
                 let instance = vm.instance();
                 let worker = worker.clone();
                 let opening = Opening {
@@ -135,13 +145,16 @@ impl Connections {
                 };
                 queue.owe();
                 queue.push(Completion::Open(Box::new(opening)));
-            } else if let Some(slot) = self.0.get(&id) {
+            } else if let Some(slot) = self.slots.get(&id) {
                 let mut live = slot.0.lock().unwrap();
                 if let Some(socket) = live.as_mut() {
+                    if self.login.strong_count() == 0 {
+                        return;
+                    }
                     socket.ask(&request);
                 } else {
                     drop(live);
-                    self.0.remove(&id);
+                    self.slots.remove(&id);
                     if let Some(sender) = worker.upgrade() {
                         let failed =
                             SocketEvent::Failed("The WebSocket closed before it opened".into());

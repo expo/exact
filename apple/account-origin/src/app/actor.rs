@@ -81,19 +81,27 @@ pub(super) struct Actor {
     pending: Vec<(ActorTicket, Job)>,
     owner: Arc<()>,
     #[cfg(feature = "account-sockets")]
-    sockets: sockets::Connections,
+    pub(super) sockets: sockets::Connections,
+    ran_timer: bool,
     caller: Option<(Weak<Inbox>, DoorCapability)>,
 }
 
 impl Actor {
-    pub(super) fn next(&self, receiver: &mpsc::Receiver<Work>) -> Option<Work> {
+    pub(super) fn next(&mut self, receiver: &mpsc::Receiver<Work>) -> Option<Work> {
+        // Alternate while both queues have work. A zero timeout still prefers
+        // an already queued message, and a busy feed can keep one waiting.
+        let ran_timer = std::mem::take(&mut self.ran_timer);
         let Some(wait) = self.vm.as_ref().and_then(IbexActorRuntime::next_timer_ms) else {
             return receiver.recv().ok();
         };
-        match receiver.recv_timeout(std::time::Duration::from_secs_f64(wait / 1000.)) {
-            Err(mpsc::RecvTimeoutError::Timeout) => Some(Work::Timer),
-            event => event.ok(),
+        if wait > 0. || ran_timer {
+            match receiver.recv_timeout(std::time::Duration::from_secs_f64(wait / 1000.)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                event => return event.ok(),
+            }
         }
+        self.ran_timer = true;
+        Some(Work::Timer)
     }
 
     fn reset(&mut self) {
@@ -253,5 +261,58 @@ impl Actor {
 impl Drop for Actor {
     fn drop(&mut self) {
         self.reset();
+    }
+}
+
+#[cfg(all(test, feature = "account-sockets"))]
+#[test]
+fn due_timers_and_queued_socket_events_both_get_turns() {
+    use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage};
+    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+    let mut plan = PlanBuilder::new(0, 0);
+    let number = plan.primitive(TypeKind::Number);
+    plan.source("start", &[], number);
+    let code = exact_js_ibex_compile::compile_module(
+        "app.ts",
+        r#"
+export function start() {
+  for (let i = 0; i < 2; i++) __exact_turn_host("@actor.set", 0, false, () => {});
+  return 0;
+}
+export function __exactLocalPump() { return false; }
+"#,
+    )
+    .unwrap();
+    let carrier =
+        IbexAppCarrier::from_plan(plan.finish().unwrap(), code.bytes, Default::default()).unwrap();
+    let mut actor = Actor::default();
+    let mut vm =
+        IbexActorRuntime::new(Default::default(), 1, ExecutionMode::StatefulActor, []).unwrap();
+    vm.drive_timers(0.);
+    let instance = vm.instance();
+    vm.start_local_call(
+        &instance,
+        &carrier,
+        "start",
+        &Value::list(vec![]).to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(vm.next_timer_ms(), Some(0.));
+    actor.vm = Some(vm);
+    let (send, receive) = mpsc::channel();
+    for _ in 0..8 {
+        let message = SocketEvent::Message(SocketMessage::Text("update".into()));
+        send.send(Work::Socket(instance.clone(), 1, message))
+            .unwrap();
+    }
+    let mut timers = 0;
+    for turn in 1..=4 {
+        if matches!(actor.next(&receive), Some(Work::Timer)) {
+            actor.vm.as_mut().unwrap().run_timer().unwrap();
+            timers += 1;
+        }
+        if turn % 2 == 0 {
+            assert_eq!(timers, turn / 2);
+        }
     }
 }

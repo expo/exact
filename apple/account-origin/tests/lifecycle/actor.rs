@@ -129,9 +129,10 @@ fn login_changes(target: &str) {
     check(&mut host, 1.);
     host.carrier.hold.store(true, SeqCst);
     host.sign_in(ACCOUNTS[0]);
-    check(&mut host, 1.);
-    host.type_draft("north");
-    check(&mut host, 2.);
+    // A held profile request lets settle return while a visit awaits the store lease.
+    wait_value(&mut host, 1.);
+    post(host.engine(), "draft", Some("north"));
+    wait_value(&mut host, 2.);
     world.provider().expire_access();
     host.carrier.release();
     host.settle();
@@ -265,13 +266,19 @@ export function visit(draft: string) {
 }
 function follow(): AsyncIterator<number> {
   let sequence = 0
+  let tick: (() => void) | undefined
+  const timer = setInterval(() => {
+    tick?.()
+    tick = undefined
+  }, 10)
   return {
     async next() {
       if (sequence) await new Promise<void>(resolve => { advance = resolve })
-      await new Promise<void>(resolve => setTimeout(resolve, 0))
+      await new Promise<void>(resolve => { tick = resolve })
       return { done: false as const, value: ++sequence }
     },
     async return() {
+      clearInterval(timer)
       stopped++
       return { done: true as const, value: undefined }
     }
@@ -285,19 +292,14 @@ export async function change(): Promise<number> {
 "#;
 
 fn wait_value(host: &mut Host, expected: f64) {
-    loop {
-        let seen = host.signal.count();
-        host.origin.pump();
+    pump_until(host, &format!("visits = {expected}"), |host| {
         host.present();
         assert_eq!(
             host.engine().derive("refused").and_then(Value::as_str),
             Some("")
         );
-        if host.engine().resource("visits") == Some(&Value::Number(expected)) {
-            return;
-        }
-        host.wait_after(seen);
-    }
+        host.engine().resource("visits") == Some(&Value::Number(expected))
+    });
 }
 
 #[test]
@@ -480,17 +482,24 @@ fn hold_requests(host: &mut Host, draft: &str, count: usize) {
 }
 
 fn wait_held(host: &mut Host, count: usize) {
+    pump_until(host, &format!("{count} held requests"), |host| {
+        host.carrier.held() == count
+    });
+}
+
+fn pump_until(host: &mut Host, goal: &str, ready: impl Fn(&mut Host) -> bool) {
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let seen = host.signal.count();
         host.origin.pump();
-        if host.carrier.held() == count {
+        if ready(host) {
             return;
         }
         assert!(
-            Instant::now() < until && host.origin.outstanding() != 0,
-            "waiting for {count} requests, got {}. Resource failure {:?}, mutation failure {:?}",
+            Instant::now() < until,
+            "waiting for {goal}, held {}, visits {:?}, resource failure {:?}, mutation failure {:?}",
             host.carrier.held(),
+            host.engine().resource("visits").cloned(),
             host.engine().derive("refused").cloned(),
             host.engine().derive("outcome").cloned(),
         );
