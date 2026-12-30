@@ -26,7 +26,7 @@ mod host_reads;
 mod image;
 mod list;
 use list::forest::Payload;
-pub use list::WindowFeedback;
+pub use list::{ListName, WindowFeedback};
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
 #[cfg(any(not(exact_core_product), exact_swipe_toggles))]

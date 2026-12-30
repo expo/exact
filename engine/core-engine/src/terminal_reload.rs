@@ -144,6 +144,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             &canonical,
             0.,
             split_geom,
+            self.host.facts.as_deref().cloned(),
             carry,
         )?;
         let Some((canonical, entries)) =

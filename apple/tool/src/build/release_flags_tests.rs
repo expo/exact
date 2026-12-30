@@ -221,7 +221,7 @@ component App:
         ios_exe,
         "dev.exact.probe".into(),
         "<plist/>",
-        Some((entitlements, &Default::default(), false)),
+        publication::Signing::External((entitlements, &Default::default(), false)),
         &hooks,
         None,
     )

@@ -443,9 +443,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if collection && presenter::editor_answers(p) {
         return Err(presenter::ANSWERS_REFUSAL.into());
     }
-    if collection && exact_core_plan::any_command(p, |name, _| name == "scrollBy") {
-        return Err(presenter::SCROLL_BY_REFUSAL.into());
-    }
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
@@ -463,7 +460,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let module_commands = module_commands(app, p);
     let sends =
         presenter.sends_pointers() || module_commands || collection && cfg!(feature = "commands");
-    if exact_core_plan::pointer_events(p) && !sends {
+    if presenter::takes_pointers(p) && !sends {
         return Err(presenter::POINTER_REFUSAL.into());
     }
     if presenter::text_selection(p) && !sends {

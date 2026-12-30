@@ -88,7 +88,7 @@ fn seeded_activity_uses_sent_state_and_only_the_named_placement() {
         Value::Number(300_000.),
         Value::str("Boarding"),
     ]);
-    let render = Render::new(&entry, &state, None).unwrap();
+    let render = Render::new(&entry, &state, None, None).unwrap();
     let labels = render
         .rows()
         .unwrap()
@@ -99,7 +99,7 @@ fn seeded_activity_uses_sent_state_and_only_the_named_placement() {
         labels,
         ["Palo Alto to San Jose", "Train 55 · Boarding", "05:00"]
     );
-    assert!(Render::new(&entry, &Value::Unit, None).is_err());
+    assert!(Render::new(&entry, &Value::Unit, None, None).is_err());
 }
 
 const TONES: &str = "forma modes
@@ -1329,4 +1329,67 @@ fn seeded_activity_bulletin_needs_one_complete_operation() {
             "{document}"
         );
     }
+}
+
+/// The window of an activity opens with the clock that the person had chosen at launch.
+#[cfg(feature = "origin")]
+#[test]
+fn an_activity_opens_with_the_chosen_clock() {
+    use super::super::{language, origin, text, worker::Action, LaunchUrl};
+    let person = |test: &mut std::process::Command| {
+        test.env("LANG", "en_US.UTF-8").env_remove("LANGUAGE");
+    };
+    let name = "activity::tests::an_activity_opens_with_the_chosen_clock";
+    language::tests::alone(name, person, || {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["app.json", "app.contract"] {
+            std::fs::copy(fixture().join(file), dir.path().join(file)).unwrap();
+        }
+        let departure = std::fs::read_to_string(fixture().join("activities.contract")).unwrap();
+        let departure =
+            departure.replace("Train ${train}", "${formatTime(54000000, 0, \"short\")}");
+        std::fs::write(dir.path().join("activities.contract"), departure).unwrap();
+        std::fs::create_dir(dir.path().join("strings")).unwrap();
+        for (name, text) in language::tests::TABLES {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let app = load(dir.path()).unwrap();
+        let (output, mut inbox) = futures_channel::mpsc::unbounded();
+        let (mut channels, mut pages) = origin::tests::channels(
+            LaunchUrl::default(),
+            #[cfg(feature = "commands")]
+            false,
+        );
+        channels.seen.system.hours = Some(language::Hours::TwentyFour);
+        let input = channels.input.clone();
+        let window = std::thread::spawn(move || {
+            let font = text::Font {
+                row: 20.,
+                edges: 0.,
+                slider: 0.,
+                round: true,
+                theme: None,
+            };
+            super::super::worker::work_session::<false, _>(
+                app.plan,
+                false,
+                (NoQueries, ()),
+                Default::default(),
+                app.images,
+                font,
+                channels,
+                None,
+                Some(Box::new(Service::new(app.placements, output))),
+            )
+        });
+        input.send(Action::Size(540, 480)).unwrap();
+        let follow = |f: &_| origin::tests::target(f, "Follow train");
+        let page = origin::tests::wait_for(&input, &mut pages, |f| follow(f).is_some());
+        input.send(Action::Presented(page.receipt.id)).unwrap();
+        input.send(Action::Press(follow(&page).unwrap())).unwrap();
+        origin::tests::wait_for(&input, &mut pages, |f| f.receipt.id > page.receipt.id);
+        shown(&mut inbox, "15:00");
+        input.send(Action::End).unwrap();
+        window.join().unwrap().unwrap();
+    });
 }
