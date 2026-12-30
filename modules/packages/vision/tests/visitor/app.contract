@@ -1,4 +1,4 @@
-use detectFaces, DetectedFaces, DetectedFace, VisionBox from "@exact/vision"
+use cropImage, detectFaces, DetectedFaces, DetectedFace, VisionBox from "@exact/vision"
 
 fn whole(box: VisionBox, width: number, height: number) -> bool = box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height
 fn level(angle: number) -> bool = angle >= -25 && angle <= 25
@@ -31,8 +31,28 @@ component App:
                 elif !eyesOpen(face):
                   text "Retake with eyes open."
                 else:
-                  text "Photo accepted."
+                  Portrait(src=photo, box=face.boundingBox)
               none:
                 text "No face found."
           none:
             text "Check the visitor photo."
+
+component Portrait(src: string, box: VisionBox):
+  mutation cropped as shape string then upload
+  mutation status as shape number
+
+  action prepare:
+    send cropped = cropImage(image=src, crop=box)
+  action upload:
+    send status = sendPhoto(cropped ?? "")
+
+  view:
+    column:
+      if pending(cropped) || pending(status):
+        text "Sending…"
+      else:
+        button "Send portrait" press=prepare
+        if failed(cropped) || failed(status):
+          text "Could not send the portrait."
+        elif (status ?? 0) > 0:
+          text `HTTP ${status ?? 0}`

@@ -3,8 +3,8 @@
 use super::{bundle::Delivery, shader};
 use crate::diagnostic::{input_error, refusal, INPUT, STATIC};
 use crate::projection::styles::{self, Printer, Sides};
-use crate::{plan::Plan, ResolveInput};
-use exact_kernel_style::StyleId;
+use crate::{plan::Plan, projection::props, ResolveInput};
+use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Code, Value as PlanValue};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -49,6 +49,12 @@ const RUNTIME: [(&str, &str); 3] = [
         include_str!("../../gpu/surface/web/glyphs.mjs"),
     ),
 ];
+
+/// Only an app whose canvas can have `inputmode="text"` publishes it.
+const TYPING: (&str, &str) = (
+    "typing.mjs",
+    include_str!("../../gpu/surface/web/typing.mjs"),
+);
 
 impl super::Worlds {
     /// Compiles and publishes the surfaces that the plan's canvases name.
@@ -102,6 +108,12 @@ impl super::Worlds {
                 if crate::mode::style(plan, &node, StyleId::TouchAction).is_some() {
                     worlds.touch.insert(site);
                 }
+                let mode = props::constant(plan, site, PropId::InputMode, true);
+                if props::has_prop(plan, site, PropId::InputMode)
+                    && mode.is_none_or(|mode| mode.eq_ignore_ascii_case("text"))
+                {
+                    worlds.typed.insert(site);
+                }
             } else if !worlds.contains(name) && manifest["web_drawers"].get(name).is_none() {
                 return Err(input(contract::surfaces::undrawn(name)));
             }
@@ -139,7 +151,8 @@ impl super::Worlds {
             let fix = "Correct the surface's crate or its canvas, then run exact build web";
             files = (module.files.clone()).map_err(|why| refusal(INPUT, why, fix))?;
         }
-        let runtime = RUNTIME.iter().chain(&shader::RING);
+        let typing = (!worlds.typed.is_empty()).then_some(&TYPING);
+        let runtime = RUNTIME.iter().chain(typing).chain(&shader::RING);
         files.extend(runtime.map(|(name, text)| ((*name).to_owned(), text.as_bytes().to_vec())));
         let url = shader::publish("embed.mjs", files, assets);
         let fonts = fonts(plan);
@@ -166,7 +179,10 @@ impl super::Worlds {
             if !colours.is_empty() {
                 worlds.colours.insert(site, (declarations(&colours), sides));
             }
-            let options = json!({ "row": row, "args": args, "fonts": fonts });
+            let mut options = json!({ "row": row, "args": args, "fonts": fonts });
+            if worlds.types(site) {
+                options["typed"] = true.into();
+            }
             worlds.options.insert(site, options.to_string());
             if !live.is_empty() {
                 worlds.live.insert(id.0, live);
@@ -180,6 +196,7 @@ impl super::Worlds {
                     worker: true,
                     mixer: false,
                     shake: false,
+                    models: false,
                 });
             worlds.names.insert(name);
         }
