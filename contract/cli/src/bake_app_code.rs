@@ -9,7 +9,6 @@ use exact_library_session::{
     load_dynamic_entry,
 };
 use std::{
-    cell::RefCell,
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
@@ -17,34 +16,29 @@ use std::{
 struct AppCodeDataSource<'a> {
     app_id: String,
     plan: &'a Plan,
-    evaluator: RefCell<Evaluator>,
-    answers: RefCell<BTreeMap<(String, Vec<u8>), Value>>,
-    error: RefCell<Option<BakeError>>,
+    evaluator: Evaluator,
+    answers: BTreeMap<(String, Vec<u8>), Value>,
+    error: Option<BakeError>,
     allow_http_defer: bool,
 }
 
 impl<'a> AppCodeDataSource<'a> {
-    fn new(
-        app_id: String,
-        plan: &'a Plan,
-        evaluator: Evaluator,
-        allow_http_defer: bool,
-    ) -> Self {
+    fn new(app_id: String, plan: &'a Plan, evaluator: Evaluator, allow_http_defer: bool) -> Self {
         Self {
             app_id,
             plan,
-            evaluator: RefCell::new(evaluator),
-            answers: RefCell::new(BTreeMap::new()),
-            error: RefCell::new(None),
+            evaluator,
+            answers: BTreeMap::new(),
+            error: None,
             allow_http_defer,
         }
     }
 
     fn finish(self) -> Result<(), BakeError> {
-        if let Some(err) = self.error.into_inner() {
+        if let Some(err) = self.error {
             return Err(err);
         }
-        self.evaluator.into_inner().finish()
+        self.evaluator.finish()
     }
 }
 
@@ -54,17 +48,17 @@ impl DataSource for AppCodeDataSource<'_> {
     }
 
     fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        if let Some(err) = self.error.borrow().as_ref() {
+        if let Some(err) = &self.error {
             return Err(DataError::Unavailable(err.to_string()));
         }
-        if !self.evaluator.borrow().offers(source) {
+        if !self.evaluator.offers(source) {
             return Err(DataError::UnknownSource(source.to_owned()));
         }
         let key = (source.to_owned(), Value::list(args.to_vec()).to_bytes());
-        if let Some(cached) = self.answers.borrow().get(&key) {
+        if let Some(cached) = self.answers.get(&key) {
             return Ok(cached.clone());
         }
-        let result = self.evaluator.borrow_mut().evaluate(source, args);
+        let result = self.evaluator.evaluate(source, args);
         match result {
             Ok(value) => {
                 if let Some(sig) = self
@@ -80,11 +74,11 @@ impl DataSource for AppCodeDataSource<'_> {
                             code: Some("E_TYPE".into()),
                             message: msg.clone(),
                         };
-                        *self.error.borrow_mut() = Some(err);
+                        self.error = Some(err);
                         return Err(DataError::Interface(msg));
                     }
                 }
-                self.answers.borrow_mut().insert(key, value.clone());
+                self.answers.insert(key, value.clone());
                 Ok(value)
             }
             Err(BakeError::SendRequest { .. }) if self.allow_http_defer => Err(
@@ -92,7 +86,7 @@ impl DataSource for AppCodeDataSource<'_> {
             ),
             Err(err) => {
                 let msg = err.to_string();
-                *self.error.borrow_mut() = Some(err);
+                self.error = Some(err);
                 Err(DataError::Interface(msg))
             }
         }
@@ -155,15 +149,12 @@ pub fn bake_app_code_with_entries(
     plan: Plan,
 ) -> Result<Plan, String> {
     let (entry, app_id) = load_app_code(app, &plan)?;
-    let answered: BTreeMap<String, snapshot::Entry> = entries
-        .iter()
-        .filter(|(_, e)| !snapshot::names_value(&plan, e))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    for (kind, widget_entry) in &answered {
-        let Some(refresh_id) = widget_entry.plan.snapshot_refresh else {
+    for (kind, widget_entry) in entries {
+        if widget_entry.plan.snapshot_refresh.is_none()
+            || snapshot::names_value(&plan, widget_entry)
+        {
             continue;
-        };
+        }
         let mut refresh_data = AppCodeDataSource::new(
             app_id.clone(),
             &widget_entry.plan,
@@ -172,7 +163,6 @@ pub fn bake_app_code_with_entries(
         );
         let one = BTreeMap::from([(kind.clone(), widget_entry.clone())]);
         snapshot::check_refreshes(&one, &mut refresh_data)?;
-        let _ = refresh_id;
         refresh_data.finish().map_err(|e| e.to_string())?;
     }
     let evaluator = Evaluator::new(entry, &plan).map_err(|e| e.to_string())?;
@@ -193,7 +183,7 @@ fn bake_with_ref_source(plan: Plan, data: &mut AppCodeDataSource<'_>) -> Result<
         }
     }
     let res = crate::bake(plan, RefSource(data));
-    if let Some(err) = data.error.borrow().as_ref() {
+    if let Some(err) = &data.error {
         return Err(err.to_string());
     }
     res.map_err(format_plan_bake_error)
