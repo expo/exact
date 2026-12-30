@@ -5,13 +5,6 @@ func isMacSearchCommand(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   return macMenuPlacement(placement)?.search == true
 }
 
-/// The toolbar covers the page's header, so a command there is live while its page is.
-func macHeaderSearchCommand(_ snapshot: Snapshot, _ node: ExactSceneNode) -> Bool {
-  isAppToolbarChromeNode(snapshot, node.node)
-    && snapshot.acceptsTarget(node.node, generation: node.generation)
-    && isMacSearchCommand(snapshot, node.node)
-}
-
 @MainActor func syncMacSearchMenu(
   _ host: SessionView, _ snapshot: Snapshot, _ item: NSToolbarItem?
 ) {

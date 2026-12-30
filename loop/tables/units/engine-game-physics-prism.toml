@@ -1,4 +1,4 @@
-check = "cargo test --manifest-path game/physics/3d/Cargo.toml --test prism && cargo test --release --manifest-path game/physics/3d/Cargo.toml --test prism"
+check = "cargo test --manifest-path game/physics/3d/Cargo.toml --test all prism:: && cargo test --release --manifest-path game/physics/3d/Cargo.toml --test all prism::"
 
 builds = "The spatial physics crate builds the prism tests in development and release profiles."
 exclusive = ["build-directory"]

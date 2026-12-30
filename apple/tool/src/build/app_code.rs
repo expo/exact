@@ -7,7 +7,7 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    check_sources, detect, detect_for, direct, file, sends, sources, Host, Language,
+    capabilities, check_sources, detect, detect_for, direct, file, sends, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -134,11 +134,10 @@ pub fn check_ios(
         return Ok(Vec::new());
     };
     let file = lang.file_name();
-    if lang == Language::Swift {
+    if let Some(req) = capabilities::minimum_os(lang.id(), Host::Ios) {
         let below = manifest.json.pointer("/host/ios/minimumOS").is_none()
-            || exact_apple_stamp::plist::minimum_os(manifest, Some("18.0")).is_err();
-        reject_if!(below =>
-            "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json.".into());
+            || exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
+        reject_if!(below => req.refusal.into());
     }
     reject_if!(origin => no_collections(file));
     reject_if!(app.join("delivery.json").exists() => no_delivery(file));
