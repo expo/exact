@@ -830,11 +830,13 @@ same edit count on rollback (`a_lone_child_edit_stays_in_the_turn_buffer`).
 
 After checking the base, parent, head and anchors, a single replacement
 of the whole current order keeps no earlier child spans or move origins.
-Keep the acknowledged length for the removal count. A whole base or
-insertion needs only its origin tag until a partial edit or move needs
-separate spans. This keeps the initial order, a clear and up to two
-new handles inline. Longer replacements allocate the handle slice
-and its leaf. The tag shares the space for a move's second tree, keeping
+Keep the acknowledged length for the removal count. Keep a whole base
+inline until an edit needs separate spans. A replacement stores up to
+two new handles inline and shares a single slice for longer orders.
+On the first partial edit, build a tree from the surviving spans and
+the insertion. After a whole replacement the order alone describes
+every remaining handle, even through moves. Keep its origin tag.
+The tag shares the space for a move's second tree, keeping
 the pending order at 96 bytes on a 64-bit build
 (`replacing_all_children_builds_only_the_retained_spans`).
 

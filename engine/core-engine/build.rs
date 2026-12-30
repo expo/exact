@@ -26,6 +26,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
+    println!("cargo:rustc-check-cfg=cfg(exact_split_detail_bar)");
     println!("cargo:rustc-check-cfg=cfg(exact_header_default)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_priority)");
     println!("cargo:rustc-check-cfg=cfg(exact_bar_groups)");
@@ -42,6 +43,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_sheet_stops)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
+    println!("cargo:rustc-check-cfg=cfg(exact_inline_cancel)");
     println!("cargo:rustc-check-cfg=cfg(exact_number_field)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");

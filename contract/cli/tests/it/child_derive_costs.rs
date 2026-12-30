@@ -65,6 +65,51 @@ fn component_code_costs_count_compiled_uses_and_keep_regions_with_their_componen
     );
 }
 
+/// Root tasks lower before the view, so derives that they share precede a child's.
+#[test]
+fn shared_timer_gates_leave_a_childs_code_with_the_child() {
+    let gate = |from: &str| {
+        let any = |name: &str, last: &str| {
+            format!("(n == 1 || {name} == \"one\" || {name} == \"two\" || {name} == \"three\" || {last})")
+        };
+        let last = format!("n == {from}");
+        format!("{} && {}", any("a", &last), any("b", &last))
+    };
+    let compile = |second: &str| {
+        let child = source(20, 1, false, false);
+        let src = child.replacen(
+            "  view\n",
+            &format!(
+                "  state a = \"\"\n  state b = \"\"\n  state n = 0\n  action tick\n    n = 9\n  task first when n < 7 && {}\n    after(100, tick)\n  task second when n < 8 && {}\n    after(200, tick)\n  view\n",
+                gate("5"),
+                gate(second)
+            ),
+            1,
+        );
+        let app = App::new("shared-gate-costs");
+        app.write("app.contract", &src);
+        contract::compile_path_mapped(&app.0.join("app.contract")).unwrap()
+    };
+    let child_cost = |(plan, map): &(exact_plan::Plan, contract::SourceMap)| {
+        let costs = map.component_code_costs(plan);
+        costs.into_iter().find(|c| c.0 == "Child").unwrap()
+    };
+    let shared = compile("5");
+    let names: Vec<_> = (shared.0.derives.iter())
+        .map(|d| shared.0.str(d.name))
+        .collect();
+    assert_eq!(names[..2], ["@gate:0", "@gate:1"]);
+    assert!(names.len() > 2, "the child has a derive: {names:?}");
+    let separate = compile("6");
+    assert_eq!(child_cost(&shared), child_cost(&separate));
+    let places = shared.1.declaration_places().unwrap();
+    let placed: Vec<_> = (places.iter())
+        .filter(|p| matches!(p.0, contract::Declaration::Derive))
+        .map(|p| p.1)
+        .collect();
+    assert_eq!(placed, names);
+}
+
 /// `contract build` names component code for the apps, whose regions each
 /// have a site. Shop's three-arm `match productRaw` is two plan regions, both
 /// declared by the match; a map that recorded it once shifted every later
