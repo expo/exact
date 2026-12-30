@@ -49,7 +49,7 @@ fn limits(source: &str, development: bool, cached: bool) -> (usize, usize) {
         crate::bindings::EQUALITY,
         equality(),
         include_str!("finite.js"),
-        runtime(false, false, false),
+        for_page(&plan, false, false, false),
     );
     let page = String::from_utf8(crate::tests::run_js(&script)).unwrap();
     (native, page.trim().parse().unwrap())
@@ -129,4 +129,22 @@ fn seeded_published_page_has_no_counter() {
     let source = app(REPEATED, true);
     let (native, page) = limits(&source, false, true);
     assert!(native < 300 && page == 2_000, "{native}, {page}");
+}
+
+#[test]
+fn rollback_restores_the_step_count_with_the_cached_value() {
+    let script = r#"
+const read=n=>$derive(true,run=>derived(0,'',[n],()=>{$step(n);return 1},0,run));
+read(3);
+cacheUndo=[];
+read(8);
+cacheRefuse();
+$each([0],false,()=>{const before=$left;read(3);console.log(before-$left)});
+"#;
+    let journal = crate::tests::form(include_str!("binding-journal.js"), &["journal"]);
+    let runtime = cache_runtime(false, true, false, false, true);
+    let counter = crate::expr::Helper::ListSteps.source();
+    let equality = crate::bindings::EQUALITY;
+    let output = crate::tests::run_js(&format!("{journal}{runtime}{counter}{equality}{script}"));
+    assert_eq!(output, b"3\n");
 }

@@ -10,6 +10,21 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsId, Code, EventKind, NodesId, Opcode, RegionKind, Stdlib,
 };
 
+// A window can revisit a row later, so keep the position with its value there.
+pub(crate) fn direct_index(plan: &Plan, scope: &Scope, windowed: bool) -> bool {
+    scope.flat && !windowed && !plan.facts.development && scope.uses_route_frames(plan)
+}
+
+pub(crate) fn simple_key<'a>(key: &'a str, item: &str) -> Option<&'a str> {
+    key.strip_prefix(item).filter(|path| {
+        path.is_empty()
+            || path
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|field| field.parse::<u32>().is_ok())
+    })
+}
+
 fn single_read(plan: &Plan) -> bool {
     // A single always-enabled read can start only on first use or refresh.
     // One newest-write row has at most one active entry, already in send order.
@@ -77,14 +92,20 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         && plan.router.is_none()
         && rows.peek().is_some()
         && rows.all(|row| plain_key(plan, row));
+    let indexed = flat
+        && !plan.facts.development
+        && crate::routes::joined(plan)
+        && crate::expr::indexed(plan);
     if flat && !scoped {
-        if !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
+        if indexed || !plan.facts.development && crate::tx_opt::fast_scopes(plan) {
+            let index = if indexed { ",i" } else { "" };
+            let key = format!("key(v,site{index})");
             let (counts, out, id) = if primitive {
-                ("c", "a", "key(v,site)")
+                ("c", "a", key)
             } else {
-                ("counts", "out", "JSON.stringify(key(v,site))")
+                ("counts", "out", format!("JSON.stringify({key})"))
             };
-            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site);for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
+            return Ok(format!("function each(rows,key,emit,site){{const {counts}=new Map(),{out}=[];for(let i=0;i<rows.length;i++){{const v=rows[i],id={id},o={counts}.get(id)||0;{counts}.set(id,o+1);const r=emit(v,id+':'+o,site{index});for(let j=0;j<r.length;j++){out}.push(r[j]);}}return {out};}}"));
         }
         if primitive {
             return Ok("function each(rows,key,emit,s){const c=new Map();return rows.flatMap(v=>{const id=key(v,s),o=c.get(id)||0;c.set(id,o+1);return emit(v,id+':'+o,s);});}".into());
@@ -97,8 +118,14 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
     }
     if flat {
         each.patch("rows,key,emit)", "rows,key,emit,site)")?;
-        each.patch("key(v)", "key(v,site)")?;
-        let named = "return emit(v,id+':'+ordinal,site);";
+        let named = if indexed {
+            each.patch("rows.flatMap(v=>", "rows.flatMap((v,i)=>")?;
+            each.patch("key(v)", "key(v,site,i)")?;
+            "return emit(v,id+':'+ordinal,site,i);"
+        } else {
+            each.patch("key(v)", "key(v,site)")?;
+            "return emit(v,id+':'+ordinal,site);"
+        };
         each.patch(emit, named)?;
         emit = named;
     } else if plan.facts.each_prefix.get() {

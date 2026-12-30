@@ -648,6 +648,10 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "a short conditional can read the row without calling an arm function"
     );
     assert!(
+        !indexed_page.contains(".map((v,i)=>[v,i])") && indexed_page.contains("key(v,site,i)"),
+        "keyed rows receive their position from the list traversal"
+    );
+    assert!(
         indexed_page.contains(&button("Show items and indices")),
         "a label that mentions row variables does not read them"
     );

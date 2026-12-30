@@ -161,6 +161,35 @@ async function visit(html, run, answer, host = browser) {
   }
 }
 
+test('a cached group before the first counted row updates in development', async () => {
+  const html = publish('group-before-count', `type Page = { items: string[3], token: string? }
+type Group = { cards: number[], stamp: number }
+source read(cursor: string) -> Page:
+  origin serving
+  url "/items?cursor={cursor}"
+component App:
+  resource feed = read(cursor ?? "") pages cursor: string next page => page.token limit 3 as shape Page
+  state stamp = 1
+  derive groups = range(2).map(g => Group(cards=[g], stamp=stamp))
+  action tick:
+    stamp = stamp + 1
+  view:
+    column:
+      button groups.length.toString() press=tick
+      text feed.length.toString()
+      for x in [1,2,3] key=x:
+        let later = [1,2,3].filter(y => y > x + stamp)
+        text later.length.toString() testId="count"
+`, true);
+  await visit(html, async (page, url) => {
+    await page.goto(url.href);
+    const count = page.getByTestId('count').first();
+    expect(await count.textContent()).toBe('1');
+    await page.getByRole('button').click();
+    expect(await count.textContent()).toBe('0');
+  }, path => path === '/items' ? Response.json({items: [], token: null}) : null);
+});
+
 for (const dev of [false, true]) {
   test(`one publication uses its serving origin for typed reads and writes (dev=${dev})`, async () => {
     const html = publish(`serving-origin-${dev}`, `type Reply = { at: number }

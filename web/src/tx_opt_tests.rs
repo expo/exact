@@ -1342,14 +1342,14 @@ fn routed_key_uses_the_current_row_and_the_parent_frame() {
         .replace("\n            text `Item", "\n                text `Item");
     let page = crate::expr_tests::build(&source).unwrap();
     let body = page
-        .split("([v,x],[k,a]){return ")
+        .split("(v,[k,a],x){return ")
         .skip(1)
         .filter_map(|s| s.split_once('}').map(|(body, _)| body))
         .find(|s| s.contains("a[0]"))
         .expect("nested key reads its parent without copying frames");
     crate::tests::run_js(&format!(
-        "const key=([v,x],[k,a])=>{body};
-         if(key([7,2],['', ['b',1]])!=='b/1/7/2')throw Error('row key');"
+        "const key=(v,[k,a],x)=>{body};
+         if(key(7,['', ['b',1]],2)!=='b/1/7/2')throw Error('row key');"
     ));
 }
 
@@ -1366,6 +1366,7 @@ fn routed_lists_keep_only_observed_positions() {
         )
         .replace("            text `Item", "                text `Item ${g}");
     let page = crate::expr_tests::build(&source).unwrap();
-    assert_eq!(page.matches(".map((v,i)=>[v,i])").count(), 2);
+    assert!(!page.contains(".map((v,i)=>[v,i])"));
+    assert_eq!(page.matches("const items=[v,x,...a]").count(), 2);
     assert!(page.contains("const items=[v,0,...a]"));
 }

@@ -1,4 +1,5 @@
 //! Route, conditional and keyed arms share the lexical layout used by the view.
+use super::range_rows::direct_index;
 use crate::control_emission::{choose, optional};
 use crate::{
     census::Census,
@@ -266,7 +267,13 @@ pub(super) fn emit(
                 && !plan.facts.test_hooks
                 && !plan.facts.index_reads.borrow().contains(&row);
             let index = index.filter(|_| !omit_index);
-            let pattern = index.map_or_else(|| item.into(), |i| format!("[{item},{i}]"));
+            let (pattern, position) = match index {
+                Some(i) if direct_index(plan, scope, lazy.is_some()) => {
+                    (item.into(), format!(",{i}"))
+                }
+                Some(i) => (format!("[{item},{i}]"), String::new()),
+                None => (item.into(), String::new()),
+            };
             let layout = match (joined, env.as_slice()) {
                 (true, _) => ",a".into(),
                 (false, []) => String::new(),
@@ -282,13 +289,7 @@ pub(super) fn emit(
             });
             // Match the lowered expression so a guard or a projection on an
             // outer frame can never be dropped with the unused parameters.
-            let simple = key_expr.strip_prefix(item).filter(|path| {
-                path.is_empty()
-                    || path
-                        .strip_prefix('[')
-                        .and_then(|s| s.strip_suffix(']'))
-                        .is_some_and(|field| field.parse::<u32>().is_ok())
-            });
+            let simple = super::range_rows::simple_key(&key_expr, item);
             // A single list outside a component has no other key function to share.
             let share = compact
                 && !joined
@@ -311,7 +312,7 @@ pub(super) fn emit(
                 // Calls to a derived value can still pass the complete frame.
                 let key_frames = choose(!key_arguments || key_expr.contains("items"), &frames, "");
                 census.view_functions.declare(
-                    &format!("{pattern},[k{layout}]"),
+                    &format!("{pattern},[k{layout}]{position}"),
                     &format!("{key_frames}return {key_expr}"),
                 )
             };
@@ -352,7 +353,7 @@ pub(super) fn emit(
             let arm = arm.as_deref().unwrap_or("[]");
             let mut row_function = |value: &str| {
                 census.view_functions.declare(
-                    &format!("{pattern},key,[parentKey{layout}]"),
+                    &format!("{pattern},key,[parentKey{layout}]{position}"),
                     &format!("const k={instance};{frames}{parent_key}return {value}"),
                 )
             };
@@ -397,8 +398,8 @@ pub(super) fn emit(
                 ));
             }
             let mut list_expr = match index {
-                Some(_) => with_positions(subject),
-                None => subject.to_owned(),
+                Some(_) if !direct_index(plan, scope, false) => with_positions(subject),
+                _ => subject.to_owned(),
             };
             if census.data_regions {
                 if let Some(gate) = crate::regions::data_split::tab_panel_active_expr(
