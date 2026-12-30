@@ -116,6 +116,8 @@ pub struct IbexActorRuntime {
     last_ticket: u64,
     install_http: Option<http::Install>,
     replies: Vec<(ActorTicket, Reply)>,
+    /// The pulls that `replies` have waited for.
+    pulls: usize,
     reads: Vec<(ActorTicket, ActorRead)>,
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
@@ -154,6 +156,7 @@ impl IbexActorRuntime {
             last_ticket: 0,
             install_http: None,
             replies: Vec::new(),
+            pulls: 0,
             reads: Vec::new(),
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
@@ -360,7 +363,13 @@ impl IbexActorRuntime {
             .collect()
     }
 
+    /// The answers of the calls that ended. They stay here while the owner of an iterator has a
+    /// value to accept, so that a mutation ends after the values that were ready before it.
     pub fn take_replies(&mut self) -> Vec<(ActorTicket, Reply)> {
+        if self.pulls < reads::PULLS_BEFORE_REPLY && self.awaits_pull() {
+            return Vec::new();
+        }
+        self.pulls = 0;
         std::mem::take(&mut self.replies)
     }
 
