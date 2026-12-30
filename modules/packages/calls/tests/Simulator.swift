@@ -3,27 +3,24 @@ import ExactAppModules
 import UIKit
 
 @MainActor public func simulateCall(_ module: ExactModule) {
-  // Keep launch open until the loopback server acknowledges each action.
-  let deadline = Date().addingTimeInterval(10)
-  func waitFor(_ kind: String) {
-    while !UserDefaults.standard.bool(forKey: kind) && Date() < deadline {
-      RunLoop.main.run(mode: .default, before: deadline)
-    }
-  }
+  precondition(UIApplication.shared.connectedScenes.isEmpty, "scene before push")
   let receiver = (module as! ExactCallsModule).receiver!
   let id = UUID(uuidString: "04d6934d-e146-488f-b671-5bb609bfdf29")!
   let kit = receiver.provider
   receiver.registry.send(["id": id.uuidString, "displayName": "Front desk", "video": false]) {}
   kit.reports[0].2(nil)
-  waitFor("incoming")
   receiver.provider(kit, perform: CXAnswerCallAction(id))
-  waitFor("answer")
   receiver.provider(kit, didActivate: AVAudioSession.sharedInstance())
   let other = UUID(uuidString: "04d6934d-e146-488f-b671-5bb609bfdf30")!
   receiver.registry.send(["id": other.uuidString, "displayName": "Office", "video": false]) {}
   kit.reports[1].2(nil)
   receiver.provider(kit, perform: CXEndCallAction(other))
-  waitFor("decline")
+  // Deliver the call actions in one turn. Waiting between them lets UIKit
+  // connect the foreground scene while the server acknowledges the first call.
+  let deadline = Date().addingTimeInterval(10)
+  while !UserDefaults.standard.bool(forKey: "decline") && Date() < deadline {
+    RunLoop.main.run(mode: .tracking, before: deadline)
+  }
   receiver.provider(kit, didDeactivate: AVAudioSession.sharedInstance())
   Task { @MainActor in
     while true {
@@ -33,7 +30,7 @@ import UIKit
         receiver.provider(kit, perform: CXEndCallAction(id))
         return
       }
-      try await Task.sleep(for: .milliseconds(50))
+      try? await Task.sleep(for: .milliseconds(50))
     }
   }
 }

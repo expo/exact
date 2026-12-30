@@ -13,8 +13,7 @@ final class TransportModule: ExactModule, ExactCallAudio {
 
   func signalCall(context: CallContext, args: LocalTransport_SignalCallArgs) async throws {
     switch args.kind {
-    case "answer": precondition(audio.isEmpty)
-    case "decline": precondition(audio == [true])
+    case "answer": precondition(audio == [true])
     case "end": precondition(audio == [true, false])
     default: break
     }
