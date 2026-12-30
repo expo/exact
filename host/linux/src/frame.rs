@@ -726,21 +726,39 @@ impl Frame {
     /// Draw one line of `text` with its top left at `(x, y)`, each font pixel `scale`
     /// frame pixels across.
     pub fn text(&mut self, text: &str, x: i32, y: i32, scale: u32, clip: Clip, rgba: u32) {
+        self.text_on(Grid::ONE, text, (x, y), scale, clip, rgba);
+    }
+
+    pub(crate) fn text_on(
+        &mut self,
+        grid: Grid,
+        text: &str,
+        (x, y): (i32, i32),
+        scale: u32,
+        clip: Clip,
+        rgba: u32,
+    ) {
         self.materialize();
-        let clip = clip.within(self.bounds());
-        let visible = clip.rect;
+        let visible = if grid == Grid::ONE {
+            clip.rect.intersect(self.bounds())
+        } else {
+            clip.rect
+        };
+        let clip = grid.clip(clip).within(self.bounds());
         let bottom = i64::from(y) + i64::from(font::LINE) * i64::from(scale);
         if visible.is_empty() || y >= visible.y + visible.h || bottom <= i64::from(visible.y) {
             return;
         }
-        let direct = scale == 1
+        let direct = grid == Grid::ONE
+            && scale == 1
             && rgba & 0xff == 255
             && clip.round.is_none()
             && y >= visible.y
             && bottom <= i64::from(visible.y + visible.h);
         // The clip crosses each row at the same columns for every glyph.
         // Scaled dots, smooth corners and tracked tiles still need fill.
-        let clipped = scale == 1
+        let clipped = grid == Grid::ONE
+            && scale == 1
             && !direct
             && !cfg!(feature = "drawn-tiles")
             && !(cfg!(feature = "frames") && clip.round.is_some());
@@ -794,7 +812,7 @@ impl Frame {
                         let x = pen + (16 - gap - count) as i32 * scale;
                         let y = y + line as i32 * scale;
                         self.fill(
-                            Rect::new(x, y, count as i32 * scale, scale),
+                            grid.rect(Rect::new(x, y, count as i32 * scale, scale)),
                             SQUARE,
                             clip,
                             rgba,

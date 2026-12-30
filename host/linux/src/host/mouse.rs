@@ -230,16 +230,17 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let (px, py) = (x.floor() as i32, y.floor() as i32);
         let frame = self.presented()?;
         let mut pointers = frame.pointers.iter().enumerate();
-        let (at, (target, before)) = pointers.rfind(|(_, (p, _))| {
+        let (at, (target, before)) = pointers.rfind(|(at, (p, _))| {
             p.covers(px, py)
+                && frame.shows(Target::Pointer(*at), px, py)
                 && self.enabled(p.node)
                 && !self.inert(p.node)
                 && hears(self.handlers(p.node))
         })?;
-        let over = frame.controls.iter().skip(*before);
+        let over = frame.controls.iter().enumerate().skip(*before);
         let covered = over
-            .filter(|c| c.covers(px, py))
-            .any(|c| c.node != target.node && !self.inside(c.node, target.node));
+            .filter(|(at, c)| c.covers(px, py) && frame.shows(Target::Control(*at), px, py))
+            .any(|(_, c)| c.node != target.node && !self.inside(c.node, target.node));
         (!covered).then(|| {
             let corner = frame.corner(Target::Pointer(at), target.rect);
             (target.node, corner)
