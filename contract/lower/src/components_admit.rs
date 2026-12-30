@@ -693,10 +693,10 @@ pub(crate) fn prepare_with_expanded_tier(
     };
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
-        // A body compiled once copies each action that it calls, which can be too much to hold.
-        let copies = || calls::has_call(&action.body) && !calls::cost(&action.body).fits();
-        if instance != 0 && (calls::joins_record_edits(action) || copies()) {
-            inline_edits.insert(&expanded.instances[instance as usize].component);
+        let component = &expanded.instances[instance as usize].component;
+        let large = || !single_use(component) && !calls::fits_once(action);
+        if instance != 0 && (calls::joins_record_edits(action) || large()) {
+            inline_edits.insert(component);
         }
     }
     let keep_ids = needs_expanded_ids(file, expanded);

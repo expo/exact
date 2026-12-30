@@ -223,15 +223,19 @@ impl Lowerer<'_> {
             }),
         };
         let params = call_params.unwrap_or(0);
-        let (mut bindings, mut fields) = (params, 0);
+        self.held.bindings += calls::authored(&stmts[..params]);
+        self.held.statements += stmts.len() - params;
         if let Cow::Owned(merged) = &stmts {
-            // A merge opens calls, whose parameters stay bindings, and adds locals for fields.
-            bindings = calls::straight_bindings(source) - calls::straight_bindings(merged);
+            // A merge opens calls, whose parameters stay bindings, adds locals for fields and
+            // turns a branch that chooses a field into an expression.
+            let bindings = calls::straight_bindings(source) - calls::straight_bindings(merged);
             let field = |s: &&Stmt| matches!(s, Stmt::Let { name, .. } if name.starts_with(FIELD));
-            fields = merged.iter().filter(field).count();
+            let added = |s: &&Stmt| field(s) || calls::binds_capture(s);
+            let (before, after) = (calls::arms(source), calls::arms(merged));
+            self.held.bindings += bindings + before.bindings - after.bindings;
+            self.held.statements += before.statements - after.statements;
+            self.held.statements -= bindings + merged.iter().filter(added).count();
         }
-        self.held.bindings += bindings;
-        self.held.statements += stmts.len() - bindings - fields;
         let mut scope = scope.clone();
         let mut bound = 0;
         for (i, stmt) in stmts.iter().enumerate() {
@@ -1231,7 +1235,12 @@ impl Lowerer<'_> {
     fn oversized(&self, action: ActionsId) -> LowerError {
         let index = self.actions.iter().position(|&id| id == action);
         let index = index.expect("a lowered action is declared");
-        let actions = &self.root.actions;
+        let once = self.components.active_def;
+        let mut defs = self.components.defs.values();
+        let actions = match defs.find(|def| Some(def.id) == once) {
+            Some(def) => &def.component.actions,
+            None => &self.root.actions,
+        };
         let shared = |stmt: &Stmt| self.shared(action, stmt).is_some();
         let (mut message, span) = match calls::oversized(actions, index, shared) {
             Some(refusal) => (refusal.message, refusal.span),
@@ -1247,9 +1256,13 @@ impl Lowerer<'_> {
                 actions[index].span,
             ),
         };
-        if self.shares_actions() {
-            message += " A call to an action of at least 16 statements counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event.";
-        }
+        message += if self.origin.is_some() {
+            " An app with a synced collection holds a copy of each called action."
+        } else if once.is_some() {
+            " A component that keeps its own frame, as one with `key=` or with a task in a repeated row does, holds a copy of each action that it calls."
+        } else {
+            " A call to an action of at least 16 statements and parameters counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event."
+        };
         LowerError {
             id: "syntax-call-size",
             message,

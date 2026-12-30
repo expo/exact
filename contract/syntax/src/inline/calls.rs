@@ -44,21 +44,21 @@ pub const LIMIT: usize = 1024;
 
 /// The bound on what the analyses read: the actions of one pass that expand
 /// past [`LIMIT`] hold at most this many statements, and as many bindings,
-/// together. Each link of a chain past [`LIMIT`] counts, so this also bounds
+/// together. After lifting, each use of a component has its own actions. Each link of a chain past [`LIMIT`] counts, so this also bounds
 /// how deep calls nest.
 pub const WORK: usize = 16 * LIMIT;
 
 /// The prefix of a lifted action's capture parameters (`inline.rs`).
 const CAPTURE: &str = "@capture:";
 
-/// The lifted pass can start with local calls already expanded. Their
-/// leading parameter locals include captures and curried arguments, just
-/// like the full argument vector used to build them (LLP 1268.000).
+/// What a body holds (LLP 1268.000). The lifted pass can start with local
+/// calls already expanded, whose leading locals are their parameters.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cost {
     /// Authored statements, each call one of them.
     pub statements: usize,
-    /// Generated parameter bindings.
+    /// Generated parameter bindings, without the captures of a lifted action:
+    /// each only names a value that the caller already has.
     pub bindings: usize,
 }
 
@@ -93,14 +93,40 @@ impl Cost {
                     visit(stmt);
                 }
                 Stmt::Call { args, body, .. } if !visit(stmt) => {
-                    let bindings = args.len().min(body.len());
-                    self.bindings += bindings;
-                    self.charge(&body[bindings..], visit);
+                    let params = args.len().min(body.len());
+                    self.bindings += authored(&body[..params]);
+                    self.charge(&body[params..], visit);
                 }
                 _ => {}
             }
         }
     }
+}
+
+/// How many of a call's parameter bindings `params` are not captures.
+pub fn authored(params: &[Stmt]) -> usize {
+    params.len() - params.iter().filter(|s| binds_capture(s)).count()
+}
+
+/// Whether `stmt` binds a capture of a lifted action.
+pub fn binds_capture(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Let { name, .. } if name.starts_with(CAPTURE))
+}
+
+/// Whether the lifted `action` fits in a component compiled once. That body
+/// copies the actions of its own component and calls those that props name.
+/// If not, each use expands. A use that needs a frame, as one with `key=` does,
+/// cannot, and lowering refuses the action.
+pub fn fits_once(action: &Action) -> bool {
+    let instance = |name: &str| name.rfind('#').map(|at| name[at..].to_owned());
+    let own = instance(&action.name);
+    let (mut cost, mut copies) = (Cost::default(), false);
+    cost.charge(&action.body, &mut |stmt| {
+        let own = matches!(stmt, Stmt::Call { action, .. } if instance(action) == own);
+        copies |= own;
+        !own
+    });
+    !copies || cost.fits()
 }
 
 /// What `body` holds with every call expanded.
@@ -115,11 +141,28 @@ pub fn has_call(body: &[Stmt]) -> bool {
     any_call(body, &mut |s| matches!(s, Stmt::Call { .. }))
 }
 
-/// The parameter bindings of the calls that [`straight_line`] opens in `body`.
+/// What the branches of `body` hold in their arms, along its [`straight_line`].
+pub fn arms(body: &[Stmt]) -> Cost {
+    let mut cost = Cost::default();
+    for stmt in straight_line(body) {
+        if let Stmt::If {
+            then, otherwise, ..
+        } = stmt
+        {
+            cost.charge(then, &mut |_| false);
+            cost.charge(otherwise, &mut |_| false);
+        }
+    }
+    cost
+}
+
+/// The authored parameter bindings of the calls that [`straight_line`] opens in `body`.
 pub fn straight_bindings(body: &[Stmt]) -> usize {
     body.iter()
         .map(|stmt| match stmt {
-            Stmt::Call { args, body, .. } => args.len().min(body.len()) + straight_bindings(body),
+            Stmt::Call { args, body, .. } => {
+                authored(&body[..args.len().min(body.len())]) + straight_bindings(body)
+            }
             _ => 0,
         })
         .sum()
@@ -421,7 +464,8 @@ fn expand_calls(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
 }
 
 /// Resolve every marked prop and inject call in the lifted `actions`, in
-/// place: the owner's statements, run where the call stands.
+/// place: the owner's statements, run where the call stands. Then hold all
+/// lifted actions to [`WORK`], since every use of a component adds its own.
 pub(super) fn resolve(
     actions: &mut [Action],
     records: &BTreeSet<String>,
@@ -430,10 +474,24 @@ pub(super) fn resolve(
     errors: &mut Vec<SyntaxError>,
 ) {
     let mut marked = |s: &Stmt| matches!(s, Stmt::Call { action, .. } if action.starts_with(MARK));
-    if !actions.iter().any(|a| any_call(&a.body, &mut marked)) {
+    if actions.iter().any(|a| any_call(&a.body, &mut marked)) {
+        resolve_marked(actions, records, file, curried_args, errors);
+    } else {
         curried_args.clear();
-        return;
     }
+    let large = |a: &Action| !cost(&a.body).fits() && has_call(&a.body);
+    if errors.is_empty() && actions.iter().any(large) {
+        errors.extend(Cx::checked(actions, Calls::Expanded, file, records).err());
+    }
+}
+
+fn resolve_marked(
+    actions: &mut [Action],
+    records: &BTreeSet<String>,
+    file: &File,
+    curried_args: &mut BTreeMap<String, (Expr, super::Owner)>,
+    errors: &mut Vec<SyntaxError>,
+) {
     let mut cx = match Cx::checked(actions, Calls::Marked, file, records) {
         Ok(cx) => cx,
         Err(error) => {
@@ -849,7 +907,9 @@ impl<'a> Cx<'a> {
         } else {
             budget.cost
         };
-        cost.bindings = cost.bindings.saturating_add(self.actions[i].params.len());
+        let params = self.actions[i].params.iter();
+        let authored = params.filter(|p| !p.name.starts_with(CAPTURE)).count();
+        cost.bindings = cost.bindings.saturating_add(authored);
         cost
     }
 
@@ -985,6 +1045,9 @@ impl<'a> Cx<'a> {
                 )
             }
         };
+        if sum != total && action.name.contains('#') {
+            message += "Each use of a component counts. ";
+        }
         let mut sites = BTreeMap::<usize, usize>::new();
         for &(i, _) in &budget.calls {
             *sites.entry(i).or_default() += 1;

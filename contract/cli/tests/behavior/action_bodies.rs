@@ -876,7 +876,7 @@ fn a_call_that_is_copied_counts_every_statement() {
     contract::compile(&dispatcher(16, "App", haptic)).unwrap();
     let error = contract::compile(&dispatcher(20, "App", haptic)).unwrap_err();
     assert_eq!(error.id, "syntax-call-size");
-    assert_eq!(error.message, "`run` holds 1240 statements. The limit is 1024. The 20 calls to `move` add 60 each. Select the argument with `match` and call `move` once when a case matches. A call to an action of at least 16 statements counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event.");
+    assert_eq!(error.message, "`run` holds 1240 statements. The limit is 1024. The 20 calls to `move` add 60 each. Select the argument with `match` and call `move` once when a case matches. A call to an action of at least 16 statements and parameters counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event.");
 
     // Updates of one record merge into the caller, which opens the calls that make them.
     let steps: String = (0..60).map(|i| format!("    let n{i} = {i}\n")).collect();
@@ -982,4 +982,93 @@ fn a_chain_of_eight_large_actions_is_shared() {
     };
     compile(8).unwrap();
     assert_eq!(compile(9).unwrap_err().id, "syntax-call-size");
+}
+
+#[test]
+fn props_that_a_called_action_reads_do_not_count_as_arguments() {
+    let steps: String = (0..210)
+        .map(|i| format!("    if k == {i}:\n      add()\n"))
+        .collect();
+    // Each call of `add` captures five props.
+    let child = format!("component Pad:\n  props:\n    a: number\n    b: number\n    c: number\n    d: number\n    e: number\n  state n = 0\n  action add:\n    n = a + b + c + d + e\n  action go(k: number):\n{steps}  view:\n    button press=go(3) testId=\"go\":\n      text `${{n}}` testId=\"n\"\n");
+    let call = "Pad(a=m, b=m, c=m, d=m, e=m)";
+    for uses in [
+        call.to_owned(),
+        format!("{call}\n      {call}"),
+        format!("{call} key=m"),
+    ] {
+        let source = format!("component App:\n  state m = 1\n  action up:\n    m = m + 1\n  view:\n    column:\n      {uses}\n      button \"Up\" press=up testId=\"up\"\n{child}");
+        let mut runner = boot(contract::compile(&source).unwrap());
+        press(&mut runner, "up");
+        press(&mut runner, "go");
+        let kernel = runner.kernel();
+        let text = kernel.node_by_key(kernel.find_by_test_id("n")[0]).unwrap();
+        let drawn = (text.props.iter()).any(
+            |(_, v)| matches!(v, exact_kernel_style::PropValue::Str(s) if s.to_string() == "10"),
+        );
+        assert!(drawn, "{uses}");
+    }
+}
+
+#[test]
+fn a_component_with_a_key_counts_what_its_one_body_holds() {
+    let app = |pad: &str| {
+        format!("component App:\n  state id = \"a\"\n  state n = 0\n  action other:\n    id = \"b\"\n  action move(v0: number):\n{}    n = v0\n  view:\n    column:\n      {pad} key=id\n      button \"Other\" press=other\n", padding())
+    };
+    // The body calls the action that a prop names.
+    let arms: String = (1..=100)
+        .map(|i| format!("    if k == \"c{i}\":\n      go({i})\n"))
+        .collect();
+    let source = format!("{}component Pad:\n  props:\n    go: action(number)\n  action run(k: string):\n{arms}  view:\n    column keydown=run testId=\"keys\":\n      text \"Keys\"\n", app("Pad(go=move)"));
+    let mut runner = boot(contract::compile(&source).unwrap());
+    key(&mut runner, 0, "c100");
+    assert_eq!(runner.slot("n"), Some(&Value::Number(100.)));
+
+    // It copies an action of its own component. A task in a repeated row needs the frame too.
+    let pad = dispatcher(20, "Pad", "");
+    let task = "  action late:\n    n = 5\n  task tick when n == 1:\n    after(10, late)\n";
+    let row = "component App:\n  view:\n    column:\n      for id in [\"a\", \"b\"] key=id:\n        Pad()\n";
+    for source in [
+        app("Pad()") + &pad,
+        row.to_owned() + &pad.replace("  view:\n", &format!("{task}  view:\n")),
+    ] {
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-call-size", "{error}");
+        for part in ["The 20 calls to `move` add 59 each.", "as one with `key=`"] {
+            assert!(error.message.contains(part), "{error}");
+        }
+    }
+}
+
+#[test]
+fn every_use_of_a_component_counts_toward_the_expanded_statements() {
+    let compile = |uses: usize| {
+        let child = dispatcher(100, "Pad", "");
+        contract::compile(&format!(
+            "component App:\n  view:\n    column:\n{}{child}",
+            "      Pad()\n".repeat(uses)
+        ))
+    };
+    compile(2).unwrap();
+    let error = compile(3).unwrap_err();
+    assert_eq!(error.id, "syntax-call-size");
+    assert!(error.message.starts_with("`run` expands to 6100 statements. With the actions before it that expand past 1024, that makes 18300. The limit is 16384. Each use of a component counts. The 100 calls to `move` add 59 each."), "{error}");
+}
+
+#[test]
+fn branches_that_choose_a_field_count_the_calls_in_their_arms() {
+    let compile = |fields: usize| {
+        let list = |f: &dyn Fn(usize) -> String| (0..fields).map(f).collect::<String>();
+        let steps: String = (0..60).map(|i| format!("    let v{i} = {i}\n")).collect();
+        let init: Vec<_> = (0..fields).map(|i| format!("f{i}=0")).collect();
+        contract::compile(&format!(
+            "type R = {{\n{}}}\ncomponent App:\n  state r = R({})\n{}  action go(k: bool):\n{}  view:\n    button \"Go\" press=go(true)\n",
+            list(&|i| format!("  f{i}: number,\n")),
+            init.join(", "),
+            list(&|i| format!("  action set{i}(by: number):\n{steps}    r = r with {{ f{i}: by }}\n")),
+            list(&|i| format!("    if k:\n      set{i}(1)\n    else:\n      set{i}(2)\n")),
+        ))
+    };
+    compile(8).unwrap();
+    assert_eq!(compile(20).unwrap_err().id, "syntax-call-size");
 }
