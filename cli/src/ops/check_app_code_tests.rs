@@ -318,7 +318,7 @@ export function score(): number {
 "#,
     );
 
-    // macOS, iOS, Android, and Web accept the exact same app cleanly.
+    // macOS, iOS, Android, and Web accept both direct-only and unused-source + direct app.rs.
     for target in ["macos", "ios", "android", "web"] {
         let ok = crate::run(&["check".into(), target.into()], root);
         assert_eq!(
@@ -326,5 +326,75 @@ export function score(): number {
             "exact check {target} failed: {:?}",
             ok.findings
         );
+    }
+    write(
+        "app.rs",
+        r#"use exact_app::{Answering, App, Error, Rows, Table, Value};
+use exact_types::Order;
+use std::rc::Rc;
+struct Orders;
+exact_app::export!(Orders: desktopOnly; best);
+impl App for Orders {
+    fn open(_: bool) -> Self { Orders }
+    fn call(self: Rc<Self>, source: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move { Err(Error::code("E_ARGUMENTS", source)) })
+    }
+}
+fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
+    let _ = (orders, min_price);
+    0.0
+}
+"#,
+    );
+    for target in ["macos", "ios", "android", "web"] {
+        let ok = crate::run(&["check".into(), target.into()], root);
+        assert_eq!(
+            ok.exit_code, 0,
+            "exact check {target} with unused source + direct failed: {:?}",
+            ok.findings
+        );
+    }
+
+    // Non-Rust compiled files beside app.ts importing exact:app or exact:table are refused naming the file.
+    std::fs::remove_file(root.join("app.rs")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.directcheck","name":"DirectCheck"},"host":{"macos":{"minimumOS":"15.0"},"ios":{"minimumOS":"18.0"}}}"#,
+    );
+    let non_rust: &[(&str, &str, &[&str])] = &[
+        (
+            "app.c",
+            "EXACT_EXPORT(a, b, c, d, \"desktopOnly\");\n",
+            &["macos", "ios", "android", "web"],
+        ),
+        (
+            "app.swift",
+            "let exactApp = exactExport(Orders.self, \"desktopOnly\")\n",
+            &["macos", "ios"],
+        ),
+        (
+            "app.kt",
+            "val exactApp = exactExport(::Orders, \"desktopOnly\")\n",
+            &["android", "web"],
+        ),
+    ];
+    for &(file, body, targets) in non_rust {
+        write(file, body);
+        for &target in targets {
+            let out = crate::run(&["check".into(), target.into()], root);
+            assert_ne!(
+                out.exit_code, 0,
+                "exact check {target} with {file} + exact:app must fail"
+            );
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(file) && f.message.contains("exact:app")),
+                "{target} {file}: {:?}",
+                out.findings
+            );
+        }
+        std::fs::remove_file(root.join(file)).unwrap();
     }
 }

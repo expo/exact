@@ -525,4 +525,100 @@ component App:
         mappings.starts_with(";;"),
         "expected two leading ';' for direct import + bind wrapper in {mappings}"
     );
+
+    // Unused-source + direct app.rs still builds wasm and exact-direct.*.mjs on the web when
+    // app.ts imports exact:app; app.c beside app.ts importing exact:app or exact:table is refused.
+    let t6 = tempfile::tempdir().unwrap();
+    let app6 = t6.path().join("app");
+    let contract6 = r#"type Order = { price: number, active: bool }
+component App:
+  resource total = score() as shape number
+  view:
+    text `${total}`
+"#;
+    let rs6 = r#"use exact_app::{Answering, App, Error, Rows, Table, Value};
+use exact_types::Order;
+use std::rc::Rc;
+
+struct Orders;
+exact_app::export!(Orders: desktopOnly; best);
+impl App for Orders {
+    fn open(_: bool) -> Self { Orders }
+    fn call(self: Rc<Self>, source: &str, _: Vec<Value>, _: Vec<Table>) -> Answering {
+        let source = source.to_owned();
+        Box::pin(async move { Err(Error::code("E_ARGUMENTS", source)) })
+    }
+}
+fn best(orders: Rows<'_, Order>) -> f64 {
+    orders.iter().filter(|r| r.active()).map(|r| r.price()).sum()
+}
+"#;
+    let ts6 = r#"import { best } from "exact:app";
+import { table } from "exact:table";
+export function score(): number {
+  return best(table.Order([{ price: 12, active: true }, { price: 5, active: false }]));
+}
+"#;
+    write_app(&app6, SIMPLE_MANIFEST, contract6, Some(rs6), Some(ts6));
+    let out6 = t6.path().join("out");
+    let built6 = crate::build(&Build {
+        app: app6.clone(),
+        out: out6.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(built6.verdict, Verdict::Pass, "{built6:?}");
+    let assets6 = out6.join("assets");
+    let wasm6 = fs::read_dir(&assets6)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+        .expect("unused-source + direct app.rs must emit wasm");
+    let entry6 = fs::read_dir(&assets6)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_str().unwrap();
+            n.starts_with("app.") && n.ends_with(".mjs")
+        })
+        .unwrap();
+    let call6 = format!(
+        r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+console.log(String(mod.score()));
+"#,
+        wasm_path = serde_json::to_string(&wasm6.to_string_lossy().as_ref()).unwrap(),
+        entry_path = serde_json::to_string(&entry6.to_string_lossy().as_ref()).unwrap(),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&crate::tests::run_js(&call6)).trim(),
+        "12"
+    );
+
+    // Replacing app.rs with app.c while app.ts imports exact:app is refused naming app.c.
+    fs::remove_file(app6.join("app.rs")).unwrap();
+    fs::write(
+        app6.join("app.c"),
+        "EXACT_EXPORT(a, b, c, d, \"desktopOnly\");\n",
+    )
+    .unwrap();
+    let refused6 = crate::build(&Build {
+        app: app6,
+        out: t6.path().join("out-c"),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(refused6.verdict, Verdict::Findings);
+    assert!(
+        refused6
+            .findings
+            .iter()
+            .any(|f| f.message.contains("app.c") && f.message.contains("exact:app")),
+        "{:?}",
+        refused6.findings
+    );
 }

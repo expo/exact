@@ -1114,4 +1114,76 @@ fn sneaky() -> exact_types::Best {
         );
         assert_ne!(d1, surface2.functions[0].digest());
     }
+
+    #[test]
+    fn non_rust_direct_imports_refused_and_uses_direct_covers_direct_only_and_unused_sources() {
+        let cases = [
+            (
+                "app.c",
+                crate::Language::C,
+                "EXACT_EXPORT(a, b, c, d, \"greeting\");\n",
+            ),
+            (
+                "app.swift",
+                crate::Language::Swift,
+                "let exactApp = exactExport(App.self, \"greeting\")\n",
+            ),
+            (
+                "app.kt",
+                crate::Language::Kotlin,
+                "val exactApp = exactExport(::App, \"greeting\")\n",
+            ),
+        ];
+        for (file, lang, body) in cases {
+            for import in [
+                "import { best } from \"exact:app\";\nexport function score() { return best(); }\n",
+                "import { table } from \"exact:table\";\nexport function score() { return table; }\n",
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                fs::write(dir.path().join(file), body).unwrap();
+                fs::write(dir.path().join("app.ts"), import).unwrap();
+                let err1 = crate::check_sources(dir.path(), lang, &["score".into()]).unwrap_err();
+                assert!(
+                    err1.contains(file) && err1.contains("exact:app") && err1.contains("app.rs"),
+                    "{file}: {err1}"
+                );
+                let err2 = inspect(dir.path()).unwrap_err();
+                assert_eq!(err1, err2);
+            }
+
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(file), body).unwrap();
+            fs::write(
+                dir.path().join("app.ts"),
+                "export function score() { return 1; }\n",
+            )
+            .unwrap();
+            assert_eq!(
+                crate::check_sources(dir.path(), lang, &["score".into()]).unwrap(),
+                vec!["greeting"]
+            );
+            assert!(inspect(dir.path()).unwrap().functions.is_empty());
+            assert!(!crate::uses_direct(dir.path()));
+        }
+
+        for header in [
+            "exact_app::export!(direct: best);\nfn best() -> f64 { 1.0 }\n",
+            "exact_app::export!(App: desktopOnly; best);\nfn best() -> f64 { 1.0 }\n",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join("app.rs"), header).unwrap();
+            fs::write(
+                dir.path().join("app.ts"),
+                "export function score() { return 1; }\n",
+            )
+            .unwrap();
+            assert!(!crate::uses_direct(dir.path()));
+            fs::write(
+                dir.path().join("app.ts"),
+                "import { best } from \"exact:app\";\nexport function score() { return best(); }\n",
+            )
+            .unwrap();
+            assert!(crate::uses_direct(dir.path()));
+        }
+    }
 }

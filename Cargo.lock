@@ -3333,10 +3333,12 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "exact-app",
+ "exact-engine-api",
  "exact-js-value",
  "exact-library-abi",
  "exact-library-carrier",
  "exact-library-fixtures",
+ "exact-library-session",
  "exact-plan",
  "ibex-compile",
  "ibex-seam",
