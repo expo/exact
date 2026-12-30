@@ -696,6 +696,8 @@ In an iOS source build, a pop-up `select` reserves the width and height of its l
 
 The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
 
+On Android, the choice stands at the start of the closed `select`, with a dropdown arrow in the same `color` at the end. Your `background-color`, border and corners keep the arrow. For the title in the middle without the arrow or the default fill, write `appearance="none"`.
+
 ```contract
 component App:
   state plan = "team"
