@@ -454,3 +454,9 @@ A block with a height of its own in a box with `-webkit-line-clamp` is cut to th
 (`layout/block/src/clamp.rs`): with a height of 50px, 9px of it padding below, and 3px of padding around it, the
 box is 44px high at two lines of 16px. Chromium and Firefox keep the block's height, which makes 53px.
 Only the layout tests build a `ClampFrame`; core-layout does not.
+
+Under `align-items: last baseline`, a block whose last child is a wrapping flex row or a grid of several rows
+offers that child's first line. Chromium and Firefox take its last. In a grid 300px wide with two `1fr` columns, a
+block around a wrapping row of four boxes of 40 by 10px stands beside a flex row around a box of 9 by 33px: the
+grid is 43px high here and 33px in both browsers. In a line of text it is the other way round: there the child's
+first line counts, here and in both browsers (36 pages). An app cannot ask for this: Contract has no `last baseline`.

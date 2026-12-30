@@ -367,6 +367,7 @@ fn step_json(step: &Step, s: &mut String) {
         Step::AnswerFetch {
             prefix,
             method,
+            request,
             status,
             headers,
             body,
@@ -374,6 +375,9 @@ fn step_json(step: &Step, s: &mut String) {
         } => {
             s.push_str("{\"op\":\"answer-fetch\",\"prefix\":");
             fetch_filter(prefix, method, s);
+            if let Some(request) = request {
+                s.push_str(&format!(",\"request\":{}", serde_json::json!(request)));
+            }
             s.push_str(",\"response\":");
             s.push_str(
                 &serde_json::json!({ "status": status, "headers": headers, "body": body })

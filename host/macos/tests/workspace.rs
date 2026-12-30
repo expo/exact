@@ -469,7 +469,10 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
     let appearance = &text[text.find("func macViewAppearance(").unwrap()..];
-    let links = include_str!("../src/links_optional.rs");
+    let links = concat!(
+        include_str!("../src/links_optional.rs"),
+        include_str!("../src/links_toolbar.rs")
+    );
     let alias = "typealias MacKeyListeners = MacProjectionIndex<UInt32>";
     let keys = &links[links.find(alias).unwrap()..];
     let (key_sync, _) = keys.split_once("\n\"#").unwrap();
@@ -834,6 +837,7 @@ component Article:
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("set_split_width"), draggable);
         assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+        assert_eq!(swift.contains("ExactSplit."), draggable);
     }
 }
 
@@ -877,7 +881,11 @@ component Article:
             choice,
             "{command} {read}"
         );
-        for name in ["func addMacSidebarCommand", "func toggleSidebar"] {
+        for name in [
+            "func addMacSidebarCommand",
+            "func toggleSidebar",
+            "ExactSplit.",
+        ] {
             assert_eq!(swift.contains(name), choice, "{name}: {command} {read}");
         }
     }

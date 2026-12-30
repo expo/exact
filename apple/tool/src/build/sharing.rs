@@ -162,6 +162,10 @@ pub(super) fn select(
         editor_sources.push("apple/selection/TextReplacement.swift");
     }
     editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
+    if captured || crate::selection::markdown_format(plan) {
+        editor_sources.push("apple/selection/WaitingFormats.swift");
+        editor_sources.push("apple/swift/FormatMarkdown.swift");
+    }
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
     if selection_results {
