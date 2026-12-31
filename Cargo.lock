@@ -4657,6 +4657,7 @@ dependencies = [
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
+ "memchr",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",

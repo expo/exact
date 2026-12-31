@@ -387,8 +387,7 @@ This list covers both documents. Each step lands by itself, and its new pieces f
    and Alien. Go and C# follow when someone asks for them. Each gets every row that Rust has, with typed sources, tables and direct functions, and its own way to run work side by side. Swift and Kotlin use the system's frameworks as any Swift or Kotlin app does.
 7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8). A module in native code can do what the app's own native code can.
 
-On acceptance, change these in the step that makes each untrue: LLP 1126.002 (the watch's provider), LLP 1172.005 E20, LLP 1172.008.003 D3 (imports on the web), LLP 1172.010 E2 (an edit to app code), LLP 1172.014 E7 (compiled app code in an update), LLP 1172.026 §3.2 and §8 (direct calls
-and shared tables), LLP 1177.023 §5.1 and §5.2 (state and imports on the web), LLP 1185.002 D4, LLP 1260.000 and LLP 1271.008 D8 (the older interfaces), LLP 1208 D1, LLP 1229 D2, the entry on Rust data crates in `rules/DEFERRED.md`, and the authoring ladder in `AGENTS.md`. LLP 1229 D1 stays, and its
+Steps 1 to 5 changed what the older documents said about app code. Step 7 still changes LLP 1172.008.003 D3 (imports of a module on the web), LLP 1260.000 and LLP 1271.008 D8 (the older interfaces of a module). LLP 1229 D1 stays, and its
 check learns the one place that loads a library at the start of a process.
 
 ## Alternatives

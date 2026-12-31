@@ -1204,6 +1204,35 @@ pub fn is_own_spinbutton(p: &Plan, node: &NodesRow) -> bool {
             })
 }
 
+/// The value that an app gives a spinbutton of its own, as HTML writes the attribute.
+#[cfg(not(exact_core_no_std))]
+fn spin_value(b: &BindingsRow) -> Option<&'static str> {
+    [
+        (PropId::AccessibilityValueNow, "aria-valuenow"),
+        (PropId::AccessibilityValueMin, "aria-valuemin"),
+        (PropId::AccessibilityValueMax, "aria-valuemax"),
+        (PropId::AccessibilityValueText, "aria-valuetext"),
+    ]
+    .into_iter()
+    .find_map(|(prop, name)| b.is_prop(prop).then_some(name))
+}
+
+/// The attributes for its value on each spinbutton that the app draws itself.
+#[cfg(not(exact_core_no_std))]
+pub fn spin_values(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    let own = p.nodes.iter().filter(|node| is_own_spinbutton(p, node));
+    own.flat_map(|node| node.bindings.iter())
+        .filter(|&id| spin_value(&p.binding(id)).is_some())
+}
+
+/// Why `system`, a desktop window, refuses this attribute on any other element.
+#[cfg(not(exact_core_no_std))]
+pub fn spin_value_refusal(b: &BindingsRow, system: &str) -> Option<String> {
+    spin_value(b).map(|name| {
+        format!("{system} gives a screen reader `{name}` only for a `column`, `row` or `view` with `role=\"spinbutton\"`, `tabindex=0`, a `keydown` handler for `ArrowUp` and `ArrowDown`, and no `press`. Write all of these on the element, or put the value into its `aria-label`.")
+    })
+}
+
 /// Whether the plan can mount a spinbutton that the app draws itself.
 pub fn own_spinbutton(p: &Plan) -> bool {
     p.nodes.iter().any(|node| is_own_spinbutton(p, &node))

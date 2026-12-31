@@ -1,0 +1,39 @@
+type Preferences = {
+  prefersReducedMotion: bool,
+}
+component App:
+  resource preferences = exactViewport() as shape Preferences
+  state x = 0
+  state taps = 0
+  state result = "Ready"
+  action move(dx: number, dy: number):
+    x = x + dx
+  action release(vx: number, vy: number):
+    if taps >= 2:
+      x = 0
+      result = "Released"
+  action cancel:
+    x = 0
+    result = "Cancelled"
+  action tap:
+    taps = taps + 1
+    x = 0
+  view:
+    column padding-top=100 background-color="#ffffff":
+      text (preferences.prefersReducedMotion ? "Reduced" : "Full")
+      text result
+      text `Taps ${taps}`
+      list virtualized=true height=220 estimated-item-height=220:
+        for card in ["Card"] key=card:
+          column width="100%" height=220 align-items="center" justify-content="center":
+            row(
+              width=320, height=160, background-color="#ff0000",
+              transform-origin="center top", scale="0.96 1",
+              translate=((x / 3).toString() + "px"),
+              rotate=(preferences.prefersReducedMotion ? 0 : x / 60),
+              transform=(preferences.prefersReducedMotion ? "none" : (x > 0 ? "perspective(800px) rotateY(6deg)" : (x < 0 ? "perspective(800px) rotateY(-6deg)" : "none"))),
+              pan=(x > 90 ? none : move), panrelease=release, pancancel=cancel, touch-action="none"
+            ):
+              column margin-left=220:
+                text card
+                button "Tap" width=64 height=44 press=tap

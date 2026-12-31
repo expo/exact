@@ -22,6 +22,7 @@ exact-painted = { path = "../../painted" }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFBase", "CFCGTypes", "CFData", "CFNumber"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGImage", "CGPath"] }

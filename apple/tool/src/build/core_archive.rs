@@ -125,16 +125,18 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if streams {
         force(&mut args, "EXACT_EVENT_STREAMS", &plan.event_streams);
     }
-    if plan.worker_haptics {
-        features.push(
-            if query {
-                "exact-apple-inputs/worker-haptics"
-            } else {
-                "worker-haptics"
-            }
-            .to_owned(),
-        );
-    }
+    // The worker is in these archives.
+    let worker = [
+        (plan.worker_haptics, "worker-haptics"),
+        (
+            plan.uniform && matches!(piece, "inputs" | "shown"),
+            "uniform",
+        ),
+    ];
+    features.extend(selected(worker).map(|name| match query {
+        true => format!("exact-apple-{piece}/{name}"),
+        false => name.to_owned(),
+    }));
     if !features.is_empty() {
         args.extend(["--features".into(), features.join(",")]);
     }

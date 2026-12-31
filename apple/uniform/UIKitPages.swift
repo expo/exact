@@ -148,7 +148,7 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
 }
 
 /// The host gives each picture itself.
-@MainActor func uniformOffer(_ host: SessionView) {}
+@MainActor func uniformOffer(_ host: SessionView, all: Bool) {}
 
 @MainActor func uniformLayer(_ view: UIView) -> CALayer? { view.layer }
 
@@ -264,3 +264,6 @@ final class UniformTextLayer: CALayer {
 
 /// An app without a colour of the system's has nothing that a raised contrast changes.
 @MainActor private func readContrast(_: some NSObject) {}
+
+/// UIKit's engine gives its revisions to the main thread alone.
+@MainActor func shareUniform(_: UnsafeMutableRawPointer, _: UnsafeMutableRawPointer) {}
