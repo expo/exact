@@ -18,7 +18,7 @@ const SCRIPT: BoxScript = BoxScript {
                 .is_some_and(|b| crate::projection::props::artwork::address(plan, site, b.expr))
     },
     added: "",
-    ended: "sources.disconnect();boxes.disconnect();root.removeEventListener('error',failed,true);root.removeEventListener('load',loaded,true);for(const decoder of decoders)decoder.free();",
+    ended: "sources.disconnect();boxes.disconnect();root.removeEventListener('error',failed,true);root.removeEventListener('load',loaded,true);for(const decoder of decoders)decoder.free();/*sources{*/for(const src of answers.keys())URL.revokeObjectURL(src);/*}else{*//*}sources*/",
 };
 
 pub(crate) fn has_images(plan: &Plan) -> bool {

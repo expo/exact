@@ -4306,8 +4306,8 @@ script without Rust.
   `None` leaves the picture to the next module.
 - Each picture gets fresh memory of at most 256 MiB, so a panic fails that picture
   alone. The console gets the text of the panic.
-- A crate must not import JavaScript, read a clock or start a thread. The build
-  names the import of one that does.
+- A crate must not import JavaScript. The build names such an import.
+- The decoder cannot start a thread or read a clock.
 - A module with a `stream` cannot use this import. Put the decoder into a module of
   its own.
 
