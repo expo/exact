@@ -1,3 +1,36 @@
+#[test]
+fn the_family_starts_empty_and_each_visit_gets_its_own_placeholder() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/" Home
+type Meta = { id: string }
+type Item = { meta: Meta, previous: option<Meta>, tags: Meta[] }
+source load() -> Item:
+  url "https://notes.example/id"
+source details(id: string) -> string:
+  url "https://notes.example/details/{id}"
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  resource item = load() as shape Item else empty(meta=empty(id="loading"), previous=some(empty(id="old")), tags=[empty(id="tag")])
+  resource detail = details(item.meta.id) when item.meta.id != "loading" as shape string
+  view:
+    text detail
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let family = &plan.resources[0];
+    let member = super::family_member(&plan, family).unwrap();
+    assert_eq!(super::resource(&plan, family).unwrap(), "[]");
+    assert_eq!(
+        super::resource(&plan, &member).unwrap(),
+        r#"[["loading"],["old"],[["tag"]]]"#
+    );
+}
+
 /// Static data lowers to a derive in a component. The first request needs its value before the
 /// first view.
 #[test]

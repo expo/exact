@@ -51,15 +51,15 @@ pub(in crate::inline) fn visit_inputs(
                 }
             };
             let Some(&slot) = slots.get(name.as_str()) else {
+                if before.is_some() && settled.contains(name.as_str()) {
+                    errors.push(refuse("before its input state initializes"));
+                    continue 'request;
+                }
                 if let Some((source, _)) = visits.get(&name) {
-                    if before.is_none() && source == owner && earlier.contains(name.as_str()) {
+                    if source == owner && earlier.contains(name.as_str()) {
                         continue;
                     }
                     errors.push(refuse("unless it is an earlier resource of this visit"));
-                    continue 'request;
-                }
-                if before.is_some() && settled.contains(name.as_str()) {
-                    errors.push(refuse("before its input state initializes"));
                     continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
@@ -241,16 +241,38 @@ pub(in crate::inline) fn zero_expr_for_type(
     span: Span,
 ) -> Expr {
     let mut visiting = BTreeSet::new();
-    let overrides: Vec<&Expr> = placeholder
+    let overrides = placeholder
         .filter(|p| p.source == "empty")
-        .map(|p| p.args.iter().collect())
+        .map(|p| p.args.as_slice())
         .unwrap_or_default();
-    build_zero_expr(ty, &overrides, file, span, &mut visiting)
+    build_zero_expr(ty, overrides, file, span, &mut visiting)
+}
+
+// A lookup needs a value expression. Only a resource declaration can call `empty`.
+fn field_value(ty: &TypeExpr, value: &Expr, file: &File, visiting: &mut BTreeSet<String>) -> Expr {
+    match (ty, value) {
+        (_, Expr::Call(name, args, at)) if name == "empty" => {
+            build_zero_expr(ty, args, file, *at, visiting)
+        }
+        (TypeExpr::Option(inner, _), Expr::Some(v, at)) => {
+            Expr::Some(Box::new(field_value(inner, v, file, visiting)), *at)
+        }
+        (TypeExpr::List(inner, _) | TypeExpr::BoundedList(inner, ..), Expr::List(items, at)) => {
+            Expr::List(
+                items
+                    .iter()
+                    .map(|v| field_value(inner, v, file, visiting))
+                    .collect(),
+                *at,
+            )
+        }
+        _ => value.clone(),
+    }
 }
 
 fn build_zero_expr(
     ty: &TypeExpr,
-    overrides: &[&Expr],
+    overrides: &[Expr],
     file: &File,
     span: Span,
     visiting: &mut BTreeSet<String>,
@@ -268,7 +290,9 @@ fn build_zero_expr(
                     let mut args = Vec::with_capacity(shape.fields.len());
                     for field in &shape.fields {
                         let override_val = overrides.iter().find_map(|a| match a {
-                            Expr::NamedArg(n, v, _) if n == &field.name => Some((**v).clone()),
+                            Expr::NamedArg(n, v, _) if n == &field.name => {
+                                Some(field_value(&field.ty, v, file, visiting))
+                            }
                             _ => None,
                         });
                         let val = override_val.unwrap_or_else(|| {
