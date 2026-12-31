@@ -509,7 +509,7 @@ fn row_choice(
             let index = crate::resource::slots(plan).binary_search(&id).ok()?;
             (slot.ty, scope.slot(plan, id, index))
         }
-        LoadDerive if crate::derive::validates(plan, id) => (
+        LoadDerive if crate::derive::selection_input(plan, id) => (
             plan.derives[id as usize].ty,
             crate::derive::call(plan, id, scope).ok()?,
         ),
@@ -619,11 +619,11 @@ fn comparison_key(
     use exact_plan::bytecode::{js_binary_operator, js_number_literal};
     use Opcode::{Eq, Ge, Gt, Le, Lt, Ne, Number, Str};
     match (literal.op, op) {
+        (Opcode::None, Eq | Ne) => Some("===null".into()),
         (Str, Eq | Ne) => {
             let text = plan.str(exact_plan::StrId(literal.args[0] as u32));
             Some(format!("==={}", crate::resource::quote(text)))
         }
-        (Opcode::None, Eq | Ne) => Some("===null".into()),
         (Number, Eq | Ne | Lt | Le | Gt | Ge) => {
             let operator = js_binary_operator(op).unwrap_or("===");
             Some(format!("{operator}{}", js_number_literal(literal.number)?))
@@ -666,10 +666,13 @@ fn version_inputs(
         let mut ops = exact_plan::bytecode::instructions(bytes)
             .map(Result::unwrap)
             .peekable();
-        // At a callback boundary a length call can count the mapped list.
-        let mut callback = false;
+        let mut callback_end = 0;
         while let Some(i) = ops.next() {
-            callback |= matches!(i.op, Opcode::Map | Opcode::Filter);
+            // A trailing load in a callback can precede a count of its result.
+            if matches!(i.op, Opcode::Map | Opcode::Filter) {
+                callback_end = callback_end.max(i.args[0] as usize);
+            }
+            let callback = i.pc < callback_end;
             let id = i.args[0] as u32;
             let count = if kind != Version::Resource
                 && !callback

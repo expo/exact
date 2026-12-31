@@ -831,6 +831,7 @@ component App:
     assert_eq!(omitted(&counted), None);
     let beside = two_lists.replace("in range(n) key=item", "in range(group.id) key=item");
     assert!(emit(&beside.replace("change(i)", "change(group.id)")).contains(projected));
+    assert!(emit(&source.replace("change(i)", "change(label)")).contains(projected));
     let named = source
         .replace("group.id + 1", "group.id")
         .replace("change(i)", "change(label)");
@@ -855,12 +856,28 @@ component App:
     assert!(emit(&between.replace("key=item", "key=(item + group.id)")).contains(projected));
     let pair = source
         .replace("rows: number[]", "rows: number[], size: number")
-        .replace("rows=range(n)", "rows=range(n), size=n")
+        .replace("rows=range(n)", "rows=range(n), size=n");
+    let both = "v.map((x,j)=>j===0||j===2?x:undefined)";
+    let direct = pair
         .replace("change(i)", "change(group.size)")
         .replace("\"Choose\"", "`${group.id}`");
-    assert!(emit(&pair).contains("v.map((x,j)=>j===0||j===2?x:undefined)"));
+    assert!(emit(&direct).contains(both));
+    let price = pair
+        .replace("let label = group.id + 1", "let base = group.id")
+        .replace(
+            "for item, i",
+            "let tax = group.size\n                let price = base * 10 + tax\n                for item, i",
+        )
+        .replace("change(i)", "change(price)");
+    assert!(emit(&price).contains(both));
+    for tax in ["group.rows.length", "group.rows.filter(x => x > 0).length"] {
+        let full = price.replace("tax = group.size", &format!("tax = {tax}"));
+        assert!(!emit(&full).contains("items.map((v,i)=>i==="), "{tax}");
+    }
+    let long = price.replace("base * 10", &format!("base{}", " + 1".repeat(32)));
+    assert!(!emit(&long).contains("items.map((v,i)=>i==="));
     assert!(emit(&independent.replace("change(i)", "change(group.id)")).contains(projected));
-    for read in ["group.rows.length", "group.id + group.rows.length", "label"] {
+    for read in ["group.rows.length", "group.id + group.rows.length"] {
         for input in [source, &independent, &filtered] {
             let js = emit(&input.replace("change(i)", &format!("change({read})")));
             assert!(!js.contains("items.map((v,i)=>i==="), "{read}");

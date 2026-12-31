@@ -130,7 +130,7 @@ impl Fields {
                     kind: 0,
                     source: source(drawing.node),
                     fit: 1,
-                    tinted: false,
+                    tint: None,
                     extend: 0,
                 }))),
                 clip: drawing.clip,

@@ -780,6 +780,8 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     #[cfg(any(
         feature = "clipboard-image",
         feature = "clipboard-read-image",
+        feature = "clipboard-read-text",
+        feature = "clipboard-rich",
         feature = "clipboard-rgba"
     ))]
     if hwnd == (*sender).hwnd
@@ -787,6 +789,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE)
     {
         crate::clipboard::lost_focus(windows::Win32::Foundation::HWND(hwnd));
+    }
+    #[cfg(feature = "clipboard-kinds")]
+    if hwnd == (*sender).hwnd && message == WM_ACTIVATE && wparam as u32 & 0xffff != WA_INACTIVE {
+        crate::clipboard::kinds::activated();
     }
     #[cfg(feature = "hints")]
     if hwnd == (*sender).hwnd {

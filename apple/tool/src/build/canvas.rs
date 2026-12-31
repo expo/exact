@@ -133,7 +133,7 @@ impl Configuration {
         let hover_look = resident || exact_core_plan::hover_looks(plan);
         let hover = hover_look || crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
-        let press_detail = resident || plan.reads_mouse_record();
+        let press_detail = resident || plan.needs_press_detail();
         let box_transforms = resident || exact_core_link::plan_uses_box_lists(plan);
         let access_focus = crate::selection::accessibility_focus(plan);
         let pointer_events = resident || exact_core_plan::pointer_events(plan);

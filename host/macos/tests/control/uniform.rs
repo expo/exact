@@ -36,8 +36,8 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
             assert_eq!(shown(), wanted, "{scheme}, {what}");
         };
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
-        // gradient, a picture, two letters of the platform's fonts, and where a box moves to and
-        // from.
+        // gradient, a picture and a tinted one, two letters of the platform's fonts, and where a box
+        // moves to and from.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -47,6 +47,7 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (200, 40),
                 (260, 20),
                 (260, 80),
+                (300, 80),
                 (250, 140),
                 (260, 190),
                 (150, 200),
@@ -59,6 +60,7 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 paper,
                 blue,
                 [255, 0, 255],
+                blue,
                 red,
                 green,
                 blue,

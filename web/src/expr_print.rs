@@ -34,6 +34,18 @@ pub(crate) fn print(form: &str, args: &[impl AsRef<str>]) -> String {
     out + rest
 }
 
+// A shared function already binds its sole argument once.
+pub(super) fn bind(plan: &Plan, local: &str, argument: &str, body: &str) -> String {
+    if let Some((name, arg)) = body.split_once('(') {
+        if arg.strip_suffix(')') == Some(local)
+            && plan.facts.printed_fns.borrow().contains_key(name)
+        {
+            return format!("{name}({argument})");
+        }
+    }
+    format!("(({local})=>{body})({argument})")
+}
+
 impl Entry {
     pub(super) fn pure_known(&self) -> bool {
         self.binding.is_none()
@@ -337,6 +349,11 @@ pub(crate) fn action_arguments(
     (bindings, checks, String::new())
 }
 
+// Keep pageValue's size check when a page wraps a state or derive read in some().
+pub(super) fn scalar_read(scope: &Scope, kind: TypeKind) -> bool {
+    !scope.page && matches!(kind, TypeKind::Bool | TypeKind::Number | TypeKind::String)
+}
+
 pub(super) fn load_slot(
     plan: &Plan,
     scope: &Scope,
@@ -377,26 +394,68 @@ pub(super) fn load_slot(
         scalar_text,
         bool_val,
         slot: (option || scope.swatch.is_some() || scope.validate_only).then_some(id),
-        ..entry(value, false)
+        ..entry(value, scalar_read(scope, kind))
     })
 }
 
-// Only skip later rows for comparisons that cannot refuse or run another callback.
-pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> bool {
+// A field read cannot refuse or spend list steps. Only fuse a direct
+// projection and a single key read in the same arm and callback.
+pub(super) fn column_index(
+    ops: &[Instruction],
+    item: usize,
+    boundary: usize,
+) -> Option<(usize, u64)> {
     use Opcode::*;
-    for op in ops {
-        if op.pc >= end {
-            return op.pc == end && op.op == Call && op.args[0] == Stdlib::First as u64;
+    let [map, read, field, key, tail @ ..] = ops else {
+        return Option::None;
+    };
+    if map.op != Map
+        || read.op != LoadLocal
+        || read.args[0] != item as u64
+        || field.op != Field
+        || key.pc != map.args[0] as usize
+        || !matches!(
+            key.op,
+            LoadSlot | LoadDerive | LoadLocal | LoadItem | LoadParam | LoadBound
+        )
+    {
+        return Option::None;
+    }
+    let call = tail.iter().find(|i| i.op != Field)?;
+    (call.pc < boundary && call.op == Call && call.args[0] == Stdlib::IndexOf as u64)
+        .then_some((call.pc, field.args[0]))
+}
+
+pub(super) fn search_field(rows: &str, field: u64, key: &str) -> Entry {
+    let js = format!("((a,b)=>a.findIndex(r=>r[{field}]===b))({rows},{key})");
+    Entry {
+        style_type: Some(StyleType::Number),
+        ..entry(js, true)
+    }
+}
+
+// Only skip later rows for comparisons that cannot refuse or run another callback.
+pub(super) fn find_first(plan: &Plan, ops: &[Instruction], end: usize) -> Option<usize> {
+    let mut ops = ops.iter();
+    while let Some(op) = ops.next() {
+        if op.pc == end {
+            let (call, lookup) = if op.op == Opcode::Number && op.number == 0.0 {
+                (ops.next()?, Stdlib::At)
+            } else {
+                (op, Stdlib::First)
+            };
+            return (call.op == Opcode::Call && call.args[0] == lookup as u64).then_some(call.pc);
         }
+        use Opcode::*;
         match op.op {
             LoadLocal | LoadParam | LoadSlot | LoadItem | LoadIndex | LoadBound | Field
             | Number | Bool | Str | Eq | Ne | Lt | Le | Gt | Ge | Not | BindLocal | DropLocal
             | JumpIfFalse | Jump => (),
             LoadDerive if !crate::derive::read_may_refuse(plan, op.args[0] as u32) => (),
-            _ => return false,
+            _ => return Option::None,
         }
     }
-    false
+    None
 }
 
 // A nested find or some starts with the same list on every outer row.
@@ -1003,7 +1062,14 @@ pub(super) fn call(
                 e.scalar = true;
                 Ok(e)
             } else {
-                Ok(entry(crate::routes::call(plan, f, &args)?, false))
+                let mut route = entry(crate::routes::call(plan, f, &args)?, false);
+                if f == Stdlib::EncodeRouteSegment {
+                    // Even a short segment can contain a forbidden separator.
+                    *traps |= ordered;
+                    // Each UTF-8 byte needs at most one percent triplet.
+                    route.text_bound = args[0].text_bound.and_then(|n| n.checked_mul(3));
+                }
+                Ok(route)
             }
         }
         _ => Err(format!("resource standard function:{f:?}")),

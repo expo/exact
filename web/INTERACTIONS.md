@@ -202,6 +202,35 @@ To keep a mounted action available while its toolbar is collapsed, list the butt
 
 With `web_routes.client_shell`, an unfocused page sends body key events to the single visible, active element with a `navigate` handler. An open modal blocks this fallback. The capture handler can stop the key before it reaches the bubble handler. On a same-origin link with a `press` handler, that action owns plain clicks. A `target` that is empty or `_self` (in any letter case) counts as no target. Modified clicks, downloads and other link targets keep the browser default unless the action cancels it.
 
+## Send links to a sign-in
+
+In this app, clicking About opens `/login` until the person signs in.
+
+```contract
+routes nav:
+  home "/" render=build
+  about "/about" render=build
+  login "/login" render=build
+  notfound render=build
+
+component App:
+  state member = false
+  action enter:
+    member = true
+  action follow(url: string):
+    nav = push(nav, member ? url : path("login"))
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      h1 top(nav).name
+      link "About" href=path("about")
+      if top(nav).name == "login":
+        button "Sign in" press=enter
+```
+
+The action runs for a plain click. If an action opens nothing, the page and its address stay. Someone who types `/about` or opens the link in a new tab still sees that page. To refuse the page itself, give its route a [guard](../docs/site/pages/sign-in.md#show-screens-only-to-signed-in-people).
+
+Some Markdown, such as text that varies by slug in a `pages=` route, can only be rendered at build time. A script cannot draw it, so the build refuses such a page when its `navigate` action needs one. Choose the destination in the link's `href` instead.
+
 ## Reference a dynamic target
 
 Set `"web_mounted_references": true` in the manifest if an invoker, ARIA reference or dialog command names an ID that changes or mounts conditionally. One dialog for the rows of a list needs no setting: put it beside the list, in the same `if` or page, and write the action that opens it in the same component. The publisher then proves that the dialog is there. The setting covers the whole app and gives up that proof: a reference to a missing element does nothing and reports nothing. It also requires JavaScript. A keyed row keeps the authored DOM ID while it is the only copy. If more copies mount, each gets its own row ID. The browser sets the reference when it finds one matching element in the mount or keyed row. It removes the reference if that target disappears or becomes ambiguous. With this option, `showModal` and `close` look for a unique dialog after the turn commits. A missing or ambiguous target leaves the turn's state changes in place. If a component with a `dialog bind=` mounts more than once, each copy opens and closes its own dialog. An action that calls `showModal` or `close` means the dialog of the component that declares the action, also when you pass the action to another component.

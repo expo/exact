@@ -1068,6 +1068,7 @@ component App:
 
 - `-exact-symbol-variable-value-mode="draw"` draws more of the symbol as `-exact-symbol-value` increases from 0 to 1. Use `"color"` to reveal layers at their thresholds. Symbols without draw layers use color.
 - `-exact-symbol-color-rendering-mode="gradient"` asks the system to shade the symbol in the current appearance. Use `"flat"` for solid colors. You can still choose the layers with `-exact-symbol-rendering`.
+- Use `"preferred"` to let a Mac user’s accent override the symbol’s `color`. See [sidebar icons](navigation.md#show-the-list-as-a-sidebar).
 
 Omit either style or set it to `"auto"` for the system default. Earlier Apple systems ignore both styles. The web, Android, Linux and Windows refuse them.
 

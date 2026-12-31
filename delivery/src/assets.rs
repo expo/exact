@@ -245,6 +245,12 @@ impl Generation {
     }
 }
 
+impl AsRef<[u8]> for Asset {
+    fn as_ref(&self) -> &[u8] {
+        self.reader.get_ref()
+    }
+}
+
 impl Read for Asset {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.reader.read(buf)
