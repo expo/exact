@@ -48,8 +48,9 @@ fn built(root: &Path, dev: bool) -> Result<(api::App, exact_plan::Plan), String>
 
 #[test]
 fn an_app_that_keeps_a_client_gets_its_own_presenter() {
-    for script in [NOTES, KEEPER] {
-        let dir = app(APP, script, json!({}));
+    let uniform = json!({ "renderer": "uniform" });
+    for (script, more) in [(NOTES, json!({})), (KEEPER, json!({})), (NOTES, uniform)] {
+        let dir = app(APP, script, more);
         for dev in [true, false] {
             let (app, plan) = built(dir.path(), dev).unwrap();
             assert_eq!(app.provider(&plan), api::Provider::ScriptActor);

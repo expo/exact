@@ -57,6 +57,11 @@ fn probe_runner(runner: &str, protocol: &str, needs: &[Part]) -> Result<PathBuf,
 /// The end of a protocol that names an optional part, and how to get it.
 type Part = (&'static str, &'static str);
 
+fn ranges(app: &api::App, plan: &exact_plan::Plan) -> Option<Part> {
+    let drawn = app.draws_ranges(plan);
+    drawn.then_some((api::DECORATIONS, api::DECORATIONS_REPAIR))
+}
+
 /// The Cargo feature of a part, which its repair names last.
 fn feature(&(_, repair): &Part) -> &'static str {
     repair.rsplit('`').nth(1).unwrap_or_default()
@@ -76,7 +81,8 @@ fn presenter(
     if signed {
         let runner = api::Provider::Live.runner();
         let protocol = api::delivery::package::protocol();
-        return (runner, protocol, player(plan).into_iter().collect());
+        let needs = player(plan).into_iter().chain(ranges(app, plan));
+        return (runner, protocol, needs.collect());
     }
     let provider = app.provider(plan);
     (provider.runner(), provider.protocol(), parts(app, plan))
@@ -113,6 +119,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(ranges(app, plan))
         .chain(api::live::window_parts(app, plan))
         .collect()
 }

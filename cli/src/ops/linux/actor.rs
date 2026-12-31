@@ -24,9 +24,7 @@ pub(super) fn sources(root: &Path, plan: &exact_plan::Plan) -> Result<Vec<String
     if api::services::sends(plan) {
         return Err(without_script("live activities"));
     }
-    let beside = if providers::uniform(root)? {
-        "`renderer`"
-    } else if exact_static_web::rust_snapshot::package(root)
+    let beside = if exact_static_web::rust_snapshot::package(root)
         .map_err(|e| e.detail)?
         .is_some()
     {

@@ -25,10 +25,10 @@ addEventListener('pagehide',e=>{if(!e.persisted)$retireSources(true)});
 r.addEventListener('exact-retire',()=>{hidden=true;$retireSources(true)});
 async function $sourceResult(i, seq, value, settle){
   /*script{*/const iterator=typeof value?.next==='function';
-  if(!iterator)return settle(true,value);
-  const source=value;
+  if(!iterator/*wasm{*/&&!(value instanceof ReadableStream)/*}else{*//*}wasm*/)return settle(true,value);
+  const source=/*wasm{*/iterator?value:value.getReader()/*}else{*/value/*}wasm*/;
   let cancel=false;
-  value={read:()=>source.next(),async cancel(){await source.return?.();}};
+  value=/*wasm{*/!iterator?source:/*}else{*//*}wasm*/{read:()=>source.next(),async cancel(){await source.return?.();}};
   /*}else{*//*client{*/const iterator=value instanceof $clientReader;
   if(!iterator&&!(value instanceof ReadableStream))return settle(true,value);
   /*}else{*/if (!(value instanceof ReadableStream)) return settle(true,value);/*}client*//*}script*/

@@ -80,3 +80,40 @@ fn the_client_ends_once_while_compiled_code_is_still_at_work() {
     assert_eq!(last.receive(), (8, b"\x03\xe8".into()));
     last.ends();
 }
+
+/// Notes what the window asks of the compiled sources.
+#[derive(Default)]
+struct Asked {
+    drained: Cell<u32>,
+    attached: Cell<bool>,
+}
+
+impl Calls for Asked {
+    fn poll_frame(&mut self) {
+        self.drained.set(self.drained.get() + 1);
+    }
+
+    fn has_pending_latest_streams(&self) -> bool {
+        self.drained.get() == 0
+    }
+
+    fn attach_platform_main(&self, _: crate::app_code::DesktopPlatformMainHook) {
+        self.attached.set(true);
+    }
+
+    fn call(&mut self, _: &str, _: &[Value], _: Answer) {}
+}
+
+#[test]
+fn compiled_streams_and_the_window_reach_app_rs_beside_the_client() {
+    let Script { actor, .. } = Page::open(module("", &[], &[])).host.calls;
+    let mut script = Script {
+        rest: Asked::default(),
+        actor,
+    };
+    script.attach_platform_main(Arc::new(|_, _| {}));
+    assert!(script.rest.attached.get());
+    assert!(script.has_pending_latest_streams());
+    script.poll_frame();
+    assert!(!script.has_pending_latest_streams());
+}

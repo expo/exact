@@ -133,10 +133,20 @@ impl Painter {
             }
             named
         });
-        for source in sources() {
-            let Some((file, size)) = cache.file(source, palette.dark) else {
-                continue;
-            };
+        let dark = palette.dark;
+        // The last picture of an image that has nothing to show yet, as if its new source had it.
+        let last = rows.iter().filter_map(|row| {
+            let mut sources = pictures::sources(scene, row).filter(|source| !source.is_empty());
+            let source = sources.next()?;
+            let is_there = |source: &str| cache.file(source, dark).is_some();
+            if self.files.contains_key(source) || is_there(source) || sources.any(is_there) {
+                return None;
+            }
+            Some((source, cache.file(cache.last(scene, row)?, dark)?))
+        });
+        let last: Vec<_> = last.collect();
+        let ready = sources().filter_map(|source| Some((source, cache.file(source, dark)?)));
+        for (source, (file, size)) in ready.chain(last) {
             if self.files.get(source).is_some_and(|known| known.is(&file)) {
                 continue;
             }

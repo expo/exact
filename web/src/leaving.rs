@@ -164,8 +164,9 @@ function holdGone(run){const held=gone;gone=new Map();try{run();dropGone();}\
 finally{gone=held;}}\
 function patch(...args){/*join*/holdGone(()=>patchHeld(...args));}function patchHeld(";
 
-/// Only a patcher that compares a row with the last one it wrote has these identities.
-const FORGET: &str = "catch(error){for(let [node,parent]of gone){node._row=null;/*restore*/for(;parent;parent=parent.parentNode)parent._rows=parent._row=null;}/*rows*/throw error;}";
+/// Only a patcher that compares a row with the last one it wrote has these identities. A page with
+/// list regions forgets them in `viewportReset`, which also finds the elements of a range.
+const FORGET: &str = "catch(error){for(let [node,parent]of gone){node._row=null;for(;parent;parent=parent.parentNode)parent._rows=parent._row=null;}/*rows*/throw error;}";
 
 /// Whether an element or one around it leaves. The browser's getter finds the parent of a form,
 /// because a field named `parentNode` hides the form's own.
@@ -178,9 +179,9 @@ for(;n;n=up.call(n))if(gone.has(n))return true;}";
 const HOLD_ROWS: &str = "function patchSlots(parent,rows){(gone?patchHeld:patch)(parent,rows);}";
 const UNDO_ROWS: &str = "for(const [state,row]of gone.lists??[]){state.refused=row;state.queue();}";
 
-/// A list region is a range of nodes and has a map of its own. `gone` maps such a node to its
-/// owner and key; the nodes inside a range that leaves map to nothing.
-const HOLD_RANGE: &str = "function viewportLeave(parent,node,key){if(!node.nodeType)viewportNodes(node,n=>gone.set(n));gone.set(node,[parent.unit||parent,key]);}";
+/// A list region is a range of nodes. `gone` maps the range to its parent, and each node inside a
+/// range that leaves to nothing.
+const HOLD_RANGE: &str = "function viewportLeave(parent,node){if(!node.nodeType)viewportNodes(node,n=>gone.set(n));gone.set(node,parent);}";
 
 /// A loop with one selected row draws its rows from its own script, inside the patch of the page.
 /// It remembers its nodes only when none leaves, so it compares every row after a refusal.
@@ -244,9 +245,12 @@ pub(crate) fn wire(
         *dom = dom.replace(from, to);
     }
     let retire = hooks.remove_now();
-    // A list region, and a list window that holds a leaving element, always compare rows.
-    let compares = compares || lists || held.rows;
-    let mut hold = HOLD.replace("/*refused*/", pick(compares, FORGET));
+    // A list window that holds a leaving element always compares rows.
+    let refused = match lists {
+        true => pick(held.rows, "catch(error){/*rows*/throw error;}"),
+        false => pick(compares || held.rows, FORGET),
+    };
+    let mut hold = HOLD.replace("/*refused*/", refused);
     hold = hold.replace("function patch(", &format!("function {entry}"));
     if lists {
         *dom = dom
@@ -256,24 +260,14 @@ pub(crate) fn wire(
             "node!==parent.end&&!node._viewportEdge&&!node.dataset?.k",
             "node!==parent.end&&(gone.has(node)||!node._viewportEdge&&!node.dataset?.k)",
         )?;
-        // A range that adopts markup walks over its neighbours to find its two ends.
-        for next in ["first.previousSibling", "last.nextSibling"] {
-            let owned = format!("slots.has({next}?.dataset?.k)");
-            *dom = dom.replace(&owned, &format!("({owned}||gone.has({next}))"));
-        }
-        if dom.contains("const edge={") {
-            dom.after("const edge={", "unit,")?;
-        }
+        // The patch stays open until its elements are gone. The work of a route in between can fail.
         hold.patch(
-            "/*restore*/",
-            "if(!parent)continue;const [owner,key]=parent;owner._rows=null;owner._slots?.set(key,node);parent=owner.physical||owner;",
+            "run();dropGone();",
+            "viewportOpen++;run();dropGone();viewportOpen--;",
         )?;
         hold.insert_str(0, HOLD_RANGE);
         hold.patch("/*remove*/", &format!("if(parent){retire}"))?;
     } else {
-        if compares {
-            hold.patch("/*restore*/", "")?;
-        }
         hold.patch("/*remove*/", &retire)?;
     }
     // With exits, the copies take their places after the walk, so the elements leave before that.
@@ -283,19 +277,19 @@ pub(crate) fn wire(
         pick(join, "if(args[0]===r&&gone)return patchHeld(...args);"),
     )?;
     hold.patch("/*steps*/", pick(held.steps, STEPS))?;
-    if compares {
-        if held.forms {
-            hold.patch(
-                "parent=parent.parentNode",
-                "parent=Reflect.get(Node.prototype,'parentNode',parent)",
-            )?;
-        }
+    if refused == FORGET && held.forms {
+        hold.patch(
+            "parent=parent.parentNode",
+            "parent=Reflect.get(Node.prototype,'parentNode',parent)",
+        )?;
+    }
+    if !refused.is_empty() {
         hold.patch("/*rows*/", pick(held.rows, UNDO_ROWS))?;
     }
     if held.rows {
         hold.insert_str(0, HOLD_ROWS);
         let leave = if lists {
-            "viewportLeave(slot.parentElement,slot,slot._k??slot.dataset.k)"
+            "viewportLeave(slot.parentElement,slot)"
         } else {
             "gone.set(slot,slot.parentElement)"
         };

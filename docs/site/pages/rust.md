@@ -487,6 +487,165 @@ background::request("sync", &RequestSpec::default()).await?;
 - **Checks:** `exact check` refuses missing `"background.sync"` grants and missing `background_tasks` declarations on iOS and Android before a build starts.
 - **Tests:** `exact test` opens a fresh headless library instance and invokes the declared source whenever `clock +N` crosses a scheduled task's due time.
 
+## Call device packages
+
+Every operation and event stream of a shipped device package in `modules/packages` — including operations declared with `activation: true` such as clipboard reads, pickers, biometric prompts, and passkeys — is callable concurrently from `app.rs` through the generated `exact_packages` crate. Declare the packages and any required grants in `app.json`; Exact generates bindings only for packages the app uses (zero code for unused packages).
+
+```json app.json
+{
+  "packages": ["@exact/device", "@exact/location"],
+  "grants": ["location.when-in-use"]
+}
+```
+
+```rust
+use exact_app::{join, Error};
+
+let (info, net) = join!(
+    exact_packages::device::get_info(),
+    exact_packages::device::get_network(),
+);
+let info = info?;
+let net = net?;
+
+let mut changes = exact_packages::device::network_changes();
+if let Some(next) = changes.next().await {
+    let state = next?;
+    let _ = state.connection;
+}
+// Dropping `changes` unsubscribes on the host.
+```
+
+- **One host implementation:** Calls run through the same host providers, permission prompts, grants, and platform refusals as `app.ts`, without linking the JavaScript engine.
+- **Activation operations:** On native hosts (iOS, macOS, Android, Linux, Windows), none of the shipped packages have an OS-imposed press requirement, so every operation runs whenever compiled code calls it (sheets and pickers still require a foreground window or Activity). On the web, the browser enforces transient user activation (`navigator.userActivation.isActive`), so `activation: true` operations run inside a press-started action and fail with `USER_ACTIVATION_REQUIRED` otherwise.
+- **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
+
+## Use the platform's own handles
+
+For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|platform| ..).await?` runs a closure on the host's real main UI thread and lends borrowed native handles for the duration of that closure. Dropping the returned future before the closure starts cancels it before it runs. In headless or viewless native runs where no window or Activity exists, the closure still runs on the main thread with `None` for window handles, or fails with `E_UNAVAILABLE` if the host has no main-thread dispatcher; a closure never falls back to the library's turn thread in any release build.
+
+| Host | Borrowed handles on `Platform<'_>` |
+| --- | --- |
+| iOS | `ios_window_scene()` (`UIWindowScene`), `ios_window()` (`UIWindow`), `ios_view_controller()` (`UIViewController`) |
+| macOS | `macos_window()` (`NSWindow`) |
+| Android | `android_application()` (`Application`), `android_activity()` (current `Activity?`), `java_vm()` (`JavaVM`), `class_loader()` (`ClassLoader`) |
+| Windows | `windows_hwnd()` (`HWND`) |
+| Linux | `linux_gtk_window()` (`GtkWindow`) |
+| Web | Refused at runtime with `E_UNSUPPORTED` (browsers have no native UI handles) |
+
+Because `Platform<'_>` carries an invariant closure lifetime, the compiler rejects any attempt to move a handle out of the closure where a screen or Activity could be destroyed. Pair it with `objc2`, `jni`, or `windows` in a sibling `Cargo.toml`, and declare any extra system frameworks, permissions, `Info.plist` keys, or Android manifest entries in `app.json`:
+
+```json app.json
+{
+  "apple": {
+    "permissions": {
+      "NSPhotoLibraryAddUsageDescription": "Save shared items."
+    }
+  },
+  "android": {
+    "permissions": ["android.permission.VIBRATE"]
+  },
+  "host": {
+    "ios": {
+      "frameworks": ["UIKit", "CoreMotion"],
+      "infoPlist": { "MyFeatureFlag": "enabled" }
+    },
+    "android": {
+      "metadata": { "com.example.feature": "enabled" }
+    }
+  }
+}
+```
+
+```rust
+use exact_app::{platform, Error};
+
+let battery: f32 = platform::main_thread(|p| {
+    #[cfg(target_os = "ios")]
+    {
+        use objc2::MainThreadMarker;
+        use objc2_ui_kit::UIDevice;
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let dev = UIDevice::currentDevice(mtm);
+        dev.setBatteryMonitoringEnabled(true);
+        let _vc = p.ios_view_controller();
+        dev.batteryLevel()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = p.kind();
+        -1.0
+    }
+})
+.await?;
+```
+
+## Stream values to a screen
+
+A Contract resource can be answered as a live stream from any thread by adding a trailing `Stream<T>` (latest-value) or `EveryStream<T>` (lossless, backpressured) parameter to its `async fn`:
+
+```rust
+use exact_app::{Bytes, Error, EveryStream, Stream, Table, TableBuilder};
+use exact_types::{Price, Row};
+
+impl App {
+    async fn prices(&self, out: Stream<Price>) -> Result<(), Error> {
+        let tx = out.clone();
+        std::thread::spawn(move || {
+            let _ = tx.push(Price { amount: 42.5, currency: "USD".into() });
+            tx.close();
+        });
+        Ok(())
+    }
+
+    async fn ticks(&self, out: EveryStream<f64>) -> Result<(), Error> {
+        for i in 1..=10 {
+            out.send(i as f64).await?;
+        }
+        out.close();
+        Ok(())
+    }
+
+    async fn rows(&self, out: Stream<Table<Row>>) -> Result<(), Error> {
+        let mut b = TableBuilder::<Row>::new();
+        b.push(&Row { id: 1.0, label: "live".into() });
+        out.send(b.finish()).await?;
+        out.close();
+        Ok(())
+    }
+
+    async fn raw(&self, out: Stream<Bytes>) -> Result<(), Error> {
+        out.send(Bytes::from(&b"opaque payload"[..])).await?;
+        out.close();
+        Ok(())
+    }
+}
+```
+
+- **`Stream<T>` (`latest-value`):** Never holds the producer back. `out.push(value)` overwrites any undelivered sample in place from any thread. While the window is visible, each host paces commits to its own display frame source (`CADisplayLink` on iOS and macOS, `Choreographer` on Android, GTK's frame clock on Linux, DWM's frame interval on Windows, `requestAnimationFrame` on the web), committing at most once per display frame. When the app or window is hidden or windowless, hosts flush on a coalesced fallback (50 ms native, 100 ms web) so the newest value still arrives without queuing up.
+- **`EveryStream<T>` (`every-value`):** Delivers every sample in order immediately, holding the producer back when the bounded credit window fills until the screen drains it. Call `send(..).await` on the library's turn thread (`send_blocking` is for background threads and returns an error if called on the turn thread).
+- **Large payloads:** `Stream<Table<Row>>` crosses to Exact by borrowed handle without copying on native hosts (and copies once out of WebAssembly linear memory on the web). `Stream<Bytes>` crosses from the library to the engine by borrowed handle on native hosts and always encodes as standard base64 text into a `string` Contract resource (checked at build time; the form never depends on whether the bytes happen to be valid UTF-8).
+- **The end:** Dropping or closing the stream ends it, and the screen keeps the last value. A stream that ends without a value fails its resource.
+- **Tests:** A stream may stay open. `exact test` goes on once the stream has shown a value and then sent nothing for 100 ms, or has sent nothing for two seconds after it opened. A value that follows a timer or a reply arrives with it.
+
+## Wake your own resources
+
+Call `exact_app::refresh("sourceName")` to re-run one resource owned by this library, `exact_app::refresh_all()` to re-run every resource it owns, or clone `exact_app::refresher()` (`Send + Sync`) to trigger a refresh from a background thread on every host and the web:
+
+```rust
+use exact_app::{refresh, refresh_all, refresher};
+
+refresh("prices");
+refresh_all();
+
+let handle = refresher();
+std::thread::spawn(move || {
+    handle.refresh("prices");
+});
+```
+
+Requests naming a source owned by another library or by `app.ts` are ignored.
+
 ## Report a failure
 
 Return `Err(Error::code("E_EMPTY", "A name is required"))`. Contract reads both parts with `failure(..)`, as in the examples above. `?` turns an error of a request or of JSON into an `Error`.

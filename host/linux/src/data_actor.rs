@@ -148,6 +148,21 @@ impl<W: Calls> Calls for Script<W> {
     }
 
     #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {
+        self.rest.poll_frame();
+    }
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        self.rest.has_pending_latest_streams()
+    }
+
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
+        self.rest.attach_platform_main(hook);
+    }
+
+    #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         self.rest.dev_nav_dir()
     }

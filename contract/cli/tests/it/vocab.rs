@@ -553,6 +553,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("rowspan", "view", "rowspan=2"),
         ("scope", "view", "scope=\"col\""),
         ("partition", "view", "partition=\"persist:work\""),
+        ("-exact-navigation", "view", r#"-exact-navigation="all""#),
         (
             "messageOrigins",
             "view",
@@ -1118,6 +1119,7 @@ fn transform_vocab_names_the_functions_and_the_individual_properties() {
             "`skewX`",
             "translate=\"0px 25px\"",
             "The web, iOS, macOS, Android canvas boxes and Linux draw",
+            "On the web and macOS, a `row`",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }

@@ -63,6 +63,9 @@ pub(super) fn app_code_host(
         if api::context_menus(plan) {
             f.push("context-menus");
         }
+        if bound.draws_ranges(plan) {
+            f.push("field-decorations");
+        }
         if !bound.streams.is_empty() {
             f.push(if api::sockets(&bound.streams) {
                 "socket-streams"
