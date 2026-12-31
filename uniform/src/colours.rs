@@ -13,6 +13,8 @@ pub enum Use {
     Edge,
     Ink,
     Tint,
+    /// The line under or through some words. None is then the colour of their letters.
+    Line,
     /// What only the app can mean, such as a shadow or a part of an `svg`.
     Own,
 }
@@ -136,6 +138,10 @@ impl Colours<'_> {
             }
             if let Some(cast) = &mut decor.text {
                 cast.colours = pair(Use::Own, 0, cast.colours)?;
+            }
+            for ink in &mut decor.lines {
+                let of = |own: [u32; 2]| (self.of)(ink.node, Use::Line, 0, own);
+                [ink.under, ink.through] = [ink.under, ink.through].map(|own| own.and_then(of));
             }
             if let Some(gradient) = &mut decor.gradient {
                 let [light, dark] = &mut gradient.stops;

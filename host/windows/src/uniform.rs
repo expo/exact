@@ -390,7 +390,8 @@ fn colours<C: Calls>(
             Use::Ground => palette.shade(role, own, |c| c.window),
             Use::Edge => palette.shade(role, own, |c| c.text),
             Use::Ink | Use::Tint => palette.words(role, own),
-            Use::Own => palette.role(role).unwrap_or_else(|| palette.pick(own)),
+            Use::Line if palette.contrast().is_some() => return None,
+            Use::Line | Use::Own => palette.role(role).unwrap_or_else(|| palette.pick(own)),
         };
         Some([colour; 2])
     }

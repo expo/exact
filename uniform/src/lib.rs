@@ -28,6 +28,7 @@ mod reader;
 mod render;
 mod rest;
 mod rows;
+mod rules;
 mod shade;
 mod shadow;
 mod texts;

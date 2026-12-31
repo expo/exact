@@ -3,13 +3,14 @@ use crate::{
     Shade, Shadow, To, Use, Vectors,
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
+    rules::{LINE_THROUGH, Place, UNDERLINE, rules},
 };
-use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, POSED};
+use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, LineInk, POSED};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
 };
-use exact_uniform_text::{Face, GlyphKey, crossing, line_through, lines};
+use exact_uniform_text::{Face, GlyphKey};
 use std::{ops::Range, sync::Arc};
 
 /// Which of the scene's two colour columns is drawn.
@@ -499,79 +500,6 @@ impl Shape {
     }
 }
 
-/// The bits of a run's decorations for a line under it and one through it.
-pub(crate) const UNDERLINE: u8 = 1;
-const LINE_THROUGH: u8 = 2;
-
-/// The lines that go under a run's letters and over them, in whole device pixels down. CSS leaves
-/// their places open, and these are Chrome's.
-fn rules(
-    run: &ExglRun,
-    letters: &[Item],
-    corner: [f32; 2],
-    scale: f32,
-    group: u32,
-    colour: [u8; 4],
-) -> [Vec<Quad>; 2] {
-    let [mut under, mut over] = [vec![], vec![]];
-    let Some(first) = run.glyphs.first().filter(|_| run.decorations != 0) else {
-        return [under, over];
-    };
-    let line = |left: f32, top: f32, right: f32, thickness: f32| Quad {
-        outer: Shape {
-            edges: [left, top, right, top + thickness],
-            ..Shape::default()
-        },
-        hole: Shape::default(),
-        group,
-        colour,
-    };
-    let size = f32::from_bits(run.size_bits);
-    let baseline = ((corner[1] + first.y) * scale + 0.5).floor();
-    let ends = run
-        .glyphs
-        .iter()
-        .map(|glyph| [glyph.x, glyph.x + glyph.advance]);
-    let ends = ends.fold([f32::MAX, f32::MIN], |[left, right], [start, end]| {
-        [left.min(start), right.max(end)]
-    });
-    let [left, right] = ends.map(|x| (corner[0] + x) * scale);
-    let [middle, long] = line_through(size).map(|length| length * scale);
-    let thickness = long.floor().max(1.);
-    if run.decorations & UNDERLINE != 0 {
-        let below = (long / 2.).ceil().max(1.);
-        // A letter that crosses the line stands in a gap (CSS Text Decoration 4,
-        // `text-decoration-skip-ink`). On each side the gap is wider than its ink by the line's
-        // thickness, up to 13 device pixels.
-        let clear = thickness.min(13.);
-        let within = [below, below + thickness].map(f64::from);
-        let gap = |letter: &Item| {
-            let (inked, left) = match letter {
-                Item::Glyph(it) => (crossing(&lines(&it.key)?, within)?, it.origin[0]),
-                Item::Outlined(it) => (it.outline.crossing(within)?, it.origin[0]),
-                _ => return None,
-            };
-            let [from, to] = inked.map(|x| x as f32);
-            let edges = [from - clear, to + clear];
-            Some(edges.map(|x| (left as f32 + x - 0.5).ceil()))
-        };
-        let mut gaps: Vec<_> = letters.iter().filter_map(gap).collect();
-        gaps.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        let mut from = left;
-        for [start, end] in gaps.into_iter().chain([[right, right]]) {
-            if start.min(right) > from {
-                under.push(line(from, baseline + below, start.min(right), thickness));
-            }
-            from = from.max(end);
-        }
-    }
-    if run.decorations & LINE_THROUGH != 0 {
-        let top = (baseline - middle - thickness / 2. + 0.5).floor();
-        over.push(line(left, top, right, thickness));
-    }
-    [under, over]
-}
-
 /// As `at.floor() as i32`, without the function that `f32::floor` calls on x86-64.
 fn floor(at: f32) -> i32 {
     (at as i32).saturating_sub(i32::from(at as i32 as f32 > at))
@@ -579,8 +507,8 @@ fn floor(at: f32) -> i32 {
 
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
-/// keep their spacing and share a sharp baseline. `inks` gets the items whose run has no colour of its
-/// own.
+/// keep their spacing and share a sharp baseline. `own` is what the lines of some words look like. `inks`
+/// gets the items whose run has no colour of its own.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one fact of the text or of the page"
@@ -591,6 +519,7 @@ fn glyphs(
     scale: f32,
     group: u32,
     colour: impl Fn(&ExglRun) -> u32,
+    own: (&[LineInk], Scheme),
     pictures: &Pictures,
     out: &mut Page,
     mut inks: impl FnMut(Range<usize>),
@@ -659,13 +588,21 @@ fn glyphs(
                 colour,
             }));
         }
-        let [under, over] = rules(run, &out.items[letters..], corner, scale, group, colour);
+        let place = Place {
+            corner,
+            scale,
+            group,
+            colour,
+        };
+        let rules = rules(run, &out.items[letters..], place, own);
         let quads = &mut out.quads;
-        let under = under.into_iter().map(|rule| Item::Quad(keep(quads, rule)));
+        let under = rules.under.into_iter();
+        let under = under.map(|rule| Item::Quad(keep(quads, rule)));
         out.items.splice(letters..letters, under);
-        over.into_iter().for_each(|rule| out.push_quad(rule));
+        rules.over.into_iter().for_each(|rule| out.push_quad(rule));
         if run.color_rgba == 0 {
-            inks(letters..out.items.len());
+            let [under, over] = rules.own;
+            inks(letters + under..out.items.len() - over);
         }
     }
     Ok(())
@@ -1044,7 +981,11 @@ fn draw(
     if shadow.is_some() {
         out.push_shade(Shade::default());
     }
-    glyphs(lines, corner, scale, group, colour, pictures, out, inks)?;
+    let own = decor.as_deref().map_or(&[][..], |decor| &decor.lines);
+    let own = (own, scheme);
+    glyphs(
+        lines, corner, scale, group, colour, own, pictures, out, inks,
+    )?;
     if let Some(shadow) = shadow {
         crate::shade::cast_text(out, first, &shadow, group, manner);
     }

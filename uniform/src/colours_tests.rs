@@ -4,7 +4,7 @@ use crate::{
     tests::{boxed, run, written},
 };
 use exact_layout::FontStyle;
-use exact_painted::{Cast, Decor, Faded, Gradient, Ink, Roles, Shadow};
+use exact_painted::{Cast, Decor, Faded, Gradient, Ink, LineInk, Roles, Shadow};
 use exact_scene::Paint;
 use std::sync::Arc;
 
@@ -145,6 +145,24 @@ fn every_colour_of_a_node_in_the_other_scheme_is_its_dark_one() {
     let ramp = drawn.gradients[0].ramp.mask();
     let rows = ramp.coverage.chunks(ramp.width as usize);
     assert_eq!(rows.map(|row| row[0]).collect::<Vec<_>>(), [0, 0, 255, 255]);
+
+    let mut text = written("I", &FontStyle::default());
+    let document = Arc::make_mut(text.glyphs.as_mut().unwrap());
+    document.lines[0].runs[0].decorations = crate::rules::UNDERLINE;
+    text.decor = Some(Box::new(Decor {
+        lines: vec![LineInk {
+            node: 8,
+            end: u32::MAX,
+            under: Some([GREY, LIME]),
+            ..LineInk::default()
+        }],
+        ..Decor::default()
+    }));
+    let (drawn, _) = page(&[text.clone()], colours);
+    assert_eq!(shown(&drawn), [LIME, 0xffffffff]);
+    let of = |_, of, _, own| (of != Use::Line).then_some(own);
+    let (drawn, _) = page(&[text], Colours { of: &of, all: true });
+    assert_eq!(shown(&drawn), [0x000000ff]);
 
     // The shadow of a text, and that of all that a box shows, which has the colour of the box.
     let cast = |colours| Cast {

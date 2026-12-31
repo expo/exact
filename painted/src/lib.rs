@@ -1,9 +1,13 @@
 //! A hostless projection of the scene (LLP 1172.023.000).
 #![forbid(unsafe_code)]
+mod line_inks;
+
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
     Snapshot, Text, TextColour,
 };
+use line_inks::line_inks;
+pub use line_inks::LineInk;
 use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 pub type Frame = (f32, f32, f32, f32);
@@ -166,6 +170,8 @@ pub struct Decor {
     pub text: Option<Cast>,
     /// The standard deviation of a blur of all that the node shows, which has nothing in it.
     pub blur: f32,
+    /// The looks that the lines of its text have of their own, in the order of the words.
+    pub lines: Vec<LineInk>,
 }
 
 /// One node in paint order, including structural nodes with no drawing facts.
@@ -476,7 +482,13 @@ impl Accum<'_> {
         let picture = picture(s, node).map(Figure::Picture);
         let figure = picture.or_else(|| vector(s, node, kind).map(Figure::Vector));
         let unread = unread(s, self.part, node, kind, figure.is_some());
-        let (decor, casts) = decor(s, node);
+        let (mut decor, casts) = decor(s, node);
+        let lines = glyphs
+            .as_ref()
+            .map(|lines| line_inks(s, node, &lines.source_text));
+        if let Some(lines) = lines.filter(|lines| !lines.is_empty()) {
+            decor.get_or_insert_default().lines = lines;
+        }
         if !casts.is_empty() {
             self.casts.insert(node, casts);
         }

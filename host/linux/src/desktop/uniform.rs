@@ -192,8 +192,11 @@ fn colours<'a>(
     palette: crate::paint::Palette,
 ) -> impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a {
     let palettes = palette.each(scene, companion);
-    move |node, _, role, own| {
+    move |node, of, role, own| {
         let palette = palettes(node);
+        if of == Use::Line && palette.contrast().is_some() {
+            return None;
+        }
         let role = palette.role(exact_scene::ColourRole::of(role)?);
         Some([role.unwrap_or_else(|| palette.pick(own)); 2])
     }

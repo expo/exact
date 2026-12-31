@@ -486,3 +486,46 @@ fn a_commanded_dialog_over_a_covered_page_is_still_drawn() {
         .collect();
     assert_eq!(dialog_texts, ["Dialog text"]);
 }
+
+#[cfg(all(exact_tier2_text, not(exact_no_scene_colours)))]
+#[test]
+fn the_lines_of_a_text_have_the_looks_that_its_runs_say() {
+    use exact_scene::exgl::{encode_base64, encode_v3, ExglDocument};
+    use exact_scene::{GlyphLines, Producer};
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text testId=\"whole\" text-decoration=\"underline\" text-decoration-color=\"#ff0000\":\n        text \"Some \"\n        text \"marked\" text-decoration=\"line-through\" text-decoration-color=\"#00ff00\"\n        text \"Gone\" display=\"none\"\n        text \" words\"\n      text \"After\" testId=\"after\" text-decoration=\"underline\"\n",
+    );
+    let mut tables = page.snapshot().tables();
+    for (name, words) in [("whole", "Some marked words"), ("after", "After")] {
+        let lines = encode_base64(&encode_v3(&ExglDocument {
+            source_text: words.into(),
+            ..ExglDocument::default()
+        }));
+        let node = page.find(name);
+        let row = GlyphLines::new(node, 0);
+        tables.sides.glyph_lines.insert(node.into(), (row, lines));
+    }
+    let mut scene = exact_scene::Snapshot::default();
+    let all = Producer::new(1, 1).unwrap().walked(tables);
+    scene.apply(&all.unwrap().unwrap()).unwrap();
+    let read = read(&scene).unwrap();
+    let drawings = read.display.iter().filter(|d| d.glyphs.is_some());
+    let lines: Vec<_> = drawings
+        .map(|d| d.decor.as_deref().map_or(&[][..], |decor| &decor.lines))
+        .collect();
+    let seen: Vec<_> = lines[0]
+        .iter()
+        .map(|ink| (ink.end, ink.under, ink.through, ink.offset))
+        .collect();
+    let (red, lime) = (Some([0xff00_00ff; 2]), Some([0x00ff_00ff; 2]));
+    let runs = [
+        (5, red, None, None),
+        (11, red, lime, None),
+        (17, red, None, None),
+        (u32::MAX, red, None, None),
+    ];
+    assert_eq!(seen, runs);
+    let whole = page.find("whole");
+    assert_eq!(lines[0].last().map(|ink| ink.node), Some(whole));
+    assert_eq!((lines.len(), lines[1]), (2, &[][..]));
+}
