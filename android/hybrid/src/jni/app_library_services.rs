@@ -779,9 +779,11 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_bgCancelFree(
 type AppEntry = unsafe extern "C" fn() -> *const AppLibraries;
 
 /// Opens `libexact_app_code.so` headlessly (no Activity, no JS engine), composes full Android
-/// services (timers, files/assets, Keystore secrets/keys), runs `source`, honors cancellation on
-/// `JobService.onStopJob`, and returns `0` on success, `1` on retryable failure, `2` on invalid.
+/// services (timers, files/assets, Keystore secrets/keys, and pooled HTTP when `net.fetch` is
+/// granted), runs `source`, honors cancellation on `JobService.onStopJob`, and returns `0` on
+/// success, `1` on retryable failure, `2` on invalid input.
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     env: JNIEnv,
     _class: JClass,
@@ -793,6 +795,7 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     data_dir: JString,
     caches_dir: JString,
     temp_dir: JString,
+    http_factory: JObject,
 ) -> JInt {
     if source.is_null() || class_loader.is_null() || host.is_null() {
         return 2;
@@ -868,11 +871,46 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     } else {
         Some((&*(cancel_handle as usize as *const BackgroundCancel)).clone())
     };
-    let budget = Duration::from_millis((timeout_ms.max(100)) as u64);
+    let budget = Duration::from_millis(timeout_ms.max(0) as u64);
+    let _ = http_factory;
+    #[cfg(exact_app_http)]
+    let outcome = if !http_factory.is_null() {
+        let Ok(make_client) = super::app_library_http::factory_from_jni(env, http_factory) else {
+            return 1;
+        };
+        match exact_library_session::network::Network::new(&grants_owned, make_client) {
+            Ok((make_http, _closes)) => run_android_background_task(
+                library,
+                move |replies| {
+                    let base = make_http(replies.clone());
+                    prepared.compose(base, replies)
+                },
+                None,
+                &source_str,
+                &[],
+                budget,
+                cancel,
+            ),
+            Err(_) => return 1,
+        }
+    } else {
+        run_android_background_task(
+            library,
+            move |replies| prepared.compose(NoNetwork(replies.clone()), replies),
+            None,
+            &source_str,
+            &[],
+            budget,
+            cancel,
+        )
+    };
+    #[cfg(not(exact_app_http))]
     let outcome = run_android_background_task(
         library,
         move |replies| prepared.compose(NoNetwork(replies.clone()), replies),
+        None,
         &source_str,
+        &[],
         budget,
         cancel,
     );

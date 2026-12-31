@@ -736,7 +736,16 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
             break;
         }
     }
-    if presence || muted {
+    let image = if super::props::image_aliases(plan) {
+        dom.push_str(&super::props::image_writer(false));
+        concat!(
+            "if(name==='$source')continue;",
+            "else if(name==='src'&&row.attrs.$source!=null)image(node,row.attrs.$source,value);else ",
+        )
+    } else {
+        ""
+    };
+    if presence || muted || !image.is_empty() {
         let guard = [
             "if(fresh||node.getAttribute(name)!==String(value))",
             "if((fresh&&!row.control)||node.getAttribute(name)!==String(value))",
@@ -771,7 +780,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         hook(
             dom,
             &from,
-            &format!("{remove}{guard}{write}"),
+            &format!("{remove}{image}{guard}{write}"),
             "attribute projection",
         )?;
     }

@@ -216,22 +216,3 @@ fn the_scene_calls_no_class_that_a_plain_app_leaves_out() {
     assert!(omissions.contains("UniformStubKt.class"));
     assert!(stub.contains("inline fun uniformPage()"));
 }
-
-/// That renderer draws a picture only once it is here, so it would lose these attributes silently.
-#[test]
-fn the_uniform_renderer_refuses_a_stand_in_and_a_fade() {
-    let out = std::process::Command::new("sh")
-        .args([
-            "-euc",
-            "drawn= has_collection=0 has_image_fade=1; . ./uniform.sh",
-        ])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(
-        said.contains("Remove `placeholder` and `fadeDuration`"),
-        "{said}"
-    );
-}

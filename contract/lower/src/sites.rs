@@ -336,6 +336,8 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// First native button that shows a spinner.
     pub button_spinner: Option<Span>,
+    /// First alert with an explicit Quit policy.
+    pub alert_quit: Option<Span>,
     /// First alert with a severity.
     pub severity: Option<Span>,
     /// First picture in an alert.

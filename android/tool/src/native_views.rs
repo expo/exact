@@ -1260,10 +1260,14 @@ pub(crate) fn stage_or_check_with_cleartext(
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
     }
-    // An app that shows a file also has the URL grants, so the folder is there.
     if let Some(folders) = shown {
+        // The engine then takes files in `share` and answers `canShareFiles` with true.
+        if !folders.is_empty() && crate::shares_files(plan) {
+            write(dir, "share-files", "")?;
+        }
         let folders = kotlin_literals(&folders)?;
         let grants = format!("package exact.android\n\ninternal val showFileGrants: List<String> = listOf({folders})\n");
+        fs::create_dir_all(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/ShowFileGrants.kt", &grants)?;
     }
     if let Some(folders) = captures {

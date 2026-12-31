@@ -255,3 +255,53 @@ fn installed_toolchain_explains_the_missing_companion() {
     assert!(line.contains("Exact checkout"), "{line}");
     assert!(watch.follow(path, &phone(), path, path, |_| true).is_none());
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "checks watchos.ts with the TypeScript tools"]
+fn a_watch_reinstalls_when_only_its_typescript_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let phone_app = app.join("App.app");
+    let watch = phone_app.join("Watch/App.app");
+    fs::create_dir_all(&watch).unwrap();
+    fs::write(watch.join("App"), "same interpreter").unwrap();
+    fs::write(phone_app.join("Info.plist"), r#"{"CFBundleIdentifier":"org.example.app","CFBundleName":"App","CFBundleExecutable":"App","CFBundleShortVersionString":"1.0","CFBundleVersion":"1"}"#).unwrap();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.app","name":"App"},"watch":{"source":"watch.contract","component":"Wrist"}}"#).unwrap();
+    fs::write(
+        app.join("watch.contract"),
+        "component Wrist:\n  resource title = title() as shape string\n  view:\n    text title\n",
+    )
+    .unwrap();
+    let mut session = WatchApp::default();
+    let mut manifest = contract::Manifest::read(app).unwrap().json;
+    for (title, placement, expected) in [
+        ("First", "main", true),
+        ("First", "main", false),
+        ("Next", "main", true),
+        ("Next", "worker", true),
+        ("Next", "worker", false),
+    ] {
+        manifest["typescript"] =
+            serde_json::json!({"platforms":{"watchos":{"placement":placement}}});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(
+            app.join("watchos.ts"),
+            format!("export function title(): string {{ return '{title}'; }}"),
+        )
+        .unwrap();
+        let installed = std::cell::Cell::new(false);
+        session
+            .run(app, &phone(), &phone_app, app, |_| true, &|args| {
+                match args[0] {
+                    "list" => return Ok(pairs(&[("PHONE", "W", "Booted")])),
+                    "install" => installed.set(true),
+                    "launch" => return Ok(format!("{}: 1", args[3])),
+                    _ => {}
+                }
+                Ok(String::new())
+            })
+            .unwrap();
+        assert_eq!(installed.get(), expected);
+    }
+}
