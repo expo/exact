@@ -93,12 +93,6 @@ pub(crate) fn node_styles(
     split_dyn: Option<&std::collections::BTreeSet<StyleId>>,
 ) -> (String, String) {
     let mut css = String::new();
-    if node.node_type == exact_kernel_style::NodeType::Text
-        && node.style.mask.has(StyleId::TextStrokeWidth)
-        && !node.style.mask.has(StyleId::PaintOrder)
-    {
-        css.push_str("paint-order:stroke fill;");
-    }
     let mut dyn_css = String::new();
     let mut gaps = [String::new(), String::new()];
     let tag = node.props.str(exact_kernel_style::PropId::SemanticTag);

@@ -1134,3 +1134,22 @@ fn numeric_transition_requires_an_independent_label_on_both_hosts() {
         "{native}"
     );
 }
+
+#[test]
+fn the_uniform_renderer_refuses_a_caption_stroke() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Caption", "renderer":"uniform",
+            "app":{"id":"dev.exact.caption","name":"Caption"}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile(
+        "component App:\n  view:\n    text \"Outline\" -webkit-text-stroke=\"2px black\"\n",
+    )
+    .unwrap();
+    let (errors, _) = plan_refusals(&plan, app.path(), None, false, false, true);
+    assert!(errors
+        .iter()
+        .any(|r| r.key.as_deref() == Some("style.text_stroke")));
+}

@@ -1317,3 +1317,36 @@ fn caption_strokes_paint_first_unless_the_author_sets_the_order() {
         assert!(html.contains(&format!("paint-order:{expected};")), "{html}");
     }
 }
+
+#[test]
+fn caption_strokes_follow_the_width_in_live_views() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    fixture(
+        &app,
+        r#"component App:
+  state lit = false
+  action flip:
+    lit = !lit
+  view:
+    column:
+      button "Flip" press=flip
+      text "Zero" -webkit-text-stroke="0"
+      text "Numeric" -webkit-text-stroke-width=0
+      text "Dynamic" -webkit-text-stroke=(lit ? "6px black" : "0")
+      if lit:
+        text "Mounted" -webkit-text-stroke="8px red"
+        text "Custom" -webkit-text-stroke="7px red" paint-order="fill stroke"
+"#,
+    );
+    let html = build(&app, &temp.path().join("out"), false);
+    let (initial, live) = html.rsplit_once("<script>").unwrap();
+    assert_eq!(initial.matches("-webkit-text-stroke-width:0px").count(), 3);
+    assert_eq!(
+        live.matches("paint-order:stroke fill;").count(),
+        2,
+        "{live}"
+    );
+    assert_eq!(live.matches("paint-order:normal;").count(), 1);
+    assert!(!initial.contains("paint-order:"), "{initial}");
+}
