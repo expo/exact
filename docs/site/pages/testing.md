@@ -206,6 +206,10 @@ test "Look up a label":
   expect no failures
 ```
 
+A source with a `url` or in an `api` block sends a request instead. Answer
+that with [`answer fetch`](#answer-requests), as in [Answer the server of
+an `api`](#answer-the-server-of-an-api).
+
 These steps answer one-shot calls that Contract or `app.ts` makes. In an
 app with a [collection](data.md#keep-records-in-a-collection), run the test
 without `--target` or with `--target web`: no other platform can call a
@@ -664,6 +668,75 @@ test "A reply that is no picture":
 ```
 
 The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and `width` and `height` are the picture's size. In `exact test web` the page receives the file's bytes. Any other body fails the resource, as it does in the app.
+
+### Answer the server of an `api`
+
+For a source of an `api` block, answer the block's `url` followed by the path of the source's `get` or `post` line. Give every field that the reply's type declares, except those with a default. An optional field with no value is `null`. For an enum, use one of its words.
+
+Snapback 7 generates such a block, and each of its replies has a `kind`:
+
+| Reply | `kind` | Other fields |
+| --- | --- | --- |
+| `open` | `"Opened"` | `scope`: any text except `""`, because the app waits for one |
+| A list | `"Page"` | `rows`, and `next`, which is `null` on the last page |
+| One record | `"Point"`, or `"Empty"` if there is none | `value`, which is `null` for `"Empty"` |
+| An accepted write | `"Accepted"` | |
+| A refused write | `"Refused"` | `code`: the word that the server refuses with |
+
+This app loads a list from a server and adds to it:
+
+```contract
+enum Kind = *"" | "Accepted" | "Refused" | "Page" | "Busy"
+type Decision = { kind: Kind, code: string = "" }
+type NotesRow = { id: string, text: string }
+type NotesAnswer = { kind: Kind, rows: NotesRow[40]?, next: string? }
+
+api sb7:
+  url "https://notes.example.com"
+  body json
+  refusal "error"
+  source notes(cursor: string?) -> NotesAnswer:
+    post "/sb7/1/data/query/notes"
+    readonly
+  source addNote(text: string) -> Decision:
+    post "/sb7/1/data/call/addNote"
+
+component App:
+  state why = ""
+  resource notes = sb7.notes(none)
+  mutation sent as shape Decision refreshes notes
+    then landed
+    on failed(e):
+      why = "No connection"
+  action add():
+    send sent = sb7.addNote("Milk")
+  action landed():
+    why = sent?.code ?? ""
+  view:
+    column:
+      for n in notes.rows ?? [] key=n.id:
+        text n.text testId=`note-${n.id}`
+      button "Add" press=add testId="add"
+      text why testId="why"
+```
+
+```contract-test
+answer fetch "https://notes.example.com/sb7/1/data/query/notes" with 200 {"kind": "Page", "rows": [{"id": "n1", "text": "Bread"}], "next": null}
+
+test "Adding a note shows it":
+  answer fetch "https://notes.example.com/sb7/1/data/call/addNote" with 200 {"kind": "Accepted"}
+  expect text "note-n1" == "Bread"
+  answer fetch "https://notes.example.com/sb7/1/data/query/notes" with 200 {"kind": "Page", "rows": [{"id": "n1", "text": "Bread"}, {"id": "n2", "text": "Milk"}], "next": null}
+  tap "add"
+  clock settle
+  expect text "note-n2" == "Milk"
+
+test "A refused note says why":
+  answer fetch "https://notes.example.com/sb7/1/data/call/addNote" with 200 {"kind": "Refused", "code": "FULL"}
+  tap "add"
+  clock settle
+  expect text "why" == "FULL"
+```
 
 ### Tell requests to one URL apart
 

@@ -478,12 +478,17 @@ fn the_guide_reads_an_amount_of_money_as_one_sum_or_refuses_it() {
 }
 
 #[test]
-fn the_guide_splits_a_mail_app() {
+fn the_guides_split_a_mail_app_and_answer_the_server_of_an_api() {
     for (guide, heading, hosts) in [
         (
             include_str!("../../../docs/site/pages/navigation.md"),
             "### Three panes that become two, then one\n",
             &["web", "ios", "android", "macos", "linux", "windows"][..],
+        ),
+        (
+            include_str!("../../../docs/site/pages/testing.md"),
+            "### Answer the server of an `api`\n",
+            &["web"],
         ),
     ] {
         let (_, section) = guide.split_once(heading).expect(heading);
