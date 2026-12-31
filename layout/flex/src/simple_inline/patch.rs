@@ -335,6 +335,7 @@ fn patchable(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
         && cs.writing == Writing::default()
         && cs.block.is_none()
         && cs.aspect_ratio.is_none()
+        && cs.flex_item_keywords == FlexItemKeywords::default()
         && cs.max_size[1].is_auto()
         && !cs.margin.contains(&LengthValue::Auto)
         && holds_boxes(cs, info)

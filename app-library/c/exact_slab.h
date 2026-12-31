@@ -146,6 +146,7 @@ static inline bool exact_val_w_bool(exact_buf *w, bool v) {
     return exact_buf_append(w, pair, 2u);
 }
 static inline bool exact_val_w_str(exact_buf *w, exact_str s) {
+    if (s.len > (size_t)UINT32_MAX) return false;
     uint32_t n = (uint32_t)s.len;
     return exact_val_w_u8(w, EXACT_TEXT) && exact_val_w_u32(w, n)
         && exact_buf_append(w, s.data, s.len);
@@ -699,8 +700,9 @@ static inline void exact_http_json_bytes(exact_http_req *req, const uint8_t *dat
     exact_http_ensure_json_ct_(req);
 }
 static inline void exact_http_timeout_ms(exact_http_req *req, uint64_t ms) {
+    const uint64_t max_ms = 8999999999999999ULL;
     req->has_timeout = true;
-    req->timeout_ms = ms ? ms : 1u;
+    req->timeout_ms = ms == 0u ? 1u : (ms > max_ms ? max_ms : ms);
 }
 static inline void exact_http_no_timeout(exact_http_req *req) {
     req->has_timeout = true;

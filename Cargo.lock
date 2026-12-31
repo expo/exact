@@ -1540,6 +1540,7 @@ dependencies = [
  "exact-service-files",
  "exact-service-http",
  "exact-service-secrets",
+ "exact-service-sockets",
  "exact-service-timers",
  "exact-stdlib",
  "exact-store-api",
@@ -1936,6 +1937,7 @@ dependencies = [
  "exact-service-files",
  "exact-service-http",
  "exact-service-secrets",
+ "exact-service-sockets",
  "exact-service-timers",
  "exact-slab",
  "exact-text",
@@ -3406,6 +3408,7 @@ dependencies = [
  "exact-service-files",
  "exact-service-http",
  "exact-service-secrets",
+ "exact-service-sockets",
  "exact-service-timers",
  "exact-slab",
  "libc",
@@ -3494,6 +3497,7 @@ dependencies = [
  "exact-service-authority",
  "exact-service-http",
  "exact-service-secrets",
+ "exact-service-sockets",
  "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
@@ -4345,6 +4349,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-service-sockets"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "exact-service-authority",
+ "url",
+]
+
+[[package]]
 name = "exact-service-timers"
 version = "0.1.0"
 dependencies = [
@@ -4396,6 +4409,7 @@ dependencies = [
  "exact-service-files",
  "exact-service-http",
  "exact-service-secrets",
+ "exact-service-sockets",
  "exact-service-timers",
  "exact-session-api",
  "exact-session-host",

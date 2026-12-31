@@ -111,6 +111,7 @@ pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     MAC_WINDOW_CONTROLS.contains(&name)
+        || (MAC_BEFORE_UNLOAD && name == "cancelClose")
         || matches!(
             name,
             "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND
@@ -158,6 +159,7 @@ const FORGETS: bool = cfg!(all(
     not(exact_core_no_std),
     any(not(exact_core_product), exact_forget)
 ));
+const MAC_BEFORE_UNLOAD: bool = cfg!(any(not(exact_core_product), exact_mac_before_unload));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -1087,6 +1089,7 @@ impl Links {
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
+                .or_else(|| metadata(appkit && MAC_BEFORE_UNLOAD && key == "handlers.event.beforeunload"))
                 .or_else(|| metadata(clipboard_writer && key == "command.copyText"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))

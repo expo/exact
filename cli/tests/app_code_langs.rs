@@ -984,7 +984,7 @@ component App:
         fs::write(
             dir.path().join("app.test.contract"),
             format!(
-                "test \"dataActor beside {tag}\":\n  expect text \"status\" == \"home:{tag}#1@1:10\"\n  tap \"bump\"\n  expect text \"status\" == \"home:{tag}#2@2:30\"\n  tap \"leave\"\n  tap \"bump\"\n  expect text \"status\" == \"signedOut:{tag}#1@3:30\"\n  expect no failures\n"
+                "test \"dataActor beside {tag}\":\n  expect text \"status\" == \"home:{tag}#1@1:10\"\n  tap \"bump\"\n  expect text \"status\" == \"home:{tag}#2@2:30\"\n  tap \"leave\"\n  expect text \"status\" == \"signedOut:{tag}#1@2:20\"\n  tap \"bump\"\n  expect text \"status\" == \"signedOut:{tag}#2@3:50\"\n  expect no failures\n"
             ),
         )
         .unwrap();
