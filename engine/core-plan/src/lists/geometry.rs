@@ -468,15 +468,17 @@ fn in_some_mount<const COMPONENTS: bool>(
         let call = p.component_use(frame.use_id);
         owner = outermost(p, call.arm.or_else(|| p.node(call.parent?).arm));
     }
-    owner.is_none_or(|body| {
-        calls_of(p, body, &[]).any(|id| {
+    // No call is around a site of the page, which can also be in an arm.
+    let calls = owner.into_iter().flat_map(|body| calls_of(p, body, &[]));
+    let mut calls = calls.peekable();
+    calls.peek().is_none()
+        || calls.any(|id| {
             let call = p.component_use(id);
             path.push(id);
             let found = in_some_mount::<COMPONENTS>(p, (call.parent, call.arm), path, holds);
             path.pop();
             found
         })
-    })
 }
 
 fn positive_width<const COMPONENTS: bool>(p: &Plan, id: NodesId, path: &[ComponentUsesId]) -> bool {

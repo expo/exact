@@ -309,6 +309,15 @@ fn a_shared_list_has_the_width_that_each_call_gives_it() {
             true,
         ),
         (
+            "narrow rows in an arm of the page",
+            two(
+                "      if items.length > 0:\n        row:\n          Feed():\n            text \"a\"\n",
+                &row("Feed()", wide),
+            ),
+            feed.clone(),
+            true,
+        ),
+        (
             "a width through another component",
             two(&row("Outer(w=100)", "text \"a\""), &row("Outer(w=0)", wide)),
             sized.clone() + sizes,
