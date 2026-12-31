@@ -10,7 +10,7 @@ pub(super) fn refine_framed_tasks(
     handlers: &Handlers<'_>,
     ct: &mut ComponentTypes,
     types: &Types,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) {
     let calls = expanded.map_or(&[][..], |e| &e.framed_task_calls);
     if calls.is_empty() {
@@ -196,6 +196,58 @@ component Child(done: action()):
     }
 
     #[test]
+    fn a_bad_argument_leaves_independent_handler_errors_visible() {
+        for (params, args, other) in [
+            ("items, id", "[], missing", "type-cannot-infer"),
+            ("id, items", "missing, none", "type-cannot-infer"),
+            ("a, b, c", "missing", "analyze-handler-arity"),
+        ] {
+            let source = format!(
+                r#"component App:
+  action act({params}):
+    let saved = 0
+  view:
+    button "Go" press=act({args})
+"#
+            );
+            let errors = errors(&source);
+            assert_eq!(errors.len(), 2, "{errors:?}");
+            assert_eq!(errors[0].id, "type-unknown-name");
+            assert_eq!(errors[1].id, other, "{errors:?}");
+            if other == "type-cannot-infer" {
+                assert!(errors[1].message.contains("items: <type>"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_handler_reports_only_what_the_last_pass_could_not_type() {
+        let source = r#"component App:
+  state picked = none
+  state kind = "text"
+  action choose(v):
+    picked = some(v)
+  action set(v):
+    let saved = v
+  view:
+    column:
+      button "Choose" press=choose("a")
+      button "Bad" press=choose(missing)
+      match picked:
+        some(id):
+          button "Set" press=set(id)
+      input type=kind change=set
+"#;
+        let settled = errors(source);
+        assert_eq!(settled.len(), 1, "{settled:?}");
+        assert_eq!(settled[0].id, "type-unknown-name");
+        let unresolved = errors(&source.replace("press=set(id)", ""));
+        assert!(unresolved
+            .iter()
+            .any(|e| e.id == "type-cannot-infer" && e.span.line == 15));
+    }
+
+    #[test]
     fn captured_literals_take_the_parameter_types_through_forwarders() {
         let src = format!(
             r#"type Draft = {{ tags: string[], note: string? }}
@@ -338,5 +390,64 @@ component Row(done: action()):
                 "{e}"
             );
         }
+    }
+
+    fn assert_conflict(source: &str, supplied: u32, refused: u32) {
+        let errors = errors(source);
+        let error = errors.iter().find(|e| e.id == "type-argument").unwrap();
+        assert_eq!(error.span.line, refused);
+        assert!(
+            error.message.contains("`value`")
+                && error.message.contains(&format!("line {supplied}"))
+                && error.message.contains(&format!("line {refused}")),
+            "{error}\n{source}"
+        );
+    }
+
+    #[test]
+    fn conflicting_bindings_can_get_the_type_from_a_later_handler_or_child() {
+        let src = format!(
+            r#"component App:
+  action record(value):
+    let saved = value
+  view:
+    column:
+      Child(done=record(3)) key=1
+      button "Save" press=record("a")
+{CHILD}"#
+        );
+        let nested = src.replace(
+            "component App:",
+            "component App:\n  view:\n    Panel()\ncomponent Panel:",
+        );
+        for source in [&src, &handler(&src)] {
+            assert_conflict(source, 7, 6);
+        }
+        assert_conflict(&nested, 10, 9);
+        assert_conflict(
+            &nested.replace(
+                "button \"Save\" press=record(\"a\")",
+                "Child(done=record(\"a\")) key=2",
+            ),
+            9,
+            10,
+        );
+    }
+
+    #[test]
+    fn a_shorter_list_still_supplies_the_inferred_element_type() {
+        let source = format!(
+            r#"component App:
+  state short: string[2] = ["b"]
+  action record(value):
+    let saved = value
+  view:
+    column:
+      Child(done=record(short)) key=1
+      Child(done=record(1)) key=2
+      Child(done=record(["a", "b", "c"])) key=3
+{CHILD}"#
+        );
+        assert_conflict(&source, 7, 8);
     }
 }

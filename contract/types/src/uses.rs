@@ -591,12 +591,14 @@ pub(super) fn computed_action(mut value: &Expr, scope: &Scope, types: &Types, fi
 
 /// On a refused build, explain a captured argument at the action its author
 /// named. A forwarded binding can first be refused at the child's handler.
-/// For an inferred parameter, show the use that supplied the expected type.
+/// A handler can supply the inferred type even when it follows the refused
+/// binding. Collect both sites before naming them.
 fn explain_captures(errors: &mut [TypeError], file: &File, types: &Types, root: &Component) {
-    let mut refused: HashMap<_, _> = errors
-        .iter_mut()
-        .filter(|e| e.id == "type-argument")
-        .map(|e| (e.span, e))
+    let refused: HashMap<_, _> = errors
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.id == "type-argument")
+        .map(|(i, e)| (e.span, i))
         .collect();
     if refused.is_empty() {
         return;
@@ -608,10 +610,22 @@ fn explain_captures(errors: &mut [TypeError], file: &File, types: &Types, root: 
         }
         let scope = types.component_scope(if i == 0 { root } else { c }, ct);
         let mut first = HashMap::new();
+        let mut conflicts = Vec::new();
         super::vnext::visit_scoped(&c.view, &scope, shapes, &mut |node, scope| {
-            let Node::Use { args, .. } = node else { return };
-            for attr in args {
-                let Expr::Call(name, args, at) = &attr.value else {
+            let (attrs, tag) = match node {
+                Node::Use { args, .. } => (args, None),
+                Node::Element { attrs, tag, .. } => (attrs, Some(tag)),
+                _ => return,
+            };
+            for attr in attrs {
+                let value = match tag {
+                    Some(tag) if shapes.is_host_handler(tag, attr) => {
+                        contract_syntax::switched_handler(&attr.name, &attr.value).0
+                    }
+                    Some(_) => continue,
+                    None => &attr.value,
+                };
+                let Expr::Call(name, args, at) = value else {
                     continue;
                 };
                 let Some((Ref::Action(ai), Some(params))) =
@@ -623,33 +637,46 @@ fn explain_captures(errors: &mut [TypeError], file: &File, types: &Types, root: 
                     continue;
                 };
                 for ((arg, ty), p) in args.iter().zip(params).zip(&action.params) {
-                    let Some(e) = refused.get_mut(&arg.span()) else {
-                        if p.ty.is_none() && infer(arg, scope, shapes).is_ok_and(|t| t == *ty) {
+                    let Some(&index) = refused.get(&arg.span()) else {
+                        if p.ty.is_none()
+                            && infer(arg, scope, shapes)
+                                .is_ok_and(|t| t.is_complete() && checks::can_unify(ty, &t))
+                        {
                             first.entry(p.span).or_insert(arg.span());
                         }
                         continue;
                     };
-                    let Err(mut error) =
-                        super::calls::argument_type(name, arg, ty, scope, shapes, true)
-                    else {
-                        continue;
-                    };
-                    if error.id != "type-argument" || error.span != arg.span() {
-                        continue;
+                    // A child's parameter may have a type only in the expanded
+                    // root. Keep the refusal from that instance in that case.
+                    if ty.is_complete() {
+                        let Err(error) =
+                            super::calls::argument_type(name, arg, ty, scope, shapes, true)
+                        else {
+                            continue;
+                        };
+                        if error.id != "type-argument" || error.span != arg.span() {
+                            continue;
+                        }
+                        errors[index] = error;
                     }
-                    if let Some(at) = first
-                        .get(&p.span)
-                        .filter(|at| at.source_id == error.span.source_id)
-                    {
-                        error.message += &format!(
-                            ". Parameter `{}` takes its type from line {} and conflicts with line {}",
-                            p.name, at.line, error.span.line
-                        );
+                    if p.ty.is_none() {
+                        conflicts.push((p, index));
                     }
-                    **e = error;
                 }
             }
         });
+        for (p, index) in conflicts {
+            let error = &mut errors[index];
+            if let Some(at) = first
+                .get(&p.span)
+                .filter(|at| at.source_id == error.span.source_id)
+            {
+                error.message += &format!(
+                    ". Parameter `{}` has conflicting arguments on line {} and line {}",
+                    p.name, at.line, error.span.line
+                );
+            }
+        }
     }
 }
 

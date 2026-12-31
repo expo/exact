@@ -410,13 +410,14 @@ pub(crate) fn check_component_expanded(
     } else {
         scope
     };
-    let mut handler_errors = Vec::new();
+    let mut handler_errors = HandlerErrors::default();
     let check_actions = !c.actions.is_empty() || has_owned_states;
     // Each further pass needs a write to have supplied another slot type.
     for _ in 0..=c.states.len() {
         // A handler supplied by a prop still needs its event checked.
-        handler_errors.clear();
-        sink.keep_unit(refine_params_from_view(
+        handler_errors.diagnostics.clear();
+        handler_errors.miscounted.clear();
+        if let Err(e) = refine_params_from_view(
             &c.view,
             &scope,
             c,
@@ -424,7 +425,9 @@ pub(crate) fn check_component_expanded(
             &mut ct,
             shapes,
             &mut handler_errors,
-        ));
+        ) {
+            handler_errors.diagnostics.push(e);
+        }
         if !check_actions {
             break;
         }
@@ -450,7 +453,8 @@ pub(crate) fn check_component_expanded(
         // A handler can type a write that completes a select's value or the
         // subject of an arm. Revisit its handlers and tasks with the new scope.
         let retry = handlers.late_select.replace(false)
-            || !handler_errors.is_empty()
+            || !handler_errors.diagnostics.is_empty()
+            || !handler_errors.miscounted.is_empty()
             || ct.actions.iter().flatten().any(|t| !t.is_complete());
         let slots = retry.then(|| ct.slots.clone());
         settle(&mut ct, sink);
@@ -459,10 +463,13 @@ pub(crate) fn check_component_expanded(
         }
         scope = types.component_scope(c, &ct);
     }
+    for error in handler_errors.diagnostics {
+        sink.push(error);
+    }
     if check_actions {
         // Give the handler's arity refusal before its body reads an untyped
         // parameter. Analysis checks typed handlers except for a select's ID.
-        for (ai, e) in &handler_errors {
+        for (ai, e) in &handler_errors.miscounted {
             if e.id != "analyze-handler-arity" || !ct.actions[*ai].iter().all(Ty::is_complete) {
                 sink.push(e.clone());
             }
@@ -640,7 +647,7 @@ pub(crate) fn check_component_expanded(
     let mut said = Vec::new();
     for (ai, a) in c.actions.iter().enumerate() {
         // Said at its handler, above, or at what leaves a `bind`'s `select` untyped, below.
-        if handler_errors.iter().any(|(i, _)| *i == ai) || is_bind_setter(&a.name) {
+        if handler_errors.miscounted.iter().any(|(i, _)| *i == ai) || is_bind_setter(&a.name) {
             continue;
         }
         for (i, p) in a.params.iter().enumerate() {
@@ -825,6 +832,13 @@ fn probe_writes(
     changed
 }
 
+#[derive(Default)]
+struct HandlerErrors {
+    diagnostics: Vec<TypeError>,
+    // Suppress an untyped parameter only when the handler supplied the wrong count.
+    miscounted: Vec<(usize, TypeError)>,
+}
+
 fn refine_params_from_view(
     nodes: &[Node],
     scope: &Scope,
@@ -832,7 +846,7 @@ fn refine_params_from_view(
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) -> Result<(), TypeError> {
     for n in nodes {
         match n {
@@ -916,7 +930,7 @@ fn refine_call_args(
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) {
     let action = &c.actions[ai];
     names.refine_siblings(ai, &action.body, scope, shapes, ct);
@@ -926,7 +940,7 @@ fn refine_call_args(
         let t = match infer(arg, scope, shapes) {
             Ok(t) => t,
             Err(e) => {
-                errors.push((ai, e));
+                errors.diagnostics.push(e);
                 continue;
             }
         };
@@ -934,13 +948,10 @@ fn refine_call_args(
             if !checks::accepts_expr(ty, arg, &t, scope, shapes) {
                 let name = shown(&action.name);
                 let hint = super::enums::rejection(ty, arg);
-                errors.push((
-                    ai,
-                    TypeError::new(
-                        "type-argument",
-                        format!("`{name}` expects `{ty}`, given `{t}`{hint}"),
-                        arg.span(),
-                    ),
+                errors.diagnostics.push(TypeError::new(
+                    "type-argument",
+                    format!("`{name}` expects `{ty}`, given `{t}`{hint}"),
+                    arg.span(),
                 ));
             }
         } else if let Some(u) = ty.unify(&t) {
@@ -959,7 +970,7 @@ fn refine_element_handlers(
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) -> Result<(), TypeError> {
     let control = contract_syntax::input_control(tag, attrs);
     let checkbox = control == Some("checkbox");
@@ -1121,8 +1132,10 @@ fn refine_element_handlers(
                         shown(name),
                         a.name
                     );
-                    errors.push((ai, TypeError::new("type-handler-payload", message, a.span)));
-                } else if !counted && !unknown && !errors.iter().any(|(i, _)| *i == ai) {
+                    errors
+                        .miscounted
+                        .push((ai, TypeError::new("type-handler-payload", message, a.span)));
+                } else if !counted && !unknown && !errors.miscounted.iter().any(|(i, _)| *i == ai) {
                     let params: Vec<(String, Ty)> = (c.actions[ai].params.iter())
                         .map(|p| p.name.clone())
                         .zip(ct.actions[ai].iter().cloned())
@@ -1138,7 +1151,9 @@ fn refine_element_handlers(
                         &arg_types,
                     );
                     let (id, span) = ("analyze-handler-arity", a.span);
-                    errors.push((ai, TypeError::new(id, message, span)));
+                    errors
+                        .miscounted
+                        .push((ai, TypeError::new(id, message, span)));
                 }
                 let start = ct.actions[ai].len().saturating_sub(payload.len());
                 for (offset, ty) in payload.into_iter().enumerate() {
@@ -1186,7 +1201,7 @@ fn refine_each(
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) -> Result<(), TypeError> {
     if let Ok(Ty::List(item) | Ty::BoundedList(item, _)) = infer(list, scope, shapes) {
         let mut inner = scope.clone();
@@ -1209,7 +1224,7 @@ fn refine_match(
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) -> Result<(), TypeError> {
     if let Ok(Ty::Option(item)) = infer(subject, scope, shapes) {
         let mut inner = scope.clone();
@@ -1234,7 +1249,7 @@ fn refine_match_arms(
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) -> Result<(), TypeError> {
     let kind = crate::match_arms::classify(subject, outcome, scope, shapes)
         .unwrap_or(crate::match_arms::MatchKind::Unknown);
@@ -1267,7 +1282,7 @@ fn refine_let(
     names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    errors: &mut Vec<(usize, TypeError)>,
+    errors: &mut HandlerErrors,
 ) -> Result<(), TypeError> {
     let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
