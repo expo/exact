@@ -209,6 +209,20 @@ fn a_line_height_in_pixels_keeps_its_length() {
     }
 }
 
+/// `Even` reports this letter as 10 - 45 px wide.
+#[test]
+fn a_letter_narrower_than_its_spacing_takes_no_width_and_the_page_is_laid_out() {
+    let (mut engine, scene) = open(
+        r#"  view:
+    column align-items="start":
+      text "a" testId="letter" font-size=20 letter-spacing="-45px"
+      text "after" testId="after" font-size=20
+"#,
+    );
+    assert_eq!(drawn(&mut engine, &scene, "letter"), (20., [0., 25.]));
+    assert_eq!(drawn(&mut engine, &scene, "after"), (20., [50., 25.]));
+}
+
 #[test]
 fn a_live_time_shrinks_for_the_words_it_shows() {
     // Its box is as wide as the longest words it may show, which do not fit in the row.
