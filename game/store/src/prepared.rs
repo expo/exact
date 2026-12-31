@@ -237,24 +237,67 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
     where
         K: 'a,
     {
-        self.prepare(epoch);
-        let before = self.next.comparisons();
-        self.next.merge_at(
-            &self.current,
-            count,
-            keys.map(|k| (k, ())),
-            |key, (), preceding, next, equal| {
-                assign(
+        // A new band can take the entire run without staging a second copy.
+        if self.current.is_empty() {
+            self.prepare(epoch);
+            let before = self.next.comparisons();
+            self.next.merge_at(
+                &self.current,
+                count,
+                keys.map(|k| (k, ())),
+                |key, (), _, _, _| assign(key, None, None, false),
+            );
+            self.rebuild = true;
+            self.peak = self.peak.max(self.next.len());
+            return self.next.comparisons() - before;
+        }
+
+        // A shifted declaration can need a slot lookup without changing the
+        // index. Walk the published neighbours and stage only missing keys.
+        let mut keys = keys.peekable();
+        let Some(&first) = keys.peek() else {
+            return 0;
+        };
+        self.arrivals.clear();
+        self.arrival_epoch = epoch;
+        let start = self.current.comparisons();
+        let work = {
+            let mut before = self.current.predecessor(first);
+            let mut held = self.current.range_from(first);
+            let mut next = held.next();
+            let mut work = self.current.comparisons() - start;
+            for key in keys {
+                let mut equal = false;
+                while let Some((old, _)) = next {
+                    work += 1;
+                    match old.cmp(key) {
+                        std::cmp::Ordering::Less => {
+                            before = next;
+                            next = held.next();
+                        }
+                        order => {
+                            equal = order.is_eq();
+                            break;
+                        }
+                    }
+                }
+                let slot = assign(
                     key,
-                    preceding.map(|(k, v)| (k, *v)),
+                    before.map(|(k, v)| (k, *v)),
                     next.map(|(k, v)| (k, *v)),
                     equal,
-                )
-            },
-        );
-        self.rebuild = true;
-        self.peak = self.peak.max(self.next.len());
-        self.next.comparisons() - before
+                );
+                if equal {
+                    before = next;
+                    next = held.next();
+                } else {
+                    self.arrivals.push((key.clone(), slot));
+                }
+            }
+            work
+        };
+        self.finish_inserts(epoch, None);
+        work
     }
 
     pub(crate) fn dense_arrival(held: usize, count: usize) -> bool {
