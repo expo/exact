@@ -812,7 +812,7 @@ fn note_answers(plan: &Plan, fence: bool, forgets: bool) -> Checked<String> {
             .ok_or("a guard's source has no first value")?;
         first += &format!("{id}:{},", crate::resource::sources::value(&value)?);
     }
-    // `current` compares with the arguments of the last answer, which no longer counts either.
+    // The last answer can be another person's. `current` compares with its arguments.
     let current = &crate::resource::sources::failures(plan).current;
     let forget = pick(
         sources.iter().any(|&id| current.contains(&(id as usize))),
@@ -847,11 +847,12 @@ if(left.length<routeCalls.length){{routeCalls=left;routeAsk='now';saved.ended=tr
     Ok(note
         + &format!(
             "routeSettled=new Set([{sources}].filter(i=>{{\
-const source=resources[i],row={row};\
-if(routeAsk){{source.fenced=true;source.waits=routeAsk==='later';forced[source.waits?'delete':'add'](i);return false;}}\
+const source=resources[i],row={row},first={{{first}}};\
+if(routeAsk){{if(row&&!source.fenced&&i in first){{row.value=first[i];row.pending=true;row.failed=false;row.failure=row.active=null;{forget}{hand_on}}}\
+source.fenced=true;source.waits=routeAsk==='later';forced[source.waits?'delete':'add'](i);return false;}}\
 if(forced.has(i))source.waits=false;\
 else if(!source.waits&&row?.enabled&&!row.pending){{\
-if(source.fenced&&{failed}){{row.value=({{{first}}})[i];{forget}}}\
+if(source.fenced&&{failed}){{row.value=first[i];{forget}}}\
 source.fenced=false;{hand_on}return true;}}\
 return routeSettled.has(i);}}));routeAsk=null;"
         ))
@@ -895,8 +896,12 @@ pub(super) fn guarded_turn(
     }
     enforce.push_if(guards, "routeGuardEnforce();");
     enforce.push_if(
-        crate::app_data::client::resets(plan) && crate::app_data::client::restarts(plan),
-        "$clientGates(saved);",
+        crate::resource::sources::resets_rows(plan)?,
+        choose(
+            plan.facts.blur_redirects(),
+            "$resetRows(saved);",
+            "$resetRows();",
+        ),
     );
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
@@ -908,15 +913,22 @@ pub(super) fn guarded_turn(
         ));
     }
     // In a full storage the number of the reset found no room, and the other tabs need it.
-    let forget =
-        "if(saved.forget){keptDrop();const last=routeAfRead();if(last)routeAfStore(last);}";
+    let mut forget =
+        "if(saved.forget){keptDrop();const last=routeAfRead();if(last)routeAfStore(last);"
+            .to_owned();
+    // The server can answer before it hears of a sign-out that is still on its way.
+    forget.push_if(
+        !plan.mutations.is_empty(),
+        "if(mutations.some(m=>m.active.length))for(const row of resources)keptAsked.delete(row.active?.request);",
+    );
+    forget.push('}');
     let code = |codes: [(bool, &str); 5]| codes.map(|(on, code)| pick(on, code)).concat();
     Ok([
         ("/*guard.enforce*/", enforce),
         (
             "/*guard.commit*/",
             pick(calls, "if(saved.ended)routeFenceEnd();").to_owned()
-                + pick(forgets, forget)
+                + pick(forgets, &forget)
                 + pick(tabs, "routeCleanStore();"),
         ),
         (

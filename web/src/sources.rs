@@ -915,10 +915,9 @@ pub(crate) fn drops_answers(plan: &Plan) -> bool {
             || plan.router.is_some() && crate::routes::operations(plan).reset)
 }
 
-/// Let a page drop its answers when another tab calls `reset`, since they can be the last person's.
-/// The other tab may still tell its server of the sign-out. An answer that is asked for now is
-/// therefore not stored, and the fence asks for the sources of the guards (`note_answers`).
-fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
+/// The first value of each resource that a `reset` starts again. The host owns some, and the fence
+/// asks for the sources of the guards (`note_answers`).
+fn first_values(plan: &Plan) -> Checked<String> {
     let (mut first, guards) = (String::new(), guard_sources(plan));
     for (index, row) in plan.resources.iter().enumerate() {
         let other =
@@ -927,18 +926,74 @@ fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
             first += &format!("{index}:{},", resource(plan, &family_member(plan, row)?)?);
         }
     }
-    if first.is_empty() || plan.facts.route_options.fresh.is_none() {
-        return Ok(runtime);
+    Ok(first)
+}
+
+/// Whether this tab drops its answers in the turn of its own `reset`.
+pub(crate) fn resets_rows(plan: &Plan) -> Checked<bool> {
+    Ok(crate::app_data::client::resets(plan) && !first_values(plan)?.is_empty())
+}
+
+/// Whether a `reset` ends answers or the client of `app.ts`, so the page tells one apart from
+/// another move.
+pub(crate) fn notes_reset(plan: &Plan) -> Checked<bool> {
+    let client = plan.facts.app_module.client.is_some();
+    Ok(client && crate::app_data::client::resets(plan) || resets_rows(plan)?)
+}
+
+/// Let a page drop its answers when it or another tab calls `reset`, since they can be the last
+/// person's. The other tab may still tell its server of the sign-out. An answer that is asked for
+/// now is therefore not stored.
+fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
+    let mut code = String::new();
+    if notes_reset(plan)? {
+        let source = include_str!("reset-rows.js");
+        // The blocks of the first two are inside the others.
+        let paged = !plan.resource_pages.is_empty();
+        let source = select_template(source, "pages", paged);
+        let source = select_template(&source, "blur", plan.facts.blur_redirects());
+        let source = select_template(&source, "rows", resets_rows(plan)?);
+        let copy = choose(
+            paged,
+            "r=>r.pageLimit?pageResource({...r}):({...r})",
+            "r=>({...r})",
+        );
+        code += &source.replace("/*copy*/", copy);
+        let dropped = resets_rows(plan)? && plan.facts.blur_redirects();
+        runtime.after("function release(){", "$resetEnd();")?;
+        runtime.after(
+            "function snapshot(){return {",
+            choose(
+                dropped,
+                "reset:$didReset,dropped:$dropped,",
+                "reset:$didReset,",
+            ),
+        )?;
+        runtime.after(
+            "function putBack(saved){",
+            choose(
+                dropped,
+                "$didReset=saved.reset;$dropped=saved.dropped;",
+                "$didReset=saved.reset;",
+            ),
+        )?;
     }
-    let source = include_str!("reset-answers.js").replace("/*first*/", &first);
-    let source = source.replace("/*gates*/", gate_call(&runtime));
-    let source = select_template(&source, "drops", drops_answers(plan));
-    // The first accepted turn has shown the answers that the page started from.
-    runtime.after(
-        "function release(){",
-        "if(!$started){$started=true;queueMicrotask($hearReset);}",
-    )?;
-    Ok(runtime + &crate::events::compact_script(&source))
+    let first = first_values(plan)?;
+    let hears = plan.facts.route_options.fresh.is_some();
+    if !first.is_empty() && (hears || resets_rows(plan)?) {
+        let source = include_str!("drop-rows.js").replace("/*first*/", &first);
+        let source = source.replace("/*gates*/", gate_call(&runtime));
+        code += &select_template(&source, "drops", drops_answers(plan));
+        if hears {
+            // The first accepted turn has shown the answers that the page started from.
+            runtime.after(
+                "function release(){",
+                "if(!$started){$started=true;queueMicrotask($hearReset);}",
+            )?;
+            code += include_str!("reset-answers.js");
+        }
+    }
+    Ok(runtime + &crate::events::compact_script(&code))
 }
 
 /// The call that asks what the turn needs.

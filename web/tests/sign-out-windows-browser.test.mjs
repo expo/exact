@@ -1046,6 +1046,41 @@ component App:
   expect(await kept()).toBe(0);
 });
 
+published('an answer that races the call that signs out is not stored', 'windows-kept-race', `${session}source leave() -> Session:
+  method "POST"
+  url "https://session.invalid/leave"
+routes nav:
+  home "/" render=client
+component App:
+  resource rows = getSession() as shape Session else empty() keep
+  mutation left as shape Session
+  action out:
+    send left = leave()
+    nav = reset(nav, "/")
+  view:
+    column:
+      text (rows.signedIn ? "Ann" : "nobody")
+      button "Sign out" press=out
+`, '/', async (page, mode) => {
+  // Only a release keeps answers.
+  if (mode === 'development') return;
+  const left = Promise.withResolvers();
+  await page.context().route('https://session.invalid/**', async route => {
+    if (route.request().method() === 'POST') await left.promise;
+    await route.fulfill({status: 200, json: {signedIn: true}, headers: cors});
+  });
+  const stored = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
+  await page.reload();
+  await page.getByText('Ann', {exact: true}).waitFor();
+  expect(await stored()).toBe(1);
+  const again = page.waitForResponse(response => response.request().method() === 'GET');
+  await press(page, 'Sign out');
+  await again;
+  await page.getByText('Ann', {exact: true}).waitFor();
+  expect(await stored()).toBe(0);
+  left.resolve();
+});
+
 // `reset` ends a person's use of the app. Nothing that the server said to them before it is stored,
 // also when the answer comes later or to another window.
 for (const engine of ['chromium', 'webkit', 'firefox']) for (const guarded of [false, true]) {
@@ -1110,12 +1145,11 @@ component App:
     await heading(page, 'login');
     expect(await stored()).not.toContain('first');
     resolve();
-    await says(page, 'News late');
-    // The other window dropped its request and asked again. The server may not know of the sign-out
-    // yet, so that answer is not stored either. A guard asks for its own source.
+    // Both windows dropped their request and asked again. Only the one that called `reset` knows
+    // that the server has heard of the sign-out, so it stores its answers.
+    await says(page, 'News next');
     await says(other, 'News next');
-    expect(await stored()).not.toContain('late');
-    if (!guarded) expect(await stored()).toEqual([]);
+    expect(await stored()).toEqual(['next', 'next']);
 
     // A sign-in asks for the next person's answer in the action that resets.
     await press(page, 'Enter');

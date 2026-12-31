@@ -582,10 +582,8 @@ pub enum Demand {
     Retry,
     MoreOrRetry,
     Refresh,
-    /// Forget the answers of a keyed resource and ask for every member again.
+    /// Forget every answer, show the first value and ask again. The answers can be the last person's.
     Restart,
-    /// Close the resource and show its first value, whatever its gate says.
-    Close,
 }
 
 impl Demand {

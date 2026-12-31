@@ -910,10 +910,54 @@ fn an_answer_from_before_a_reset_is_not_kept() {
         window.press(ENTER);
         window.answer(r#"{"admin":true,"signedIn":true,"title":"next"}"#);
         let (_, names) = window.kept(&plan).expect("a changed image");
-        // The guards have asked for the session themselves.
-        let asked = &["orders", "past", "session"][..if guards { 3 } else { 2 }];
-        assert_eq!(names, asked, "guards: {guards}");
+        assert_eq!(names, ["orders", "past", "session"], "guards: {guards}");
     }
+}
+
+/// The server can answer before it hears of the sign-out that the same action sends.
+#[test]
+fn an_answer_that_races_the_sign_out_is_not_kept() {
+    let source = r#"routes nav:
+  tab home "/"
+  account "/account"
+source rows() -> string:
+  url "https://rows.example/list"
+source leave() -> string:
+  method "POST"
+  url "https://rows.example/leave"
+component App:
+  resource list = rows() keep
+  mutation left as shape string
+    then again
+  action again:
+    refresh list
+  action out:
+    send left = leave()
+    nav = reset(nav, "/account")
+  view:
+    column:
+      button "Out" press=out
+      text list
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut window = SignOut::open(&plan, 1, &[]);
+    window.answer(r#""Oak""#);
+    assert!(!window.kept(&plan).unwrap().0.is_empty());
+    window.press(0);
+    let mut asked = window.engine.take_work();
+    asked.sort_by_key(|ask| ask.target != "list");
+    assert_eq!(asked.len(), 2);
+    let left = asked.pop().unwrap();
+    let raced = asked.pop().unwrap();
+    window
+        .engine
+        .deliver(&raced.capability, response(r#""Oak""#));
+    assert!(window.kept(&plan).unwrap().0.is_empty());
+    window
+        .engine
+        .deliver(&left.capability, response(r#""bye""#));
+    window.answer(r#""Fir""#);
+    assert!(!window.kept(&plan).unwrap().0.is_empty());
 }
 
 #[test]
@@ -982,7 +1026,7 @@ fn a_reset_in_a_second_window_ends_the_kept_answers_of_the_app() {
         main.press(ENTER);
         main.answer(r#"{"admin":true,"signedIn":true,"title":"next"}"#);
         let (next, names) = main.kept(&plan).unwrap();
-        assert_eq!(names.iter().any(|name| name == "session"), guards, "{case}");
+        assert!(names.iter().any(|name| name == "session"), "{case}");
         assert_ne!(next, image, "{case}");
     }
 }
