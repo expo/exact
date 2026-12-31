@@ -53,7 +53,7 @@ macro_rules! refusals {
 
 // The web build reads these declarations to emit the same templates and argument names.
 fragments! {
-    lens_ortho(height: f32, sx: f32, sy: f32) = "E0430": "Orthographic {{ height: {height:?}, shift: Vec2 {{ x: {sx:?}, y: {sy:?} }} }}";
+    lens_ortho(height: f32, half_depth: f32, sx: f32, sy: f32) = "E0430": "Orthographic {{ height: {height:?}, half_depth: {half_depth:?}, shift: Vec2 {{ x: {sx:?}, y: {sy:?} }} }}";
     lens_persp(fov_y: f32, near: f32, sx: f32, sy: f32) = "E0431": "Perspective {{ fov_y: {fov_y:?}, near: {near:?}, shift: Vec2 {{ x: {sx:?}, y: {sy:?} }} }}";
     lens_other(text: String) = "E0432": "{text}";
 }
@@ -82,7 +82,12 @@ refusals! {
 #[track_caller]
 pub(crate) fn frame_lens(lens: Lens) -> ! {
     let part = match lens {
-        Lens::Orthographic { height, shift, .. } => lens_ortho(height, shift.x, shift.y),
+        Lens::Orthographic {
+            height,
+            half_depth,
+            shift,
+            ..
+        } => lens_ortho(height, half_depth, shift.x, shift.y),
         Lens::Perspective {
             fov_y, near, shift, ..
         } => lens_persp(fov_y, near, shift.x, shift.y),
@@ -120,6 +125,7 @@ mod tests {
                     code: "E0430",
                     arguments: vec![
                         Argument::Float(12.0f32.to_bits()),
+                        Argument::Float(Lens::ORTHOGRAPHIC_DEPTH.to_bits()),
                         Argument::Float(0.0f32.to_bits()),
                         Argument::Float(0.0f32.to_bits()),
                     ],

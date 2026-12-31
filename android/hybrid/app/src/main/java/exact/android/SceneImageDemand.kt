@@ -130,7 +130,7 @@ internal fun syncSceneImageDemands(
     showsClear: (SceneNode) -> Boolean = { false },
     isDialogOpen: (Int) -> Boolean = { false },
 ) {
-    if (IMAGE_EVENTS && scene.revision == 0L) return
+    if (scene.revision == 0L) return
     // Within a quarter of the window a scroll hardly changes which pictures are the nearest.
     val scrolled = scene.scrollableIds.fold(0f) { sum, id ->
         scene.nodeById(id)?.let { sum + scene.shownScrollX(it) + scene.shownScrollY(it) } ?: sum

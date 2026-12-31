@@ -2919,7 +2919,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 
-Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
+Windows sends `hover`, [`pan`](#drag-a-divider), `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
 
 For a short tip, set `title` on the element. On a Mac, AppKit shows it. On an iPad, rest a mouse or trackpad pointer over the element for about two thirds of a second. Move to the next day to see its title. A press, a scroll or leaving the element hides the tip.
 
@@ -3014,6 +3014,39 @@ In a list, put the pan and the turn on the card inside the item. Leave room abov
 
 On other hosts, use a flat card. Guard the tilted version with `if page.platform == "web" || page.platform == "ios" || page.platform == "macos":` when sharing the view.
 
+### Drag a divider
+
+Put `pan` on the strip between two panes to let a person change their widths. This runs on the web, iOS, macOS, Android and Windows:
+
+```contract
+component App:
+  state wide = 240
+  state settled = 240
+  derive side = min(max(wide, 160), 480)
+  action pull(dx: number, dy: number):
+    wide = wide + dx
+  action settle(vx: number, vy: number):
+    let next = vx < -800 ? 160 : side
+    wide = next
+    settled = next
+  action undo:
+    wide = settled
+  view:
+    row width="100%" height="100%":
+      column width=side flex-shrink=0 padding=12:
+        text "Files"
+      column width=8 cursor="ew-resize" background-color="-exact-fill" touch-action="none"
+        pan=pull
+        panrelease=settle
+        pancancel=undo
+      column flex=1 padding=12:
+        text "Editor"
+```
+
+`pull` gets the distance since its last call, in layout pixels. The first distance is from the press. `settle` gets the speed at the release in pixels a second, which is 0 after a rest, so a fast throw to the left makes the pane as narrow as it can be. `wide` keeps the full distance and `side` its limits, so a pointer that went too far has to come back before the divider follows it again.
+
+On Windows a drag begins after more than four pixels and then takes the press of a button inside the element. It goes on outside the window. Escape, a switch to another window and a dialog that opens over the element end it with `pancancel`, or with `panrelease` at a speed of zero if the element has no `pancancel`. A finger and a pen drag as far as Windows turns them into mouse input.
+
 ### Start a pan at one side
 
 On iOS, macOS, Android and the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
@@ -3034,6 +3067,8 @@ component App:
 ```
 
 The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
+
+`exact check` refuses the attribute on Windows. There, put `pan` on a narrow box at that side.
 
 Changing the band during a drag affects the next contact. On iOS, a swipe from the edge of a pushed page still gives the system Back gesture priority.
 
@@ -3068,7 +3103,7 @@ On iOS, macOS, Android and the web, put `none` on a layout box (such as a `box`,
 
 ### Turn a pan off
 
-On the web, iOS and macOS, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
+On the web, iOS, macOS and Windows, `pan=(off ? none : action)` turns the `pan` of an element off while the condition is true. This card stops taking grading drags while its owner draws on it, and the button in it still works:
 
 ```contract
 component App:
