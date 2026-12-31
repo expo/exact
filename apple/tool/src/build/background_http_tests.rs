@@ -317,3 +317,46 @@ func loadBundledPlan() throws -> Data { Data([1]) }
         assert!(error.contains("FAIL: expiry cancels"), "{error}");
     });
 }
+
+#[test]
+fn item_7_background_transfers_delegate_emitted_only_when_selected() {
+    let mut plain = String::new();
+    SwiftHooks {
+        app_code: true,
+        app_http: true,
+        app_library_transfers: false,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut plain);
+    assert!(
+        plain.contains("func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }"),
+        "HTTP app without transfers must emit nil transfer hooks stub"
+    );
+    assert!(
+        !plain.contains("handleEventsForBackgroundURLSession"),
+        "HTTP app without transfers must not emit AppDelegate background session hook (P9)"
+    );
+
+    let mut with_transfers = String::new();
+    SwiftHooks {
+        app_code: true,
+        app_http: true,
+        app_library_transfers: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut with_transfers);
+    assert!(
+        with_transfers.contains("handleEventsForBackgroundURLSession"),
+        "app with transfers must emit AppDelegate background session hook"
+    );
+    assert!(
+        with_transfers.contains("exactHandleLibraryBackgroundURLSession")
+            && with_transfers.contains("exact_library_transfer_wake"),
+        "app with transfers must wire exactHandleLibraryBackgroundURLSession and headless wake"
+    );
+    assert!(
+        !with_transfers
+            .contains("func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }"),
+        "app with transfers must link real LibraryHttpTransfers instead of nil stub"
+    );
+}

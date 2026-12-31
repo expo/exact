@@ -6,9 +6,9 @@
 
 use crate::http_cookies::split_cookies;
 use exact_service_http::{
-    AsyncHttpClient, BackgroundTransferBackend, HopBody, HopDest, HopEvent, HopRequest, HopTimeout,
-    OnHopEvent, OnTransferUpdate, TransferDirection, TransferEventKind, TransferInfo, TransferSpec,
-    TransferState, TransferUpdate,
+    b64_decode, AsyncHttpClient, BackgroundTransferBackend, HopBody, HopDest, HopError, HopEvent,
+    HopRequest, HopTimeout, NetErrorKind, OnHopEvent, OnTransferUpdate, TransferDirection,
+    TransferEventKind, TransferInfo, TransferOpError, TransferSpec, TransferState, TransferUpdate,
 };
 use std::{
     collections::BTreeMap,
@@ -21,6 +21,9 @@ const EV_CHUNK: u8 = 2;
 const EV_BODY_WANT: u8 = 3;
 const EV_FILE_DONE: u8 = 4;
 const EV_FAILED: u8 = 5;
+const EV_PROGRESS: u8 = 6;
+
+const FLAG_REPORT_PROGRESS: u8 = 0x80;
 
 const BODY_NONE: u8 = 0;
 const BODY_BYTES: u8 = 1;
@@ -78,6 +81,7 @@ pub struct ExactLibraryTransferHooks {
     pub list: unsafe extern "C" fn(*mut c_void, *mut c_void, TransferOutCb),
     pub status: unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut c_void, TransferOutCb),
     pub cancel: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool,
+    pub forget: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool,
     pub close: unsafe extern "C" fn(*mut c_void),
 }
 
@@ -158,11 +162,14 @@ impl AsyncHttpClient for ApplePooledClient {
             HopDest::Stream => (DEST_STREAM, &[]),
             HopDest::File { path } => (DEST_FILE, path.as_bytes()),
         };
-        let (timeout_kind, timeout_ms) = match req.timeout {
+        let (mut timeout_kind, timeout_ms) = match req.timeout {
             HopTimeout::Idle => (0u8, 0u64),
             HopTimeout::None => (1u8, 0u64),
             HopTimeout::LimitMs(ms) => (2u8, ms),
         };
+        if req.report_progress {
+            timeout_kind |= FLAG_REPORT_PROGRESS;
+        }
         // SAFETY: `self.pool` stays valid until `Drop::drop` calls `close`; slices are borrowed
         // only during `start`.
         unsafe {
@@ -256,7 +263,7 @@ unsafe extern "C" fn on_http_event(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id);
-                sink(HopEvent::Failed(why));
+                sink(HopEvent::Failed(HopError::new(NetErrorKind::Protocol, why)));
             }
         },
         EV_CHUNK => sink(HopEvent::Chunk {
@@ -266,10 +273,25 @@ unsafe extern "C" fn on_http_event(
         EV_BODY_WANT => sink(HopEvent::BodyWant {
             max_bytes: extra as usize,
         }),
+        EV_PROGRESS => {
+            let bytes_total = if data.len() == 8 {
+                Some(u64::from_le_bytes(data.try_into().unwrap()))
+            } else {
+                None
+            };
+            sink(HopEvent::Progress {
+                upload: status == 0,
+                bytes_done: extra,
+                bytes_total,
+            });
+        }
         EV_FILE_DONE => sink(HopEvent::FileDone {
             bytes_written: extra,
         }),
-        EV_FAILED => sink(HopEvent::Failed(String::from_utf8_lossy(data).into_owned())),
+        EV_FAILED => sink(HopEvent::Failed(HopError::new(
+            NetErrorKind::from_u8(status as u8),
+            String::from_utf8_lossy(data).into_owned(),
+        ))),
         _ => {}
     }
 }
@@ -361,7 +383,7 @@ impl BackgroundTransferBackend for AppleTransferBackend {
             .unwrap_or_else(|e| e.into_inner()) = Some(on_update);
     }
 
-    fn start(&self, spec: TransferSpec) -> Result<TransferInfo, String> {
+    fn start(&self, spec: TransferSpec) -> Result<TransferInfo, TransferOpError> {
         let mut buf = Vec::new();
         push_str(&mut buf, &spec.id);
         push_str(&mut buf, spec.direction.as_str());
@@ -384,12 +406,13 @@ impl BackgroundTransferBackend for AppleTransferBackend {
             );
         }
         let bytes = out
-            .ok_or_else(|| "no response from Apple background transfer".to_owned())?
-            .0?;
-        parse_transfer_info_json(&bytes)
+            .ok_or_else(|| TransferOpError::transfer("no response from Apple background transfer"))?
+            .0
+            .map_err(decode_transfer_op_error)?;
+        parse_transfer_info_json(&bytes).map_err(TransferOpError::transfer)
     }
 
-    fn list(&self) -> Result<Vec<TransferInfo>, String> {
+    fn list(&self) -> Result<Vec<TransferInfo>, TransferOpError> {
         let mut out: Option<SyncOut> = None;
         unsafe {
             (self.hooks.list)(
@@ -399,14 +422,18 @@ impl BackgroundTransferBackend for AppleTransferBackend {
             );
         }
         let bytes = out
-            .ok_or_else(|| "no response from Apple transfer list".to_owned())?
-            .0?;
-        let rows: Vec<serde_json::Value> =
-            serde_json::from_slice(&bytes).map_err(|e| format!("bad transfer list json: {e}"))?;
-        rows.iter().map(parse_transfer_value).collect()
+            .ok_or_else(|| TransferOpError::transfer("no response from Apple transfer list"))?
+            .0
+            .map_err(decode_transfer_op_error)?;
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes)
+            .map_err(|e| TransferOpError::transfer(format!("bad transfer list json: {e}")))?;
+        rows.iter()
+            .map(parse_transfer_value)
+            .collect::<Result<_, _>>()
+            .map_err(TransferOpError::transfer)
     }
 
-    fn status(&self, id: &str) -> Result<Option<TransferInfo>, String> {
+    fn status(&self, id: &str) -> Result<Option<TransferInfo>, TransferOpError> {
         let mut out: Option<SyncOut> = None;
         unsafe {
             (self.hooks.status)(
@@ -418,17 +445,34 @@ impl BackgroundTransferBackend for AppleTransferBackend {
             );
         }
         let bytes = out
-            .ok_or_else(|| "no response from Apple transfer status".to_owned())?
-            .0?;
+            .ok_or_else(|| TransferOpError::transfer("no response from Apple transfer status"))?
+            .0
+            .map_err(decode_transfer_op_error)?;
         if bytes.is_empty() {
             Ok(None)
         } else {
-            Ok(Some(parse_transfer_info_json(&bytes)?))
+            Ok(Some(
+                parse_transfer_info_json(&bytes).map_err(TransferOpError::transfer)?,
+            ))
         }
     }
 
-    fn cancel(&self, id: &str) -> Result<bool, String> {
+    fn cancel(&self, id: &str) -> Result<bool, TransferOpError> {
         Ok(unsafe { (self.hooks.cancel)(self.mgr, id.as_ptr(), id.len()) })
+    }
+
+    fn forget(&self, id: &str) -> Result<bool, TransferOpError> {
+        Ok(unsafe { (self.hooks.forget)(self.mgr, id.as_ptr(), id.len()) })
+    }
+}
+
+fn decode_transfer_op_error(msg: String) -> TransferOpError {
+    if let Some(rest) = msg.strip_prefix("E_ALREADY_RUNNING:") {
+        TransferOpError::new(exact_service_http::ERR_ALREADY_RUNNING, rest)
+    } else if let Some(rest) = msg.strip_prefix("E_INVALID:") {
+        TransferOpError::invalid(rest)
+    } else {
+        TransferOpError::transfer(msg)
     }
 }
 
@@ -464,6 +508,8 @@ unsafe extern "C" fn on_transfer_update(ctx: *mut c_void, ptr: *const u8, len: u
         bytes_total: v["bytesTotal"].as_u64(),
         status: v["status"].as_u64().and_then(|n| u16::try_from(n).ok()),
         error: v["error"].as_str().map(str::to_owned),
+        response_headers: parse_response_headers(&v["responseHeaders"]),
+        response_body: v["responseBodyBase64"].as_str().and_then(b64_decode),
     };
     listener(update);
 }
@@ -472,6 +518,21 @@ unsafe extern "C" fn release_transfer_state(ctx: *mut c_void) {
     if !ctx.is_null() {
         unsafe { drop(Arc::from_raw(ctx.cast::<TransferListenerState>())) };
     }
+}
+
+fn parse_response_headers(v: &serde_json::Value) -> Vec<(String, String)> {
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|row| {
+            let pair = row.as_array()?;
+            Some((
+                pair.first()?.as_str()?.to_owned(),
+                pair.get(1)?.as_str()?.to_owned(),
+            ))
+        })
+        .collect()
 }
 
 fn parse_transfer_info_json(bytes: &[u8]) -> Result<TransferInfo, String> {
@@ -493,6 +554,8 @@ fn parse_transfer_value(v: &serde_json::Value) -> Result<TransferInfo, String> {
         bytes_total: v["bytesTotal"].as_u64(),
         status: v["status"].as_u64().and_then(|n| u16::try_from(n).ok()),
         error: v["error"].as_str().map(str::to_owned),
+        response_headers: parse_response_headers(&v["responseHeaders"]),
+        response_body: v["responseBodyBase64"].as_str().and_then(b64_decode),
     })
 }
 
@@ -556,9 +619,112 @@ pub(crate) fn decode_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, Stri
     Ok(pairs)
 }
 
+/// Headless background wake entry point invoked from iOS
+/// `AppDelegate.application(_:handleEventsForBackgroundURLSession:completionHandler:)` when the
+/// system cold-launches the app in the background for a finished transfer (LLP 1279 step 5b, P9).
+///
+/// Opens every compiled library against the active `AppleTransferBackend` for `identifier` so
+/// listeners receive delivered transfer events, invokes any exported `onBackgroundTransfer` /
+/// `on_background_transfer` source within `timeout_ms`, and closes cleanly. Returns `0` on
+/// success, `1` on failure or timeout, `2` on invalid input.
+///
+/// # Safety
+/// `libraries`, `http_hooks`, and `transfer_hooks` must point to valid ABI tables for the call.
+#[cfg(all(exact_app_library, exact_app_http))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_library_transfer_wake(
+    libraries: *const exact_library_session::AppLibraries,
+    http_hooks: *const ExactLibraryHttpHooks,
+    transfer_hooks: *const ExactLibraryTransferHooks,
+    identifier: *const u8,
+    identifier_len: usize,
+    data_dir: *const u8,
+    data_dir_len: usize,
+    timeout_ms: u64,
+) -> i32 {
+    let (Some(app), Some(http), Some(transfers_hooks)) = (
+        libraries.as_ref(),
+        http_hooks.as_ref(),
+        transfer_hooks.as_ref(),
+    ) else {
+        return 2;
+    };
+    let read_str = |ptr: *const u8, len: usize| -> String {
+        if ptr.is_null() || len == 0 {
+            String::new()
+        } else {
+            let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+            String::from_utf8_lossy(slice).into_owned()
+        }
+    };
+    let id_str = read_str(identifier, identifier_len);
+    let data_str = read_str(data_dir, data_dir_len);
+    let store_dir = if data_str.is_empty() {
+        String::new()
+    } else {
+        std::path::Path::new(&data_str)
+            .join("exact-transfers")
+            .to_string_lossy()
+            .into_owned()
+    };
+    let file_root = if data_str.is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(&data_str).join("private"))
+    };
+    let Ok(backend) = AppleTransferBackend::open(*transfers_hooks, &id_str, &store_dir) else {
+        return 1;
+    };
+    let backend: Arc<dyn BackgroundTransferBackend> = backend;
+    let http = *http;
+    let Ok(grants) = app.grants_str() else {
+        return 2;
+    };
+    let budget = std::time::Duration::from_millis(timeout_ms.clamp(100, 25_000));
+    let mut ran_handler = false;
+    for candidate in ["onBackgroundTransfer", "on_background_transfer"] {
+        let Ok((lib, _)) = app.open_source(&exact_library_session::abi::Platform::NONE, candidate)
+        else {
+            continue;
+        };
+        ran_handler = true;
+        let Ok((make_net, _closes)) = exact_library_session::network::Network::new_with_options(
+            grants,
+            Arc::new(move || open_client_from_hooks(http)),
+            file_root.clone(),
+            Some(backend.clone()),
+        ) else {
+            return 1;
+        };
+        let carrier = exact_library_session::Carrier::start(lib, make_net);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let args = exact_plan::Value::list(Vec::new()).to_bytes();
+        let call_id = carrier.ask(candidate, args, Vec::new(), move |answer| {
+            let _ = tx.send(answer);
+        });
+        match rx.recv_timeout(budget) {
+            Ok(Ok(_)) => carrier.close(),
+            Ok(Err(_)) | Err(_) => {
+                carrier.drop_call(call_id);
+                drop(carrier);
+                return 1;
+            }
+        }
+        break;
+    }
+    if !ran_handler {
+        // Reconcile the store and wait briefly for queued URLSession delegate updates to land.
+        let _ = backend.list();
+    }
+    0
+}
+
 #[cfg(all(test, target_os = "macos", exact_app_sockets))]
 #[path = "library_http_bench.rs"]
 mod bench;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "library_http_repair_tests.rs"]
+mod repair_tests;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "library_http_tests.rs"]
 mod tests;

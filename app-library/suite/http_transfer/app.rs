@@ -31,6 +31,7 @@ impl TransferApp {
                             id,
                             status,
                             bytes_done,
+                            ..
                         } if id == "bg-1" => {
                             return Ok(format!("{id}:{status}:{bytes_done}"));
                         }

@@ -5,33 +5,37 @@
 use super::raw::{exception_pending, read_byte_array, throw_refusal};
 use super::{
     clear_exception, delete_global_ref, delete_local_ref, env_fn, new_global_ref, new_jstring,
-    read_jstring, JBoolean, JByteArray, JClass, JInt, JLong, JMethodId, JNIEnv, JObject, JValue,
-    JavaVM, ScopedEnv, FN_CALL_VOID_METHOD_A, FN_GET_JAVA_VM, FN_GET_METHOD_ID,
+    read_jstring, JBoolean, JByte, JByteArray, JClass, JInt, JLong, JMethodId, JNIEnv, JObject,
+    JSize, JValue, JavaVM, ScopedEnv, FN_CALL_VOID_METHOD_A, FN_GET_JAVA_VM, FN_GET_METHOD_ID,
     FN_GET_OBJECT_CLASS, FN_NEW_DIRECT_BYTE_BUFFER, JNI_OK,
 };
 use crate::library_http::{
-    encode_head, encode_transfer_spec, parse_transfer_info, parse_transfer_list,
-    parse_transfer_update, PoolState, BODY_BYTES, BODY_FILE, BODY_NONE, BODY_STREAM, DEST_FILE,
-    DEST_STREAM,
+    decode_transfer_op_error, encode_head, encode_transfer_spec, parse_transfer_info,
+    parse_transfer_list, parse_transfer_update, PoolState, BODY_BYTES, BODY_FILE, BODY_NONE,
+    BODY_STREAM, DEST_FILE, DEST_STREAM, FLAG_REPORT_PROGRESS,
 };
 use crate::Session;
 use exact_service_http::{
-    AsyncHttpClient, BackgroundTransferBackend, HopBody, HopDest, HopEvent, HopRequest, HopTimeout,
-    OnHopEvent, OnTransferUpdate, TransferInfo, TransferSpec,
+    AsyncHttpClient, BackgroundTransferBackend, HopBody, HopDest, HopError, HopEvent, HopRequest,
+    HopTimeout, NetErrorKind, OnHopEvent, OnTransferUpdate, TransferInfo, TransferOpError,
+    TransferSpec,
 };
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
 const FN_CALL_OBJECT_METHOD_A: usize = 36;
 const FN_CALL_BOOLEAN_METHOD_A: usize = 39;
+const FN_GET_BYTE_ARRAY_REGION: usize = 200;
+const FN_GET_DIRECT_BUFFER_ADDRESS: usize = 230;
+const FN_GET_DIRECT_BUFFER_CAPACITY: usize = 231;
 
 struct JniPoolFactory {
     vm: JavaVM,
     factory_ref: JObject,
     open_method: JMethodId,
     open_transfers_method: Option<JMethodId>,
-    data_dir: Option<PathBuf>,
 }
 
 unsafe impl Send for JniPoolFactory {}
@@ -70,6 +74,7 @@ struct JniTransferBackend {
     list_method: JMethodId,
     status_method: JMethodId,
     cancel_method: JMethodId,
+    forget_method: JMethodId,
     close_method: JMethodId,
     state: Arc<TransferListenerState>,
 }
@@ -84,6 +89,9 @@ unsafe fn get_method(env: JNIEnv, obj: JObject, name: &[u8], sig: &[u8]) -> Opti
         std::mem::transmute(env_fn(env, FN_GET_METHOD_ID));
     let cls = get_class(env, obj);
     if cls.is_null() {
+        if exception_pending(env) {
+            clear_exception(env);
+        }
         return None;
     }
     let id = get_method(env, cls, name.as_ptr().cast(), sig.as_ptr().cast());
@@ -93,6 +101,20 @@ unsafe fn get_method(env: JNIEnv, obj: JObject, name: &[u8], sig: &[u8]) -> Opti
         return None;
     }
     (!id.is_null()).then_some(id)
+}
+
+unsafe fn call_close_on_local(env: JNIEnv, obj: JObject, close_method: Option<JMethodId>) -> bool {
+    let Some(mid) = close_method else {
+        return false;
+    };
+    let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) =
+        std::mem::transmute(env_fn(env, FN_CALL_VOID_METHOD_A));
+    call(env, obj, mid, ptr::null());
+    if exception_pending(env) {
+        clear_exception(env);
+        return false;
+    }
+    true
 }
 
 impl JniPoolFactory {
@@ -134,7 +156,9 @@ impl JniPoolFactory {
             let cancel_method = get_method(env, local_pool, b"cancel\0", b"(J)V\0");
             let close_method = get_method(env, local_pool, b"close\0", b"()V\0");
             let global_pool = new_global_ref(env, local_pool);
-            delete_local_ref(env, local_pool);
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             let (
                 Some(start_method),
                 Some(read_next_method),
@@ -149,16 +173,26 @@ impl JniPoolFactory {
                 close_method,
             )
             else {
+                // Close the live Kotlin pool so it releases `ctx_ptr` once (no double-free/UAF).
+                let closed = call_close_on_local(env, local_pool, close_method);
+                delete_local_ref(env, local_pool);
                 if !global_pool.is_null() {
                     delete_global_ref(env, global_pool);
                 }
-                drop(Arc::from_raw(ctx_ptr));
+                if !closed {
+                    drop(Arc::from_raw(ctx_ptr));
+                }
                 return Err("Android LibraryHttpPool is missing required methods".into());
             };
             if global_pool.is_null() {
-                drop(Arc::from_raw(ctx_ptr));
+                let closed = call_close_on_local(env, local_pool, Some(close_method));
+                delete_local_ref(env, local_pool);
+                if !closed {
+                    drop(Arc::from_raw(ctx_ptr));
+                }
                 return Err("could not retain Android LibraryHttpPool".into());
             }
+            delete_local_ref(env, local_pool);
             Ok(Arc::new(JniPooledClient {
                 vm: self.vm,
                 pool_ref: global_pool,
@@ -172,7 +206,7 @@ impl JniPoolFactory {
         }
     }
 
-    fn open_transfers(&self) -> Option<Arc<dyn BackgroundTransferBackend>> {
+    fn open_transfers(&self, grants: &str) -> Option<Arc<dyn BackgroundTransferBackend>> {
         let open_m = self.open_transfers_method?;
         let guard = unsafe { ScopedEnv::attach(self.vm) }?;
         let env = guard.raw();
@@ -182,10 +216,22 @@ impl JniPoolFactory {
         let ctx_ptr = Arc::into_raw(state.clone());
         let ctx = ctx_ptr as usize as i64;
         unsafe {
+            let jgrants = new_jstring(env, grants);
+            if exception_pending(env) || jgrants.is_null() {
+                if exception_pending(env) {
+                    clear_exception(env);
+                }
+                if !jgrants.is_null() {
+                    delete_local_ref(env, jgrants);
+                }
+                drop(Arc::from_raw(ctx_ptr));
+                return None;
+            }
             let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =
                 std::mem::transmute(env_fn(env, FN_CALL_OBJECT_METHOD_A));
-            let arg = JValue { j: ctx };
-            let local_mgr = call(env, self.factory_ref, open_m, &arg);
+            let args = [JValue { j: ctx }, JValue { l: jgrants }];
+            let local_mgr = call(env, self.factory_ref, open_m, args.as_ptr());
+            delete_local_ref(env, jgrants);
             if exception_pending(env) || local_mgr.is_null() {
                 if exception_pending(env) {
                     clear_exception(env);
@@ -202,33 +248,47 @@ impl JniPoolFactory {
             let status_method =
                 get_method(env, local_mgr, b"status\0", b"(Ljava/lang/String;)[B\0");
             let cancel_method = get_method(env, local_mgr, b"cancel\0", b"(Ljava/lang/String;)Z\0");
+            let forget_method = get_method(env, local_mgr, b"forget\0", b"(Ljava/lang/String;)Z\0");
             let close_method = get_method(env, local_mgr, b"close\0", b"()V\0");
             let global_mgr = new_global_ref(env, local_mgr);
-            delete_local_ref(env, local_mgr);
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             let (
                 Some(start_method),
                 Some(list_method),
                 Some(status_method),
                 Some(cancel_method),
+                Some(forget_method),
                 Some(close_method),
             ) = (
                 start_method,
                 list_method,
                 status_method,
                 cancel_method,
+                forget_method,
                 close_method,
             )
             else {
+                let closed = call_close_on_local(env, local_mgr, close_method);
+                delete_local_ref(env, local_mgr);
                 if !global_mgr.is_null() {
                     delete_global_ref(env, global_mgr);
                 }
-                drop(Arc::from_raw(ctx_ptr));
+                if !closed {
+                    drop(Arc::from_raw(ctx_ptr));
+                }
                 return None;
             };
             if global_mgr.is_null() {
-                drop(Arc::from_raw(ctx_ptr));
+                let closed = call_close_on_local(env, local_mgr, Some(close_method));
+                delete_local_ref(env, local_mgr);
+                if !closed {
+                    drop(Arc::from_raw(ctx_ptr));
+                }
                 return None;
             }
+            delete_local_ref(env, local_mgr);
             Some(Arc::new(JniTransferBackend {
                 vm: self.vm,
                 mgr_ref: global_mgr,
@@ -236,6 +296,7 @@ impl JniPoolFactory {
                 list_method,
                 status_method,
                 cancel_method,
+                forget_method,
                 close_method,
                 state,
             }))
@@ -247,19 +308,30 @@ impl AsyncHttpClient for JniPooledClient {
     fn start(&self, id: u64, req: HopRequest, on_event: OnHopEvent) {
         self.state.insert(id, on_event);
         let head = encode_head(&req.url, req.method.as_str(), &req.headers);
-        let (timeout_kind, timeout_ms) = match req.timeout {
+        let (mut timeout_kind, timeout_ms) = match req.timeout {
             HopTimeout::Idle => (0i32, 0i64),
             HopTimeout::None => (1i32, 0i64),
             HopTimeout::LimitMs(ms) => (2i32, ms.min(i64::MAX as u64) as i64),
         };
-        let mut owned_path = Vec::new();
+        if req.report_progress {
+            timeout_kind |= FLAG_REPORT_PROGRESS;
+        }
+        let owned_path: Vec<u8>;
         let (body_kind, body_slice, body_offset, body_length): (i32, &[u8], i64, i64) =
             match &req.body {
                 HopBody::Empty => (BODY_NONE, &[], 0, 0),
-                HopBody::Bytes(b) => (BODY_BYTES, b.as_ref(), 0, b.len() as i64),
-                HopBody::Stream { length } => {
-                    (BODY_STREAM, &[], 0, length.map(|n| n as i64).unwrap_or(-1))
-                }
+                HopBody::Bytes(b) => (
+                    BODY_BYTES,
+                    b.as_ref(),
+                    0,
+                    i64::try_from(b.len()).unwrap_or(i64::MAX),
+                ),
+                HopBody::Stream { length } => (
+                    BODY_STREAM,
+                    &[],
+                    0,
+                    length.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX)),
+                ),
                 HopBody::File {
                     path,
                     start,
@@ -269,8 +341,8 @@ impl AsyncHttpClient for JniPooledClient {
                     (
                         BODY_FILE,
                         owned_path.as_slice(),
-                        *start as i64,
-                        length.map(|n| n as i64).unwrap_or(-1),
+                        i64::try_from(*start).unwrap_or(i64::MAX),
+                        length.map_or(-1, |n| i64::try_from(n).unwrap_or(i64::MAX)),
                     )
                 }
             };
@@ -281,9 +353,10 @@ impl AsyncHttpClient for JniPooledClient {
 
         let Some(guard) = (unsafe { ScopedEnv::attach(self.vm) }) else {
             if let Some(sink) = self.state.remove(id) {
-                sink(HopEvent::Failed(
-                    "could not attach JVM thread for HTTP request".into(),
-                ));
+                sink(HopEvent::Failed(HopError::new(
+                    NetErrorKind::Other,
+                    "could not attach JVM thread for HTTP request",
+                )));
             }
             return;
         };
@@ -302,9 +375,34 @@ impl AsyncHttpClient for JniPooledClient {
                 }
             };
             let head_buf = lend(env, ptr_or_anchor(&head), head.len() as JLong);
-            let body_buf = lend(env, ptr_or_anchor(body_slice), body_slice.len() as JLong);
-            let dest_buf = lend(env, ptr_or_anchor(dest_bytes), dest_bytes.len() as JLong);
-            let mut failed = head_buf.is_null() || body_buf.is_null() || dest_buf.is_null();
+            let mut failed = exception_pending(env) || head_buf.is_null();
+            if exception_pending(env) {
+                clear_exception(env);
+            }
+            let body_buf = if failed {
+                ptr::null_mut()
+            } else {
+                let b = lend(env, ptr_or_anchor(body_slice), body_slice.len() as JLong);
+                if exception_pending(env) || b.is_null() {
+                    if exception_pending(env) {
+                        clear_exception(env);
+                    }
+                    failed = true;
+                }
+                b
+            };
+            let dest_buf = if failed {
+                ptr::null_mut()
+            } else {
+                let b = lend(env, ptr_or_anchor(dest_bytes), dest_bytes.len() as JLong);
+                if exception_pending(env) || b.is_null() {
+                    if exception_pending(env) {
+                        clear_exception(env);
+                    }
+                    failed = true;
+                }
+                b
+            };
             if !failed {
                 let args = [
                     JValue { j: id as i64 },
@@ -332,9 +430,10 @@ impl AsyncHttpClient for JniPooledClient {
             delete_local_ref(env, dest_buf);
             if failed {
                 if let Some(sink) = self.state.remove(id) {
-                    sink(HopEvent::Failed(
-                        "Android HTTP request failed to start".into(),
-                    ));
+                    sink(HopEvent::Failed(HopError::new(
+                        NetErrorKind::Other,
+                        "Android HTTP request failed to start",
+                    )));
                 }
             }
         }
@@ -373,6 +472,11 @@ impl AsyncHttpClient for JniPooledClient {
                 chunk.as_ptr()
             };
             let buf = lend(env, ptr, chunk.len() as JLong);
+            if exception_pending(env) {
+                clear_exception(env);
+                delete_local_ref(env, buf);
+                return;
+            }
             if !buf.is_null() {
                 let args = [
                     JValue { j: id as i64 },
@@ -433,10 +537,11 @@ impl BackgroundTransferBackend for JniTransferBackend {
             .unwrap_or_else(|e| e.into_inner()) = Some(on_update);
     }
 
-    fn start(&self, spec: TransferSpec) -> Result<TransferInfo, String> {
+    fn start(&self, spec: TransferSpec) -> Result<TransferInfo, TransferOpError> {
         let encoded = encode_transfer_spec(&spec);
-        let guard = unsafe { ScopedEnv::attach(self.vm) }
-            .ok_or("could not attach JVM thread for background transfer")?;
+        let guard = unsafe { ScopedEnv::attach(self.vm) }.ok_or_else(|| {
+            TransferOpError::transfer("could not attach JVM thread for background transfer")
+        })?;
         let env = guard.raw();
         let raw = unsafe {
             let lend: extern "C" fn(JNIEnv, *const u8, JLong) -> JObject =
@@ -444,8 +549,14 @@ impl BackgroundTransferBackend for JniTransferBackend {
             let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JByteArray =
                 std::mem::transmute(env_fn(env, FN_CALL_OBJECT_METHOD_A));
             let buf = lend(env, encoded.as_ptr(), encoded.len() as JLong);
-            if buf.is_null() {
-                return Err("could not allocate transfer spec buffer".into());
+            if exception_pending(env) || buf.is_null() {
+                if exception_pending(env) {
+                    clear_exception(env);
+                }
+                delete_local_ref(env, buf);
+                return Err(TransferOpError::transfer(
+                    "could not allocate transfer spec buffer",
+                ));
             }
             let arg = JValue { l: buf };
             let out = call(env, self.mgr_ref, self.start_method, &arg);
@@ -455,24 +566,34 @@ impl BackgroundTransferBackend for JniTransferBackend {
                 if !out.is_null() {
                     delete_local_ref(env, out);
                 }
-                return Err("Android background transfer failed to start".into());
+                return Err(TransferOpError::transfer(
+                    "Android background transfer failed to start",
+                ));
             }
             let bytes = read_byte_array(env, out).unwrap_or_default();
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             delete_local_ref(env, out);
             bytes
         };
         if raw.is_empty() {
-            return Err("empty response from Android background transfer".into());
+            return Err(TransferOpError::transfer(
+                "empty response from Android background transfer",
+            ));
         }
         if raw[0] != 1 {
-            return Err(String::from_utf8_lossy(&raw[1..]).into_owned());
+            return Err(decode_transfer_op_error(
+                String::from_utf8_lossy(&raw[1..]).into_owned(),
+            ));
         }
-        parse_transfer_info(&raw[1..])
+        parse_transfer_info(&raw[1..]).map_err(TransferOpError::transfer)
     }
 
-    fn list(&self) -> Result<Vec<TransferInfo>, String> {
-        let guard = unsafe { ScopedEnv::attach(self.vm) }
-            .ok_or("could not attach JVM thread for transfer list")?;
+    fn list(&self) -> Result<Vec<TransferInfo>, TransferOpError> {
+        let guard = unsafe { ScopedEnv::attach(self.vm) }.ok_or_else(|| {
+            TransferOpError::transfer("could not attach JVM thread for transfer list")
+        })?;
         let env = guard.raw();
         let raw = unsafe {
             let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JByteArray =
@@ -483,23 +604,33 @@ impl BackgroundTransferBackend for JniTransferBackend {
                 if !out.is_null() {
                     delete_local_ref(env, out);
                 }
-                return Err("Android transfer list failed".into());
+                return Err(TransferOpError::transfer("Android transfer list failed"));
             }
             let bytes = read_byte_array(env, out).unwrap_or_default();
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             delete_local_ref(env, out);
             bytes
         };
-        parse_transfer_list(&raw)
+        parse_transfer_list(&raw).map_err(TransferOpError::transfer)
     }
 
-    fn status(&self, id: &str) -> Result<Option<TransferInfo>, String> {
-        let guard = unsafe { ScopedEnv::attach(self.vm) }
-            .ok_or("could not attach JVM thread for transfer status")?;
+    fn status(&self, id: &str) -> Result<Option<TransferInfo>, TransferOpError> {
+        let guard = unsafe { ScopedEnv::attach(self.vm) }.ok_or_else(|| {
+            TransferOpError::transfer("could not attach JVM thread for transfer status")
+        })?;
         let env = guard.raw();
         let raw = unsafe {
             let jid = new_jstring(env, id);
-            if jid.is_null() {
-                return Err("could not allocate transfer id string".into());
+            if exception_pending(env) || jid.is_null() {
+                if exception_pending(env) {
+                    clear_exception(env);
+                }
+                delete_local_ref(env, jid);
+                return Err(TransferOpError::transfer(
+                    "could not allocate transfer id string",
+                ));
             }
             let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JByteArray =
                 std::mem::transmute(env_fn(env, FN_CALL_OBJECT_METHOD_A));
@@ -511,36 +642,63 @@ impl BackgroundTransferBackend for JniTransferBackend {
                 if !out.is_null() {
                     delete_local_ref(env, out);
                 }
-                return Err("Android transfer status failed".into());
+                return Err(TransferOpError::transfer("Android transfer status failed"));
             }
             let bytes = read_byte_array(env, out).unwrap_or_default();
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             delete_local_ref(env, out);
             bytes
         };
         if raw.is_empty() {
             Ok(None)
         } else {
-            Ok(Some(parse_transfer_info(&raw)?))
+            Ok(Some(
+                parse_transfer_info(&raw).map_err(TransferOpError::transfer)?,
+            ))
         }
     }
 
-    fn cancel(&self, id: &str) -> Result<bool, String> {
-        let guard = unsafe { ScopedEnv::attach(self.vm) }
-            .ok_or("could not attach JVM thread for transfer cancel")?;
+    fn cancel(&self, id: &str) -> Result<bool, TransferOpError> {
+        self.call_bool_id(id, self.cancel_method, "Android transfer cancel failed")
+    }
+
+    fn forget(&self, id: &str) -> Result<bool, TransferOpError> {
+        self.call_bool_id(id, self.forget_method, "Android transfer forget failed")
+    }
+}
+
+impl JniTransferBackend {
+    fn call_bool_id(
+        &self,
+        id: &str,
+        method: JMethodId,
+        err_msg: &str,
+    ) -> Result<bool, TransferOpError> {
+        let guard = unsafe { ScopedEnv::attach(self.vm) }.ok_or_else(|| {
+            TransferOpError::transfer("could not attach JVM thread for transfer op")
+        })?;
         let env = guard.raw();
         unsafe {
             let jid = new_jstring(env, id);
-            if jid.is_null() {
-                return Err("could not allocate transfer id string".into());
+            if exception_pending(env) || jid.is_null() {
+                if exception_pending(env) {
+                    clear_exception(env);
+                }
+                delete_local_ref(env, jid);
+                return Err(TransferOpError::transfer(
+                    "could not allocate transfer id string",
+                ));
             }
             let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JBoolean =
                 std::mem::transmute(env_fn(env, FN_CALL_BOOLEAN_METHOD_A));
             let arg = JValue { l: jid };
-            let ok = call(env, self.mgr_ref, self.cancel_method, &arg) != 0;
+            let ok = call(env, self.mgr_ref, method, &arg) != 0;
             delete_local_ref(env, jid);
             if exception_pending(env) {
                 clear_exception(env);
-                return Err("Android transfer cancel failed".into());
+                return Err(TransferOpError::transfer(err_msg));
             }
             Ok(ok)
         }
@@ -593,7 +751,7 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
         env,
         factory,
         b"openTransfers\0",
-        b"(J)Lexact/android/LibraryTransferManager;\0",
+        b"(JLjava/lang/String;)Lexact/android/LibraryTransferManager;\0",
     );
     let data_dir = get_method(env, factory, b"dataDir\0", b"()Ljava/lang/String;\0").and_then(
         |mid| {
@@ -608,12 +766,21 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
                 return None;
             }
             let out = read_jstring(env, s);
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             delete_local_ref(env, s);
             (!out.is_empty()).then(|| PathBuf::from(out))
         },
     );
     let factory_ref = new_global_ref(env, factory);
     if factory_ref.is_null() || exception_pending(env) {
+        if exception_pending(env) {
+            clear_exception(env);
+        }
+        if !factory_ref.is_null() {
+            delete_global_ref(env, factory_ref);
+        }
         return throw_refusal(env, "could not retain LibraryHttpFactory");
     }
     let factory = Arc::new(JniPoolFactory {
@@ -621,14 +788,13 @@ session_jni!(Java_exact_android_LibraryHttpNative_install(
         factory_ref,
         open_method,
         open_transfers_method,
-        data_dir: data_dir.clone(),
     });
     let f_http = factory.clone();
     let f_tx = factory;
     session.install_library_http_with_options(
         Arc::new(move || f_http.open_client()),
         data_dir,
-        Arc::new(move || f_tx.open_transfers()),
+        Arc::new(move |grants| f_tx.open_transfers(grants)),
     );
 });
 
@@ -646,18 +812,111 @@ pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_onEvent(
     if pool_ctx == 0 {
         return;
     }
-    // SAFETY: `pool_ctx` stays valid until `LibraryHttpNative.release` runs after all events.
     let state = &*(pool_ctx as usize as *const PoolState);
     let data_vec = if data.is_null() {
         Vec::new()
     } else {
-        read_byte_array(env, data).unwrap_or_default()
+        let v = read_byte_array(env, data).unwrap_or_default();
+        if exception_pending(env) {
+            clear_exception(env);
+        }
+        v
     };
     state.deliver(
         id as u64,
         kind,
         status.clamp(0, u16::MAX as i32) as u16,
         data_vec,
+        extra,
+    );
+}
+
+/// Zero-LOS-churn slice callback using `GetByteArrayRegion` directly out of a pooled Kotlin
+/// `ByteArray` without allocating per-chunk 64 KiB arrays in ART Large Object Space.
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_onEventSlice(
+    env: JNIEnv,
+    _class: JClass,
+    pool_ctx: JLong,
+    id: JLong,
+    kind: JInt,
+    status: JInt,
+    data: JByteArray,
+    offset: JInt,
+    len: JInt,
+    extra: JLong,
+) {
+    if pool_ctx == 0 {
+        return;
+    }
+    let state = &*(pool_ctx as usize as *const PoolState);
+    let mut vec = Vec::new();
+    if !data.is_null() && offset >= 0 && len > 0 {
+        let n = len as usize;
+        vec.resize(n, 0);
+        let get_region: extern "C" fn(JNIEnv, JByteArray, JSize, JSize, *mut JByte) =
+            std::mem::transmute(env_fn(env, FN_GET_BYTE_ARRAY_REGION));
+        get_region(env, data, offset, len, vec.as_mut_ptr().cast());
+        if exception_pending(env) {
+            clear_exception(env);
+            vec.clear();
+        }
+    }
+    state.deliver(
+        id as u64,
+        kind,
+        status.clamp(0, u16::MAX as i32) as u16,
+        vec,
+        extra,
+    );
+}
+
+/// Zero-LOS-churn direct `ByteBuffer` callback using `GetDirectBufferAddress` directly out of
+/// `HttpEngine`'s pooled direct buffer.
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_onEventBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    pool_ctx: JLong,
+    id: JLong,
+    kind: JInt,
+    status: JInt,
+    buffer: JObject,
+    offset: JInt,
+    len: JInt,
+    extra: JLong,
+) {
+    if pool_ctx == 0 {
+        return;
+    }
+    let state = &*(pool_ctx as usize as *const PoolState);
+    let mut vec = Vec::new();
+    if !buffer.is_null() && offset >= 0 && len > 0 {
+        let get_addr: extern "C" fn(JNIEnv, JObject) -> *mut c_void =
+            std::mem::transmute(env_fn(env, FN_GET_DIRECT_BUFFER_ADDRESS));
+        let get_cap: extern "C" fn(JNIEnv, JObject) -> JLong =
+            std::mem::transmute(env_fn(env, FN_GET_DIRECT_BUFFER_CAPACITY));
+        let ptr = get_addr(env, buffer);
+        let cap = get_cap(env, buffer);
+        if exception_pending(env) {
+            clear_exception(env);
+        } else if !ptr.is_null() && cap > 0 {
+            let start = offset as usize;
+            let count = len as usize;
+            if start
+                .checked_add(count)
+                .is_some_and(|end| end as i64 <= cap)
+            {
+                let slice = std::slice::from_raw_parts(ptr.cast::<u8>().add(start), count);
+                vec = slice.to_vec();
+            }
+        }
+    }
+    state.deliver(
+        id as u64,
+        kind,
+        status.clamp(0, u16::MAX as i32) as u16,
+        vec,
         extra,
     );
 }
@@ -669,7 +928,6 @@ pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_release(
     pool_ctx: JLong,
 ) {
     if pool_ctx != 0 {
-        // SAFETY: Matches `Arc::into_raw` in `JniPoolFactory::open_client`; called once when closed.
         drop(Arc::from_raw(pool_ctx as usize as *const PoolState));
     }
 }
@@ -684,7 +942,6 @@ pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_transferUpdate(
     if mgr_ctx == 0 || payload.is_null() {
         return;
     }
-    // SAFETY: `mgr_ctx` stays valid until `releaseTransfers` runs after all updates drain.
     let state = &*(mgr_ctx as usize as *const TransferListenerState);
     let listener = state
         .listener
@@ -693,6 +950,10 @@ pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_transferUpdate(
         .clone();
     let Some(listener) = listener else { return };
     let bytes = read_byte_array(env, payload).unwrap_or_default();
+    if exception_pending(env) {
+        clear_exception(env);
+        return;
+    }
     if let Some(update) = parse_transfer_update(&bytes) {
         listener(update);
     }
@@ -705,7 +966,6 @@ pub unsafe extern "C" fn Java_exact_android_LibraryHttpNative_releaseTransfers(
     mgr_ctx: JLong,
 ) {
     if mgr_ctx != 0 {
-        // SAFETY: Matches `Arc::into_raw` in `JniPoolFactory::open_transfers`.
         drop(Arc::from_raw(
             mgr_ctx as usize as *const TransferListenerState,
         ));

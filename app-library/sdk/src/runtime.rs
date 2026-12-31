@@ -228,13 +228,23 @@ enum WorkPayload {
     AnswerHandle(Arc<ExactHold>),
 }
 
+/// Target notified when a work record exceeds WebAssembly's 16 MiB batch limit.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[derive(Clone, Copy)]
+enum WasmRefuse {
+    Call,
+    Ignore,
+    Service(u64),
+    Http(u64),
+    WsConnect(u64),
+    WsSend { socket: u64, seq: u64 },
+}
+
 /// An answer, a failure, or a request waiting to leave on a turn batch.
 struct Work {
     call: u64,
-    /// The number of a request (`SEND`, `LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`; used on wasm32
-    /// when refusing oversized work).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    request: Option<u64>,
+    refuse: WasmRefuse,
     fields: Vec<Value>,
     payload: WorkPayload,
 }
@@ -332,7 +342,11 @@ impl Runtime {
         let start = [Value::Number(f64::from(kind)), Value::Number(call as f64)];
         Work {
             call,
-            request: None,
+            refuse: if call == abi::SESSION {
+                WasmRefuse::Ignore
+            } else {
+                WasmRefuse::Call
+            },
             fields: start.into_iter().chain(fields).collect(),
             payload,
         }
@@ -347,19 +361,24 @@ impl Runtime {
 
     /// Refuses work that no WebAssembly batch can hold.
     #[cfg(target_arch = "wasm32")]
-    fn refuse_wasm(&self, call: u64, request: Option<u64>) {
+    fn refuse_wasm(&self, call: u64, refuse: WasmRefuse) {
         let why = "WebAssembly memory limit: payload exceeds 16 MiB batch limit";
-        match request {
-            Some(request) => {
-                if self.refuse_wasm_net(request, why) {
-                } else if let Some((_, slot)) = self.service_replies.borrow_mut().remove(&request) {
+        match refuse {
+            WasmRefuse::Ignore => {}
+            WasmRefuse::Http(request) => self.refuse_wasm_http(request, why),
+            WasmRefuse::WsConnect(socket) => self.refuse_wasm_ws_connect(socket, why),
+            WasmRefuse::WsSend { socket, seq } => self.refuse_wasm_ws_send(socket, seq, why),
+            WasmRefuse::Service(request) => {
+                if let Some((_, slot)) = self.service_replies.borrow_mut().remove(&request) {
                     slot.fail(Error::code("E_TOO_LARGE", why));
                 }
             }
-            None => {
-                let fields = ["E_TOO_LARGE".into(), why.into()];
-                let failure = self.work(call, abi::work::FAIL, fields, WorkPayload::Record);
-                self.work.borrow_mut().push_front(failure);
+            WasmRefuse::Call => {
+                if call != abi::SESSION {
+                    let fields = ["E_TOO_LARGE".into(), why.into()];
+                    let failure = self.work(call, abi::work::FAIL, fields, WorkPayload::Record);
+                    self.work.borrow_mut().push_front(failure);
+                }
             }
         }
     }
@@ -785,6 +804,7 @@ impl<A: App> Open<A> {
             }
             abi::event::DROPPED => {
                 let id = next()?.whole()?;
+                runtime.drop_call_net(id);
                 self.calls.remove(&id);
                 runtime.work.borrow_mut().retain(|work| work.call != id);
                 let mut svc = runtime.service_replies.borrow_mut();
@@ -797,7 +817,6 @@ impl<A: App> Open<A> {
                     .timers
                     .borrow_mut()
                     .retain(|_, (call, _)| *call != id);
-                runtime.drop_call_net(id);
             }
             abi::event::KEPT => {
                 let handle = next()?.whole()?;
@@ -1199,7 +1218,7 @@ impl<A: App> Open<A> {
                 let spare = 64 + pending_keeps_reserve * 24;
                 if head + out.records.len() - start + payload_bytes + spare > max_bytes {
                     out.records.truncate(start);
-                    runtime.refuse_wasm(work.call, work.request);
+                    runtime.refuse_wasm(work.call, work.refuse);
                     continue;
                 }
                 if count >= work_room
@@ -1306,9 +1325,10 @@ impl<A: App> Open<A> {
         // Emit `EXACT_KEEP` for any incoming `Table<T>` still alive after this turn's work, and
         // emit `EXACT_RELEASE` for previously kept tables whose last clone dropped.
         let mut state = runtime.shared.state();
+        let auto_keep_cap = room.saturating_sub(count);
         let mut auto_keeps = Vec::new();
         for (&handle, entry) in state.held.iter_mut() {
-            if entry.pending_keep {
+            if entry.pending_keep && auto_keeps.len() < auto_keep_cap {
                 entry.pending_keep = false;
                 entry.kept_sent = true;
                 auto_keeps.push(handle);

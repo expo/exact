@@ -293,7 +293,10 @@ impl<S: Services> Worker<S> {
                         Err(reason) => {
                             opening.events.http_stream(
                                 token.request,
-                                HttpStreamEvent::Failed(reason),
+                                HttpStreamEvent::Failed {
+                                    kind: exact_library_abi::net_error_kind::OTHER,
+                                    reason,
+                                },
                                 &mut opening.last_handle,
                             );
                         }
@@ -573,7 +576,10 @@ impl Opening {
                         let reason = "nobody waits for this call any more".to_owned();
                         self.events.http_stream(
                             request,
-                            HttpStreamEvent::Failed(reason),
+                            HttpStreamEvent::Failed {
+                                kind: exact_library_abi::net_error_kind::CANCELLED,
+                                reason,
+                            },
                             &mut self.last_handle,
                         );
                         return;
@@ -615,8 +621,14 @@ impl Opening {
                 }
             }
             NetWork::Transfer { call, request, req } => {
-                let is_upload = req.action == exact_library_abi::transfer_action::START_UPLOAD;
-                if is_upload && call != exact_library_abi::SESSION {
+                let is_write = matches!(
+                    req.action,
+                    exact_library_abi::transfer_action::START_UPLOAD
+                        | exact_library_abi::transfer_action::CANCEL
+                ) || (req.action
+                    == exact_library_abi::transfer_action::START_DOWNLOAD
+                    && transfer_extra_writes(&req.extra));
+                if is_write && call != exact_library_abi::SESSION {
                     if let Some(entry) = self.calls.get_mut(&call) {
                         entry.wrote = true;
                     }
@@ -629,6 +641,24 @@ impl Opening {
             }
             NetWork::WsConnect { call, socket, req } => {
                 self.last_socket = socket;
+                if call != exact_library_abi::SESSION
+                    && self
+                        .calls
+                        .get(&call)
+                        .is_none_or(|entry| entry.answer.is_none())
+                {
+                    self.events.ws_event(
+                        socket,
+                        crate::net_ops::WsEventWire::Failed {
+                            kind: exact_library_abi::net_error_kind::CANCELLED,
+                            reason: "nobody waits for this call any more".into(),
+                            status: None,
+                            headers: Vec::new(),
+                        },
+                        &mut self.last_handle,
+                    );
+                    return;
+                }
                 self.sockets.insert(socket);
                 services.service(ServiceOp::WsConnect {
                     opening,
@@ -651,16 +681,6 @@ impl Opening {
                         kind,
                         payload,
                     });
-                } else {
-                    self.events.ws_event(
-                        socket,
-                        crate::net_ops::WsEventWire::Sent {
-                            seq,
-                            ok: false,
-                            reason: "socket is closed".into(),
-                        },
-                        &mut self.last_handle,
-                    );
                 }
             }
             NetWork::WsRead { socket, credits } => {
@@ -809,6 +829,28 @@ impl Opening {
             request,
         );
     }
+}
+
+fn transfer_extra_writes(extra: &[u8]) -> bool {
+    let Ok(exact_plan::Value::List(items)) = exact_plan::Value::from_bytes(extra) else {
+        return false;
+    };
+    let Some(method) = items.first().and_then(|v| v.as_str()) else {
+        return false;
+    };
+    let headers: Vec<(String, String)> = match items.get(2) {
+        Some(exact_plan::Value::List(pairs)) => pairs
+            .iter()
+            .filter_map(|p| match p {
+                exact_plan::Value::List(f) if f.len() == 2 => {
+                    Some((f[0].as_str()?.to_owned(), f[1].as_str()?.to_owned()))
+                }
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::net_ops::is_write_http(method, &headers)
 }
 
 #[cfg(test)]

@@ -296,10 +296,15 @@ pub(crate) unsafe fn copied(
         error = Some("views without an address");
     } else if batch.view_count > 0 {
         views.reserve(batch.view_count);
+        let mut seen_handles = std::collections::BTreeSet::new();
         for at in 0..batch.view_count {
             // SAFETY: caller's `views` array is aligned and in bounds.
             let view = unsafe { &*batch.views.add(at) };
             if view.handle != 0 {
+                if !seen_handles.insert(view.handle) {
+                    error.get_or_insert("duplicate nonzero view handle in work batch");
+                    continue;
+                }
                 let Some(drop_fn) = drop_view else {
                     error.get_or_insert("a view in work with a handle without drop_view");
                     continue;

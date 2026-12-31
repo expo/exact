@@ -4,7 +4,9 @@
 //! including direct functions (`exact:app` and `exact:table`).
 
 use crate::carried::{Hostless, Issued, ModuleNotice};
-use crate::libraries_net::{HttpInbox, PendingHop, TestClient, TestTransferBackend, TestWsHub};
+use crate::libraries_net::{
+    HopKey, HttpInbox, PendingHop, TestClient, TestTransferBackend, TestWsHub,
+};
 use crate::libraries_services::TestServices;
 use crate::scripts::{Door, Script, Scripts};
 use crate::state::{Seen, State};
@@ -17,7 +19,7 @@ use exact_library_session::abi;
 use exact_library_session::network::{MakeClient, Network};
 use exact_library_session::sockets::SocketCloses;
 use exact_library_session::{load_dynamic_entry_named, DynamicEntry, Libraries};
-use exact_service_http::{HopEvent, HopTimeout};
+use exact_service_http::{HopError, HopEvent, HopTimeout, NetErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::mpsc::Sender;
@@ -95,7 +97,7 @@ struct LibraryCall {
 }
 
 struct HeldFetch {
-    hop_id: u64,
+    hop_key: HopKey,
     /// `None` for session-owned work (`EXACT_SESSION`); `Some(ticket)` for a call's request.
     ticket: Option<Ticket>,
     /// Test-clock deadline in milliseconds when `HopTimeout::LimitMs` was requested.
@@ -154,7 +156,12 @@ impl HostlessLibraries {
             let inbox = inbox.clone();
             let wake = wake.clone();
             Arc::new(move || {
+                let client_id = inbox
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .alloc_client_id();
                 Ok(Arc::new(TestClient {
+                    client_id,
                     inbox: inbox.clone(),
                     owned: Mutex::default(),
                     wake: wake.clone(),
@@ -256,16 +263,16 @@ impl HostlessLibraries {
             .pop_front()
     }
 
-    fn is_hop_live(&self, hop_id: u64) -> bool {
+    fn is_hop_live(&self, hop_key: HopKey) -> bool {
         self.inbox
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .is_live(hop_id)
+            .is_live(hop_key)
     }
 
     fn deliver_http(
         &self,
-        hop_id: u64,
+        hop_key: HopKey,
         reply: Reply,
         parts: Option<Vec<(u32, StreamEvent)>>,
         now_ms: f64,
@@ -274,7 +281,7 @@ impl HostlessLibraries {
             .inbox
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .deliver_reply(hop_id, reply, parts, now_ms);
+            .deliver_reply(hop_key, reply, parts, now_ms);
         for (cb, ev) in events {
             cb(ev);
         }
@@ -322,17 +329,17 @@ impl HostlessLibraries {
         {
             let inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
             self.held_fetches.retain(|_, held| {
-                let alive = keep(held.ticket) && inbox.is_live(held.hop_id);
+                let alive = keep(held.ticket) && inbox.is_live(held.hop_key);
                 if !alive {
-                    stale.push(held.hop_id);
+                    stale.push(held.hop_key);
                 }
                 alive
             });
         }
         if !stale.is_empty() {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            for hop_id in stale {
-                let _ = inbox.take_live(hop_id);
+            for hop_key in stale {
+                let _ = inbox.take_live(hop_key);
             }
         }
     }
@@ -350,9 +357,12 @@ impl HostlessLibraries {
                     .inbox
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .take_live(held.hop_id);
+                    .take_live(held.hop_key);
                 if let Some(on_event) = cb {
-                    on_event(HopEvent::Failed("The request timed out.".into()));
+                    on_event(HopEvent::Failed(HopError::new(
+                        NetErrorKind::Timeout,
+                        "The request timed out.",
+                    )));
                     moved = true;
                 }
             }
@@ -363,12 +373,12 @@ impl HostlessLibraries {
     fn drain_requests(&mut self, door: &mut dyn Door, faults: Option<&Faults>) -> bool {
         let mut moved = false;
         while let Some(PendingHop {
-            hop_id,
+            hop_key,
             req,
             body_bytes,
         }) = self.pop_incoming()
         {
-            if !self.is_hop_live(hop_id) {
+            if !self.is_hop_live(hop_key) {
                 continue;
             }
             let (ticket, capability, target) = if req.tag == abi::SESSION {
@@ -379,7 +389,7 @@ impl HostlessLibraries {
                         .inbox
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .take_live(hop_id);
+                        .take_live(hop_key);
                     continue;
                 };
                 let ticket = call.issued.capability.ticket;
@@ -388,7 +398,7 @@ impl HostlessLibraries {
                         .inbox
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .take_live(hop_id);
+                        .take_live(hop_key);
                     continue;
                 }
                 (Some(ticket), call.issued.capability, call.issued.target)
@@ -413,13 +423,13 @@ impl HostlessLibraries {
             moved = true;
             match door.request(work, id, faults) {
                 Some(reply) => {
-                    self.deliver_http(hop_id, reply, parts, door.now_ms());
+                    self.deliver_http(hop_key, reply, parts, door.now_ms());
                 }
                 None => {
                     self.held_fetches.insert(
                         id,
                         HeldFetch {
-                            hop_id,
+                            hop_key,
                             ticket,
                             deadline,
                             parts,
@@ -591,7 +601,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         match ready.request {
             Some(id) if host.held_fetches.contains_key(&id) => {
                 if let Some(held) = host.held_fetches.remove(&id) {
-                    host.deliver_http(held.hop_id, ready.reply, held.parts, host.now_ms);
+                    host.deliver_http(held.hop_key, ready.reply, held.parts, host.now_ms);
                 }
             }
             Some(id) if host.scripts.is_some() => {

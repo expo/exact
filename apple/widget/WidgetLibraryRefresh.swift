@@ -1,6 +1,10 @@
 // Run a widget's refresh source in the app's linked compiled library (LLP 1279 step 4).
 import Foundation
 
+#if EXACT_WIDGET_LIBRARY_HTTP
+  @inline(__always) func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }
+#endif
+
 func refreshWidget(_ kind: String, at date: Date) -> String? {
   let bundle = Bundle.main
   guard let source = bundle.url(forResource: kind, withExtension: "refresh"),

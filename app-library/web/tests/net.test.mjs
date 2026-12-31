@@ -36,11 +36,23 @@ beforeAll(async () => {
         const reqProto = req.headers.get('sec-websocket-protocol');
         const chosen = reqProto ? reqProto.split(',')[0].trim() : undefined;
         const ok = srv.upgrade(req, {
+          data: { mode: 'echo' },
           headers: chosen ? { 'Sec-WebSocket-Protocol': chosen } : undefined,
         });
         return ok ? undefined : new Response('upgrade failed', { status: 400 });
       }
+      if (url.pathname === '/ws-50') {
+        const ok = srv.upgrade(req, { data: { mode: 'fifty' } });
+        return ok ? undefined : new Response('upgrade failed', { status: 400 });
+      }
       serverHits++;
+      if (url.pathname === '/slow') {
+        await new Promise((r) => setTimeout(r, 400));
+        return new Response('late', { status: 200 });
+      }
+      if (url.pathname === '/not-found') {
+        return new Response('404 body should not overwrite', { status: 404 });
+      }
       if (url.pathname === '/big') {
         // 20 MiB (> 16 MiB old web cap!) streamed in 20 x 1 MiB chunks.
         let sent = 0;
@@ -81,8 +93,14 @@ beforeAll(async () => {
       return new Response('not found', { status: 404 });
     },
     websocket: {
+      open(ws) {
+        if (ws.data?.mode === 'fifty') {
+          for (let i = 0; i < 50; i++) ws.send(`m-${i}`);
+          ws.close(1000, 'done-50');
+        }
+      },
       message(ws, message) {
-        ws.send(message);
+        if (ws.data?.mode === 'echo') ws.send(message);
       },
     },
   });
@@ -233,6 +251,63 @@ describe('Step 5b web streaming HTTP, OPFS files, method-override safety, and We
       await expect(
         carrier.ask('wsPing', encodeArgs([text(wsUrl)])),
       ).rejects.toThrow(/cannot send application pings/);
+    } finally {
+      carrier.close();
+    }
+  });
+
+  test('delivers all 50 WebSocket messages before close to a 20ms slow reader (Item 19)', async () => {
+    const carrier = start(
+      mod,
+      createWebNetService({
+        allowHttp: () => false,
+        allowWs: (u) => u.origin === `ws://127.0.0.1:${server.port}`,
+      }),
+    );
+    try {
+      const res = decodeValue(
+        await carrier.ask('wsFiftySlow', encodeArgs([text(`ws://127.0.0.1:${server.port}/ws-50`)])),
+      );
+      expect(res.value).toBe('50:true:1000');
+    } finally {
+      carrier.close();
+    }
+  });
+
+  test('does not overwrite file on 404 save_to_file, emits progress, reports ErrorKind, and rejects bad file range', async () => {
+    const carrier = start(
+      mod,
+      createWebNetService({
+        allowHttp: (u) => u.origin === baseUrl,
+        allowWs: () => false,
+      }),
+    );
+    try {
+      const s404 = decodeValue(
+        await carrier.ask('saveFile404', encodeArgs([text(`${baseUrl}/not-found`)])),
+      );
+      expect(s404.value).toBe('404:0:original');
+
+      const prog = decodeValue(
+        await carrier.ask('progressCheck', encodeArgs([text(`${baseUrl}/file-down`)])),
+      );
+      const [written, count, maxDl] = prog.value.split(':').map(Number);
+      expect(written).toBe(100_000);
+      expect(count).toBeGreaterThan(0);
+      expect(maxDl).toBe(100_000);
+
+      const kinds = decodeValue(
+        await carrier.ask(
+          'errorKinds',
+          encodeArgs([text('https://denied.example.test/x'), text(`${baseUrl}/slow`)]),
+        ),
+      );
+      expect(kinds.value).toBe('RefusedByGrant|Timeout');
+
+      const range = decodeValue(
+        await carrier.ask('badRange', encodeArgs([text(`${baseUrl}/file-up`)])),
+      );
+      expect(range.value).toBe('err:InvalidInput');
     } finally {
       carrier.close();
     }

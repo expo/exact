@@ -2,7 +2,7 @@
 // streaming request bodies, OPFS file transfers, method-override write safety, and browser
 // WebSockets (LLP 1279 step 5b, P12, P15).
 
-import { asBytes } from './services.mjs';
+import { asBytes, scheduleChunkedTimeout } from './services.mjs';
 
 export const WEB_REFUSAL_BACKGROUND_TRANSFER =
   'A web page cannot keep HTTP transfers running after the tab closes; stream with fetch while open or use a native host.';
@@ -10,6 +10,18 @@ export const WEB_REFUSAL_WS_HEADERS =
   'The browser WebSocket API cannot send custom upgrade headers; pass authentication in the URL or subprotocol.';
 export const WEB_REFUSAL_WS_PING =
   'The browser WebSocket API manages ping and pong frames itself and cannot send application pings.';
+
+const NET_ERR_OTHER = 0;
+const NET_ERR_TIMEOUT = 1;
+const NET_ERR_NO_CONNECTION = 2;
+const NET_ERR_NAME_NOT_FOUND = 3;
+const NET_ERR_TLS = 4;
+const NET_ERR_REFUSED_BY_GRANT = 5;
+const NET_ERR_CANCELLED = 6;
+const NET_ERR_INVALID_INPUT = 8;
+const NET_ERR_PROTOCOL = 9;
+
+const UTF8_ENCODE = new TextEncoder();
 
 const FORBIDDEN_HEADER =
   /^(accept-charset|accept-encoding|access-control-request-headers|access-control-request-method|connection|content-length|cookie|cookie2|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/;
@@ -93,7 +105,7 @@ function readStrings(reader, expectText) {
 export function decodeNetWork(kind, fields, reader, views, expectWhole, expectText, ids) {
   switch (kind) {
     case ids.WORK_HTTP_OPEN: {
-      if (fields !== 9) throw new Error('wrong http_open record');
+      if (fields !== 10) throw new Error('wrong http_open record');
       const call = expectWhole();
       const request = expectWhole();
       const method = expectText();
@@ -135,11 +147,13 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
         throw new Error('invalid response spec');
       }
       const timeout = readOptWhole(reader, expectWhole);
+      if (reader.u8() !== TAG_BOOL) throw new Error('wrong report_progress bool');
+      const reportProgress = reader.u8() !== 0;
       return {
         kind,
         call,
         request,
-        requestObj: { method, url, headers, body, response, timeout },
+        requestObj: { method, url, headers, body, response, timeout, reportProgress },
       };
     }
     case ids.WORK_HTTP_READ:
@@ -239,9 +253,22 @@ export function writeNetEvent(events, kind, p, handleFn, ids) {
       events.writer.number(p.request);
       events.writer.number(p.bytesWritten);
       break;
-    case ids.EVENT_HTTP_FAILED:
-      events.begin(ids.EVENT_HTTP_FAILED, 2);
+    case ids.EVENT_HTTP_PROGRESS:
+      events.begin(ids.EVENT_HTTP_PROGRESS, 4);
       events.writer.number(p.request);
+      events.writer.number(p.upload ? 0 : 1);
+      events.writer.number(p.bytesDone);
+      if (p.bytesTotal != null) {
+        events.writer.some();
+        events.writer.number(p.bytesTotal);
+      } else {
+        events.writer.none();
+      }
+      break;
+    case ids.EVENT_HTTP_FAILED:
+      events.begin(ids.EVENT_HTTP_FAILED, 3);
+      events.writer.number(p.request);
+      events.writer.number(p.errorKind ?? 0);
       events.writer.text(String(p.reason));
       break;
     case ids.EVENT_TRANSFER_RESULT:
@@ -290,12 +317,59 @@ export function writeNetEvent(events, kind, p, handleFn, ids) {
       events.writer.text(String(p.reason ?? ''));
       events.writer.bool(Boolean(p.clean));
       break;
-    case ids.EVENT_WS_FAILED:
-      events.begin(ids.EVENT_WS_FAILED, 2);
+    case ids.EVENT_WS_FAILED: {
+      const headers = p.headers ?? [];
+      events.begin(ids.EVENT_WS_FAILED, 5);
       events.writer.number(p.socket);
+      events.writer.number(p.errorKind ?? 0);
       events.writer.text(String(p.reason ?? ''));
+      if (p.status != null) {
+        events.writer.some();
+        events.writer.number(p.status);
+      } else {
+        events.writer.none();
+      }
+      events.writer.list(headers.length);
+      for (const [k, v] of headers) {
+        events.writer.list(2);
+        events.writer.text(String(k));
+        events.writer.text(String(v));
+      }
       break;
+    }
   }
+}
+
+function classifyWebError(err, timedOut) {
+  if (timedOut) return NET_ERR_TIMEOUT;
+  if (err?.code === 'E_INVALID') return NET_ERR_INVALID_INPUT;
+  if (err?.name === 'AbortError') return NET_ERR_CANCELLED;
+  const msg = String(err?.message ?? err ?? '').toLowerCase();
+  if (msg.includes('timed out') || msg.includes('timeout')) return NET_ERR_TIMEOUT;
+  if (msg.includes('certificate') || msg.includes('tls') || msg.includes('ssl')) return NET_ERR_TLS;
+  if (msg.includes('dns') || msg.includes('enotfound') || msg.includes('name not resolved')) {
+    return NET_ERR_NAME_NOT_FOUND;
+  }
+  if (
+    err instanceof TypeError
+    || msg.includes('failed to fetch')
+    || msg.includes('network')
+    || msg.includes('econnrefused')
+    || msg.includes('connection')
+  ) {
+    return NET_ERR_NO_CONNECTION;
+  }
+  return NET_ERR_OTHER;
+}
+
+function uncompressedContentLength(headers) {
+  if (!headers) return null;
+  const enc = headers.get('content-encoding');
+  if (enc && enc.trim().toLowerCase() !== 'identity') return null;
+  const cl = headers.get('content-length');
+  if (!cl) return null;
+  const n = Number(cl.trim());
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
 function validateHttpRequest(req, allowHttp) {
@@ -303,14 +377,20 @@ function validateHttpRequest(req, allowHttp) {
   try {
     target = new URL(req.url, globalThis.location?.href);
   } catch {
-    return { error: `Invalid URL: ${req.url}` };
+    return { error: `Invalid URL: ${req.url}`, errorKind: NET_ERR_INVALID_INPUT };
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return { error: `Unsupported HTTP scheme: ${target.protocol}`, errorKind: NET_ERR_INVALID_INPUT };
+  }
+  if (target.username || target.password) {
+    return { error: 'HTTP URL must not contain userinfo credentials', errorKind: NET_ERR_INVALID_INPUT };
   }
   const method = String(req.method).toUpperCase();
   if (!METHOD_TOKEN.test(method) || FORBIDDEN_METHOD.test(method)) {
-    return { error: `Invalid or forbidden HTTP method: ${req.method}` };
+    return { error: `Invalid or forbidden HTTP method: ${req.method}`, errorKind: NET_ERR_INVALID_INPUT };
   }
   if (!allowHttp(target, method)) {
-    return { error: `Grant net.fetch for ${target.origin}` };
+    return { error: `Grant net.fetch for ${target.origin}`, errorKind: NET_ERR_REFUSED_BY_GRANT };
   }
   let headers;
   if (req.headers && req.headers.length) {
@@ -318,17 +398,26 @@ function validateHttpRequest(req, allowHttp) {
     for (const [name, value] of req.headers) {
       const lower = String(name).toLowerCase();
       if (FORBIDDEN_HEADER.test(lower)) {
-        return { error: `The browser forbids the \`${name}\` request header` };
+        return {
+          error: `The browser forbids the \`${name}\` request header`,
+          errorKind: NET_ERR_INVALID_INPUT,
+        };
       }
       if (METHOD_OVERRIDE_HEADER.test(lower)) {
         for (const part of String(value).split(',')) {
           const ov = part.trim().toUpperCase();
           if (!ov) continue;
           if (FORBIDDEN_METHOD.test(ov)) {
-            return { error: `The browser forbids the \`${name}\` request header` };
+            return {
+              error: `The browser forbids the \`${name}\` request header`,
+              errorKind: NET_ERR_INVALID_INPUT,
+            };
           }
           if (!allowHttp(target, ov)) {
-            return { error: `Grant net.fetch for ${target.origin} (${ov})` };
+            return {
+              error: `Grant net.fetch for ${target.origin} (${ov})`,
+              errorKind: NET_ERR_REFUSED_BY_GRANT,
+            };
           }
         }
       }
@@ -336,7 +425,7 @@ function validateHttpRequest(req, allowHttp) {
         if (/[\0-\x08\n-\x1f\x7f]/.test(value)) throw 0;
         headers.append(name, value);
       } catch {
-        return { error: `Invalid request header \`${name}\`` };
+        return { error: `Invalid request header \`${name}\``, errorKind: NET_ERR_INVALID_INPUT };
       }
     }
   }
@@ -363,11 +452,36 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
       }
     }
 
+    function armHttpTimeout(entry, timeoutMs) {
+      if (typeof timeoutMs !== 'number' || timeoutMs <= 0) return;
+      scheduleChunkedTimeout(
+        timeoutMs,
+        () => !entry.closed,
+        (handle) => {
+          entry.timer = handle;
+        },
+        () => {
+          if (entry.closed) return;
+          entry.timedOut = true;
+          entry.ac.abort();
+        },
+      );
+    }
+
     function sendChunkQueue(entry) {
       while (!entry.closed && entry.credits > 0 && entry.pendingChunks.length > 0) {
         const next = entry.pendingChunks.shift();
         entry.credits -= 1;
+        entry.downloadDone += next.byteLength;
         const done = entry.eof && entry.pendingChunks.length === 0;
+        if (entry.reportProgress) {
+          replies.giveHttpEvent(entry.token, {
+            kind: 'progress',
+            upload: false,
+            bytesDone: entry.downloadDone,
+            bytesTotal: entry.downloadTotal,
+          });
+        }
         replies.giveHttpEvent(entry.token, { kind: 'chunk', bytes: next, done });
         if (done) {
           entry.closed = true;
@@ -380,6 +494,14 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
         entry.closed = true;
         clearTimer(entry);
         httpActive.delete(entry.key);
+        if (entry.reportProgress) {
+          replies.giveHttpEvent(entry.token, {
+            kind: 'progress',
+            upload: false,
+            bytesDone: entry.downloadDone,
+            bytesTotal: entry.downloadTotal,
+          });
+        }
         replies.giveHttpEvent(entry.token, { kind: 'chunk', bytes: null, done: true });
         return;
       }
@@ -413,17 +535,79 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
           httpActive.delete(entry.key);
           replies.giveHttpEvent(entry.token, {
             kind: 'failed',
+            errorKind: classifyWebError(err, entry.timedOut),
             reason: entry.timedOut ? 'The request timed out.' : String(err?.message ?? err),
           });
         },
       );
     }
 
+    function flushUploadQueue(entry) {
+      const ctrl = entry.uploadCtrl;
+      if (!ctrl || entry.closed) return;
+      while (entry.uploadQueue.length > 0 && (ctrl.desiredSize == null || ctrl.desiredSize > 0)) {
+        const chunk = entry.uploadQueue.shift();
+        try {
+          ctrl.enqueue(chunk);
+        } catch {
+          entry.uploadCtrl = null;
+          return;
+        }
+        entry.uploadDone += chunk.byteLength;
+        if (entry.reportProgress) {
+          replies.giveHttpEvent(entry.token, {
+            kind: 'progress',
+            upload: true,
+            bytesDone: entry.uploadDone,
+            bytesTotal: entry.uploadTotal,
+          });
+        }
+      }
+      if (entry.uploadEof && entry.uploadQueue.length === 0) {
+        entry.uploadCtrl = null;
+        try {
+          ctrl.close();
+        } catch {}
+        return;
+      }
+      if (
+        !entry.uploadEof
+        && !entry.uploadWanted
+        && entry.uploadQueue.length === 0
+        && (ctrl.desiredSize == null || ctrl.desiredSize > 0)
+      ) {
+        entry.uploadWanted = true;
+        replies.giveHttpEvent(entry.token, { kind: 'body_want', maxBytes: UPLOAD_WANT_BYTES });
+      }
+    }
+
     function drainWs(entry) {
-      while (!entry.closed && entry.credits > 0 && entry.queue.length > 0) {
+      while (!entry.dropped && entry.credits > 0 && entry.queue.length > 0) {
         const msg = entry.queue.shift();
         entry.credits -= 1;
         replies.giveWsEvent(entry.token, { kind: 'message', msgKind: msg.msgKind, payload: msg.payload });
+      }
+      if (!entry.dropped && entry.pendingClose !== null && entry.queue.length === 0 && entry.decoding === 0) {
+        const c = entry.pendingClose;
+        entry.pendingClose = null;
+        entry.dropped = true;
+        wsActive.delete(entry.key);
+        if (!entry.opened) {
+          replies.giveWsEvent(entry.token, {
+            kind: 'failed',
+            errorKind: NET_ERR_NO_CONNECTION,
+            reason: c.reason || `WebSocket closed (${c.code})`,
+            status: null,
+            headers: [],
+          });
+        } else {
+          replies.giveWsEvent(entry.token, {
+            kind: 'closed',
+            code: c.code,
+            reason: c.reason,
+            clean: c.clean,
+          });
+        }
       }
     }
 
@@ -438,12 +622,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
         const key = httpKey(token);
         const ac = new AbortController();
         const entry = { key, token, ac, timer: null, timedOut: false, closed: false };
-        if (typeof req.timeout === 'number' && req.timeout > 0) {
-          entry.timer = setTimeout(() => {
-            entry.timedOut = true;
-            ac.abort();
-          }, req.timeout);
-        }
+        armHttpTimeout(entry, req.timeout);
         httpActive.set(key, entry);
         const body = req.body && req.body.byteLength ? req.body : undefined;
         fetch(checked.target, {
@@ -458,12 +637,14 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
             const bytes = new Uint8Array(await res.arrayBuffer());
             clearTimer(entry);
             if (httpActive.delete(key)) {
+              entry.closed = true;
               replies.give(token, { ok: true, status: res.status, headers: [...res.headers], body: bytes });
             }
           })
           .catch((err) => {
             clearTimer(entry);
             if (httpActive.delete(key)) {
+              entry.closed = true;
               replies.give(token, {
                 ok: false,
                 reason: entry.timedOut ? 'The request timed out.' : String(err?.message ?? err),
@@ -475,7 +656,11 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
       async httpOpen(token, req) {
         const checked = validateHttpRequest(req, allowHttp);
         if (checked.error) {
-          replies.giveHttpEvent(token, { kind: 'failed', reason: checked.error });
+          replies.giveHttpEvent(token, {
+            kind: 'failed',
+            errorKind: checked.errorKind ?? NET_ERR_INVALID_INPUT,
+            reason: checked.error,
+          });
           return;
         }
         const key = httpKey(token);
@@ -487,21 +672,22 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
           timer: null,
           timedOut: false,
           closed: false,
+          reportProgress: Boolean(req.reportProgress),
           credits: 1,
           reading: false,
           eof: false,
           reader: null,
           pendingChunks: [],
+          downloadDone: 0,
+          downloadTotal: null,
           uploadCtrl: null,
           uploadQueue: [],
           uploadEof: false,
+          uploadWanted: false,
+          uploadDone: 0,
+          uploadTotal: null,
         };
-        if (typeof req.timeout === 'number' && req.timeout > 0) {
-          entry.timer = setTimeout(() => {
-            entry.timedOut = true;
-            ac.abort();
-          }, req.timeout);
-        }
+        armHttpTimeout(entry, req.timeout);
         httpActive.set(key, entry);
 
         const init = {
@@ -511,35 +697,29 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
           redirect: 'error',
           signal: ac.signal,
         };
+        let fixedUploadBytes = 0;
         try {
           if (req.body.kind === 1 && req.body.bytes && req.body.bytes.byteLength > 0) {
             init.body = req.body.bytes;
+            fixedUploadBytes = req.body.bytes.byteLength;
           } else if (req.body.kind === 2) {
+            entry.uploadTotal = req.body.length ?? null;
             init.duplex = 'half';
             init.body = new ReadableStream({
               start(controller) {
                 entry.uploadCtrl = controller;
               },
-              pull(controller) {
-                if (entry.uploadQueue.length > 0) {
-                  controller.enqueue(entry.uploadQueue.shift());
-                  if (entry.uploadEof && entry.uploadQueue.length === 0) controller.close();
-                  return;
-                }
-                if (entry.uploadEof) {
-                  controller.close();
-                  return;
-                }
-                if (!entry.closed) {
-                  replies.giveHttpEvent(token, { kind: 'body_want', maxBytes: UPLOAD_WANT_BYTES });
-                }
+              pull() {
+                flushUploadQueue(entry);
               },
               cancel() {
                 entry.uploadCtrl = null;
               },
             });
           } else if (req.body.kind === 3) {
-            init.body = await opfs.openReadBlob(req.body.path, req.body.start, req.body.length);
+            const blob = await opfs.openReadBlob(req.body.path, req.body.start, req.body.length);
+            init.body = blob;
+            fixedUploadBytes = blob.size ?? blob.byteLength ?? 0;
           }
           if (entry.closed) return;
 
@@ -548,9 +728,27 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
             res.body?.cancel?.().catch(() => {});
             return;
           }
+          if (entry.reportProgress && fixedUploadBytes > 0) {
+            replies.giveHttpEvent(token, {
+              kind: 'progress',
+              upload: true,
+              bytesDone: fixedUploadBytes,
+              bytesTotal: fixedUploadBytes,
+            });
+          }
+          entry.downloadTotal = uncompressedContentLength(res.headers);
           replies.giveHttpEvent(token, { kind: 'head', status: res.status, headers: [...res.headers] });
 
           if (req.response.kind === 1) {
+            if (res.status < 200 || res.status >= 300) {
+              res.body?.cancel?.().catch(() => {});
+              clearTimer(entry);
+              if (!entry.closed && httpActive.delete(key)) {
+                entry.closed = true;
+                replies.giveHttpEvent(token, { kind: 'file_done', bytesWritten: 0 });
+              }
+              return;
+            }
             const writable = await opfs.openWritable(req.response.path);
             let written = 0;
             try {
@@ -567,12 +765,32 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
                   const b = asBytes(value);
                   await writable.write(b);
                   written += b.byteLength;
+                  if (entry.reportProgress && !entry.closed) {
+                    replies.giveHttpEvent(token, {
+                      kind: 'progress',
+                      upload: false,
+                      bytesDone: written,
+                      bytesTotal: entry.downloadTotal,
+                    });
+                  }
                 }
+              }
+              if (entry.closed) {
+                await writable.abort();
+                return;
               }
               await writable.close();
               clearTimer(entry);
               if (!entry.closed && httpActive.delete(key)) {
                 entry.closed = true;
+                if (entry.reportProgress) {
+                  replies.giveHttpEvent(token, {
+                    kind: 'progress',
+                    upload: false,
+                    bytesDone: written,
+                    bytesTotal: entry.downloadTotal ?? written,
+                  });
+                }
                 replies.giveHttpEvent(token, { kind: 'file_done', bytesWritten: written });
               }
             } catch (err) {
@@ -600,6 +818,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
             entry.closed = true;
             replies.giveHttpEvent(token, {
               kind: 'failed',
+              errorKind: classifyWebError(err, entry.timedOut),
               reason: entry.timedOut ? 'The request timed out.' : String(err?.message ?? err),
             });
           }
@@ -616,26 +835,14 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
       httpBodyChunk(token, bytes, eof) {
         const entry = httpActive.get(httpKey(token));
         if (!entry || entry.closed) return;
-        const ctrl = entry.uploadCtrl;
+        entry.uploadWanted = false;
         if (bytes && bytes.byteLength > 0) {
-          if (ctrl && entry.uploadQueue.length === 0) {
-            try {
-              ctrl.enqueue(bytes);
-            } catch {}
-          } else {
-            entry.uploadQueue.push(bytes);
-          }
-        } else if (!eof) {
-          replies.giveHttpEvent(token, { kind: 'body_want', maxBytes: UPLOAD_WANT_BYTES });
+          entry.uploadQueue.push(bytes);
         }
         if (eof) {
           entry.uploadEof = true;
-          if (ctrl && entry.uploadQueue.length === 0) {
-            try {
-              ctrl.close();
-            } catch {}
-          }
         }
+        flushUploadQueue(entry);
       },
 
       stop(token) {
@@ -657,23 +864,53 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
         try {
           target = new URL(req.url, globalThis.location?.href);
         } catch {
-          replies.giveWsEvent(token, { kind: 'failed', reason: `Invalid WebSocket URL: ${req.url}` });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_INVALID_INPUT,
+            reason: `Invalid WebSocket URL: ${req.url}`,
+            status: null,
+            headers: [],
+          });
           return;
         }
         if (target.protocol !== 'ws:' && target.protocol !== 'wss:') {
-          replies.giveWsEvent(token, { kind: 'failed', reason: `Unsupported WebSocket scheme: ${target.protocol}` });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_INVALID_INPUT,
+            reason: `Unsupported WebSocket scheme: ${target.protocol}`,
+            status: null,
+            headers: [],
+          });
           return;
         }
         if (!allowWs(target)) {
-          replies.giveWsEvent(token, { kind: 'failed', reason: `Grant net.websocket for ${target.origin}` });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_REFUSED_BY_GRANT,
+            reason: `Grant net.websocket for ${target.origin}`,
+            status: null,
+            headers: [],
+          });
           return;
         }
         if (req.headers && req.headers.length > 0) {
-          replies.giveWsEvent(token, { kind: 'failed', reason: WEB_REFUSAL_WS_HEADERS });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_INVALID_INPUT,
+            reason: WEB_REFUSAL_WS_HEADERS,
+            status: null,
+            headers: [],
+          });
           return;
         }
         if (typeof WebSocket !== 'function') {
-          replies.giveWsEvent(token, { kind: 'failed', reason: 'WebSocket is not available in this environment.' });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_OTHER,
+            reason: 'WebSocket is not available in this environment.',
+            status: null,
+            headers: [],
+          });
           return;
         }
         const key = wsKey(token);
@@ -683,69 +920,103 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
             ? new WebSocket(target.href, req.protocols)
             : new WebSocket(target.href);
         } catch (err) {
-          replies.giveWsEvent(token, { kind: 'failed', reason: String(err?.message ?? err) });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_INVALID_INPUT,
+            reason: String(err?.message ?? err),
+            status: null,
+            headers: [],
+          });
           return;
         }
         ws.binaryType = 'arraybuffer';
-        const entry = { key, token, ws, opened: false, closed: false, credits: 0, queue: [] };
+        const entry = {
+          key,
+          token,
+          ws,
+          opened: false,
+          dropped: false,
+          closing: false,
+          pendingClose: null,
+          credits: 0,
+          queue: [],
+          decoding: 0,
+          decodeChain: Promise.resolve(),
+        };
         wsActive.set(key, entry);
 
         ws.addEventListener('open', () => {
-          if (entry.closed) return;
+          if (entry.dropped) return;
           entry.opened = true;
           replies.giveWsEvent(token, { kind: 'opened', protocol: ws.protocol || '', headers: [] });
         });
-        ws.addEventListener('message', async (ev) => {
-          if (entry.closed) return;
-          let msgKind;
-          let payload;
-          if (typeof ev.data === 'string') {
-            msgKind = 1;
-            payload = new TextEncoder().encode(ev.data);
-          } else if (ev.data instanceof ArrayBuffer) {
-            msgKind = 2;
-            payload = new Uint8Array(ev.data);
-          } else if (ev.data && typeof ev.data.arrayBuffer === 'function') {
-            msgKind = 2;
-            payload = new Uint8Array(await ev.data.arrayBuffer());
-          } else {
+        ws.addEventListener('message', (ev) => {
+          if (entry.dropped) return;
+          if (typeof ev.data === 'string' && entry.decoding === 0) {
+            entry.queue.push({ msgKind: 1, payload: UTF8_ENCODE.encode(ev.data) });
+            drainWs(entry);
             return;
           }
-          if (entry.closed) return;
-          entry.queue.push({ msgKind, payload });
-          drainWs(entry);
+          if (ev.data instanceof ArrayBuffer && entry.decoding === 0) {
+            entry.queue.push({ msgKind: 2, payload: new Uint8Array(ev.data) });
+            drainWs(entry);
+            return;
+          }
+          // Preserve strict FIFO ordering if Blob decoding is async.
+          entry.decoding += 1;
+          const raw = ev.data;
+          entry.decodeChain = entry.decodeChain
+            .then(async () => {
+              if (entry.dropped) return;
+              if (typeof raw === 'string') {
+                entry.queue.push({ msgKind: 1, payload: UTF8_ENCODE.encode(raw) });
+              } else if (raw instanceof ArrayBuffer) {
+                entry.queue.push({ msgKind: 2, payload: new Uint8Array(raw) });
+              } else if (raw && typeof raw.arrayBuffer === 'function') {
+                entry.queue.push({ msgKind: 2, payload: new Uint8Array(await raw.arrayBuffer()) });
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              entry.decoding -= 1;
+              drainWs(entry);
+            });
         });
         ws.addEventListener('error', () => {
-          if (entry.closed || entry.opened) return;
-          entry.closed = true;
+          if (entry.dropped || entry.opened) return;
+          entry.dropped = true;
           wsActive.delete(key);
-          replies.giveWsEvent(token, { kind: 'failed', reason: 'WebSocket connection failed' });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_NO_CONNECTION,
+            reason: 'WebSocket connection failed',
+            status: null,
+            headers: [],
+          });
         });
         ws.addEventListener('close', (ev) => {
-          if (entry.closed) return;
-          entry.closed = true;
-          wsActive.delete(key);
-          if (!entry.opened) {
-            replies.giveWsEvent(token, { kind: 'failed', reason: ev.reason || `WebSocket closed (${ev.code})` });
-          } else {
-            replies.giveWsEvent(token, {
-              kind: 'closed',
-              code: ev.code || 1005,
-              reason: ev.reason || '',
-              clean: Boolean(ev.wasClean),
-            });
-          }
+          if (entry.dropped) return;
+          entry.pendingClose = {
+            code: ev.code || 1005,
+            reason: ev.reason || '',
+            clean: Boolean(ev.wasClean),
+          };
+          drainWs(entry);
         });
       },
 
       wsSend(token, seq, msgKind, payload) {
         const entry = wsActive.get(wsKey(token));
-        if (!entry || entry.closed) {
+        if (!entry || entry.dropped || entry.closing || entry.pendingClose !== null) {
           replies.giveWsEvent(token, { kind: 'sent', seq, ok: false, reason: 'socket is closed' });
           return;
         }
         if (msgKind === 3 || msgKind === 4) {
           replies.giveWsEvent(token, { kind: 'sent', seq, ok: false, reason: WEB_REFUSAL_WS_PING });
+          return;
+        }
+        if (msgKind !== 1 && msgKind !== 2) {
+          replies.giveWsEvent(token, { kind: 'sent', seq, ok: false, reason: `invalid message kind ${msgKind}` });
           return;
         }
         try {
@@ -763,21 +1034,48 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
 
       wsRead(token, credits) {
         const entry = wsActive.get(wsKey(token));
-        if (!entry || entry.closed) return;
+        if (!entry || entry.dropped) return;
         entry.credits += credits;
         drainWs(entry);
       },
 
       wsClose(token, code, reason) {
         const entry = wsActive.get(wsKey(token));
-        if (!entry || entry.closed) return;
+        if (!entry || entry.dropped || entry.closing) return;
+        const text = reason || '';
+        const reasonBytes = UTF8_ENCODE.encode(text).byteLength;
+        const validCode = code === 0 || code === 1000 || (code >= 3000 && code <= 4999);
+        if (!validCode || reasonBytes > 123) {
+          entry.dropped = true;
+          wsActive.delete(entry.key);
+          try {
+            entry.ws.close(1002);
+          } catch {}
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_INVALID_INPUT,
+            reason: !validCode
+              ? `invalid WebSocket close code ${code}`
+              : 'WebSocket close reason exceeds 123 UTF-8 bytes',
+            status: null,
+            headers: [],
+          });
+          return;
+        }
+        entry.closing = true;
         try {
           if (code === 0) entry.ws.close();
-          else entry.ws.close(code, reason || '');
-        } catch {
-          try {
-            entry.ws.close();
-          } catch {}
+          else entry.ws.close(code, text);
+        } catch (err) {
+          entry.dropped = true;
+          wsActive.delete(entry.key);
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_PROTOCOL,
+            reason: String(err?.message ?? err),
+            status: null,
+            headers: [],
+          });
         }
       },
 
@@ -785,7 +1083,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
         const key = wsKey(token);
         const entry = wsActive.get(key);
         if (!entry) return;
-        entry.closed = true;
+        entry.dropped = true;
         wsActive.delete(key);
         try {
           entry.ws.close();

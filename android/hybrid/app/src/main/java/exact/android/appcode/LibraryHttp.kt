@@ -5,37 +5,32 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ext.SdkExtensions
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
-import java.io.RandomAccessFile
-import java.net.HttpURLConnection
+import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.MalformedURLException
+import java.net.NoRouteToHostException
+import java.net.PortUnreachableException
+import java.net.ProtocolException
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
+import java.security.cert.CertificateException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.Semaphore
-import java.util.concurrent.SynchronousQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -48,6 +43,9 @@ internal const val LIB_HTTP_EV_CHUNK = 2
 internal const val LIB_HTTP_EV_BODY_WANT = 3
 internal const val LIB_HTTP_EV_FILE_DONE = 4
 internal const val LIB_HTTP_EV_FAILED = 5
+internal const val LIB_HTTP_EV_PROGRESS = 6
+
+internal const val LIB_HTTP_FLAG_REPORT_PROGRESS = 0x80
 
 internal const val LIB_HTTP_BODY_NONE = 0
 internal const val LIB_HTTP_BODY_BYTES = 1
@@ -57,9 +55,18 @@ internal const val LIB_HTTP_BODY_FILE = 3
 internal const val LIB_HTTP_DEST_STREAM = 0
 internal const val LIB_HTTP_DEST_FILE = 1
 
-// HTTP/1.1 has one request on a connection at a time. Opening more than about 100 at once slows a
-// first burst.
-private const val CONNECTIONS_PER_HOST = 100
+internal const val NET_ERR_OTHER = 0
+internal const val NET_ERR_TIMEOUT = 1
+internal const val NET_ERR_NO_CONNECTION = 2
+internal const val NET_ERR_NAME_NOT_FOUND = 3
+internal const val NET_ERR_TLS = 4
+internal const val NET_ERR_REFUSED_BY_GRANT = 5
+internal const val NET_ERR_CANCELLED = 6
+internal const val NET_ERR_HTTP_STATUS = 7
+internal const val NET_ERR_INVALID_INPUT = 8
+internal const val NET_ERR_PROTOCOL = 9
+
+private const val MAX_ORIGIN_PROTO_CACHE = 1024
 
 internal object LibraryHttpNative {
     @JvmStatic
@@ -76,6 +83,30 @@ internal object LibraryHttpNative {
     )
 
     @JvmStatic
+    external fun onEventSlice(
+        poolCtx: Long,
+        id: Long,
+        kind: Int,
+        status: Int,
+        data: ByteArray?,
+        offset: Int,
+        len: Int,
+        extra: Long,
+    )
+
+    @JvmStatic
+    external fun onEventBuffer(
+        poolCtx: Long,
+        id: Long,
+        kind: Int,
+        status: Int,
+        buffer: ByteBuffer?,
+        offset: Int,
+        len: Int,
+        extra: Long,
+    )
+
+    @JvmStatic
     external fun release(poolCtx: Long)
 
     @JvmStatic
@@ -87,17 +118,26 @@ internal object LibraryHttpNative {
 
 internal fun installLibraryHttp(handle: Long, context: Context) {
     val app = context.applicationContext
-    LibraryHttpNative.install(handle, object : LibraryHttpFactory(app) {
-        override fun open(poolCtx: Long) = if (ROOT_SETTINGS) {
-            SettledPool(super.open(poolCtx)) { app.flushSettings() }
-        } else {
-            super.open(poolCtx)
-        }
-    })
+    LibraryHttpNative.install(
+        handle,
+        object : LibraryHttpFactory(app) {
+            override fun open(poolCtx: Long) = if (ROOT_SETTINGS) {
+                SettledPool(super.open(poolCtx)) { app.flushSettings() }
+            } else {
+                super.open(poolCtx)
+            }
+        },
+    )
 }
 
 internal typealias LibraryHttpEvent =
     (poolCtx: Long, id: Long, kind: Int, status: Int, data: ByteArray?, extra: Long) -> Unit
+
+internal typealias LibraryHttpEventSlice =
+    (poolCtx: Long, id: Long, kind: Int, status: Int, data: ByteArray?, offset: Int, len: Int, extra: Long) -> Unit
+
+internal typealias LibraryHttpEventBuffer =
+    (poolCtx: Long, id: Long, kind: Int, status: Int, buffer: ByteBuffer?, offset: Int, len: Int, extra: Long) -> Unit
 
 internal typealias LibraryHttpRelease = (poolCtx: Long) -> Unit
 
@@ -165,6 +205,8 @@ internal open class LibraryHttpFactory(
     private val appContext: Context,
     private val onEvent: LibraryHttpEvent = LibraryHttpNative::onEvent,
     private val onRelease: LibraryHttpRelease = LibraryHttpNative::release,
+    private val onEventSlice: LibraryHttpEventSlice? = LibraryHttpNative::onEventSlice,
+    private val onEventBuffer: LibraryHttpEventBuffer? = LibraryHttpNative::onEventBuffer,
 ) {
     open fun open(poolCtx: Long): LibraryHttpPool {
         val hasHttpEngine = Build.VERSION.SDK_INT >= 34 ||
@@ -174,16 +216,28 @@ internal open class LibraryHttpFactory(
         ) == PackageManager.PERMISSION_GRANTED
         if (hasHttpEngine && hasNetworkStatePerm) {
             try {
-                return AndroidLibraryHttpPool(appContext, poolCtx, onEvent, onRelease)
+                return AndroidLibraryHttpPool(
+                    appContext,
+                    poolCtx,
+                    onEvent,
+                    onRelease,
+                    onEventSlice = onEventSlice,
+                    onEventBuffer = onEventBuffer,
+                )
             } catch (_: Throwable) {
             }
         }
-        return UrlConnectionLibraryHttpPool(poolCtx, onEvent, onRelease)
+        return UrlConnectionLibraryHttpPool(
+            poolCtx,
+            onEvent,
+            onRelease,
+            onEventSlice = onEventSlice,
+        )
     }
 
-    open fun openTransfers(mgrCtx: Long): LibraryTransferManager {
+    open fun openTransfers(mgrCtx: Long, grants: String): LibraryTransferManager {
         val dir = File(appContext.filesDir, "exact-transfers")
-        return LibraryTransferManager(dir, appContext, mgrCtx)
+        return LibraryTransferManager(dir, appContext, mgrCtx, grants = grants)
     }
 
     open fun dataDir(): String = appContext.filesDir.absolutePath
@@ -196,6 +250,66 @@ internal fun originKeyOf(urlText: String): String = runCatching {
     val port = if (u.port > 0) u.port else u.defaultPort
     "${u.protocol.lowercase()}://${u.host.lowercase()}:$port"
 }.getOrDefault(urlText)
+
+internal fun classifyNetError(t: Throwable?, timedOut: Boolean): Int {
+    if (timedOut) return NET_ERR_TIMEOUT
+    var cur = t
+    var depth = 0
+    while (cur != null && depth < 6) {
+        when (cur) {
+            is SocketTimeoutException, is TimeoutException -> return NET_ERR_TIMEOUT
+            is UnknownHostException -> return NET_ERR_NAME_NOT_FOUND
+            is SSLException, is CertificateException -> return NET_ERR_TLS
+            is ConnectException, is NoRouteToHostException, is PortUnreachableException ->
+                return NET_ERR_NO_CONNECTION
+            is ProtocolException, is MalformedURLException -> return NET_ERR_PROTOCOL
+        }
+        cur = cur.cause
+        depth += 1
+    }
+    val msg = t?.message?.lowercase().orEmpty()
+    return when {
+        msg.contains("timed out") || msg.contains("timeout") -> NET_ERR_TIMEOUT
+        msg.contains("unknown host") || msg.contains("nodename") || msg.contains("dns") -> NET_ERR_NAME_NOT_FOUND
+        msg.contains("ssl") || msg.contains("tls") || msg.contains("cert") -> NET_ERR_TLS
+        msg.contains("refused") || msg.contains("unreachable") -> NET_ERR_NO_CONNECTION
+        else -> NET_ERR_OTHER
+    }
+}
+
+internal fun encodeProgressTotal(total: Long): ByteArray? {
+    if (total < 0L) return null
+    val b = ByteArray(8)
+    for (i in 0 until 8) {
+        b[i] = ((total ushr (i * 8)) and 0xFFL).toByte()
+    }
+    return b
+}
+
+internal fun atomicMoveFile(part: File, dest: File) {
+    // POSIX rename(2) atomically replaces an existing destination without a delete-first window.
+    if (part.renameTo(dest)) return
+    // Cross-filesystem fallback: copy into a sibling temp file next to `dest`, sync, then rename.
+    val parent = dest.parentFile ?: File(".")
+    parent.mkdirs()
+    val sibling = File(parent, ".${dest.name}.exact-mv-${System.nanoTime()}")
+    try {
+        part.inputStream().use { input ->
+            FileOutputStream(sibling).use { out ->
+                input.copyTo(out, 64 * 1024)
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+        }
+        if (!sibling.renameTo(dest)) {
+            throw IOException("failed to rename ${sibling.name} to ${dest.name}")
+        }
+        part.delete()
+    } catch (t: Throwable) {
+        sibling.delete()
+        throw t
+    }
+}
 
 internal data class DecodedLibraryHead(
     val url: String,
@@ -216,7 +330,8 @@ internal fun decodeLibraryHead(buf: ByteBuffer): DecodedLibraryHead? {
     val url = readStr() ?: return null
     val method = readStr() ?: return null
     val count = readInt() ?: return null
-    if (count < 0) return null
+    val maxCount = slice.remaining() / 8
+    if (count < 0 || count > maxCount) return null
     val headers = ArrayList<Pair<String, String>>(count)
     for (i in 0 until count) {
         val name = readStr() ?: return null
@@ -285,12 +400,13 @@ internal fun encodeLibraryHeaderEntries(headers: List<Map.Entry<String, String>>
 
 /**
  * Hybrid Android pool pairing `PlatformLibraryHttpEngine` (HTTP/2 & HTTP/3 multiplexing + full
- * duplex) with a lazy 100-connection-per-host `UrlConnectionLibraryHttpPool` for HTTP/1.1 origins:
- * - Plain `http://` always routes to the 100-connection pool (Cronet caps H1 at 6 connections).
+ * duplex) with a lazy unbounded `UrlConnectionLibraryHttpPool` for HTTP/1.1 origins:
+ * - Plain `http://` (except unknown-length full-duplex streams) routes to `UrlConnectionLibraryHttpPool`
+ *   so HTTP/1.1 requests are never capped by Cronet's 6-connection limit and known-length streaming
+ *   uploads run with pipelined 256 KiB chunks.
  * - `https://` starts on `HttpEngine`; if a burst arrives while an HTTPS origin's protocol is
- *   unknown, a single zero-HTTP-byte TLS ALPN probe classifies it in ~15 ms so HTTP/1.1-only
- *   HTTPS servers also use up to 100 connections while HTTP/2 & HTTP/3 stay multiplexed on
- *   `HttpEngine`. Streaming request bodies stay on `HttpEngine` for full-duplex support.
+ *   unknown, a single zero-HTTP-byte TLS ALPN probe classifies it so HTTP/1.1-only HTTPS servers
+ *   fan out without artificial host caps while HTTP/2 & HTTP/3 stay multiplexed on `HttpEngine`.
  */
 internal class AndroidLibraryHttpPool(
     appContext: Context,
@@ -298,6 +414,8 @@ internal class AndroidLibraryHttpPool(
     private val onEvent: LibraryHttpEvent,
     private val onRelease: LibraryHttpRelease,
     private val idleTimeoutMs: Long = LIBRARY_HTTP_DEFAULT_IDLE_MS,
+    private val onEventSlice: LibraryHttpEventSlice? = null,
+    private val onEventBuffer: LibraryHttpEventBuffer? = null,
 ) : LibraryHttpPool {
     companion object {
         private const val PROTO_H1 = 1
@@ -321,9 +439,11 @@ internal class AndroidLibraryHttpPool(
     private val closed = AtomicBoolean(false)
     private val childRefs = AtomicInteger(1)
     private val routes = ConcurrentHashMap<Long, Boolean>()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<Long>()
     private val originProtocols = ConcurrentHashMap<String, Int>()
     private val pendingLock = Any()
     private val probingOrigins = HashSet<String>()
+    private val activeProbeSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val queuedByOrigin = HashMap<String, ArrayList<QueuedStart>>()
     private val queuedIdToOrigin = HashMap<Long, String>()
 
@@ -334,6 +454,7 @@ internal class AndroidLibraryHttpPool(
         onRelease = { releaseChild() },
         onProtocol = ::observeProtocol,
         idleTimeoutMs = idleTimeoutMs,
+        onEventBuffer = if (onEventBuffer != null) ::dispatchEventBuffer else null,
     )
 
     private val urlPoolLock = Any()
@@ -344,13 +465,14 @@ internal class AndroidLibraryHttpPool(
         synchronized(urlPoolLock) {
             if (closed.get()) return null
             urlPool?.let { return it }
-            childRefs.incrementAndGet()
             val created = UrlConnectionLibraryHttpPool(
                 poolCtx = poolCtx,
                 onEvent = ::dispatchEvent,
                 onRelease = { releaseChild() },
                 idleTimeoutMs = idleTimeoutMs,
+                onEventSlice = if (onEventSlice != null) ::dispatchEventSlice else null,
             )
+            childRefs.incrementAndGet()
             urlPool = created
             return created
         }
@@ -362,6 +484,10 @@ internal class AndroidLibraryHttpPool(
         }
     }
 
+    private fun isTerminal(kind: Int, extra: Long): Boolean =
+        kind == LIB_HTTP_EV_FAILED || kind == LIB_HTTP_EV_FILE_DONE ||
+            (kind == LIB_HTTP_EV_CHUNK && extra != 0L)
+
     private fun dispatchEvent(
         ctx: Long,
         id: Long,
@@ -370,12 +496,52 @@ internal class AndroidLibraryHttpPool(
         data: ByteArray?,
         extra: Long,
     ) {
-        if (kind == LIB_HTTP_EV_FAILED || kind == LIB_HTTP_EV_FILE_DONE ||
-            (kind == LIB_HTTP_EV_CHUNK && extra != 0L)
-        ) {
+        if (isTerminal(kind, extra)) {
             routes.remove(id)
+            cancelledIds.remove(id)
         }
         onEvent(ctx, id, kind, status, data, extra)
+    }
+
+    private fun dispatchEventSlice(
+        ctx: Long,
+        id: Long,
+        kind: Int,
+        status: Int,
+        data: ByteArray?,
+        offset: Int,
+        len: Int,
+        extra: Long,
+    ) {
+        if (isTerminal(kind, extra)) {
+            routes.remove(id)
+            cancelledIds.remove(id)
+        }
+        onEventSlice!!.invoke(ctx, id, kind, status, data, offset, len, extra)
+    }
+
+    private fun dispatchEventBuffer(
+        ctx: Long,
+        id: Long,
+        kind: Int,
+        status: Int,
+        buffer: ByteBuffer?,
+        offset: Int,
+        len: Int,
+        extra: Long,
+    ) {
+        if (isTerminal(kind, extra)) {
+            routes.remove(id)
+            cancelledIds.remove(id)
+        }
+        onEventBuffer!!.invoke(ctx, id, kind, status, buffer, offset, len, extra)
+    }
+
+    private fun cacheOriginProtocol(origin: String, proto: Int) {
+        if (originProtocols.size >= MAX_ORIGIN_PROTO_CACHE && !originProtocols.containsKey(origin)) {
+            originProtocols.clear()
+        }
+        originProtocols[origin] = proto
     }
 
     private fun observeProtocol(origin: String, protocol: String) {
@@ -385,11 +551,11 @@ internal class AndroidLibraryHttpPool(
             lower.startsWith("http/1") -> PROTO_H1
             else -> return
         }
-        setOriginProtocol(origin, classified)
+        finishOriginProbe(origin, classified, cache = true)
     }
 
-    private fun setOriginProtocol(origin: String, proto: Int) {
-        originProtocols[origin] = proto
+    private fun finishOriginProbe(origin: String, proto: Int, cache: Boolean) {
+        if (cache) cacheOriginProtocol(origin, proto)
         val flushed = synchronized(pendingLock) {
             probingOrigins.remove(origin)
             val list = queuedByOrigin.remove(origin) ?: return
@@ -398,6 +564,7 @@ internal class AndroidLibraryHttpPool(
         }
         if (closed.get()) return
         for (q in flushed) {
+            if (cancelledIds.remove(q.id)) continue
             val useUrl = proto == PROTO_H1 && q.bodyKind != LIB_HTTP_BODY_STREAM
             dispatchNow(
                 useUrl,
@@ -419,44 +586,51 @@ internal class AndroidLibraryHttpPool(
     private fun startAlpnProbe(origin: String, urlText: String) {
         val t = Thread({
             var result = PROTO_H2
+            var authoritative = false
             try {
                 val u = URL(urlText)
                 val uri = URI(urlText)
                 val proxies = runCatching { ProxySelector.getDefault()?.select(uri) }.getOrNull()
                 val directOnly = proxies.isNullOrEmpty() || proxies.all { it.type() == Proxy.Type.DIRECT }
-                if (directOnly) {
+                if (directOnly && !closed.get()) {
                     val port = if (u.port > 0) u.port else 443
                     val raw = Socket()
-                    raw.use { s ->
-                        s.connect(InetSocketAddress(u.host, port), 2000)
-                        s.soTimeout = 2000
-                        val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                            .createSocket(s, u.host, port, true) as SSLSocket
-                        ssl.use { tls ->
-                            val params = tls.sslParameters
-                            params.endpointIdentificationAlgorithm = "HTTPS"
-                            if (!u.host.contains(':') && !u.host.all { it.isDigit() || it == '.' }) {
-                                params.serverNames = listOf(SNIHostName(u.host))
+                    activeProbeSockets.add(raw)
+                    try {
+                        raw.use { s ->
+                            s.connect(InetSocketAddress(u.host, port), 1500)
+                            s.soTimeout = 1500
+                            val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                                .createSocket(s, u.host, port, true) as SSLSocket
+                            ssl.use { tls ->
+                                val params = tls.sslParameters
+                                params.endpointIdentificationAlgorithm = "HTTPS"
+                                if (!u.host.contains(':') && !u.host.all { it.isDigit() || it == '.' }) {
+                                    params.serverNames = listOf(SNIHostName(u.host))
+                                }
+                                if (Build.VERSION.SDK_INT >= 29) {
+                                    params.applicationProtocols = arrayOf("h2", "http/1.1")
+                                }
+                                tls.sslParameters = params
+                                tls.startHandshake()
+                                val negotiated = if (Build.VERSION.SDK_INT >= 29) {
+                                    runCatching { tls.applicationProtocol }.getOrNull().orEmpty()
+                                } else {
+                                    ""
+                                }
+                                result = if (negotiated.equals("h2", ignoreCase = true)) PROTO_H2 else PROTO_H1
+                                authoritative = true
                             }
-                            if (Build.VERSION.SDK_INT >= 29) {
-                                params.applicationProtocols = arrayOf("h2", "http/1.1")
-                            }
-                            tls.sslParameters = params
-                            tls.startHandshake()
-                            val negotiated = if (Build.VERSION.SDK_INT >= 29) {
-                                runCatching { tls.applicationProtocol }.getOrNull().orEmpty()
-                            } else {
-                                ""
-                            }
-                            result = if (negotiated.equals("h2", ignoreCase = true)) PROTO_H2 else PROTO_H1
                         }
+                    } finally {
+                        activeProbeSockets.remove(raw)
                     }
                 }
             } catch (_: Throwable) {
-                // On probe error (e.g. proxy or custom trust), stay on HttpEngine safely.
                 result = PROTO_H2
+                authoritative = false
             }
-            setOriginProtocol(origin, result)
+            finishOriginProbe(origin, result, cache = authoritative)
         }, "ExactAlpnProbe")
         t.isDaemon = true
         t.start()
@@ -476,15 +650,24 @@ internal class AndroidLibraryHttpPool(
         timeoutMs: Long,
         writes: Boolean,
     ) {
+        if (closed.get() || cancelledIds.remove(id)) return
         if (useUrlPool) {
             val pool = getOrOpenUrlPool() ?: return
             routes[id] = true
+            if (cancelledIds.remove(id)) {
+                routes.remove(id)
+                return
+            }
             pool.start(
                 id, head, bodyKind, body, bodyOffset, bodyLength,
                 destKind, destPath, timeoutKind, timeoutMs, writes,
             )
         } else {
             routes[id] = false
+            if (cancelledIds.remove(id)) {
+                routes.remove(id)
+                return
+            }
             enginePool.start(
                 id, head, bodyKind, body, bodyOffset, bodyLength,
                 destKind, destPath, timeoutKind, timeoutMs, writes,
@@ -506,6 +689,7 @@ internal class AndroidLibraryHttpPool(
         writes: Boolean,
     ) {
         if (closed.get()) return
+        cancelledIds.remove(id)
         val parsed = decodeLibraryHead(head)
         if (parsed == null) {
             dispatchNow(
@@ -514,15 +698,18 @@ internal class AndroidLibraryHttpPool(
             )
             return
         }
-        // Full-duplex streaming uploads stay on HttpEngine.
+        val isPlainHttp = parsed.url.startsWith("http://", ignoreCase = true)
         if (bodyKind == LIB_HTTP_BODY_STREAM) {
+            // Known-length plain HTTP streams run faster and without Cronet's 16 KiB upload
+            // buffer on UrlConnectionLibraryHttpPool; chunked/HTTPS stay full-duplex on HttpEngine.
+            val useUrl = isPlainHttp && bodyLength >= 0L
             dispatchNow(
-                false, id, head, bodyKind, body, bodyOffset, bodyLength,
+                useUrl, id, head, bodyKind, body, bodyOffset, bodyLength,
                 destKind, destPath, timeoutKind, timeoutMs, writes,
             )
             return
         }
-        if (parsed.url.startsWith("http://", ignoreCase = true)) {
+        if (isPlainHttp) {
             dispatchNow(
                 true, id, head, bodyKind, body, bodyOffset, bodyLength,
                 destKind, destPath, timeoutKind, timeoutMs, writes,
@@ -546,15 +733,13 @@ internal class AndroidLibraryHttpPool(
                 return
             }
         }
-        // Unknown HTTPS origin: first request starts immediately on HttpEngine (0 ms added to
-        // single-request latency) while triggering one zero-byte TLS ALPN probe; concurrent burst
-        // peers wait ~15 ms for the probe so H1-only bursts fan out across 100 connections.
         var launchProbe = false
         var queued = false
         synchronized(pendingLock) {
+            if (closed.get()) return
             val known = originProtocols[origin]
             if (known != null) {
-                // Resolved concurrently before we took the lock.
+                // Resolved concurrently before taking the lock.
             } else if (!probingOrigins.contains(origin)) {
                 probingOrigins.add(origin)
                 launchProbe = true
@@ -608,6 +793,7 @@ internal class AndroidLibraryHttpPool(
     }
 
     override fun cancel(id: Long) {
+        cancelledIds.add(id)
         val removedQueued = synchronized(pendingLock) {
             val origin = queuedIdToOrigin.remove(id)
             if (origin != null) {
@@ -617,10 +803,19 @@ internal class AndroidLibraryHttpPool(
                 false
             }
         }
-        if (removedQueued) return
+        if (removedQueued) {
+            cancelledIds.remove(id)
+            return
+        }
         when (routes.remove(id)) {
-            true -> urlPool?.cancel(id)
-            false -> enginePool.cancel(id)
+            true -> {
+                cancelledIds.remove(id)
+                urlPool?.cancel(id)
+            }
+            false -> {
+                cancelledIds.remove(id)
+                enginePool.cancel(id)
+            }
             null -> {
                 enginePool.cancel(id)
                 urlPool?.cancel(id)
@@ -635,689 +830,15 @@ internal class AndroidLibraryHttpPool(
             queuedIdToOrigin.clear()
             probingOrigins.clear()
         }
+        for (sock in activeProbeSockets) {
+            runCatching { sock.close() }
+        }
+        activeProbeSockets.clear()
         routes.clear()
+        cancelledIds.clear()
         enginePool.close()
         val u = synchronized(urlPoolLock) { urlPool }
         u?.close()
     }
 }
 
-/**
- * Pooled streaming HTTP/1.1 client (up to 100 concurrent connections per host) used for plain
- * `http://`, HTTP/1.1-only HTTPS servers, API 29-30 devices, and JVM unit tests.
- * Redirects are never followed; writes stream with fixed/chunked length (or a fresh socket for
- * empty writes) so `HttpURLConnection` never retries a write on a closed keep-alive connection.
- */
-internal class UrlConnectionLibraryHttpPool(
-    private val poolCtx: Long,
-    private val onEvent: LibraryHttpEvent,
-    private val onRelease: LibraryHttpRelease,
-    private val idleTimeoutMs: Long = LIBRARY_HTTP_DEFAULT_IDLE_MS,
-) : LibraryHttpPool {
-    private class BodyChunk(val data: ByteArray, val eof: Boolean)
-
-    private class ActiveCall(val id: Long) {
-        val cancelled = AtomicBoolean(false)
-        val timedOut = AtomicBoolean(false)
-        val readCredits = Semaphore(1)
-        val bodyQueue = LinkedBlockingQueue<BodyChunk>()
-        val conn = AtomicReference<HttpURLConnection?>(null)
-        val socket = AtomicReference<Socket?>(null)
-        val thread = AtomicReference<Thread?>(null)
-        val timer = AtomicReference<ScheduledFuture<*>?>(null)
-
-        fun abort() {
-            timer.getAndSet(null)?.cancel(false)
-            readCredits.release(4)
-            bodyQueue.offer(BodyChunk(ByteArray(0), true))
-            runCatching { conn.get()?.disconnect() }
-            runCatching { socket.get()?.close() }
-            thread.get()?.interrupt()
-        }
-    }
-
-    private val refs = AtomicInteger(1)
-    private val closed = AtomicBoolean(false)
-    private val active = ConcurrentHashMap<Long, ActiveCall>()
-    private val hostSlots = ConcurrentHashMap<String, Semaphore>()
-    private val readBufPool = ConcurrentLinkedQueue<ByteArray>()
-    private val readBufPoolSize = AtomicInteger(0)
-
-    private fun borrowReadBuf(): ByteArray {
-        val reused = readBufPool.poll()
-        if (reused != null) {
-            readBufPoolSize.decrementAndGet()
-            return reused
-        }
-        return ByteArray(64 * 1024)
-    }
-
-    private fun returnReadBuf(buf: ByteArray) {
-        if (!closed.get() && readBufPoolSize.incrementAndGet() <= 32) {
-            readBufPool.offer(buf)
-        } else {
-            readBufPoolSize.decrementAndGet()
-        }
-    }
-    private val executor = ThreadPoolExecutor(
-        0,
-        Int.MAX_VALUE,
-        30L,
-        TimeUnit.SECONDS,
-        SynchronousQueue(),
-    ) { r -> Thread(r, "ExactLibHttp").apply { isDaemon = true } }
-    private val schedulerLock = Any()
-    @Volatile private var scheduler: ScheduledExecutorService? = null
-
-    private fun getScheduler(): ScheduledExecutorService? {
-        scheduler?.let { return it }
-        synchronized(schedulerLock) {
-            if (closed.get()) return null
-            scheduler?.let { return it }
-            val created = Executors.newSingleThreadScheduledExecutor { r ->
-                Thread(r, "ExactLibHttpTimeout").apply { isDaemon = true }
-            }
-            scheduler = created
-            return created
-        }
-    }
-
-    private fun acquireRef(): Boolean {
-        while (true) {
-            val cur = refs.get()
-            if (cur <= 0 || closed.get()) return false
-            if (refs.compareAndSet(cur, cur + 1)) return true
-        }
-    }
-
-    private fun releaseRef() {
-        if (refs.decrementAndGet() == 0) {
-            onRelease(poolCtx)
-        }
-    }
-
-    override fun start(
-        id: Long,
-        head: ByteBuffer,
-        bodyKind: Int,
-        body: ByteBuffer,
-        bodyOffset: Long,
-        bodyLength: Long,
-        destKind: Int,
-        destPath: ByteBuffer,
-        timeoutKind: Int,
-        timeoutMs: Long,
-        writes: Boolean,
-    ) {
-        val parsed = decodeLibraryHead(head)
-        val bodyBytes = if (bodyKind == LIB_HTTP_BODY_BYTES || bodyKind == LIB_HTTP_BODY_FILE) {
-            copyByteBuffer(body)
-        } else {
-            ByteArray(0)
-        }
-        val destPathStr = if (destKind == LIB_HTTP_DEST_FILE) {
-            String(copyByteBuffer(destPath), StandardCharsets.UTF_8)
-        } else {
-            ""
-        }
-        if (!acquireRef()) return
-        if (parsed == null) {
-            try {
-                deliverFailure(id, "malformed HTTP request")
-            } finally {
-                releaseRef()
-            }
-            return
-        }
-        val entry = ActiveCall(id)
-        active[id] = entry
-        val parsedUrl = runCatching { URL(parsed.url) }.getOrNull()
-        val hostKey = if (parsedUrl != null) {
-            val port = if (parsedUrl.port > 0) parsedUrl.port else parsedUrl.defaultPort
-            "${parsedUrl.protocol.lowercase()}://${parsedUrl.host.lowercase()}:$port"
-        } else {
-            parsed.url
-        }
-        val slot = hostSlots.computeIfAbsent(hostKey) { Semaphore(CONNECTIONS_PER_HOST) }
-        if (timeoutKind == 2) {
-            val delay = timeoutMs.coerceAtLeast(1L)
-            getScheduler()?.let { sched ->
-                try {
-                    val future = sched.schedule(
-                        {
-                            if (!entry.cancelled.get() && entry.timedOut.compareAndSet(false, true)) {
-                                entry.abort()
-                            }
-                        },
-                        delay,
-                        TimeUnit.MILLISECONDS,
-                    )
-                    entry.timer.set(future)
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        try {
-            executor.execute {
-                var acquired = false
-                entry.thread.set(Thread.currentThread())
-                try {
-                    slot.acquire()
-                    acquired = true
-                    runHop(
-                        entry, parsed, parsedUrl, bodyKind, bodyBytes, bodyOffset, bodyLength,
-                        destKind, destPathStr, timeoutKind, timeoutMs, writes,
-                    )
-                } catch (_: InterruptedException) {
-                    if (!entry.cancelled.get() && !closed.get()) {
-                        val why = if (entry.timedOut.get()) "The request timed out." else "The request was interrupted."
-                        deliverFailure(id, why)
-                    }
-                } finally {
-                    entry.thread.set(null)
-                    if (acquired) slot.release()
-                    entry.timer.getAndSet(null)?.cancel(false)
-                    active.remove(id, entry)
-                    releaseRef()
-                }
-            }
-        } catch (t: Throwable) {
-            entry.timer.getAndSet(null)?.cancel(false)
-            active.remove(id, entry)
-            try {
-                if (!entry.cancelled.get() && !closed.get()) {
-                    deliverFailure(id, t.message ?: "HTTP worker unavailable")
-                }
-            } finally {
-                releaseRef()
-            }
-        }
-    }
-
-    override fun readNext(id: Long) {
-        active[id]?.readCredits?.release()
-    }
-
-    override fun pushBody(id: Long, data: ByteBuffer, eof: Boolean) {
-        val entry = active[id] ?: return
-        entry.bodyQueue.offer(BodyChunk(copyByteBuffer(data), eof))
-    }
-
-    private fun runHop(
-        entry: ActiveCall,
-        parsed: DecodedLibraryHead,
-        parsedUrl: URL?,
-        bodyKind: Int,
-        bodyBytes: ByteArray,
-        bodyOffset: Long,
-        bodyLength: Long,
-        destKind: Int,
-        destPathStr: String,
-        timeoutKind: Int,
-        timeoutMs: Long,
-        writes: Boolean,
-    ) {
-        if (entry.cancelled.get() || closed.get()) return
-        val hasBody = bodyKind == LIB_HTTP_BODY_STREAM ||
-            bodyKind == LIB_HTTP_BODY_FILE ||
-            bodyBytes.isNotEmpty()
-        val sendsOutput = hasBody || (writes && parsed.method in setOf("POST", "PUT", "PATCH"))
-        if (writes && !sendsOutput) {
-            runOneShotEmptyWrite(entry, parsed, destKind, destPathStr, timeoutKind, timeoutMs)
-            return
-        }
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (parsedUrl ?: URL(parsed.url)).openConnection() as HttpURLConnection
-            entry.conn.set(conn)
-            if (entry.cancelled.get() || entry.timedOut.get() || closed.get()) {
-                conn.disconnect()
-                if (entry.timedOut.get() && !entry.cancelled.get() && !closed.get()) {
-                    deliverFailure(entry.id, "The request timed out.")
-                }
-                return
-            }
-            conn.requestMethod = parsed.method
-            conn.instanceFollowRedirects = false
-            conn.useCaches = false
-            when (timeoutKind) {
-                1 -> {
-                    conn.connectTimeout = 0
-                    conn.readTimeout = 0
-                }
-                2 -> {
-                    val limit = timeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-                    conn.connectTimeout = limit
-                    conn.readTimeout = limit
-                }
-                else -> {
-                    val idle = idleTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-                    conn.connectTimeout = idle
-                    conn.readTimeout = idle
-                }
-            }
-            for ((name, value) in parsed.headers) {
-                conn.addRequestProperty(name, value)
-            }
-            if (sendsOutput) {
-                conn.doOutput = true
-                when (bodyKind) {
-                    LIB_HTTP_BODY_STREAM -> {
-                        if (bodyLength >= 0L) {
-                            conn.setFixedLengthStreamingMode(bodyLength)
-                        } else {
-                            conn.setChunkedStreamingMode(0)
-                        }
-                        conn.outputStream.use { out ->
-                            while (!entry.cancelled.get() && !entry.timedOut.get() && !closed.get()) {
-                                onEvent(poolCtx, entry.id, LIB_HTTP_EV_BODY_WANT, 0, null, 65536L)
-                                val chunk = entry.bodyQueue.take()
-                                if (entry.cancelled.get() || entry.timedOut.get() || closed.get()) break
-                                if (chunk.data.isNotEmpty()) {
-                                    out.write(chunk.data)
-                                    out.flush()
-                                }
-                                if (chunk.eof) break
-                            }
-                        }
-                    }
-                    LIB_HTTP_BODY_FILE -> {
-                        val filePath = String(bodyBytes, StandardCharsets.UTF_8)
-                        val file = File(filePath)
-                        if (!file.isFile) {
-                            deliverFailure(entry.id, "upload file does not exist: $filePath")
-                            return
-                        }
-                        RandomAccessFile(file, "r").use { raf ->
-                            val fileLen = raf.length()
-                            val start = bodyOffset.coerceIn(0L, fileLen)
-                            val toSend = if (bodyLength >= 0L) {
-                                minOf(bodyLength, fileLen - start)
-                            } else {
-                                fileLen - start
-                            }
-                            conn.setFixedLengthStreamingMode(toSend)
-                            raf.seek(start)
-                            val buf = ByteArray(64 * 1024)
-                            var left = toSend
-                            conn.outputStream.use { out ->
-                                while (left > 0L && !entry.cancelled.get() && !entry.timedOut.get() && !closed.get()) {
-                                    val want = minOf(buf.size.toLong(), left).toInt()
-                                    val n = raf.read(buf, 0, want)
-                                    if (n < 0) throw IOException("unexpected EOF reading upload file")
-                                    out.write(buf, 0, n)
-                                    left -= n
-                                }
-                            }
-                        }
-                    }
-                    else -> {
-                        // Fixed-length streaming prevents HttpURLConnection from buffering and
-                        // retrying writes when a reused keep-alive connection closes before replying.
-                        conn.setFixedLengthStreamingMode(bodyBytes.size.toLong())
-                        conn.outputStream.use { out ->
-                            if (bodyBytes.isNotEmpty()) out.write(bodyBytes)
-                        }
-                    }
-                }
-            }
-            if (entry.cancelled.get() || closed.get()) return
-            if (entry.timedOut.get()) {
-                deliverFailure(entry.id, "The request timed out.")
-                return
-            }
-
-            val status = conn.responseCode
-            val respHeaders = ArrayList<Pair<String, String>>()
-            val headerMap = conn.headerFields
-            if (headerMap != null) {
-                for ((k, values) in headerMap) {
-                    if (k == null || k.startsWith("X-Android-") || values == null) continue
-                    for (v in values) {
-                        if (v != null) respHeaders.add(k to v)
-                    }
-                }
-            }
-            val expectedLen = if (conn.contentEncoding == null) conn.contentLengthLong else -1L
-            onEvent(poolCtx, entry.id, LIB_HTTP_EV_HEAD, status, encodeLibraryHeaders(respHeaders), 0L)
-
-            val noBody = status == 204 || status == 304 || parsed.method.equals("HEAD", ignoreCase = true)
-            val stream: InputStream? = if (noBody) {
-                null
-            } else if (status in 200..399) {
-                conn.inputStream
-            } else {
-                conn.errorStream
-            }
-
-            if (destKind == LIB_HTTP_DEST_FILE) {
-                streamToFile(entry, stream, destPathStr)
-            } else {
-                streamToChunks(entry, stream, expectedLen)
-            }
-        } catch (t: Throwable) {
-            if (entry.cancelled.get() || closed.get()) return
-            val msg = if (entry.timedOut.get()) {
-                "The request timed out."
-            } else {
-                t.message ?: t.javaClass.simpleName
-            }
-            deliverFailure(entry.id, msg)
-        } finally {
-            entry.conn.set(null)
-        }
-    }
-
-    private fun streamToFile(entry: ActiveCall, stream: InputStream?, destPathStr: String) {
-        if (destPathStr.isEmpty()) {
-            deliverFailure(entry.id, "missing download file path")
-            return
-        }
-        val dest = File(destPathStr)
-        dest.parentFile?.mkdirs()
-        val part = File(dest.parentFile, ".${dest.name}.exact-part-${entry.id}")
-        var written = 0L
-        try {
-            FileOutputStream(part).use { out ->
-                if (stream != null) {
-                    val buf = ByteArray(64 * 1024)
-                    stream.use { input ->
-                        while (!entry.cancelled.get() && !entry.timedOut.get() && !closed.get()) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (n > 0) {
-                                out.write(buf, 0, n)
-                                written += n
-                            }
-                        }
-                    }
-                }
-                out.flush()
-            }
-            if (entry.cancelled.get() || closed.get()) {
-                part.delete()
-                return
-            }
-            if (entry.timedOut.get()) {
-                part.delete()
-                deliverFailure(entry.id, "The request timed out.")
-                return
-            }
-            if (dest.exists()) dest.delete()
-            if (!part.renameTo(dest)) {
-                part.copyTo(dest, overwrite = true)
-                part.delete()
-            }
-            onEvent(poolCtx, entry.id, LIB_HTTP_EV_FILE_DONE, 0, null, written)
-        } catch (t: Throwable) {
-            part.delete()
-            throw t
-        }
-    }
-
-    private fun streamToChunks(entry: ActiveCall, stream: InputStream?, expectedLen: Long) {
-        if (stream == null) {
-            if (!entry.cancelled.get() && !closed.get()) {
-                onEvent(poolCtx, entry.id, LIB_HTTP_EV_CHUNK, 0, null, 1L)
-            }
-            return
-        }
-        val smallExact = expectedLen in 1L..65536L
-        val buf = if (smallExact) ByteArray(expectedLen.toInt()) else borrowReadBuf()
-        var remaining = expectedLen
-        try {
-            stream.use { input ->
-                while (!entry.cancelled.get() && !entry.timedOut.get() && !closed.get()) {
-                    entry.readCredits.acquire()
-                    if (entry.cancelled.get() || entry.timedOut.get() || closed.get()) break
-                    val n = input.read(buf)
-                    if (entry.cancelled.get() || closed.get()) return
-                    if (entry.timedOut.get()) {
-                        deliverFailure(entry.id, "The request timed out.")
-                        return
-                    }
-                    if (n < 0) {
-                        onEvent(poolCtx, entry.id, LIB_HTTP_EV_CHUNK, 0, null, 1L)
-                        return
-                    }
-                    if (n > 0) {
-                        if (remaining >= 0L) remaining -= n
-                        val done = expectedLen >= 0L && remaining <= 0L
-                        val slice = if (smallExact && done && n == buf.size) {
-                            buf
-                        } else if (n == buf.size) {
-                            buf.copyOf()
-                        } else {
-                            buf.copyOfRange(0, n)
-                        }
-                        onEvent(poolCtx, entry.id, LIB_HTTP_EV_CHUNK, 0, slice, if (done) 1L else 0L)
-                        if (done) return
-                    } else {
-                        entry.readCredits.release()
-                    }
-                }
-            }
-        } finally {
-            if (!smallExact) returnReadBuf(buf)
-        }
-        if (entry.timedOut.get() && !entry.cancelled.get() && !closed.get()) {
-            deliverFailure(entry.id, "The request timed out.")
-        }
-    }
-
-    /**
-     * Sends an empty write (e.g. `DELETE` without a body) over a fresh single-use socket using the
-     * system TLS stack so `HttpURLConnection` cannot transparently retry on a closed keep-alive
-     * socket.
-     */
-    private fun runOneShotEmptyWrite(
-        entry: ActiveCall,
-        parsed: DecodedLibraryHead,
-        destKind: Int,
-        destPathStr: String,
-        timeoutKind: Int,
-        timeoutMs: Long,
-    ) {
-        var sock: Socket? = null
-        try {
-            val url = URL(parsed.url)
-            val https = url.protocol.equals("https", ignoreCase = true)
-            val port = if (url.port > 0) url.port else if (https) 443 else 80
-            val timeout = when (timeoutKind) {
-                1 -> 0
-                2 -> timeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-                else -> idleTimeoutMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
-            }
-            val raw = Socket()
-            entry.socket.set(raw)
-            sock = raw
-            if (entry.cancelled.get() || closed.get()) return
-            if (entry.timedOut.get()) throw IOException("The request timed out.")
-            raw.connect(InetSocketAddress(url.host, port), timeout)
-            raw.soTimeout = timeout
-            sock = if (https) {
-                val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                    .createSocket(raw, url.host, port, true) as SSLSocket
-                val params = ssl.sslParameters
-                params.endpointIdentificationAlgorithm = "HTTPS"
-                if (!url.host.contains(':') && !url.host.all { it.isDigit() || it == '.' }) {
-                    params.serverNames = listOf(SNIHostName(url.host))
-                }
-                ssl.sslParameters = params
-                entry.socket.set(ssl)
-                ssl.startHandshake()
-                ssl
-            } else {
-                raw
-            }
-            val target = url.file.ifEmpty { "/" }
-            val defaultPort = if (https) 443 else 80
-            val hostHeader = if (port == defaultPort) url.host else "${url.host}:$port"
-            val req = StringBuilder()
-            req.append(parsed.method).append(' ').append(target).append(" HTTP/1.1\r\n")
-            req.append("Host: ").append(hostHeader).append("\r\n")
-            req.append("Connection: close\r\n")
-            for ((k, v) in parsed.headers) {
-                req.append(k).append(": ").append(v).append("\r\n")
-            }
-            req.append("\r\n")
-            val out = sock.getOutputStream()
-            out.write(req.toString().toByteArray(StandardCharsets.ISO_8859_1))
-            out.flush()
-
-            val input = BufferedInputStream(sock.getInputStream())
-            val headBytes = ByteArrayOutputStream()
-            var matched = 0
-            while (true) {
-                val b = input.read()
-                if (b < 0) throw IOException("connection closed before response headers")
-                headBytes.write(b)
-                matched = when {
-                    (matched == 0 || matched == 2) && b == '\r'.code -> matched + 1
-                    (matched == 1 || matched == 3) && b == '\n'.code -> matched + 1
-                    b == '\r'.code -> 1
-                    else -> 0
-                }
-                if (matched == 4) break
-            }
-            val lines = headBytes.toString("ISO-8859-1").split("\r\n")
-            val statusParts = lines.firstOrNull()?.split(' ') ?: throw IOException("malformed status line")
-            val status = statusParts.getOrNull(1)?.toIntOrNull() ?: throw IOException("malformed status code")
-            val respHeaders = ArrayList<Pair<String, String>>()
-            var contentLength = -1L
-            var chunked = false
-            for (i in 1 until lines.size) {
-                val line = lines[i]
-                val colon = line.indexOf(':')
-                if (colon <= 0) continue
-                val name = line.substring(0, colon).trim()
-                val value = line.substring(colon + 1).trim()
-                respHeaders.add(name to value)
-                if (name.equals("content-length", ignoreCase = true)) {
-                    contentLength = value.toLongOrNull() ?: -1L
-                } else if (name.equals("transfer-encoding", ignoreCase = true) &&
-                    value.contains("chunked", ignoreCase = true)
-                ) {
-                    chunked = true
-                }
-            }
-            onEvent(poolCtx, entry.id, LIB_HTTP_EV_HEAD, status, encodeLibraryHeaders(respHeaders), 0L)
-            val bodyStream: InputStream? = if (status == 204 || status == 304) {
-                null
-            } else if (chunked) {
-                ChunkedInputStream(input)
-            } else if (contentLength >= 0L) {
-                LimitedInputStream(input, contentLength)
-            } else {
-                input
-            }
-            if (destKind == LIB_HTTP_DEST_FILE) {
-                streamToFile(entry, bodyStream, destPathStr)
-            } else {
-                streamToChunks(entry, bodyStream, if (chunked) -1L else contentLength)
-            }
-        } catch (t: Throwable) {
-            if (entry.cancelled.get() || closed.get()) return
-            val msg = if (entry.timedOut.get()) {
-                "The request timed out."
-            } else {
-                t.message ?: t.javaClass.simpleName
-            }
-            deliverFailure(entry.id, msg)
-        } finally {
-            entry.socket.set(null)
-            runCatching { sock?.close() }
-        }
-    }
-
-    private fun deliverFailure(id: Long, message: String) {
-        onEvent(poolCtx, id, LIB_HTTP_EV_FAILED, 0, message.toByteArray(StandardCharsets.UTF_8), 0L)
-    }
-
-    override fun cancel(id: Long) {
-        val entry = active.remove(id) ?: return
-        entry.cancelled.set(true)
-        entry.abort()
-    }
-
-    override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        val entries = ArrayList<ActiveCall>()
-        for (entry in active.values) entries.add(entry)
-        active.clear()
-        for (entry in entries) {
-            entry.cancelled.set(true)
-            entry.abort()
-        }
-        synchronized(schedulerLock) {
-            scheduler?.shutdownNow()
-            scheduler = null
-        }
-        executor.shutdownNow()
-        releaseRef()
-    }
-}
-
-private class LimitedInputStream(
-    private val inner: InputStream,
-    private var remaining: Long,
-) : InputStream() {
-    override fun read(): Int {
-        if (remaining <= 0L) return -1
-        val b = inner.read()
-        if (b < 0) throw IOException("truncated response body")
-        remaining -= 1
-        return b
-    }
-
-    override fun read(b: ByteArray, off: Int, len: Int): Int {
-        if (remaining <= 0L) return -1
-        val n = inner.read(b, off, minOf(len.toLong(), remaining).toInt())
-        if (n < 0) throw IOException("truncated response body")
-        remaining -= n
-        return n
-    }
-}
-
-private class ChunkedInputStream(private val inner: BufferedInputStream) : InputStream() {
-    private var chunkLeft = 0
-    private var eof = false
-
-    private fun readLine(): String {
-        val line = ByteArrayOutputStream()
-        while (true) {
-            val b = inner.read()
-            if (b < 0) throw IOException("truncated chunked body")
-            if (b == '\n'.code) break
-            if (b != '\r'.code) line.write(b)
-        }
-        return line.toString("ISO-8859-1")
-    }
-
-    private fun nextChunk(): Boolean {
-        val sizeText = readLine().substringBefore(';').trim()
-        val size = sizeText.toIntOrNull(16) ?: throw IOException("invalid chunk size")
-        if (size == 0) {
-            eof = true
-            return false
-        }
-        chunkLeft = size
-        return true
-    }
-
-    override fun read(): Int {
-        val one = ByteArray(1)
-        val n = read(one, 0, 1)
-        return if (n < 0) -1 else one[0].toInt() and 0xFF
-    }
-
-    override fun read(b: ByteArray, off: Int, len: Int): Int {
-        if (eof) return -1
-        if (chunkLeft == 0 && !nextChunk()) return -1
-        val n = inner.read(b, off, minOf(len, chunkLeft))
-        if (n < 0) throw IOException("truncated chunk")
-        chunkLeft -= n
-        if (chunkLeft == 0) readLine()
-        return n
-    }
-}

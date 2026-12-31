@@ -11,14 +11,96 @@ use std::path::Path;
 use std::rc::Rc;
 use std::task::Poll;
 
+/// Classification of a network, HTTP, transfer, or WebSocket failure shared across all hosts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    Timeout,
+    NoConnection,
+    NameNotFound,
+    Tls,
+    RefusedByGrant,
+    Cancelled,
+    HttpStatus,
+    InvalidInput,
+    Protocol,
+    Other,
+}
+
+impl ErrorKind {
+    pub(crate) fn from_wire(code: u8) -> Self {
+        match code {
+            abi::net_error_kind::TIMEOUT => Self::Timeout,
+            abi::net_error_kind::NO_CONNECTION => Self::NoConnection,
+            abi::net_error_kind::NAME_NOT_FOUND => Self::NameNotFound,
+            abi::net_error_kind::TLS => Self::Tls,
+            abi::net_error_kind::REFUSED_BY_GRANT => Self::RefusedByGrant,
+            abi::net_error_kind::CANCELLED => Self::Cancelled,
+            abi::net_error_kind::HTTP_STATUS => Self::HttpStatus,
+            abi::net_error_kind::INVALID_INPUT => Self::InvalidInput,
+            abi::net_error_kind::PROTOCOL => Self::Protocol,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Foreground HTTP upload or download progress sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// True for request body upload progress, false for response download progress.
+    pub upload: bool,
+    pub bytes_done: u64,
+    pub bytes_total: Option<u64>,
+}
+
 /// Why an HTTP request or transfer failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
+    pub(crate) kind: ErrorKind,
     pub(crate) code: &'static str,
+    pub(crate) status: Option<u16>,
+    pub(crate) headers: Vec<(String, String)>,
     pub(crate) message: String,
 }
 
 impl Error {
+    pub(crate) fn new(kind: ErrorKind, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            code,
+            status: None,
+            headers: Vec::new(),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn from_wire(kind_code: u8, message: String) -> Self {
+        let kind = ErrorKind::from_wire(kind_code);
+        Self::new(kind, "E_NETWORK", message)
+    }
+
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    pub fn status(&self) -> Option<u16> {
+        self.status
+    }
+
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -52,6 +134,7 @@ pub struct Request {
     headers: Vec<(String, String)>,
     body: RequestBody,
     pub(crate) timeout: Timeout,
+    progress: Option<Box<dyn FnMut(Progress)>>,
     is_json: bool,
     json_error: Option<json::Error>,
 }
@@ -63,6 +146,7 @@ pub fn request(method: impl Into<String>, url: impl Into<String>) -> Request {
         headers: Vec::new(),
         body: RequestBody::None,
         timeout: Timeout::Idle,
+        progress: None,
         is_json: false,
         json_error: None,
     }
@@ -140,11 +224,7 @@ impl StreamReply {
         let res = poll_fn(|cx| {
             runtime::current(|rt| rt.poll_http_chunk(self.request_id, &self.state, cx))
         })
-        .await
-        .map_err(|message| Error {
-            code: "E_NETWORK",
-            message,
-        });
+        .await;
         match &res {
             Ok(None) | Err(_) => self.finished = true,
             Ok(Some(_)) => {}
@@ -157,10 +237,14 @@ impl StreamReply {
         let Some(first) = self.chunk().await? else {
             return Ok(Vec::new());
         };
-        // Fast path: single-chunk replies (already complete in the first turn) avoid copying.
-        if self.state.borrow().done && self.state.borrow().chunks.is_empty() {
-            self.finished = true;
-            return Ok(first);
+        // Fast path: single-chunk replies (already complete without error in the first turn) avoid copying.
+        {
+            let st = self.state.borrow();
+            if st.done && st.chunks.is_empty() && st.error.is_none() {
+                drop(st);
+                self.finished = true;
+                return Ok(first);
+            }
         }
         let mut out = first;
         while let Some(part) = self.chunk().await? {
@@ -172,10 +256,8 @@ impl StreamReply {
     /// Collects all remaining body chunks as UTF-8 text.
     pub async fn text(self) -> Result<String, Error> {
         let bytes = self.bytes().await?;
-        String::from_utf8(bytes).map_err(|e| Error {
-            code: "E_UTF8",
-            message: e.to_string(),
-        })
+        String::from_utf8(bytes)
+            .map_err(|e| Error::new(ErrorKind::Protocol, "E_UTF8", e.to_string()))
     }
 }
 
@@ -246,12 +328,7 @@ pub fn body_channel_len(length: u64) -> (BodySender, BodyStream) {
 impl BodySender {
     /// Sends the next chunk of the request body, waiting for transport demand when needed.
     pub async fn send(&self, chunk: impl Into<Vec<u8>>) -> Result<(), Error> {
-        runtime::Runtime::upload_send(&self.state, chunk.into())
-            .await
-            .map_err(|message| Error {
-                code: "E_NETWORK",
-                message,
-            })
+        runtime::Runtime::upload_send(&self.state, chunk.into()).await
     }
 
     /// Finishes the request body stream cleanly (EOF).
@@ -337,14 +414,31 @@ impl Request {
         self
     }
 
+    /// Registers a foreground upload/download progress callback for `send`, `open`, or `save_to_file`.
+    pub fn on_progress(mut self, callback: impl FnMut(Progress) + 'static) -> Self {
+        self.progress = Some(Box::new(callback));
+        self
+    }
+
     fn prepare(
         mut self,
-    ) -> Result<(String, String, Vec<(String, String)>, OpenBody, Timeout), Error> {
+    ) -> Result<
+        (
+            String,
+            String,
+            Vec<(String, String)>,
+            OpenBody,
+            Timeout,
+            Option<Box<dyn FnMut(Progress)>>,
+        ),
+        Error,
+    > {
         if let Some(err) = self.json_error {
-            return Err(Error {
-                code: "E_JSON",
-                message: err.to_string(),
-            });
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "E_JSON",
+                err.to_string(),
+            ));
         }
         if self.is_json
             && !self
@@ -369,15 +463,39 @@ impl Request {
                 length,
             },
         };
-        Ok((self.method, self.url, self.headers, body, self.timeout))
+        Ok((
+            self.method,
+            self.url,
+            self.headers,
+            body,
+            self.timeout,
+            self.progress,
+        ))
     }
 
     /// Sends the request and returns a [`StreamReply`] as soon as status and headers arrive.
     pub async fn open(self) -> Result<StreamReply, Error> {
-        let (method, url, headers, body, timeout) = self.prepare()?;
+        let (method, url, headers, body, timeout, progress) = self.prepare()?;
         let (request_id, state) = runtime::current(|rt| {
-            rt.http_open(method, url, headers, body, OpenResponse::Stream, timeout)
+            rt.http_open(
+                method,
+                url,
+                headers,
+                body,
+                OpenResponse::Stream,
+                timeout,
+                progress,
+            )
         });
+        struct CancelGuard(Option<u64>);
+        impl Drop for CancelGuard {
+            fn drop(&mut self) {
+                if let Some(id) = self.0.take() {
+                    runtime::try_current(|rt| rt.http_cancel(id));
+                }
+            }
+        }
+        let mut guard = CancelGuard(Some(request_id));
         let (status, reply_headers) = poll_fn(|cx| {
             let mut st = state.borrow_mut();
             if let Some(head) = st.head.take() {
@@ -387,11 +505,8 @@ impl Request {
                 Poll::Pending
             }
         })
-        .await
-        .map_err(|message| Error {
-            code: "E_NETWORK",
-            message,
-        })?;
+        .await?;
+        guard.0 = None;
         Ok(StreamReply {
             status,
             headers: reply_headers,
@@ -417,12 +532,22 @@ impl Request {
     /// Sends the request and writes a 2xx response body straight into a staged file published at
     /// `path` on completion, without passing body bytes through the library.
     pub async fn save_to_file(self, path: impl AsRef<Path>) -> Result<FileReply, Error> {
-        let (method, url, headers, body, timeout) = self.prepare()?;
+        let (method, url, headers, body, timeout, progress) = self.prepare()?;
         let dest = OpenResponse::File {
             path: path.as_ref().to_string_lossy().into_owned(),
         };
-        let (_, state) =
-            runtime::current(|rt| rt.http_open(method, url, headers, body, dest, timeout));
+        let (request_id, state) = runtime::current(|rt| {
+            rt.http_open(method, url, headers, body, dest, timeout, progress)
+        });
+        struct CancelGuard(Option<u64>);
+        impl Drop for CancelGuard {
+            fn drop(&mut self) {
+                if let Some(id) = self.0.take() {
+                    runtime::try_current(|rt| rt.http_cancel(id));
+                }
+            }
+        }
+        let mut guard = CancelGuard(Some(request_id));
         let (status, reply_headers) = poll_fn(|cx| {
             let mut st = state.borrow_mut();
             if let Some(head) = st.head.take() {
@@ -432,27 +557,26 @@ impl Request {
                 Poll::Pending
             }
         })
-        .await
-        .map_err(|message| Error {
-            code: "E_NETWORK",
-            message,
-        })?;
+        .await?;
         let bytes_written = poll_fn(|cx| {
             let mut st = state.borrow_mut();
             if let Some(written) = st.file_done {
                 Poll::Ready(Ok(written))
             } else if let Some(err) = st.error.take() {
                 Poll::Ready(Err(err))
+            } else if st.done {
+                Poll::Ready(Err(Error::new(
+                    ErrorKind::Protocol,
+                    "E_PROTOCOL",
+                    "file download ended without completion status",
+                )))
             } else {
                 st.file_waker = Some(cx.waker().clone());
                 Poll::Pending
             }
         })
-        .await
-        .map_err(|message| Error {
-            code: "E_NETWORK",
-            message,
-        })?;
+        .await?;
+        guard.0 = None;
         Ok(FileReply {
             status,
             headers: reply_headers,
@@ -490,6 +614,17 @@ pub struct TransferInfo {
     pub bytes_total: Option<u64>,
     pub status: Option<u16>,
     pub error: Option<String>,
+    pub response_headers: Vec<(String, String)>,
+    pub response_body: Option<Vec<u8>>,
+}
+
+impl TransferInfo {
+    pub fn response_header(&self, name: &str) -> Option<&str> {
+        self.response_headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
 }
 
 /// Live progress or completion event delivered for a background HTTP transfer.
@@ -504,6 +639,8 @@ pub enum TransferEvent {
         id: String,
         status: u16,
         bytes_done: u64,
+        response_headers: Vec<(String, String)>,
+        response_body: Option<Vec<u8>>,
     },
     Failed {
         id: String,
@@ -515,6 +652,7 @@ pub enum TransferEvent {
 }
 
 impl TransferEvent {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_wire(
         id: String,
         kind: u8,
@@ -522,6 +660,8 @@ impl TransferEvent {
         bytes_total: Option<u64>,
         status: Option<u16>,
         error: Option<String>,
+        response_headers: Vec<(String, String)>,
+        response_body: Option<Vec<u8>>,
     ) -> Option<Self> {
         match kind {
             abi::transfer_event::PROGRESS => Some(Self::Progress {
@@ -533,6 +673,8 @@ impl TransferEvent {
                 id,
                 status: status.unwrap_or(200),
                 bytes_done,
+                response_headers,
+                response_body,
             }),
             abi::transfer_event::FAILED => Some(Self::Failed {
                 id,
@@ -552,6 +694,7 @@ pub struct TransferBuilder {
     url: String,
     headers: Vec<(String, String)>,
     file_path: String,
+    user_initiated: Option<(String, Option<String>)>,
 }
 
 /// Starts building a background file download (`GET` by default) to `file_path`.
@@ -563,6 +706,7 @@ pub fn background_download(url: impl Into<String>, file_path: impl AsRef<Path>) 
         url: url.into(),
         headers: Vec::new(),
         file_path: file_path.as_ref().to_string_lossy().into_owned(),
+        user_initiated: None,
     }
 }
 
@@ -575,6 +719,7 @@ pub fn background_upload(url: impl Into<String>, file_path: impl AsRef<Path>) ->
         url: url.into(),
         headers: Vec::new(),
         file_path: file_path.as_ref().to_string_lossy().into_owned(),
+        user_initiated: None,
     }
 }
 
@@ -599,6 +744,23 @@ impl TransferBuilder {
         self.header("Authorization", format!("Bearer {}", token.as_ref()))
     }
 
+    /// Requests a user-initiated data transfer job with a progress notification on Android API 34+
+    /// (ignored where the host OS schedules background transfers without a notification).
+    pub fn user_initiated(mut self, title: impl Into<String>) -> Self {
+        self.user_initiated = Some((title.into(), None));
+        self
+    }
+
+    /// Like [`Self::user_initiated`], with an optional notification body text.
+    pub fn user_initiated_with(
+        mut self,
+        title: impl Into<String>,
+        body: impl Into<String>,
+    ) -> Self {
+        self.user_initiated = Some((title.into(), Some(body.into())));
+        self
+    }
+
     /// Starts and persists the background transfer with the host daemon.
     pub async fn start(self) -> Result<TransferInfo, Error> {
         let headers = self
@@ -606,11 +768,19 @@ impl TransferBuilder {
             .into_iter()
             .map(|(k, v)| Value::List(vec![Value::Text(k), Value::Text(v)]))
             .collect();
+        let notif = match self.user_initiated {
+            Some((title, body)) => Value::Option(Some(Box::new(Value::List(vec![
+                Value::Text(title),
+                Value::Option(body.map(|b| Box::new(Value::Text(b)))),
+            ])))),
+            None => Value::Option(None),
+        };
         let extra = Value::List(vec![
             Value::Text(self.method),
             Value::Text(self.url),
             Value::List(headers),
             Value::Text(self.file_path),
+            notif,
         ]);
         let val = runtime::current(|rt| rt.transfer_op(self.action, self.id, extra))
             .await
@@ -620,16 +790,17 @@ impl TransferBuilder {
 }
 
 fn map_transfer_err(e: crate::Error) -> Error {
-    let code = match e.code.as_str() {
-        "E_UNSUPPORTED" => "E_UNSUPPORTED",
-        "E_NETWORK" => "E_NETWORK",
-        "E_DENIED" => "E_DENIED",
-        _ => "E_TRANSFER",
+    let (kind, code) = match e.code.as_str() {
+        "E_ALREADY_RUNNING" => (ErrorKind::InvalidInput, "E_ALREADY_RUNNING"),
+        "E_UNSUPPORTED" => (ErrorKind::Other, "E_UNSUPPORTED"),
+        "E_NETWORK" => (ErrorKind::NoConnection, "E_NETWORK"),
+        "E_DENIED" => (ErrorKind::RefusedByGrant, "E_DENIED"),
+        "E_INVALID" => (ErrorKind::InvalidInput, "E_INVALID"),
+        "E_CANCELLED" => (ErrorKind::Cancelled, "E_CANCELLED"),
+        "E_TIMEOUT" => (ErrorKind::Timeout, "E_TIMEOUT"),
+        _ => (ErrorKind::Other, "E_TRANSFER"),
     };
-    Error {
-        code,
-        message: e.message,
-    }
+    Error::new(kind, code, e.message)
 }
 
 /// Lists active and recently finished background transfers persisted by this app across launches.
@@ -640,10 +811,11 @@ pub async fn background_transfers() -> Result<Vec<TransferInfo>, Error> {
     .await
     .map_err(map_transfer_err)?;
     let Value::List(rows) = val else {
-        return Err(Error {
-            code: "E_PROTOCOL",
-            message: "invalid background transfer list reply".into(),
-        });
+        return Err(Error::new(
+            ErrorKind::Protocol,
+            "E_PROTOCOL",
+            "invalid background transfer list reply",
+        ));
     };
     rows.into_iter().map(decode_transfer_info).collect()
 }
@@ -658,10 +830,11 @@ pub async fn background_transfer(id: &str) -> Result<Option<TransferInfo>, Error
     match val {
         Value::Option(None) => Ok(None),
         Value::Option(Some(inner)) => Ok(Some(decode_transfer_info(*inner)?)),
-        _ => Err(Error {
-            code: "E_PROTOCOL",
-            message: "invalid background transfer status reply".into(),
-        }),
+        _ => Err(Error::new(
+            ErrorKind::Protocol,
+            "E_PROTOCOL",
+            "invalid background transfer status reply",
+        )),
     }
 }
 
@@ -674,10 +847,29 @@ pub async fn cancel_background_transfer(id: &str) -> Result<bool, Error> {
     .map_err(map_transfer_err)?;
     match val {
         Value::Bool(b) => Ok(b),
-        _ => Err(Error {
-            code: "E_PROTOCOL",
-            message: "invalid background transfer cancel reply".into(),
-        }),
+        _ => Err(Error::new(
+            ErrorKind::Protocol,
+            "E_PROTOCOL",
+            "invalid background transfer cancel reply",
+        )),
+    }
+}
+
+/// Removes a finished background transfer record and its persisted upload reply by `id`.
+/// Returns `false` if no finished record with `id` exists.
+pub async fn forget_background_transfer(id: &str) -> Result<bool, Error> {
+    let val = runtime::current(|rt| {
+        rt.transfer_op(abi::transfer_action::FORGET, id.to_owned(), Value::Unit)
+    })
+    .await
+    .map_err(map_transfer_err)?;
+    match val {
+        Value::Bool(b) => Ok(b),
+        _ => Err(Error::new(
+            ErrorKind::Protocol,
+            "E_PROTOCOL",
+            "invalid background transfer forget reply",
+        )),
     }
 }
 
@@ -706,17 +898,75 @@ impl Drop for TransferEvents {
     }
 }
 
+pub(crate) fn decode_b64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u32;
+    for b in input.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1u32 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
 fn decode_transfer_info(val: Value) -> Result<TransferInfo, Error> {
-    let bad = || Error {
-        code: "E_PROTOCOL",
-        message: "invalid background transfer info".into(),
+    let bad = || {
+        Error::new(
+            ErrorKind::Protocol,
+            "E_PROTOCOL",
+            "invalid background transfer info",
+        )
     };
     let Value::List(mut items) = val else {
         return Err(bad());
     };
-    if items.len() != 9 {
+    if items.len() != 11 {
         return Err(bad());
     }
+    let response_body = match items.pop() {
+        Some(Value::Option(Some(v))) => {
+            let b64 = v.text().ok_or_else(bad)?;
+            Some(decode_b64(b64).ok_or_else(bad)?)
+        }
+        Some(Value::Option(None)) => None,
+        _ => return Err(bad()),
+    };
+    let response_headers = match items.pop() {
+        Some(Value::List(raw)) => {
+            let mut hdrs = Vec::with_capacity(raw.len());
+            for pair in raw {
+                let Value::List(mut pair) = pair else {
+                    return Err(bad());
+                };
+                if pair.len() != 2 {
+                    return Err(bad());
+                }
+                let Value::Text(v) = pair.pop().ok_or_else(bad)? else {
+                    return Err(bad());
+                };
+                let Value::Text(k) = pair.pop().ok_or_else(bad)? else {
+                    return Err(bad());
+                };
+                hdrs.push((k, v));
+            }
+            hdrs
+        }
+        _ => return Err(bad()),
+    };
     let error = match items.pop() {
         Some(Value::Option(Some(v))) => Some(v.text().ok_or_else(bad)?.to_owned()),
         Some(Value::Option(None)) => None,
@@ -778,6 +1028,8 @@ fn decode_transfer_info(val: Value) -> Result<TransferInfo, Error> {
         bytes_total,
         status,
         error,
+        response_headers,
+        response_body,
     })
 }
 

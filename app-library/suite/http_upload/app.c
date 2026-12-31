@@ -102,14 +102,14 @@ static void on_event(void *raw, exact_runtime *rt, int kind, exact_val_r *r, uin
         } else if (st->op == 2 && req == st->wait_req && st->wait_call) {
             st->op = 3; st->wait_req = ++st->next_req;
             exact_buf b; exact_buf_init(&b);
-            exact_val_w_list(&b, 9u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
+            exact_val_w_list(&b, 10u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
             exact_val_w_f64(&b, (double)st->wait_call); exact_val_w_f64(&b, st->wait_req);
             exact_val_w_cstr(&b, "PUT"); exact_val_w_cstr(&b, "https://api.example.test/file-up");
             exact_val_w_list(&b, 0u);
             exact_val_w_list(&b, 4u); exact_val_w_f64(&b, (double)EXACT_HTTP_BODY_FILE);
             exact_val_w_cstr(&b, "up.txt"); exact_val_w_f64(&b, 0.0); exact_val_w_none(&b);
             exact_val_w_list(&b, 1u); exact_val_w_f64(&b, (double)EXACT_HTTP_RESPONSE_STREAM);
-            exact_val_w_none(&b);
+            exact_val_w_none(&b); exact_val_w_bool(&b, false);
             exact_work_raw(rt, st->wait_call, &b, NULL, 0u, false, NULL);
             exact_buf_free(&b);
         } else if (st->op == 6 && req == st->wait_req && st->wait_call) {
@@ -125,12 +125,12 @@ static void on_event(void *raw, exact_runtime *rt, int kind, exact_val_r *r, uin
                 free(msg);
             }
         }
-    } else if (kind == EXACT_HTTP_FAILED && fields == 3u) {
-        double req = 0; exact_str why = {0};
-        if (!exact_val_r_f64(r, &req) || !exact_val_r_str(r, &why)) return;
+    } else if (kind == EXACT_HTTP_FAILED && fields == 4u) {
+        uint64_t req = 0; exact_http_error err = {0};
+        if (!exact_http_read_failed_event(r, &req, &err)) return;
         exact_call *call = st->wait_call ? exact_call_by_id(rt, st->wait_call) : NULL;
         st->wait_call = 0u;
-        if (call) exact_fail_str(call, exact_str_lit("E_NETWORK"), why);
+        if (call) exact_fail_str(call, exact_str_lit("E_NETWORK"), err.message);
     }
 }
 
@@ -145,13 +145,13 @@ static void uploadOp(App *app, exact_call *call, exact_str op) {
     exact_buf b; exact_buf_init(&b);
     if (exact_str_eq_cstr(op, "stream")) {
         app->op = 1; app->stream_step = 0;
-        exact_val_w_list(&b, 9u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
+        exact_val_w_list(&b, 10u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
         exact_val_w_f64(&b, (double)app->wait_call); exact_val_w_f64(&b, app->wait_req);
         exact_val_w_cstr(&b, "POST"); exact_val_w_cstr(&b, "https://api.example.test/stream-up");
         exact_val_w_list(&b, 0u);
         exact_val_w_list(&b, 2u); exact_val_w_f64(&b, (double)EXACT_HTTP_BODY_STREAM); exact_val_w_none(&b);
         exact_val_w_list(&b, 1u); exact_val_w_f64(&b, (double)EXACT_HTTP_RESPONSE_STREAM);
-        exact_val_w_none(&b);
+        exact_val_w_none(&b); exact_val_w_bool(&b, false);
         exact_work_raw(rt, app->wait_call, &b, NULL, 0u, false, NULL);
     } else if (exact_str_eq_cstr(op, "file")) {
         app->op = 2;
@@ -164,24 +164,24 @@ static void uploadOp(App *app, exact_call *call, exact_str op) {
         exact_buf_free(&sfx);
     } else if (exact_str_eq_cstr(op, "range")) {
         app->op = 4;
-        exact_val_w_list(&b, 9u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
+        exact_val_w_list(&b, 10u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
         exact_val_w_f64(&b, (double)app->wait_call); exact_val_w_f64(&b, app->wait_req);
         exact_val_w_cstr(&b, "PUT"); exact_val_w_cstr(&b, "https://api.example.test/range-up");
         exact_val_w_list(&b, 0u);
         exact_val_w_list(&b, 4u); exact_val_w_f64(&b, (double)EXACT_HTTP_BODY_FILE);
         exact_val_w_cstr(&b, "up.txt"); exact_val_w_f64(&b, 5.0); exact_val_w_some(&b); exact_val_w_f64(&b, 6.0);
         exact_val_w_list(&b, 1u); exact_val_w_f64(&b, (double)EXACT_HTTP_RESPONSE_STREAM);
-        exact_val_w_none(&b);
+        exact_val_w_none(&b); exact_val_w_bool(&b, false);
         exact_work_raw(rt, app->wait_call, &b, NULL, 0u, false, NULL);
     } else {
         app->op = 5;
-        exact_val_w_list(&b, 9u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
+        exact_val_w_list(&b, 10u); exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
         exact_val_w_f64(&b, (double)app->wait_call); exact_val_w_f64(&b, app->wait_req);
         exact_val_w_cstr(&b, "GET"); exact_val_w_cstr(&b, "https://api.example.test/download");
         exact_val_w_list(&b, 0u);
         exact_val_w_list(&b, 1u); exact_val_w_f64(&b, (double)EXACT_HTTP_BODY_NONE);
         exact_val_w_list(&b, 2u); exact_val_w_f64(&b, (double)EXACT_HTTP_RESPONSE_FILE); exact_val_w_cstr(&b, "saved.txt");
-        exact_val_w_none(&b);
+        exact_val_w_none(&b); exact_val_w_bool(&b, false);
         exact_work_raw(rt, app->wait_call, &b, NULL, 0u, false, NULL);
     }
     exact_buf_free(&b);

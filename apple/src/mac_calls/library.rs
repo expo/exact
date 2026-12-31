@@ -14,7 +14,6 @@ use std::sync::Arc;
 struct AppleHttpInstall {
     hooks: crate::library_http::Hooks,
     data_dir: Option<std::path::PathBuf>,
-    caches_dir: Option<String>,
 }
 
 pub(super) struct Libraries {
@@ -179,8 +178,12 @@ impl Libraries {
                         .and_then(|i| i.data_dir.as_ref().map(|d| d.join("private")));
                     let transfers = installed.as_ref().and_then(|i| {
                         let th = i.hooks.transfers?;
-                        let store_dir = i.caches_dir.as_deref().unwrap_or("");
-                        crate::library_http::AppleTransferBackend::open(th, "", store_dir)
+                        let store_dir = i
+                            .data_dir
+                            .as_ref()
+                            .map(|d| d.join("exact-transfers").to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        crate::library_http::AppleTransferBackend::open(th, "", &store_dir)
                             .ok()
                             .map(|b| b as Arc<dyn exact_service_http::BackgroundTransferBackend>)
                     });
@@ -319,8 +322,12 @@ impl Libraries {
                         .and_then(|i| i.data_dir.as_ref().map(|d| d.join("private")));
                     let transfers = installed.as_ref().and_then(|i| {
                         let th = i.hooks.transfers?;
-                        let store_dir = i.caches_dir.as_deref().unwrap_or("");
-                        crate::library_http::AppleTransferBackend::open(th, "", store_dir)
+                        let store_dir = i
+                            .data_dir
+                            .as_ref()
+                            .map(|d| d.join("exact-transfers").to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        crate::library_http::AppleTransferBackend::open(th, "", &store_dir)
                             .ok()
                             .map(|b| b as Arc<dyn exact_service_http::BackgroundTransferBackend>)
                     });
@@ -349,12 +356,11 @@ impl Libraries {
         &self,
         hooks: crate::library_http::Hooks,
         data_dir: Option<String>,
-        caches_dir: Option<String>,
+        _caches_dir: Option<String>,
     ) {
         let _ = self.http.set(AppleHttpInstall {
             hooks,
             data_dir: data_dir.map(std::path::PathBuf::from),
-            caches_dir,
         });
     }
 

@@ -15,6 +15,7 @@ pub struct ServicesNeed {
     pub files: bool,
     pub background: bool,
     pub sockets: bool,
+    pub transfers: bool,
 }
 
 impl ServicesNeed {
@@ -26,9 +27,7 @@ impl ServicesNeed {
     }
 }
 
-/// Strips `//` line comments, `/* ... */` block comments, and quoted string/char literals from
-/// compiled source code so comments and diagnostic messages never trigger false positives.
-pub(crate) fn strip_comments_and_strings(source: &str) -> String {
+fn strip_comments_and_strings_for(source: &str, nested_block_comments: bool) -> String {
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut i = 0;
@@ -45,7 +44,7 @@ pub(crate) fn strip_comments_and_strings(source: &str) -> String {
                 i += 2;
                 let mut depth = 1usize;
                 while i + 1 < bytes.len() && depth > 0 {
-                    if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    if nested_block_comments && bytes[i] == b'/' && bytes[i + 1] == b'*' {
                         depth += 1;
                         i += 2;
                     } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
@@ -59,13 +58,14 @@ pub(crate) fn strip_comments_and_strings(source: &str) -> String {
                 continue;
             }
         }
-        // Rust raw strings: r"...", r#"..."#, br"...", br#"..."#
+        // Rust raw strings: r"...", r#"..."#, br"...", br#"..."#, cr"...", cr#"..."#
         if bytes[i] == b'r'
             && i + 1 < bytes.len()
             && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#')
             && (i == 0
                 || !is_ident_byte(bytes[i - 1])
-                || (bytes[i - 1] == b'b' && (i == 1 || !is_ident_byte(bytes[i - 2]))))
+                || (matches!(bytes[i - 1], b'b' | b'c')
+                    && (i == 1 || !is_ident_byte(bytes[i - 2]))))
         {
             let mut hashes = 0usize;
             let mut j = i + 1;
@@ -89,6 +89,26 @@ pub(crate) fn strip_comments_and_strings(source: &str) -> String {
                 i = j;
                 continue;
             }
+        }
+        // Swift / Kotlin triple-quoted strings: """ ... """
+        if bytes[i] == b'"' && i + 2 < bytes.len() && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
+            i += 3;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                } else if i + 2 < bytes.len()
+                    && bytes[i] == b'"'
+                    && bytes[i + 1] == b'"'
+                    && bytes[i + 2] == b'"'
+                {
+                    i += 3;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
+            continue;
         }
         if bytes[i] == b'"' {
             i += 1;
@@ -168,7 +188,7 @@ fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
     for path in paths {
         if path.is_dir() {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if path != root || name == "src" {
+            if dir != root || name == "src" {
                 if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
                     collect_rust_sources(&path, root, out);
                 }
@@ -184,7 +204,43 @@ fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
         }
         if let Ok(text) = fs::read_to_string(&path) {
             out.push('\n');
-            out.push_str(&strip_comments_and_strings(&text));
+            out.push_str(&strip_comments_and_strings_for(&text, true));
+        }
+    }
+}
+
+fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if dir != root || name == "src" {
+                if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
+                    collect_c_sources(&path, root, out);
+                }
+            }
+            continue;
+        }
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if !matches!(ext, "c" | "h" | "cc" | "cpp" | "hpp") {
+            continue;
+        }
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if dir == root
+            && matches!(
+                name,
+                "app.c" | "app.cpp" | "exact_types.h" | "exact_types.hpp"
+            )
+        {
+            continue;
+        }
+        if let Ok(text) = fs::read_to_string(&path) {
+            out.push('\n');
+            out.push_str(&strip_comments_and_strings_for(&text, false));
         }
     }
 }
@@ -196,12 +252,15 @@ fn compiled_code_text(app: &Path) -> Option<String> {
     }
     let mut code = String::new();
     for (lang, entry) in entries {
+        let nested_block = !matches!(lang, Language::C | Language::Cpp);
         if let Ok(raw) = fs::read_to_string(&entry) {
             code.push('\n');
-            code.push_str(&strip_comments_and_strings(&raw));
+            code.push_str(&strip_comments_and_strings_for(&raw, nested_block));
         }
         if lang == Language::Rust {
             collect_rust_sources(app, app, &mut code);
+        } else if matches!(lang, Language::C | Language::Cpp) {
+            collect_c_sources(app, app, &mut code);
         }
     }
     Some(code)
@@ -224,7 +283,26 @@ fn uses_http_code(code: &str) -> bool {
             "http::background_transfers(",
             "http::background_transfer(",
             "http::cancel_background_transfer(",
+            "http::forget_background_transfer(",
             "http::transfer_events(",
+            "background_download(",
+            "background_upload(",
+            "background_transfers(",
+            "background_transfer(",
+            "cancel_background_transfer(",
+            "forget_background_transfer(",
+            "transfer_events(",
+            "exact_http_get(",
+            "exact_http_post(",
+            "exact_http_put(",
+            "exact_http_patch(",
+            "exact_http_delete(",
+            "exact_http_request(",
+            "exact_http_send(",
+            "exact_http_send_with_drop(",
+            "exact_http_spawn(",
+            "exact_transfer_forget(",
+            "exact::http::",
             "EXACT_SEND",
             "EXACT_HTTP_OPEN",
             "EXACT_TRANSFER",
@@ -264,10 +342,20 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "http::background_transfers(",
             "http::background_transfer(",
             "http::cancel_background_transfer(",
+            "http::forget_background_transfer(",
             "http::transfer_events(",
+            "background_download(",
+            "background_upload(",
+            "background_transfers(",
+            "background_transfer(",
+            "cancel_background_transfer(",
+            "forget_background_transfer(",
+            "transfer_events(",
+            "exact_transfer_forget(",
             "EXACT_TRANSFER",
             "EXACT_TRANSFER_START_DOWNLOAD",
             "EXACT_TRANSFER_START_UPLOAD",
+            "EXACT_TRANSFER_FORGET",
         ],
     )
 }
@@ -283,6 +371,7 @@ fn uses_tcp_udp_code(code: &str) -> bool {
             "TcpStream::",
             "UdpSocket::",
             "AF_INET",
+            "AF_INET6",
             "SOCK_STREAM",
             "SOCK_DGRAM",
         ],
@@ -498,6 +587,7 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
         files: uses_files_code(&code),
         background,
         sockets: uses_sockets_code(&code),
+        transfers: uses_background_transfer_code(&code),
     }
 }
 
@@ -707,5 +797,52 @@ mod tests {
         });
         check_service_grants(dir.path(), &bg_full, Some(Host::Ios)).unwrap();
         check_service_grants(dir.path(), &bg_full, Some(Host::Android)).unwrap();
+    }
+
+    #[test]
+    fn services_need_detects_transfers_ignores_non_src_dirs_and_handles_c_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = serde_json::json!({});
+
+        // Unrelated directory outside `src/` must not trigger service detection.
+        fs::create_dir_all(dir.path().join("other")).unwrap();
+        fs::write(
+            dir.path().join("other/unused.rs"),
+            "fn f() { let _ = exact_app::http::background_download(\"u\", \"p\"); }",
+        )
+        .unwrap();
+        fs::write(dir.path().join("app.rs"), "exact_app::export!(A: ping);\n").unwrap();
+        let need = services_need(dir.path(), &empty);
+        assert!(!need.transfers);
+
+        // Inside `src/`, background transfer calls set `need.transfers`.
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("src/dl.rs"),
+            "async fn f() { let _ = exact_app::http::forget_background_transfer(\"id\").await; }",
+        )
+        .unwrap();
+        let need = services_need(dir.path(), &empty);
+        assert!(need.transfers);
+
+        // C non-nested block comment: `/* /* */` ends at the first `*/`, so real code after it is seen.
+        let c_dir = tempfile::tempdir().unwrap();
+        fs::write(
+            c_dir.path().join("app.c"),
+            "/* /* */ void f(void) { exact_http_get(\"https://a.test\"); }\n",
+        )
+        .unwrap();
+        let err = check_service_grants(c_dir.path(), &empty, None).unwrap_err();
+        assert!(err.contains("net.fetch"), "{err}");
+
+        // Triple-quoted strings and Rust `cr#"..."#` strings are stripped.
+        assert!(
+            !strip_comments_and_strings_for("let s = cr#\"http::get(\"x\")\"#;", true)
+                .contains("http::get")
+        );
+        assert!(
+            !strip_comments_and_strings_for("let s = \"\"\"http::get(\"x\")\"\"\";", true)
+                .contains("http::get")
+        );
     }
 }

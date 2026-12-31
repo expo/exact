@@ -3,8 +3,7 @@
 //! Used directly by native hosts whose TLS/socket layer does not include a pull-based WebSocket
 //! framer (such as Linux GIO `GSocketClient`), and verified against RFC 6455 test vectors.
 
-use crate::WsOpened;
-use std::collections::VecDeque;
+use crate::{WsErrorKind, WsFailure, WsOpened};
 use url::Url;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -121,6 +120,21 @@ pub fn build_handshake_request(
     headers: &[(String, String)],
     protocols: &[String],
 ) -> Result<Vec<u8>, String> {
+    if client_key.bytes().any(|b| b == b'\r' || b == b'\n') {
+        return Err("invalid WebSocket key".into());
+    }
+    for p in protocols {
+        if p.bytes().any(|b| b == b'\r' || b == b'\n') {
+            return Err("invalid WebSocket subprotocol".into());
+        }
+    }
+    for (name, value) in headers {
+        if name.bytes().any(|b| b == b'\r' || b == b'\n' || b == b':')
+            || value.bytes().any(|b| b == b'\r' || b == b'\n')
+        {
+            return Err(format!("invalid WebSocket header {name:?}"));
+        }
+    }
     let parsed = Url::parse(url).map_err(|e| format!("bad WebSocket URL: {e}"))?;
     let host = parsed
         .host_str()
@@ -164,6 +178,49 @@ pub fn build_handshake_request(
     Ok(req.into_bytes())
 }
 
+/// Structured failure returned when parsing an HTTP/1.1 WebSocket upgrade response.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandshakeError {
+    /// Server answered with a non-101 HTTP status (e.g. 401, 403, 503); carries status and headers.
+    HttpRejected {
+        status: u16,
+        headers: Vec<(String, String)>,
+        message: String,
+    },
+    /// Malformed HTTP/1.1 response or RFC 6455 upgrade validation error.
+    Protocol(String),
+}
+
+impl HandshakeError {
+    pub fn into_ws_failure(self) -> WsFailure {
+        match self {
+            Self::HttpRejected {
+                status,
+                headers,
+                message,
+            } => WsFailure::http_status(status, headers, message),
+            Self::Protocol(message) => WsFailure::new(WsErrorKind::Protocol, message),
+        }
+    }
+}
+
+impl std::fmt::Display for HandshakeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HttpRejected { message, .. } | Self::Protocol(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for HandshakeError {}
+
+fn decode_http_field(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_owned(),
+        Err(_) => bytes.iter().map(|&b| char::from(b)).collect(),
+    }
+}
+
 /// Parse an HTTP/1.1 WebSocket upgrade response from the front of `buf`.
 ///
 /// Returns `Ok(None)` when the header block (`\r\n\r\n`) is incomplete.
@@ -172,49 +229,69 @@ pub fn parse_handshake_response(
     buf: &[u8],
     expected_key: &str,
     requested_protocols: &[String],
-) -> Result<Option<(usize, WsOpened)>, String> {
+) -> Result<Option<(usize, WsOpened)>, HandshakeError> {
     let end = buf.windows(4).position(|w| w == b"\r\n\r\n");
     let Some(header_end) = end else {
         if buf.len() > MAX_HANDSHAKE_BYTES {
-            return Err("WebSocket handshake response headers exceed 64 KiB".into());
+            return Err(HandshakeError::Protocol(
+                "WebSocket handshake response headers exceed 64 KiB".into(),
+            ));
         }
         return Ok(None);
     };
-    let consumed = header_end + 4;
-    let head = std::str::from_utf8(&buf[..header_end])
-        .map_err(|_| "WebSocket handshake response is not valid UTF-8".to_owned())?;
-    let mut lines = head.split("\r\n");
-    let status_line = lines
-        .next()
-        .ok_or_else(|| "empty WebSocket handshake response".to_owned())?;
-    let mut parts = status_line.splitn(3, ' ');
-    let version = parts.next().unwrap_or("");
-    let status = parts.next().unwrap_or("");
-    if !version.starts_with("HTTP/1.") {
-        return Err(format!(
-            "invalid HTTP version in WebSocket handshake: {version}"
+    if header_end > MAX_HANDSHAKE_BYTES {
+        return Err(HandshakeError::Protocol(
+            "WebSocket handshake response headers exceed 64 KiB".into(),
         ));
     }
-    if status != "101" {
-        return Err(format!("WebSocket handshake rejected with HTTP {status}"));
+    let consumed = header_end + 4;
+    let head_bytes = &buf[..header_end];
+    let mut lines = head_bytes
+        .split(|&b| b == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line));
+    let status_line_bytes = lines
+        .next()
+        .ok_or_else(|| HandshakeError::Protocol("empty WebSocket handshake response".into()))?;
+    let status_line = decode_http_field(status_line_bytes);
+    let mut parts = status_line.split_whitespace();
+    let version = parts.next().unwrap_or("");
+    let status_str = parts.next().unwrap_or("");
+    if version != "HTTP/1.1" {
+        return Err(HandshakeError::Protocol(format!(
+            "invalid HTTP version in WebSocket handshake: {version}"
+        )));
     }
+    let status_code = status_str.parse::<u16>().map_err(|_| {
+        HandshakeError::Protocol(format!(
+            "invalid HTTP status in WebSocket handshake: {status_str}"
+        ))
+    })?;
 
     let mut headers = Vec::new();
     let mut has_upgrade = false;
     let mut has_connection = false;
-    let mut got_accept = None;
-    let mut got_protocol = None;
+    let mut got_accept: Option<String> = None;
+    let mut got_protocol: Option<String> = None;
+    let mut got_extensions = false;
 
-    for line in lines {
-        if line.is_empty() {
+    for line_bytes in lines {
+        if line_bytes.is_empty() {
             continue;
         }
-        let Some((name, value)) = line.split_once(':') else {
-            return Err("malformed header in WebSocket handshake response".into());
+        let Some(colon) = line_bytes.iter().position(|&b| b == b':') else {
+            return Err(HandshakeError::Protocol(
+                "malformed header in WebSocket handshake response".into(),
+            ));
         };
+        let name = decode_http_field(&line_bytes[..colon]);
         let name = name.trim();
+        let value = decode_http_field(&line_bytes[colon + 1..]);
         let value = value.trim();
-        if name.eq_ignore_ascii_case("upgrade") && value.eq_ignore_ascii_case("websocket") {
+        if name.eq_ignore_ascii_case("upgrade")
+            && value
+                .split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("websocket"))
+        {
             has_upgrade = true;
         } else if name.eq_ignore_ascii_case("connection")
             && value
@@ -223,26 +300,54 @@ pub fn parse_handshake_response(
         {
             has_connection = true;
         } else if name.eq_ignore_ascii_case("sec-websocket-accept") {
+            if got_accept.is_some() {
+                return Err(HandshakeError::Protocol(
+                    "duplicate Sec-WebSocket-Accept header in WebSocket handshake".into(),
+                ));
+            }
             got_accept = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("sec-websocket-protocol") {
+            if got_protocol.is_some() {
+                return Err(HandshakeError::Protocol(
+                    "duplicate Sec-WebSocket-Protocol header in WebSocket handshake".into(),
+                ));
+            }
             got_protocol = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("sec-websocket-extensions") && !value.is_empty() {
+            got_extensions = true;
         }
         headers.push((name.to_owned(), value.to_owned()));
     }
 
+    if status_code != 101 {
+        return Err(HandshakeError::HttpRejected {
+            status: status_code,
+            headers,
+            message: format!("WebSocket handshake rejected with HTTP {status_code}"),
+        });
+    }
     if !has_upgrade || !has_connection {
-        return Err("WebSocket handshake missing Upgrade/Connection headers".into());
+        return Err(HandshakeError::Protocol(
+            "WebSocket handshake missing Upgrade/Connection headers".into(),
+        ));
+    }
+    if got_extensions {
+        return Err(HandshakeError::Protocol(
+            "server negotiated unrequested WebSocket extensions".into(),
+        ));
     }
     let expected_accept = accept_key(expected_key);
     if got_accept.as_deref() != Some(expected_accept.as_str()) {
-        return Err("WebSocket handshake Sec-WebSocket-Accept mismatch".into());
+        return Err(HandshakeError::Protocol(
+            "WebSocket handshake Sec-WebSocket-Accept mismatch".into(),
+        ));
     }
     let protocol = match got_protocol {
         Some(proto) => {
             if !requested_protocols.iter().any(|p| p == &proto) {
-                return Err(format!(
+                return Err(HandshakeError::Protocol(format!(
                     "server selected unrequested WebSocket subprotocol `{proto}`"
-                ));
+                )));
             }
             proto
         }
@@ -252,7 +357,15 @@ pub fn parse_handshake_response(
 }
 
 /// Encode a single masked client-to-server RFC 6455 frame (`FIN = 1`, `MASK = 1`).
+///
+/// Control frames (`OP_CLOSE`, `OP_PING`, `OP_PONG`) must be at most 125 bytes per RFC 6455 §5.5.
 pub fn encode_client_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
+    let is_control = (opcode & 0x08) != 0;
+    let payload = if is_control && payload.len() > 125 {
+        &payload[..125]
+    } else {
+        payload
+    };
     let len = payload.len();
     let header_len = if len <= 125 {
         6
@@ -322,7 +435,6 @@ pub struct FrameDecoder {
     pos: usize,
     frag_opcode: Option<u8>,
     frag_bytes: Vec<u8>,
-    ready: VecDeque<DecodedFrame>,
 }
 
 impl FrameDecoder {
@@ -333,6 +445,9 @@ impl FrameDecoder {
     pub fn push(&mut self, bytes: &[u8]) {
         if self.pos > 0 && self.pos == self.buf.len() {
             self.buf.clear();
+            if self.buf.capacity() > 256 * 1024 {
+                self.buf.shrink_to(64 * 1024);
+            }
             self.pos = 0;
         } else if self.pos >= 64 * 1024 {
             self.buf.drain(..self.pos);
@@ -348,12 +463,16 @@ impl FrameDecoder {
     /// Parse and return the next complete message or control frame, or `Ok(None)` if more bytes
     /// are needed. Returns `Err((close_code, reason))` on RFC 6455 protocol or UTF-8 violations.
     pub fn next_event(&mut self) -> Result<Option<DecodedFrame>, (u16, String)> {
-        if let Some(frame) = self.ready.pop_front() {
-            return Ok(Some(frame));
-        }
         loop {
             let slice = &self.buf[self.pos..];
             if slice.len() < 2 {
+                if self.pos > 0 && self.pos == self.buf.len() {
+                    self.buf.clear();
+                    if self.buf.capacity() > 256 * 1024 {
+                        self.buf.shrink_to(64 * 1024);
+                    }
+                    self.pos = 0;
+                }
                 return Ok(None);
             }
             let b0 = slice[0];
@@ -398,11 +517,13 @@ impl FrameDecoder {
             if is_control && (!fin || payload_len > 125) {
                 return Err((1002, "invalid WebSocket control frame".into()));
             }
-            if slice.len() < header_len.saturating_add(payload_len) {
+            let frame_total = header_len
+                .checked_add(payload_len)
+                .ok_or_else(|| (1009, "WebSocket frame length overflows usize".to_owned()))?;
+            if slice.len() < frame_total {
                 return Ok(None);
             }
-            let payload = &slice[header_len..header_len + payload_len];
-            let frame_total = header_len + payload_len;
+            let payload = &slice[header_len..frame_total];
 
             match opcode {
                 OP_PING => {

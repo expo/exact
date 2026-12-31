@@ -170,7 +170,8 @@ impl AppCode {
     ) -> Result<Self, String> {
         let file = expected.map(|sha| verify_file(path, sha)).transpose()?;
         let app = load_entry(path)?;
-        let mut opened = Self::open_linked(app, plan, http)?;
+        let app_identity = path.to_string_lossy().into_owned();
+        let mut opened = Self::open_linked_with_identity(app, plan, http, &app_identity)?;
         opened._file = file;
         Ok(opened)
     }
@@ -180,6 +181,16 @@ impl AppCode {
         app: &'static AppLibraries,
         plan: &Plan,
         http: bool,
+    ) -> Result<Self, String> {
+        let identity = format!("linked-{}", plan.app_id);
+        Self::open_linked_with_identity(app, plan, http, &identity)
+    }
+
+    fn open_linked_with_identity(
+        app: &'static AppLibraries,
+        plan: &Plan,
+        http: bool,
+        app_identity: &str,
     ) -> Result<Self, String> {
         let mailbox: Arc<Mutex<Weak<Mailbox>>> = Arc::default();
         let wake_target = mailbox.clone();
@@ -199,19 +210,24 @@ impl AppCode {
                     Arc::new(crate::library_http::open_client);
                 let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> =
                     Arc::new(crate::library_http::open_ws_client);
-                let transfers = crate::library_http::open_transfers(
-                    crate::library_http::default_transfer_dir(),
-                )
-                .ok();
+                let app_dir = crate::library_http::app_state_dir(app_identity);
+                let file_root = Some(app_dir.join("private"));
+                let transfer_root = app_dir.join("transfers");
                 // SAFETY: `app` points to static storage from `entry.c` or `AppLibraries::linked`.
                 unsafe {
                     libraries.install(app, &abi::Platform::NONE, |grants| {
+                        exact_library_session::sockets::SocketsBackend::validate_grants(grants)?;
+                        let transfers = crate::library_http::open_transfers_with_grants(
+                            transfer_root.clone(),
+                            grants,
+                        )
+                        .ok();
                         let (make_http, http_closes) =
                             exact_library_session::network::Network::new_with_options(
                                 grants,
                                 make_client.clone(),
-                                None,
-                                transfers.clone(),
+                                file_root.clone(),
+                                transfers,
                             )?;
                         let grants_owned = grants.to_owned();
                         let ws_maker = make_ws.clone();

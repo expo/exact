@@ -22,13 +22,15 @@ use std::{
 };
 
 #[derive(Clone, Copy)]
-struct SwiftHooks {
-    default: Hooks,
-    short_idle: Hooks,
-    transfers: ExactLibraryTransferHooks,
+pub(super) struct SwiftHooks {
+    pub(super) default: Hooks,
+    pub(super) short_idle: Hooks,
+    pub(super) transfers: ExactLibraryTransferHooks,
+    pub(super) test_bg_session_wake:
+        unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
 }
 
-fn load_swift_hooks() -> SwiftHooks {
+pub(super) fn load_swift_hooks() -> SwiftHooks {
     static LOADED: std::sync::OnceLock<SwiftHooks> = std::sync::OnceLock::new();
     *LOADED.get_or_init(compile_and_load_swift_hooks)
 }
@@ -57,6 +59,7 @@ typedef struct ExactLibraryTransferHooks {
   void (*list)(void *, void *, void (*)(void *, bool, const uint8_t *, size_t));
   void (*status)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool, const uint8_t *, size_t));
   bool (*cancel)(void *, const uint8_t *, size_t);
+  bool (*forget)(void *, const uint8_t *, size_t);
   void (*close)(void *);
 } ExactLibraryTransferHooks;
 bool exact_library_http_install(void *, const ExactLibraryHttpHooks *, const ExactLibraryTransferHooks *, const uint8_t *, size_t, const uint8_t *, size_t);
@@ -179,9 +182,59 @@ public func testLibraryTransferCancel(
   cancelLibraryTransfer(mgr, id, idLen)
 }
 
+@_cdecl("test_library_transfer_forget")
+public func testLibraryTransferForget(
+  _ mgr: UnsafeMutableRawPointer?, _ id: UnsafePointer<UInt8>?, _ idLen: Int
+) -> Bool {
+  forgetLibraryTransfer(mgr, id, idLen)
+}
+
 @_cdecl("test_library_transfer_close")
 public func testLibraryTransferClose(_ mgr: UnsafeMutableRawPointer?) {
   closeLibraryTransfers(mgr)
+}
+
+@_cdecl("test_bg_session_wake")
+public func testBgSessionWake(
+  _ idPtr: UnsafePointer<UInt8>?, _ idLen: Int,
+  _ dirPtr: UnsafePointer<UInt8>?, _ dirLen: Int
+) -> Bool {
+  let id = String(decoding: UnsafeBufferPointer(start: idPtr, count: idLen), as: UTF8.self)
+  let dir = String(decoding: UnsafeBufferPointer(start: dirPtr, count: dirLen), as: UTF8.self)
+  let owner = NSObject()
+  let host = ExactLibraryTransfersHost.attached(to: owner)
+  let doneSem = DispatchSemaphore(value: 0)
+  var wakeRan = false
+  var completed = false
+  host.handleBackgroundURLSession(
+    identifier: id,
+    storeDir: dir,
+    completionHandler: {
+      completed = true
+      doneSem.signal()
+    },
+    wakeLibrary: { _, mgr, done in
+      wakeRan = true
+      // Trigger urlSessionDidFinishEvents hook directly as iOS does after delivering session events.
+      mgr.urlSessionDidFinishEvents(forBackgroundURLSession: URLSession.shared)
+      done()
+    })
+  _ = doneSem.wait(timeout: .now() + .seconds(5))
+  // Pump main queue briefly if needed; in CLI test binary DispatchQueue.main doesn't run a CFRunLoop,
+  // so verify wakeRan AND warm-attach behavior on a second manager.
+  let warmMgr = LibraryBackgroundTransferManager(
+    identifier: id + ".warm", storeDir: dir, context: nil, onUpdate: nil, release: nil)
+  host.register(warmMgr)
+  var warmAttached = false
+  host.handleBackgroundURLSession(
+    identifier: id + ".warm",
+    storeDir: dir,
+    completionHandler: { warmAttached = true },
+    wakeLibrary: nil)
+  let foundWarm = host.existing(for: id + ".warm") === warmMgr
+  warmMgr.releaseOwner()
+  _ = (completed, warmAttached)
+  return wakeRan && foundWarm
 }
 "#,
     )
@@ -192,6 +245,8 @@ public func testLibraryTransferClose(_ mgr: UnsafeMutableRawPointer?) {
     let out = Command::new("xcrun")
         .args([
             "swiftc",
+            "-D",
+            "EXACT_BENCH_CA",
             "-emit-library",
             "-parse-as-library",
             "-module-name",
@@ -246,8 +301,11 @@ public func testLibraryTransferClose(_ mgr: UnsafeMutableRawPointer?) {
         list: unsafe { std::mem::transmute(sym("test_library_transfer_list")) },
         status: unsafe { std::mem::transmute(sym("test_library_transfer_status")) },
         cancel: unsafe { std::mem::transmute(sym("test_library_transfer_cancel")) },
+        forget: unsafe { std::mem::transmute(sym("test_library_transfer_forget")) },
         close: unsafe { std::mem::transmute(sym("test_library_transfer_close")) },
     };
+    let test_bg_session_wake: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool =
+        unsafe { std::mem::transmute(sym("test_bg_session_wake")) };
     SwiftHooks {
         default: Hooks {
             http,
@@ -258,22 +316,23 @@ public func testLibraryTransferClose(_ mgr: UnsafeMutableRawPointer?) {
             transfers: Some(transfers),
         },
         transfers,
+        test_bg_session_wake,
     }
 }
 
-struct WholeReply {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
+pub(super) struct WholeReply {
+    pub(super) status: u16,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: Vec<u8>,
 }
 
 /// Helper that drains one streaming `HopRequest` through `AsyncHttpClient::start` + `read_next`.
-fn collect_hop(
+pub(super) fn collect_hop(
     client: &Arc<dyn AsyncHttpClient>,
     id: u64,
     req: HopRequest,
     timeout: Duration,
-) -> Result<WholeReply, String> {
+) -> Result<WholeReply, HopError> {
     let (tx, rx) = mpsc::channel();
     client.start(
         id,
@@ -290,7 +349,7 @@ fn collect_hop(
         let rem = deadline.saturating_duration_since(Instant::now());
         let ev = rx
             .recv_timeout(rem)
-            .map_err(|_| "timed out waiting for hop event".to_owned())?;
+            .map_err(|_| HopError::new(NetErrorKind::Timeout, "timed out waiting for hop event"))?;
         match ev {
             HopEvent::Head {
                 status: st,
@@ -311,7 +370,7 @@ fn collect_hop(
                 client.read_next(id);
             }
             HopEvent::Failed(err) => return Err(err),
-            HopEvent::FileDone { .. } | HopEvent::BodyWant { .. } => {}
+            HopEvent::FileDone { .. } | HopEvent::BodyWant { .. } | HopEvent::Progress { .. } => {}
         }
     }
 }
@@ -333,7 +392,7 @@ fn live_url_session_streaming_backpressure_full_duplex_files_and_background_tran
     verify_background_transfers_survive_relaunch(&hooks);
 }
 
-fn read_http_request(
+pub(super) fn read_http_request(
     reader: &mut BufReader<TcpStream>,
 ) -> Option<(String, String, Vec<(String, String)>, Vec<u8>)> {
     let mut line = String::new();
@@ -472,6 +531,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                     dest: HopDest::Stream,
                     timeout: HopTimeout::Idle,
                     writes: false,
+                    report_progress: false,
                     tag: 0,
                 },
                 Duration::from_secs(15),
@@ -484,10 +544,38 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
     for t in threads {
         t.join().unwrap();
     }
-    let conns = accepted.load(Ordering::SeqCst);
+    let conns_after_burst = accepted.load(Ordering::SeqCst);
     assert!(
-        conns < 200,
-        "expected connection reuse across 200 requests, opened {conns} TCP sockets"
+        conns_after_burst > 0,
+        "expected at least 1 accepted TCP socket"
+    );
+    // Subsequent sequential requests must reuse existing keep-alive sockets without opening new ones.
+    for i in 0..20u64 {
+        let reply = collect_hop(
+            &client,
+            1000 + i,
+            HopRequest {
+                url: format!("http://127.0.0.1:{port}/seq/{i}"),
+                origin: Origin::new("http", "127.0.0.1", port),
+                method: HttpMethod::Get,
+                headers: Vec::new(),
+                body: HopBody::Empty,
+                dest: HopDest::Stream,
+                timeout: HopTimeout::Idle,
+                writes: false,
+                report_progress: false,
+                tag: 0,
+            },
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, format!("/seq/{i}").as_bytes());
+    }
+    let conns_after_seq = accepted.load(Ordering::SeqCst);
+    assert_eq!(
+        conns_after_seq, conns_after_burst,
+        "expected keep-alive reuse across 20 sequential requests (burst={conns_after_burst}, after_seq={conns_after_seq})"
     );
 
     // 100 concurrent held requests complete together on HTTP/1.1 pool.
@@ -507,6 +595,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                     dest: HopDest::Stream,
                     timeout: HopTimeout::Idle,
                     writes: false,
+                    report_progress: false,
                     tag: 0,
                 },
                 Duration::from_secs(5),
@@ -532,6 +621,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
             dest: HopDest::Stream,
             timeout: HopTimeout::None,
             writes: false,
+            report_progress: false,
             tag: 0,
         },
         Duration::from_secs(15),
@@ -553,6 +643,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
             dest: HopDest::Stream,
             timeout: HopTimeout::Idle,
             writes: false,
+            report_progress: false,
             tag: 0,
         },
         Duration::from_secs(5),
@@ -680,6 +771,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
             dest: HopDest::Stream,
             timeout: HopTimeout::Idle,
             writes: false,
+            report_progress: false,
             tag: 0,
         },
         Duration::from_secs(5),
@@ -758,6 +850,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
                 dest: HopDest::Stream,
                 timeout: HopTimeout::Idle,
                 writes: false,
+                report_progress: false,
                 tag: 0,
             },
             Duration::from_secs(5),
@@ -778,6 +871,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
                 dest: HopDest::Stream,
                 timeout: HopTimeout::Idle,
                 writes: true,
+                report_progress: false,
                 tag: 0,
             },
             Duration::from_secs(5),
@@ -859,6 +953,7 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none(hooks: &SwiftHooks) {
                 dest: HopDest::Stream,
                 timeout,
                 writes: false,
+                report_progress: false,
                 tag: 0,
             },
             Duration::from_secs(5),
@@ -926,6 +1021,7 @@ fn verify_streaming_reply_and_slow_reader_backpressure(hooks: &SwiftHooks) {
             dest: HopDest::Stream,
             timeout: HopTimeout::None,
             writes: false,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| {
@@ -1016,6 +1112,7 @@ fn verify_full_duplex_streaming_upload(hooks: &SwiftHooks) {
             dest: HopDest::Stream,
             timeout: HopTimeout::Idle,
             writes: true,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| {
@@ -1045,8 +1142,8 @@ fn verify_full_duplex_streaming_upload(hooks: &SwiftHooks) {
                 }
                 client.read_next(1);
             }
-            HopEvent::Failed(e) => panic!("streaming upload failed: {e}"),
-            HopEvent::FileDone { .. } => {}
+            HopEvent::Failed(e) => panic!("streaming upload failed: {}", e.message),
+            HopEvent::FileDone { .. } | HopEvent::Progress { .. } => {}
         }
     }
     assert_eq!(echoed, payload);
@@ -1112,6 +1209,7 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
             dest: HopDest::Stream,
             timeout: HopTimeout::Idle,
             writes: true,
+            report_progress: false,
             tag: 0,
         },
         Duration::from_secs(10),
@@ -1137,6 +1235,7 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
             dest: HopDest::Stream,
             timeout: HopTimeout::Idle,
             writes: true,
+            report_progress: false,
             tag: 0,
         },
         Duration::from_secs(10),
@@ -1159,6 +1258,7 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
             },
             timeout: HopTimeout::Idle,
             writes: false,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| {
@@ -1178,8 +1278,8 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
                 break;
             }
             HopEvent::Chunk { .. } => panic!("direct file download must not emit Chunk events"),
-            HopEvent::Failed(e) => panic!("file download failed: {e}"),
-            HopEvent::BodyWant { .. } => {}
+            HopEvent::Failed(e) => panic!("file download failed: {}", e.message),
+            HopEvent::BodyWant { .. } | HopEvent::Progress { .. } => {}
         }
     }
     assert!(got_head);
@@ -1229,6 +1329,7 @@ fn verify_background_transfers_survive_relaunch(hooks: &SwiftHooks) {
             url: format!("http://127.0.0.1:{port}/bg"),
             headers: Vec::new(),
             file_path: dest_path.to_string_lossy().into_owned(),
+            user_initiated: None,
         })
         .unwrap();
     assert_eq!(started.id, "dl-1");

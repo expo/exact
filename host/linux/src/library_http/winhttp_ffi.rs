@@ -1,6 +1,7 @@
-//! WinHTTP FFI declarations, proxy discovery, header queries, and string helpers (LLP 1279,
-//! step 2 & step 5b).
+//! WinHTTP FFI declarations, proxy discovery, error classification, header queries, and string
+//! helpers (LLP 1279, step 2 & step 5b).
 
+use exact_service_http::{HopError, NetErrorKind};
 use std::{ffi::c_void, io, ptr};
 
 pub(super) type Hinternet = *mut c_void;
@@ -22,6 +23,7 @@ pub(super) const WINHTTP_OPTION_MAX_CONNS_PER_1_0_SERVER: u32 = 74;
 pub(super) const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
 pub(super) const WINHTTP_OPTION_DECOMPRESSION: u32 = 118;
 pub(super) const WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL: u32 = 133;
+pub(super) const WINHTTP_OPTION_HTTP2_RECEIVE_WINDOW: u32 = 134;
 
 pub(super) const SECURITY_FLAG_IGNORE_UNKNOWN_CA: u32 = 0x0000_0100;
 pub(super) const WINHTTP_DISABLE_COOKIES: u32 = 0x0000_0001;
@@ -30,7 +32,6 @@ pub(super) const WINHTTP_DISABLE_AUTHENTICATION: u32 = 0x0000_0004;
 pub(super) const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
 pub(super) const WINHTTP_DECOMPRESSION_FLAG_ALL: u32 = 0x0000_0003;
 pub(super) const WINHTTP_PROTOCOL_FLAG_HTTP2: u32 = 0x1;
-pub(super) const WINHTTP_PROTOCOL_FLAG_HTTP3: u32 = 0x2;
 
 pub(super) const WINHTTP_ADDREQ_FLAG_ADD: u32 = 0x2000_0000;
 pub(super) const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
@@ -53,7 +54,24 @@ pub(super) const WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS: u32 = 0xFFFF_FFFF;
 
 pub(super) const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 pub(super) const ERROR_WINHTTP_TIMEOUT: u32 = 12002;
+pub(super) const ERROR_WINHTTP_INVALID_URL: u32 = 12005;
+pub(super) const ERROR_WINHTTP_UNRECOGNIZED_SCHEME: u32 = 12006;
+pub(super) const ERROR_WINHTTP_NAME_NOT_RESOLVED: u32 = 12007;
 pub(super) const ERROR_WINHTTP_OPERATION_CANCELLED: u32 = 12017;
+pub(super) const ERROR_WINHTTP_CANNOT_CONNECT: u32 = 12029;
+pub(super) const ERROR_WINHTTP_CONNECTION_ERROR: u32 = 12030;
+pub(super) const ERROR_WINHTTP_SECURE_CERT_DATE_INVALID: u32 = 12037;
+pub(super) const ERROR_WINHTTP_SECURE_CERT_CN_INVALID: u32 = 12038;
+pub(super) const ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED: u32 = 12044;
+pub(super) const ERROR_WINHTTP_SECURE_INVALID_CA: u32 = 12045;
+pub(super) const ERROR_WINHTTP_SECURE_CERT_REV_FAILED: u32 = 12057;
+pub(super) const ERROR_WINHTTP_INVALID_SERVER_RESPONSE: u32 = 12152;
+pub(super) const ERROR_WINHTTP_SECURE_CHANNEL_ERROR: u32 = 12157;
+pub(super) const ERROR_WINHTTP_SECURE_CERT_REVOKED: u32 = 12170;
+pub(super) const ERROR_WINHTTP_SECURE_INVALID_CERT: u32 = 12169;
+pub(super) const ERROR_WINHTTP_SECURE_FAILURE: u32 = 12175;
+pub(super) const ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE: u32 = 12179;
+pub(super) const ERROR_WINHTTP_CHUNKED_ENCODING_HEADER_SIZE_OVERFLOW: u32 = 12183;
 
 #[repr(C)]
 pub(super) struct WinHttpAsyncResult {
@@ -231,8 +249,40 @@ pub(super) fn read_system_proxy() -> SystemProxy {
     SystemProxy::NoProxy
 }
 
+pub(super) fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    if h.eq_ignore_ascii_case("localhost") || h.to_ascii_lowercase().ends_with(".localhost") {
+        return true;
+    }
+    h.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
 pub(super) fn has_header(headers: &[(String, String)], name: &str) -> bool {
     headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
+}
+
+pub(super) fn classify_winhttp_error(code: u32) -> NetErrorKind {
+    match code {
+        ERROR_WINHTTP_TIMEOUT => NetErrorKind::Timeout,
+        ERROR_WINHTTP_OPERATION_CANCELLED => NetErrorKind::Cancelled,
+        ERROR_WINHTTP_NAME_NOT_RESOLVED => NetErrorKind::NameNotFound,
+        ERROR_WINHTTP_CANNOT_CONNECT | ERROR_WINHTTP_CONNECTION_ERROR => NetErrorKind::NoConnection,
+        ERROR_WINHTTP_SECURE_CERT_DATE_INVALID
+        | ERROR_WINHTTP_SECURE_CERT_CN_INVALID
+        | ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED
+        | ERROR_WINHTTP_SECURE_INVALID_CA
+        | ERROR_WINHTTP_SECURE_CERT_REV_FAILED
+        | ERROR_WINHTTP_SECURE_CHANNEL_ERROR
+        | ERROR_WINHTTP_SECURE_INVALID_CERT
+        | ERROR_WINHTTP_SECURE_CERT_REVOKED
+        | ERROR_WINHTTP_SECURE_FAILURE
+        | ERROR_WINHTTP_SECURE_CERT_WRONG_USAGE => NetErrorKind::Tls,
+        ERROR_WINHTTP_INVALID_URL | ERROR_WINHTTP_UNRECOGNIZED_SCHEME => NetErrorKind::InvalidInput,
+        ERROR_WINHTTP_INVALID_SERVER_RESPONSE
+        | ERROR_WINHTTP_CHUNKED_ENCODING_HEADER_SIZE_OVERFLOW => NetErrorKind::Protocol,
+        _ => NetErrorKind::Other,
+    }
 }
 
 pub(super) fn winhttp_error(code: u32) -> String {
@@ -247,7 +297,11 @@ pub(super) fn winhttp_error(code: u32) -> String {
     }
 }
 
-pub(super) fn query_status_code(h_req: Hinternet) -> Result<u16, String> {
+pub(super) fn winhttp_hop_error(code: u32) -> HopError {
+    HopError::new(classify_winhttp_error(code), winhttp_error(code))
+}
+
+pub(super) fn query_status_code(h_req: Hinternet) -> Result<u16, HopError> {
     let mut code: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
     let ok = unsafe {
@@ -261,47 +315,59 @@ pub(super) fn query_status_code(h_req: Hinternet) -> Result<u16, String> {
         )
     };
     if ok == 0 {
-        return Err(winhttp_error(unsafe { GetLastError() }));
+        return Err(winhttp_hop_error(unsafe { GetLastError() }));
     }
     Ok(code as u16)
 }
 
-pub(super) fn query_raw_headers(h_req: Hinternet) -> Result<Vec<(String, String)>, String> {
-    let mut byte_len: u32 = 0;
-    let _ = unsafe {
-        WinHttpQueryHeaders(
-            h_req,
-            WINHTTP_QUERY_RAW_HEADERS_CRLF,
-            ptr::null(),
-            ptr::null_mut(),
-            &mut byte_len,
-            ptr::null_mut(),
-        )
-    };
-    let err = unsafe { GetLastError() };
-    if err != ERROR_INSUFFICIENT_BUFFER || byte_len == 0 {
-        return if err == 0 {
-            Ok(Vec::new())
-        } else {
-            Err(winhttp_error(err))
-        };
-    }
-    let mut wide = vec![0u16; (byte_len as usize).div_ceil(2)];
+pub(super) fn query_raw_headers(h_req: Hinternet) -> Result<Vec<(String, String)>, HopError> {
+    // Fast-path: 4 KiB stack buffer satisfies nearly all HTTP responses in a single WinHTTP call.
+    let mut stack = [0u16; 2048];
+    let mut byte_len: u32 = (stack.len() * 2) as u32;
     let ok = unsafe {
         WinHttpQueryHeaders(
             h_req,
             WINHTTP_QUERY_RAW_HEADERS_CRLF,
             ptr::null(),
-            wide.as_mut_ptr().cast(),
+            stack.as_mut_ptr().cast(),
             &mut byte_len,
             ptr::null_mut(),
         )
     };
-    if ok == 0 {
-        return Err(winhttp_error(unsafe { GetLastError() }));
-    }
-    let len_u16 = (byte_len as usize) / 2;
-    let text = String::from_utf16_lossy(&wide[..len_u16.min(wide.len())]);
+    let wide_owned: Vec<u16>;
+    let wide_slice: &[u16] = if ok != 0 {
+        let len_u16 = ((byte_len as usize) / 2).min(stack.len());
+        &stack[..len_u16]
+    } else {
+        let err = unsafe { GetLastError() };
+        if err != ERROR_INSUFFICIENT_BUFFER || byte_len == 0 {
+            return if err == 0 {
+                Ok(Vec::new())
+            } else {
+                Err(winhttp_hop_error(err))
+            };
+        }
+        let mut wide = vec![0u16; (byte_len as usize).div_ceil(2)];
+        let ok2 = unsafe {
+            WinHttpQueryHeaders(
+                h_req,
+                WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                ptr::null(),
+                wide.as_mut_ptr().cast(),
+                &mut byte_len,
+                ptr::null_mut(),
+            )
+        };
+        if ok2 == 0 {
+            return Err(winhttp_hop_error(unsafe { GetLastError() }));
+        }
+        let len_u16 = ((byte_len as usize) / 2).min(wide.len());
+        wide.truncate(len_u16);
+        wide_owned = wide;
+        &wide_owned
+    };
+
+    let text = String::from_utf16_lossy(wide_slice);
     let mut headers = Vec::new();
     for (idx, line) in text.split("\r\n").enumerate() {
         if idx == 0 || line.is_empty() {

@@ -33,7 +33,7 @@ static void on_event(void *raw, exact_runtime *rt, int kind, exact_val_r *r, uin
             if (!exact_val_r_opt_tag(r, &is_some)) return;
             if (is_some) {
                 uint32_t n = 0;
-                if (!exact_val_r_list(r, &n) || n != 9u) return;
+                if (!exact_val_r_list(r, &n) || n != 11u) return;
                 for (uint32_t k = 0; k < 4u; k++) if (!exact_val_r_skip(r)) return;
                 exact_str s = {0};
                 if (!exact_val_r_str(r, &s)) return;
@@ -65,7 +65,7 @@ static void on_event(void *raw, exact_runtime *rt, int kind, exact_val_r *r, uin
             st->wait_call = 0u;
             exact_answer_transferOp(call, exact_str_lit("cancelled"));
         }
-    } else if (kind == EXACT_TRANSFER_EVENT && fields == 7u) {
+    } else if (kind == EXACT_TRANSFER_EVENT && fields == 9u) {
         exact_str tid = {0}; double ek = 0, done_b = 0, st_code = 200.0; bool has_st = false;
         if (!exact_val_r_str(r, &tid) || !exact_val_r_f64(r, &ek) || !exact_val_r_f64(r, &done_b)
             || !exact_val_r_skip(r) || !exact_val_r_opt_tag(r, &has_st)) return;

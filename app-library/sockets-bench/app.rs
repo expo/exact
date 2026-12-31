@@ -1,78 +1,97 @@
-use exact_app::{files, http, join_all, socket, spawn, Error};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Instant;
+use exact_app::{files, http, life, now_ms, sleep, socket, spawn, Error};
+use std::cell::{Cell, RefCell};
+use std::io::{Read, Write};
+use std::net::{TcpStream, UdpSocket};
+use std::rc::Rc;
+use std::time::Duration;
 
-const LOOPBACK_PORT: u16 = 18440;
-const ONE_GIB: usize = 1024 * 1024 * 1024;
-const WS_COUNT: usize = 10_000;
-const OPEN_SOCKETS: usize = 100;
+const BUILD_SERVER: &str = match option_env!("EXACT_PHONE_CHECK_SERVER") {
+    Some(url) if !url.is_empty() => url,
+    _ => "http://127.0.0.1:18441",
+};
 
-struct BenchApp {
-    loopback_started: AtomicBool,
-}
+const SLOW_TOTAL: usize = 16 * 1024 * 1024;
+const FILE_DL_BYTES: usize = 1024 * 1024;
+const FILE_UP_BYTES: usize = 512 * 1024;
+const BG_FILE_BYTES: usize = 256 * 1024;
+const BG_TRANSFER_ID: &str = "phone-bg-1";
+const BG_FILE_NAME: &str = "phone_bg_1.bin";
 
-impl Default for BenchApp {
-    fn default() -> Self {
-        Self {
-            loopback_started: AtomicBool::new(false),
-        }
-    }
-}
+#[derive(Default)]
+struct PhoneCheckApp;
 
-exact_app::export!(BenchApp: runBench);
+exact_app::export!(PhoneCheckApp: runAll, resetBg, onBackgroundTransfer);
 
-impl BenchApp {
-    async fn run_bench(&self, op: String, base_url: String) -> Result<String, Error> {
-        let base = base_url.trim().trim_end_matches('/').to_owned();
-        if base.starts_with("http://127.0.0.1:18440") {
-            self.ensure_loopback_server()?;
-        }
-        let ws_base = to_ws_url(&base);
-        let report = match op.as_str() {
-            "verify" => run_verify(&base, &ws_base).await?,
-            "dl1g" => bench_dl_1gb(&base).await?,
-            "ul1g" => bench_ul_1gb(&base).await?,
-            "ws10k" => bench_ws_10k(&ws_base).await?,
-            "ws100" => bench_ws_100(&ws_base).await?,
-            "http200" => bench_http_latency_and_200(&base).await?,
-            "all" => {
-                let mut lines = Vec::new();
-                lines.push(run_verify(&base, &ws_base).await?);
-                lines.push(bench_http_latency_and_200(&base).await?);
-                lines.push(bench_ws_10k(&ws_base).await?);
-                lines.push(bench_ws_100(&ws_base).await?);
-                lines.push(bench_dl_1gb(&base).await?);
-                lines.push(bench_ul_1gb(&base).await?);
-                lines.join("\n")
-            }
-            other => return Err(Error::code("E_BAD_OP", other)),
+impl PhoneCheckApp {
+    async fn run_all(&self, override_url: String) -> Result<String, Error> {
+        let base = if override_url.trim().is_empty() {
+            BUILD_SERVER.trim_end_matches('/').to_owned()
+        } else {
+            override_url.trim().trim_end_matches('/').to_owned()
         };
-        eprintln!("[EXACT_SOCKETS_BENCH]\n{report}\n[/EXACT_SOCKETS_BENCH]");
-        log_platform(&report);
-        let _ = files::private::write("bench_report.txt", report.as_bytes()).await;
+        let ws_base = to_ws_url(&base);
+
+        let mut lines = Vec::with_capacity(8);
+        emit_line(&format!("PHONE server INFO: url={base}"));
+
+        let l1 = run_check("reply_parts", check_reply_parts(&base).await);
+        emit_line(&l1);
+        lines.push(l1);
+
+        let l2 = run_check("body_parts", check_body_parts(&base).await);
+        emit_line(&l2);
+        lines.push(l2);
+
+        let l3 = run_check("file_progress", check_file_progress(&base).await);
+        emit_line(&l3);
+        lines.push(l3);
+
+        let l5 = run_check("ws_50_close", check_ws_50_close(&ws_base).await);
+        emit_line(&l5);
+        lines.push(l5);
+
+        let l6 = run_check("ws_refused", check_ws_refused(&ws_base).await);
+        emit_line(&l6);
+        lines.push(l6);
+
+        let l7 = run_check("tcp_udp", check_tcp_udp(&base).await);
+        emit_line(&l7);
+        lines.push(l7);
+
+        let l4 = run_check("bg_transfer", check_bg_transfer(&base).await);
+        emit_line(&l4);
+        lines.push(l4);
+
+        let report = lines.join("\n");
+        let _ = files::private::write("phone_check_report.txt", report.as_bytes()).await;
         Ok(report)
     }
 
-    fn ensure_loopback_server(&self) -> Result<(), Error> {
-        if self.loopback_started.swap(true, Ordering::AcqRel) {
-            return Ok(());
-        }
-        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, LOOPBACK_PORT)) {
-            Ok(l) => l,
-            Err(_) => return Ok(()),
-        };
-        std::thread::spawn(move || {
-            for incoming in listener.incoming() {
-                if let Ok(stream) = incoming {
-                    let _ = stream.set_nodelay(true);
-                    std::thread::spawn(move || serve_conn(stream));
-                }
-            }
-        });
-        Ok(())
+    async fn reset_bg(&self, _unused: String) -> Result<String, Error> {
+        let _ = http::cancel_background_transfer(BG_TRANSFER_ID).await;
+        let _ = http::forget_background_transfer(BG_TRANSFER_ID).await;
+        let _ = files::private::remove(BG_FILE_NAME).await;
+        let msg = "PHONE bg_transfer INFO: reset complete; tap Re-run All 7 Checks".to_owned();
+        emit_line(&msg);
+        Ok(msg)
+    }
+
+    async fn on_background_transfer(&self) -> Result<String, Error> {
+        let info = http::background_transfer(BG_TRANSFER_ID).await?;
+        let state = info
+            .map(|i| format!("{:?}", i.state))
+            .unwrap_or_else(|| "None".into());
+        let line = format!("PHONE bg_wake INFO: id={BG_TRANSFER_ID} state={state}");
+        emit_line(&line);
+        let _ = files::private::write("phone_bg_wake.txt", line.as_bytes()).await;
+        Ok(line)
+    }
+}
+
+fn run_check(name: &str, outcome: Result<String, String>) -> String {
+    match outcome {
+        Ok(values) => format!("PHONE {name} OK: {values}"),
+        Err(reason) => format!("PHONE {name} WRONG: {reason}"),
     }
 }
 
@@ -86,7 +105,22 @@ fn to_ws_url(http_url: &str) -> String {
     }
 }
 
-fn log_platform(report: &str) {
+fn parse_host_port(base: &str) -> Result<(String, u16), String> {
+    let rest = base
+        .strip_prefix("http://")
+        .or_else(|| base.strip_prefix("https://"))
+        .unwrap_or(base);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    if let Some((h, p)) = authority.rsplit_once(':') {
+        let port = p.parse::<u16>().map_err(|e| format!("bad port {p}: {e}"))?;
+        Ok((h.trim_matches(['[', ']']).to_owned(), port))
+    } else {
+        Ok((authority.to_owned(), 80))
+    }
+}
+
+fn emit_line(line: &str) {
+    eprintln!("{line}");
     #[cfg(target_os = "android")]
     unsafe {
         use std::ffi::c_char;
@@ -101,16 +135,12 @@ fn log_platform(report: &str) {
             if !sym.is_null() {
                 let write_log: unsafe extern "C" fn(i32, *const c_char, *const c_char) -> i32 =
                     std::mem::transmute(sym);
-                for line in report.lines() {
-                    if let Ok(c) = std::ffi::CString::new(line) {
-                        write_log(4, c"ExactSocketsBench".as_ptr(), c.as_ptr());
-                    }
+                if let Ok(c) = std::ffi::CString::new(line) {
+                    write_log(4, c"ExactPhoneCheck".as_ptr(), c.as_ptr());
                 }
             }
         }
     }
-    #[cfg(not(target_os = "android"))]
-    let _ = report;
 }
 
 fn peak_rss_mib() -> f64 {
@@ -146,531 +176,457 @@ fn peak_rss_mib() -> f64 {
     0.0
 }
 
-async fn run_verify(base: &str, ws_base: &str) -> Result<String, Error> {
-    // 1. Streaming reply + >300 response headers.
-    let mut r = http::get(format!("{base}/headers320")).open().await?;
-    let hcount = r.headers.len();
-    let mut bytes = 0usize;
-    while let Some(chunk) = r.chunk().await? {
-        bytes += chunk.len();
+async fn query_written(base: &str, run_id: &str) -> Result<usize, String> {
+    let reply = http::get(format!("{base}/slow-stream-stats?id={run_id}"))
+        .send()
+        .await
+        .map_err(|e| format!("stats req failed: {e}"))?;
+    let text = String::from_utf8_lossy(&reply.body);
+    let key = "\"written\":";
+    let start = text
+        .find(key)
+        .ok_or_else(|| format!("stats missing written: {text}"))?
+        + key.len();
+    let digits: String = text[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits
+        .parse::<usize>()
+        .map_err(|e| format!("bad written count in {text}: {e}"))
+}
+
+// 1. Reply in parts with a slow reader (1 chunk, then 2 s pause; server counts bytes sent).
+async fn check_reply_parts(base: &str) -> Result<String, String> {
+    let run_id = format!("r{}", now_ms());
+    let mut resp = http::get(format!("{base}/slow-stream?id={run_id}"))
+        .no_timeout()
+        .open()
+        .await
+        .map_err(|e| format!("open failed: {e}"))?;
+    if resp.status != 200 {
+        return Err(format!("status={}", resp.status));
     }
-    if hcount < 300 {
-        return Err(Error::code(
-            "E_HDR",
-            format!("expected >=300 headers, got {hcount}"),
+    let first = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("first chunk failed: {e}"))?
+        .ok_or_else(|| "empty stream".to_owned())?;
+    let mut total = first.len();
+    let mut chunks = 1usize;
+
+    // Hold the reader completely idle for 2 full seconds and sample server bytes sent at 1000ms &
+    // 2000ms (allowing OS/emulator TCP buffers to fill in the first second, then verifying the
+    // server stays stalled over the second full second well below the 16 MiB stream).
+    sleep(Duration::from_millis(1000)).await;
+    let w1000 = query_written(base, &run_id).await?;
+    sleep(Duration::from_millis(1000)).await;
+    let w2000 = query_written(base, &run_id).await?;
+    let delta = w2000.saturating_sub(w1000);
+
+    while let Some(part) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("chunk failed at {total}: {e}"))?
+    {
+        total += part.len();
+        chunks += 1;
+    }
+
+    if total != SLOW_TOTAL {
+        return Err(format!("expected {SLOW_TOTAL}B got {total}B"));
+    }
+    if w2000 >= 6 * 1024 * 1024 {
+        return Err(format!(
+            "sender not bounded during 2s pause: w1000={w1000} w2000={w2000} total={total}"
+        ));
+    }
+    if delta > 512 * 1024 {
+        return Err(format!(
+            "sender kept writing during 2s pause: w1000={w1000} w2000={w2000} delta={delta}"
+        ));
+    }
+    Ok(format!(
+        "total={total} chunks={chunks} w1000={w1000} w2000={w2000} delta={delta} rss={:.1}MiB",
+        peak_rss_mib()
+    ))
+}
+
+// 2. Request body in parts (both chunked and known-length streaming uploads).
+async fn check_body_parts(base: &str) -> Result<String, String> {
+    let (tx1, body1) = http::body_channel();
+    spawn(async move {
+        for i in 0..8u8 {
+            let mut blk = vec![b'a'.wrapping_add(i); 32 * 1024];
+            blk[0] = i;
+            if tx1.send(blk).await.is_err() {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        tx1.close();
+    });
+    let r1 = http::post(format!("{base}/body-parts"))
+        .body_stream(body1)
+        .send()
+        .await
+        .map_err(|e| format!("chunked upload failed: {e}"))?;
+    let t1 = String::from_utf8_lossy(&r1.body).into_owned();
+    if r1.status != 200 || !t1.contains("bytes=262144") {
+        return Err(format!(
+            "chunked reply mismatch: status={} body={t1}",
+            r1.status
         ));
     }
 
-    // 2. Streaming upload + file upload + file download.
-    let (tx, body) = http::body_channel();
+    let (tx2, body2) = http::body_channel_len(65_536);
     spawn(async move {
-        let _ = tx.send(b"hello-stream-").await;
-        let _ = tx.send(b"upload").await;
-        tx.close();
+        for i in 0..4u8 {
+            if tx2
+                .send(vec![b'0'.wrapping_add(i); 16 * 1024])
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+        tx2.close();
     });
-    let up = http::post(format!("{base}/upload"))
-        .body_stream(body)
+    let r2 = http::put(format!("{base}/body-parts"))
+        .body_stream(body2)
         .send()
-        .await?;
-    let up_text = String::from_utf8_lossy(&up.body).into_owned();
+        .await
+        .map_err(|e| format!("fixed upload failed: {e}"))?;
+    let t2 = String::from_utf8_lossy(&r2.body).into_owned();
+    if r2.status != 200 || !t2.contains("bytes=65536") {
+        return Err(format!(
+            "fixed reply mismatch: status={} body={t2}",
+            r2.status
+        ));
+    }
+    Ok(format!("chunked=[{t1}] fixed=[{t2}]"))
+}
 
-    files::private::write("bench_probe.bin", b"0123456789abcdef").await?;
-    let rf = http::put(format!("{base}/upload"))
-        .body_file_range("bench_probe.bin", 4, 8)
+// 3. Direct file download and file upload with foreground progress callbacks.
+async fn check_file_progress(base: &str) -> Result<String, String> {
+    let dl_samples: Rc<RefCell<Vec<(u64, Option<u64>)>>> = Rc::new(RefCell::new(Vec::new()));
+    let dl_cb = dl_samples.clone();
+    let dl = http::get(format!("{base}/file-dl"))
+        .on_progress(move |p| {
+            if !p.upload {
+                dl_cb.borrow_mut().push((p.bytes_done, p.bytes_total));
+            }
+        })
+        .save_to_file("phone_dl.bin")
+        .await
+        .map_err(|e| format!("save_to_file failed: {e}"))?;
+    if dl.status != 200 || dl.bytes_written != FILE_DL_BYTES as u64 {
+        return Err(format!(
+            "download mismatch: status={} written={}",
+            dl.status, dl.bytes_written
+        ));
+    }
+    let dl_bytes = files::private::read("phone_dl.bin")
+        .await
+        .map_err(|e| format!("read phone_dl.bin failed: {e}"))?
+        .ok_or_else(|| "phone_dl.bin missing on disk".to_owned())?;
+    if dl_bytes.len() != FILE_DL_BYTES
+        || dl_bytes[0] != 0
+        || dl_bytes[FILE_DL_BYTES - 1] != ((FILE_DL_BYTES - 1) % 251) as u8
+    {
+        return Err(format!("downloaded file corrupt: len={}", dl_bytes.len()));
+    }
+    let dl_ev = dl_samples.borrow().len();
+    let dl_last = dl_samples.borrow().last().copied();
+    if dl_ev == 0 || dl_last.map(|(d, _)| d) != Some(FILE_DL_BYTES as u64) {
+        return Err(format!(
+            "download progress incomplete: ev={dl_ev} last={dl_last:?}"
+        ));
+    }
+
+    let up_payload: Vec<u8> = (0..FILE_UP_BYTES).map(|i| (i % 199) as u8).collect();
+    files::private::write("phone_up.bin", &up_payload)
+        .await
+        .map_err(|e| format!("write phone_up.bin failed: {e}"))?;
+    let up_samples: Rc<RefCell<Vec<(u64, Option<u64>)>>> = Rc::new(RefCell::new(Vec::new()));
+    let up_cb = up_samples.clone();
+    let up = http::put(format!("{base}/file-up"))
+        .body_file("phone_up.bin")
+        .on_progress(move |p| {
+            if p.upload {
+                up_cb.borrow_mut().push((p.bytes_done, p.bytes_total));
+            }
+        })
         .send()
-        .await?;
-    let rf_text = String::from_utf8_lossy(&rf.body).into_owned();
+        .await
+        .map_err(|e| format!("body_file upload failed: {e}"))?;
+    let up_id = up.header("x-upload-id").unwrap_or("").to_owned();
+    let up_body = String::from_utf8_lossy(&up.body).into_owned();
+    if up.status != 201 || up_id != "phone-up-1" || !up_body.contains("524288") {
+        return Err(format!(
+            "upload reply mismatch: status={} id={up_id} body={up_body}",
+            up.status
+        ));
+    }
+    let up_ev = up_samples.borrow().len();
+    let up_last = up_samples.borrow().last().copied();
+    if up_ev == 0 || up_last.map(|(d, _)| d) != Some(FILE_UP_BYTES as u64) {
+        return Err(format!(
+            "upload progress incomplete: ev={up_ev} last={up_last:?}"
+        ));
+    }
+    Ok(format!(
+        "dl={}B(ev={dl_ev}) up={}B(ev={up_ev},status={},id={up_id})",
+        dl.bytes_written, FILE_UP_BYTES, up.status
+    ))
+}
 
-    let saved = http::get(format!("{base}/small"))
-        .save_to_file("bench_saved.bin")
-        .await?;
+fn verify_bg_file(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() != BG_FILE_BYTES {
+        return Err(format!("bg file len {} != {BG_FILE_BYTES}", bytes.len()));
+    }
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != (i % 239) as u8 {
+            return Err(format!("bg file mismatch at byte {i}"));
+        }
+    }
+    Ok(())
+}
 
-    // 3. Background transfer start + status.
-    let bg = http::background_download(format!("{base}/small"), "bench_bg.bin")
-        .id("bench-bg-1")
-        .start()
-        .await?;
+// 4. Background transfer that ends while the app is suspended and is found again.
+async fn check_bg_transfer(base: &str) -> Result<String, String> {
+    // If a previous launch started this transfer and it finished while suspended/terminated,
+    // verify the persisted record and downloaded file immediately.
+    if let Ok(Some(existing)) = http::background_transfer(BG_TRANSFER_ID).await {
+        match existing.state {
+            http::TransferState::Completed => {
+                let bytes = files::private::read(BG_FILE_NAME)
+                    .await
+                    .map_err(|e| format!("read bg file after relaunch failed: {e}"))?
+                    .ok_or_else(|| "bg file missing on disk after relaunch".to_owned())?;
+                verify_bg_file(&bytes)?;
+                return Ok(format!(
+                    "state=Completed bytes={} suspended=true relaunched=true",
+                    bytes.len()
+                ));
+            }
+            http::TransferState::Failed | http::TransferState::Cancelled => {
+                let _ = http::forget_background_transfer(BG_TRANSFER_ID).await;
+                let _ = files::private::remove(BG_FILE_NAME).await;
+            }
+            http::TransferState::Queued | http::TransferState::Running => {}
+        }
+    }
 
-    // 4. WebSocket round-trip + custom header + subprotocol + close code.
-    let sock = socket::connect(format!("{ws_base}/ws"))
-        .header("X-Bench", "yes")
-        .protocol("bench.v1")
-        .await?;
+    let saw_bg = Rc::new(Cell::new(false));
+    let returned_fg = Rc::new(Cell::new(false));
+    let saw_bg_w = saw_bg.clone();
+    let returned_fg_w = returned_fg.clone();
+    spawn(async move {
+        let mut events = life::life();
+        while let Some(ev) = events.next().await {
+            match ev {
+                life::Event::Background => {
+                    saw_bg_w.set(true);
+                    emit_line("PHONE bg_transfer INFO: app entered Background");
+                }
+                life::Event::Foreground => {
+                    if saw_bg_w.get() {
+                        returned_fg_w.set(true);
+                        emit_line("PHONE bg_transfer INFO: app returned to Foreground");
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+
+    if http::background_transfer(BG_TRANSFER_ID)
+        .await
+        .map_err(|e| format!("status check failed: {e}"))?
+        .is_none()
+    {
+        http::background_download(format!("{base}/bg-file?delay=5000"), BG_FILE_NAME)
+            .id(BG_TRANSFER_ID)
+            .start()
+            .await
+            .map_err(|e| format!("background_download start failed: {e}"))?;
+    }
+    emit_line("PHONE bg_transfer WAITING: suspend app now; transfer finishes in 5s");
+
+    let mut completed_at_ms: Option<u64> = None;
+    for _ in 0..180 {
+        sleep(Duration::from_millis(250)).await;
+        if let Ok(Some(info)) = http::background_transfer(BG_TRANSFER_ID).await {
+            match info.state {
+                http::TransferState::Completed => {
+                    if completed_at_ms.is_none() {
+                        completed_at_ms = Some(now_ms());
+                    }
+                    // Once we have observed suspension AND return to foreground, find the transfer
+                    // again via background_transfers() and verify its file on disk.
+                    if returned_fg.get() {
+                        let list = http::background_transfers()
+                            .await
+                            .map_err(|e| format!("background_transfers list failed: {e}"))?;
+                        let found =
+                            list.iter()
+                                .find(|t| t.id == BG_TRANSFER_ID)
+                                .ok_or_else(|| {
+                                    "transfer missing from background_transfers()".to_owned()
+                                })?;
+                        if found.state != http::TransferState::Completed {
+                            return Err(format!("listed state was {:?}", found.state));
+                        }
+                        let bytes = files::private::read(BG_FILE_NAME)
+                            .await
+                            .map_err(|e| format!("read bg file failed: {e}"))?
+                            .ok_or_else(|| "bg file missing on disk".to_owned())?;
+                        verify_bg_file(&bytes)?;
+                        return Ok(format!(
+                            "state=Completed bytes={} suspended=true found_again=true",
+                            bytes.len()
+                        ));
+                    }
+                    // If completed without ever being backgrounded, give 8s in case the user is
+                    // still suspending, otherwise fail clearly so foreground-only never fakes OK.
+                    if !saw_bg.get() && now_ms().saturating_sub(completed_at_ms.unwrap()) > 8_000 {
+                        return Err(
+                            "completed while foreground; suspend app during 5s window and resume"
+                                .into(),
+                        );
+                    }
+                }
+                http::TransferState::Failed => {
+                    return Err(format!("transfer failed: {:?}", info.error));
+                }
+                http::TransferState::Cancelled => {
+                    return Err("transfer cancelled".into());
+                }
+                http::TransferState::Queued | http::TransferState::Running => {}
+            }
+        }
+    }
+    Err("timed out waiting for background transfer completion and resume".into())
+}
+
+// 5. WebSocket with 50 messages and a clean RFC 6455 close under a 20 ms slow reader.
+async fn check_ws_50_close(ws_base: &str) -> Result<String, String> {
+    let sock = socket::connect(format!("{ws_base}/ws-50"))
+        .protocol("check.v1")
+        .await
+        .map_err(|e| format!("connect /ws-50 failed: {e}"))?;
     let proto = sock.protocol().to_owned();
-    sock.send_text("hello-ws").await?;
-    let echoed = match sock.recv().await? {
-        Some(socket::Message::Text(t)) => t,
-        other => return Err(Error::code("E_WS", format!("unexpected {other:?}"))),
-    };
-    let closed = sock.close(4001, "ok").await?;
+    let mut msgs = Vec::with_capacity(50);
+    while let Some(msg) = sock.recv().await.map_err(|e| format!("recv failed: {e}"))? {
+        match msg {
+            socket::Message::Text(t) => msgs.push(t),
+            other => return Err(format!("unexpected frame {other:?}")),
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    if msgs.len() != 50 {
+        return Err(format!("expected 50 messages, got {}", msgs.len()));
+    }
+    for (i, m) in msgs.iter().enumerate() {
+        let want = format!("m-{i}");
+        if m != &want {
+            return Err(format!("msg[{i}] expected {want}, got {m}"));
+        }
+    }
+    let close = sock
+        .close_info()
+        .ok_or_else(|| "missing close_info after server close".to_owned())?;
+    if close.code != 1000 || close.reason != "all-50" || !close.clean {
+        return Err(format!(
+            "bad close_info: code={} reason={} clean={}",
+            close.code, close.reason, close.clean
+        ));
+    }
+    Ok(format!(
+        "msgs=50 first={} last={} code={} reason={} clean={} proto={proto}",
+        msgs[0], msgs[49], close.code, close.reason, close.clean
+    ))
+}
 
-    // 5. Raw TCP & UDP loopback via std::net + blocking.
-    let tcp_udp = exact_app::blocking(|| -> Result<String, String> {
-        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
-        let a = l.local_addr().map_err(|e| e.to_string())?;
-        let th = std::thread::spawn(move || {
-            if let Ok((mut s, _)) = l.accept() {
-                let mut b = [0u8; 8];
-                if let Ok(n) = s.read(&mut b) {
-                    let _ = s.write_all(&b[..n]);
-                }
-            }
-        });
-        let mut c = TcpStream::connect(a).map_err(|e| e.to_string())?;
-        c.write_all(b"ok").map_err(|e| e.to_string())?;
-        let mut b = [0u8; 8];
-        let n = c.read(&mut b).map_err(|e| e.to_string())?;
-        let _ = th.join();
-        let u1 = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
-        let u2 = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
-        u2.send_to(b"u", u1.local_addr().map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-        let (un, _) = u1.recv_from(&mut b).map_err(|e| e.to_string())?;
-        Ok(format!("tcp={n}B udp={un}B"))
+// 6. Refused WebSocket handshakes: distinguish 401 vs 503 with status, headers, and ErrorKind.
+async fn check_ws_refused(ws_base: &str) -> Result<String, String> {
+    let e401 = match socket::connect(format!("{ws_base}/ws-401")).await {
+        Ok(_) => return Err("/ws-401 unexpectedly succeeded".into()),
+        Err(e) => e,
+    };
+    let e503 = match socket::connect(format!("{ws_base}/ws-503")).await {
+        Ok(_) => return Err("/ws-503 unexpectedly succeeded".into()),
+        Err(e) => e,
+    };
+    let auth = e401.header("www-authenticate").unwrap_or("").to_owned();
+    let retry = e503.header("retry-after").unwrap_or("").to_owned();
+    if e401.kind() != socket::ErrorKind::HttpStatus
+        || e401.status() != Some(401)
+        || !auth.contains("Bearer")
+    {
+        return Err(format!(
+            "401 mismatch: kind={:?} status={:?} auth={auth:?} msg={}",
+            e401.kind(),
+            e401.status(),
+            e401.message()
+        ));
+    }
+    if e503.kind() != socket::ErrorKind::HttpStatus || e503.status() != Some(503) || retry != "45" {
+        return Err(format!(
+            "503 mismatch: kind={:?} status={:?} retry={retry:?} msg={}",
+            e503.kind(),
+            e503.status(),
+            e503.message()
+        ));
+    }
+    Ok(format!(
+        "s401=401 auth={auth} s503=503 retry={retry} kind=HttpStatus"
+    ))
+}
+
+// 7. Raw TCP and UDP round-trip to the test server via std::net + exact_app::blocking.
+async fn check_tcp_udp(base: &str) -> Result<String, String> {
+    let (host, http_port) = parse_host_port(base)?;
+    let tcp_port = http_port + 1;
+    let udp_port = http_port + 2;
+    exact_app::blocking(move || -> Result<String, String> {
+        let mut tcp = TcpStream::connect((host.as_str(), tcp_port))
+            .map_err(|e| format!("tcp connect {host}:{tcp_port}: {e}"))?;
+        let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
+        let tcp_msg = b"exact-tcp-check";
+        tcp.write_all(tcp_msg)
+            .map_err(|e| format!("tcp write: {e}"))?;
+        let mut tcp_buf = vec![0u8; tcp_msg.len()];
+        tcp.read_exact(&mut tcp_buf)
+            .map_err(|e| format!("tcp read: {e}"))?;
+        if tcp_buf != tcp_msg {
+            return Err("tcp echo mismatch".into());
+        }
+
+        let udp = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("udp bind: {e}"))?;
+        let _ = udp.set_read_timeout(Some(Duration::from_secs(5)));
+        let udp_msg = b"exact-udp-check";
+        udp.send_to(udp_msg, (host.as_str(), udp_port))
+            .map_err(|e| format!("udp send {host}:{udp_port}: {e}"))?;
+        let mut udp_buf = [0u8; 64];
+        let (n, _) = udp
+            .recv_from(&mut udp_buf)
+            .map_err(|e| format!("udp recv: {e}"))?;
+        if &udp_buf[..n] != udp_msg {
+            return Err("udp echo mismatch".into());
+        }
+
+        Ok(format!(
+            "tcp={}B({}) udp={}B({})",
+            tcp_buf.len(),
+            String::from_utf8_lossy(&tcp_buf),
+            n,
+            String::from_utf8_lossy(&udp_buf[..n])
+        ))
     })
-    .await?
-    .map_err(|e| Error::code("E_NET", e))?;
-
-    Ok(format!(
-        "VERIFY OK: hdrs={hcount} ({bytes}B) stream_up={up_text} range_up={rf_text} dl={}B bg={} ws={proto}:{echoed}:{} {tcp_udp} rss={:.1}MiB",
-        saved.bytes_written, bg.id, closed.code, peak_rss_mib()
-    ))
-}
-
-async fn bench_http_latency_and_200(base: &str) -> Result<String, Error> {
-    // Warm up connection pool.
-    let _ = http::get(format!("{base}/1b")).send().await?;
-
-    let mut samples_ms = Vec::with_capacity(20);
-    for _ in 0..20 {
-        let t0 = Instant::now();
-        let r = http::get(format!("{base}/1b")).send().await?;
-        if r.status != 200 {
-            return Err(Error::code("E_HTTP", format!("status {}", r.status)));
-        }
-        samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
-    }
-    samples_ms.sort_by(f64::total_cmp);
-    let med1 = samples_ms[samples_ms.len() / 2];
-
-    let t0 = Instant::now();
-    let futs = (0..200).map(|_| http::get(format!("{base}/1b")).send());
-    let replies = join_all(futs).await;
-    let ms200 = t0.elapsed().as_secs_f64() * 1000.0;
-    for r in replies {
-        if r?.status != 200 {
-            return Err(Error::code("E_HTTP", "non-200 in 200-req batch"));
-        }
-    }
-
-    let t0 = Instant::now();
-    let h1_futs = (0..200).map(|_| http::get(format!("{base}/slow300")).send());
-    let h1_replies = join_all(h1_futs).await;
-    let ms_h1_300 = t0.elapsed().as_secs_f64() * 1000.0;
-    for r in h1_replies {
-        if r?.status != 200 {
-            return Err(Error::code("E_HTTP", "non-200 in slow300 batch"));
-        }
-    }
-
-    Ok(format!(
-        "HTTP: 1req_med={med1:.2}ms 200x1B={ms200:.1}ms 200x300ms={ms_h1_300:.0}ms rss={:.1}MiB",
-        peak_rss_mib()
-    ))
-}
-
-async fn bench_dl_1gb(base: &str) -> Result<String, Error> {
-    let t0 = Instant::now();
-    let mut reply = http::get(format!("{base}/1gb")).no_timeout().open().await?;
-    let mut total = 0usize;
-    while let Some(chunk) = reply.chunk().await? {
-        total += chunk.len();
-    }
-    let secs = t0.elapsed().as_secs_f64();
-    let mib_s = (total as f64 / (1024.0 * 1024.0)) / secs.max(1e-6);
-    Ok(format!(
-        "DL 1GB: {}B in {:.3}s ({mib_s:.1} MiB/s) rss={:.1}MiB",
-        total,
-        secs,
-        peak_rss_mib()
-    ))
-}
-
-async fn bench_ul_1gb(base: &str) -> Result<String, Error> {
-    let t0 = Instant::now();
-    let (tx, body) = http::body_channel_len(ONE_GIB as u64);
-    let chunk_size = 256 * 1024usize;
-    let chunks = ONE_GIB / chunk_size;
-    spawn(async move {
-        let block = vec![b'U'; chunk_size];
-        for _ in 0..chunks {
-            if tx.send(block.clone()).await.is_err() {
-                break;
-            }
-        }
-        tx.close();
-    });
-    let reply = http::put(format!("{base}/upload"))
-        .body_stream(body)
-        .no_timeout()
-        .send()
-        .await?;
-    let secs = t0.elapsed().as_secs_f64();
-    let mib_s = (ONE_GIB as f64 / (1024.0 * 1024.0)) / secs.max(1e-6);
-    let echoed = String::from_utf8_lossy(&reply.body);
-    Ok(format!(
-        "UL 1GB: status={} ({echoed}) in {:.3}s ({mib_s:.1} MiB/s) rss={:.1}MiB",
-        reply.status,
-        secs,
-        peak_rss_mib()
-    ))
-}
-
-async fn bench_ws_10k(ws_base: &str) -> Result<String, Error> {
-    let sock = socket::connect(format!("{ws_base}/ws")).await?;
-    let t0 = Instant::now();
-    let (tx, rx) = sock.split();
-    let closer = tx.clone();
-    let sender = spawn(async move {
-        for i in 0..WS_COUNT {
-            let _ = tx.send_text(format!("m{i}")).await;
-        }
-        let _ = tx.flush().await;
-    });
-    let mut got = 0usize;
-    while got < WS_COUNT {
-        match rx.recv().await? {
-            Some(socket::Message::Text(_)) => got += 1,
-            Some(_) => {}
-            None => return Err(Error::code("E_WS", format!("closed early at {got}"))),
-        }
-    }
-    let _ = sender;
-    let secs = t0.elapsed().as_secs_f64();
-    let _ = closer.close(1000, "done").await;
-    Ok(format!(
-        "WS 10k each way: {got} msgs in {:.3}s ({:.0} round-trips/s) rss={:.1}MiB",
-        secs,
-        got as f64 / secs.max(1e-6),
-        peak_rss_mib()
-    ))
-}
-
-async fn bench_ws_100(ws_base: &str) -> Result<String, Error> {
-    let t0 = Instant::now();
-    let futs = (0..OPEN_SOCKETS).map(|i| socket::connect(format!("{ws_base}/ws?i={i}")));
-    let results = join_all(futs).await;
-    let mut sockets = Vec::with_capacity(OPEN_SOCKETS);
-    for r in results {
-        sockets.push(r?);
-    }
-    let open_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let rss_open = peak_rss_mib();
-    let echo_futs = sockets.iter().enumerate().map(|(i, s)| async move {
-        s.send_text(format!("s{i}")).await?;
-        let _ = s.recv().await?;
-        Ok::<(), socket::Error>(())
-    });
-    for r in join_all(echo_futs).await {
-        r?;
-    }
-    let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    for s in sockets {
-        let _ = s.close(1000, "done").await;
-    }
-    Ok(format!(
-        "WS 100 open: connect={open_ms:.1}ms total_echo={total_ms:.1}ms rss={rss_open:.1}MiB"
-    ))
-}
-
-// ---------------------------------------------------------------------------
-// Minimal embedded loopback HTTP/1.1 + RFC 6455 WebSocket server (zero deps)
-// ---------------------------------------------------------------------------
-
-fn serve_conn(stream: TcpStream) {
-    let mut writer = match stream.try_clone() {
-        Ok(w) => w,
-        Err(_) => return,
-    };
-    let mut reader = BufReader::new(stream);
-    loop {
-        let mut req_line = String::new();
-        if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
-            break;
-        }
-        let mut parts = req_line.split_whitespace();
-        let Some(_method) = parts.next() else { break };
-        let Some(path) = parts.next() else { break };
-        let mut content_len: usize = 0;
-        let mut chunked = false;
-        let mut ws_key: Option<String> = None;
-        let mut ws_proto: Option<String> = None;
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                return;
-            }
-            let t = line.trim_end_matches(['\r', '\n']);
-            if t.is_empty() {
-                break;
-            }
-            if let Some((k, v)) = t.split_once(':') {
-                let v = v.trim();
-                if k.eq_ignore_ascii_case("content-length") {
-                    content_len = v.parse().unwrap_or(0);
-                } else if k.eq_ignore_ascii_case("transfer-encoding")
-                    && v.to_ascii_lowercase().contains("chunked")
-                {
-                    chunked = true;
-                } else if k.eq_ignore_ascii_case("sec-websocket-key") {
-                    ws_key = Some(v.to_owned());
-                } else if k.eq_ignore_ascii_case("sec-websocket-protocol") {
-                    ws_proto = v.split(',').next().map(|s| s.trim().to_owned());
-                }
-            }
-        }
-        if let Some(key) = ws_key {
-            let accept = ws_accept(&key);
-            let mut resp = format!(
-                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n"
-            );
-            if let Some(p) = ws_proto {
-                resp.push_str(&format!("Sec-WebSocket-Protocol: {p}\r\n"));
-            }
-            resp.push_str("\r\n");
-            if writer.write_all(resp.as_bytes()).is_err() {
-                return;
-            }
-            serve_ws(&mut reader, &mut writer);
-            return;
-        }
-        let mut received: usize = 0;
-        let mut buf = [0u8; 64 * 1024];
-        if chunked {
-            loop {
-                let mut sz_line = String::new();
-                if reader.read_line(&mut sz_line).unwrap_or(0) == 0 {
-                    return;
-                }
-                let Ok(mut sz) = usize::from_str_radix(sz_line.trim(), 16) else {
-                    return;
-                };
-                if sz == 0 {
-                    let mut crlf = String::new();
-                    let _ = reader.read_line(&mut crlf);
-                    break;
-                }
-                received += sz;
-                while sz > 0 {
-                    let want = sz.min(buf.len());
-                    if reader.read_exact(&mut buf[..want]).is_err() {
-                        return;
-                    }
-                    sz -= want;
-                }
-                let mut crlf = [0u8; 2];
-                if reader.read_exact(&mut crlf).is_err() {
-                    return;
-                }
-            }
-        } else {
-            let mut left = content_len;
-            while left > 0 {
-                let want = left.min(buf.len());
-                if reader.read_exact(&mut buf[..want]).is_err() {
-                    return;
-                }
-                received += want;
-                left -= want;
-            }
-        }
-
-        let res = match path {
-            "/1b" => writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx"),
-            "/small" => {
-                writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\nsmall-bytes")
-            }
-            "/slow300" => {
-                std::thread::sleep(std::time::Duration::from_millis(300));
-                writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\ns")
-            }
-            "/headers320" => {
-                let mut head = String::from("HTTP/1.1 200 OK\r\n");
-                for i in 0..320 {
-                    head.push_str(&format!("X-H-{i}: v{i}\r\n"));
-                }
-                head.push_str("Content-Length: 2\r\n\r\nok");
-                writer.write_all(head.as_bytes())
-            }
-            "/1gb" => {
-                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {ONE_GIB}\r\n\r\n");
-                if writer.write_all(head.as_bytes()).is_err() {
-                    return;
-                }
-                let block = Arc::new(vec![b'D'; 256 * 1024]);
-                for _ in 0..(ONE_GIB / block.len()) {
-                    if writer.write_all(&block).is_err() {
-                        return;
-                    }
-                }
-                Ok(())
-            }
-            "/upload" => {
-                let msg = format!("{received}");
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{msg}",
-                    msg.len()
-                );
-                writer.write_all(resp.as_bytes())
-            }
-            _ => writer.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"),
-        };
-        if res.is_err() {
-            break;
-        }
-    }
-}
-
-fn serve_ws(reader: &mut BufReader<TcpStream>, writer: &mut TcpStream) {
-    let mut head = [0u8; 2];
-    let mut payload = Vec::new();
-    while reader.read_exact(&mut head).is_ok() {
-        let opcode = head[0] & 0x0F;
-        let masked = (head[1] & 0x80) != 0;
-        let code = head[1] & 0x7F;
-        let len: usize = if code < 126 {
-            code as usize
-        } else if code == 126 {
-            let mut ext = [0u8; 2];
-            if reader.read_exact(&mut ext).is_err() {
-                break;
-            }
-            u16::from_be_bytes(ext) as usize
-        } else {
-            let mut ext = [0u8; 8];
-            if reader.read_exact(&mut ext).is_err() {
-                break;
-            }
-            u64::from_be_bytes(ext) as usize
-        };
-        let mut mask = [0u8; 4];
-        if masked && reader.read_exact(&mut mask).is_err() {
-            break;
-        }
-        payload.resize(len, 0);
-        if len > 0 && reader.read_exact(&mut payload).is_err() {
-            break;
-        }
-        if masked {
-            for (i, b) in payload.iter_mut().enumerate() {
-                *b ^= mask[i % 4];
-            }
-        }
-        let reply_op = match opcode {
-            0x8 => 0x8,
-            0x9 => 0xA,
-            other => other,
-        };
-        let mut frame = Vec::with_capacity(payload.len() + 10);
-        frame.push(0x80 | reply_op);
-        if payload.len() < 126 {
-            frame.push(payload.len() as u8);
-        } else if payload.len() <= u16::MAX as usize {
-            frame.push(126);
-            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        } else {
-            frame.push(127);
-            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
-        }
-        frame.extend_from_slice(&payload);
-        if writer.write_all(&frame).is_err() || opcode == 0x8 {
-            break;
-        }
-    }
-}
-
-fn ws_accept(key: &str) -> String {
-    let mut input = key.as_bytes().to_vec();
-    input.extend_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
-    let digest = sha1(&input);
-    b64(&digest)
-}
-
-fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    let bit_len = (data.len() as u64) * 8;
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.chunks_exact(64) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
-                20..=39 => (b ^ c ^ d, 0x6ED9EBA1u32),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
-                _ => (b ^ c ^ d, 0xCA62C1D6u32),
-            };
-            let temp = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = temp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
-
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let b0 = c[0] as u32;
-        let b1 = if c.len() > 1 { c[1] as u32 } else { 0 };
-        let b2 = if c.len() > 2 { c[2] as u32 } else { 0 };
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(T[((n >> 18) & 63) as usize] as char);
-        out.push(T[((n >> 12) & 63) as usize] as char);
-        out.push(if c.len() > 1 {
-            T[((n >> 6) & 63) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if c.len() > 2 {
-            T[(n & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
+    .await
+    .map_err(|e| format!("blocking join failed: {e}"))?
 }

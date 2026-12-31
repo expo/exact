@@ -146,7 +146,9 @@ impl<T> Sender<T> {
                 }
                 Poll::Ready(Ok(()))
             } else {
-                q.send_wakers.push(cx.waker().clone());
+                if !q.send_wakers.iter().any(|w| w.will_wake(cx.waker())) {
+                    q.send_wakers.push(cx.waker().clone());
+                }
                 Poll::Pending
             }
         })
@@ -244,7 +246,20 @@ impl<T> Receiver<T> {
 
 impl<T> Drop for Receiver<T> {
     fn drop(&mut self) {
-        self.close();
+        let (dropped_items, wakers) = {
+            let mut q = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            q.closed = true;
+            (
+                std::mem::take(&mut q.items),
+                std::mem::take(&mut q.send_wakers),
+            )
+        };
+        drop(dropped_items);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.inner.space.notify_all();
+        for w in wakers {
+            w.wake();
+        }
     }
 }
 

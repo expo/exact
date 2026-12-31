@@ -2,14 +2,16 @@
 //! verifier) shared by Linux and Windows desktop hosts (LLP 1279 step 5b, P12).
 //!
 //! Each opened library owns one dedicated event-loop thread capable of holding hundreds or
-//! thousands of simultaneous WebSockets with tiny memory overhead, system TLS trust (or optional
-//! test root CA), HTTP `CONNECT` system proxy support, full RFC 6455 control (custom headers,
-//! subprotocols, text/binary/ping/pong, close codes & reasons), and true TCP backpressure
-//! (pauses `POLLIN` whenever caller read credits reach zero).
+//! thousands of simultaneous WebSockets with zero idle CPU wakeups (`poll(-1)` when no deadlines
+//! are active), system TLS trust, off-loop cancellable Happy Eyeballs dialing with SSRF checks,
+//! system/env HTTP `CONNECT` proxy support, full RFC 6455 close handshake & structured error
+//! kinds, and credit-gated TCP backpressure.
 
+use super::ws_dial::{dial_tcp, ConnectedSock};
 use exact_service_sockets::{
     rfc6455::{self, DecodedFrame, FrameDecoder, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT},
-    AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsEvent, WsFrame, WsMessageKind,
+    AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsErrorKind, WsEvent, WsFailure, WsFrame,
+    WsMessageKind,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::{
@@ -20,19 +22,23 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use std::{
     collections::{BTreeMap, VecDeque},
     io::{self, ErrorKind, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
+    net::TcpStream,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
-use url::Url;
 
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
 #[cfg(windows)]
 use std::os::windows::io::AsRawSocket;
+
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_PLAINTEXT_READ_PER_TURN: usize = 64 * 1024;
 
 enum Cmd {
     Connect {
@@ -42,7 +48,7 @@ enum Cmd {
     },
     Connected {
         id: u64,
-        result: Result<ConnectedSock, String>,
+        result: Result<ConnectedSock, WsFailure>,
     },
     Send {
         id: u64,
@@ -64,17 +70,6 @@ enum Cmd {
     Shutdown,
 }
 
-struct ConnectedSock {
-    stream: TcpStream,
-    host: String,
-    secure: bool,
-    handshake_req: Vec<u8>,
-    expected_key: String,
-    protocols: Vec<String>,
-    /// Residual bytes read past HTTP `CONNECT` proxy 200 response headers, if any.
-    prefetched: Vec<u8>,
-}
-
 struct OutChunk {
     bytes: Vec<u8>,
     offset: usize,
@@ -83,6 +78,7 @@ struct OutChunk {
 
 struct Conn {
     on_event: OnWsEvent,
+    dial_cancel: Arc<AtomicBool>,
     stream: Option<TcpStream>,
     tls: Option<ClientConnection>,
     ws_opened: bool,
@@ -93,23 +89,127 @@ struct Conn {
     out_queue: VecDeque<OutChunk>,
     raw_out: Vec<u8>,
     raw_out_off: usize,
+    raw_enqueued_total: u64,
+    raw_written_total: u64,
+    /// `(raw_enqueued_end, seq)` pairs emitted as `Sent { ok: true }` only after bytes reach TCP.
+    tls_pending_acks: VecDeque<(u64, u64)>,
+    pre_open_sends: VecDeque<(u64, WsFrame)>,
     credits: u32,
+    connect_deadline: Option<Instant>,
     close_sent: bool,
+    closing: bool,
+    close_deadline: Option<Instant>,
+    peer_closed: Option<(u16, String)>,
+    peer_eof: bool,
     terminated: bool,
 }
 
-/// Loopback TCP pair used to wake `poll`/`WSAPoll` immediately on both Unix and Windows.
+/// Platform waker to interrupt `poll`/`WSAPoll` immediately without busy polling.
+#[cfg(unix)]
+struct Waker {
+    tx_fd: i32,
+    rx_fd: i32,
+}
+
+#[cfg(unix)]
+impl Waker {
+    fn new() -> io::Result<Self> {
+        unsafe extern "C" {
+            fn pipe(fds: *mut i32) -> i32;
+            fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+        }
+        #[cfg(target_os = "linux")]
+        const F_GETFL: i32 = 3;
+        #[cfg(target_os = "linux")]
+        const F_SETFL: i32 = 4;
+        #[cfg(target_os = "linux")]
+        const O_NONBLOCK: i32 = 0x800;
+        #[cfg(not(target_os = "linux"))]
+        const F_GETFL: i32 = 3;
+        #[cfg(not(target_os = "linux"))]
+        const F_SETFL: i32 = 4;
+        #[cfg(not(target_os = "linux"))]
+        const O_NONBLOCK: i32 = 0x4;
+
+        let mut fds = [0i32; 2];
+        if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        for &fd in &fds {
+            let flags = unsafe { fcntl(fd, F_GETFL) };
+            if flags >= 0 {
+                let _ = unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) };
+            }
+        }
+        Ok(Self {
+            rx_fd: fds[0],
+            tx_fd: fds[1],
+        })
+    }
+
+    fn wake(&self) {
+        unsafe extern "C" {
+            fn write(fd: i32, buf: *const std::ffi::c_void, count: usize) -> isize;
+        }
+        let b = [1u8];
+        let _ = unsafe { write(self.tx_fd, b.as_ptr().cast(), 1) };
+    }
+
+    fn drain(&self) {
+        unsafe extern "C" {
+            fn read(fd: i32, buf: *mut std::ffi::c_void, count: usize) -> isize;
+        }
+        let mut buf = [0u8; 64];
+        loop {
+            let n = unsafe { read(self.rx_fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 {
+                break;
+            }
+        }
+    }
+
+    fn poll_fd(&self) -> PollFd {
+        PollFd {
+            fd: self.rx_fd,
+            events: POLLIN,
+            revents: 0,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Waker {
+    fn drop(&mut self) {
+        unsafe extern "C" {
+            fn close(fd: i32) -> i32;
+        }
+        unsafe {
+            close(self.rx_fd);
+            close(self.tx_fd);
+        }
+    }
+}
+
+#[cfg(windows)]
 struct Waker {
     tx: Mutex<TcpStream>,
     rx: TcpStream,
 }
 
+#[cfg(windows)]
 impl Waker {
     fn new() -> io::Result<Self> {
+        use std::net::{Ipv4Addr, TcpListener};
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = listener.local_addr()?;
         let tx = TcpStream::connect(addr)?;
-        let (rx, _) = listener.accept()?;
+        let expected_peer = tx.local_addr()?;
+        let rx = loop {
+            let (sock, peer) = listener.accept()?;
+            if peer == expected_peer {
+                break sock;
+            }
+        };
         tx.set_nonblocking(true)?;
         rx.set_nonblocking(true)?;
         let _ = tx.set_nodelay(true);
@@ -134,15 +234,22 @@ impl Waker {
             }
         }
     }
+
+    fn poll_fd(&self) -> PollFd {
+        PollFd::new(&self.rx, POLLIN)
+    }
 }
 
 struct Shared {
     cmd_tx: Mutex<Option<mpsc::Sender<Cmd>>>,
     waker: Waker,
     closed: AtomicBool,
+    poll_wakeups: AtomicU64,
     tls_config: Arc<ClientConfig>,
     rng: SystemRandom,
     proxy_override: Option<String>,
+    connect_timeout: Duration,
+    close_timeout: Duration,
 }
 
 /// One opened library's multiplexed desktop WebSocket pool.
@@ -161,6 +268,21 @@ pub fn open_ws_with_options(
     ca_der: Option<&[u8]>,
     proxy_override: Option<String>,
 ) -> Result<Arc<DesktopWsClient>, String> {
+    open_ws_with_timeouts(
+        ca_der,
+        proxy_override,
+        DEFAULT_CONNECT_TIMEOUT,
+        DEFAULT_CLOSE_TIMEOUT,
+    )
+}
+
+/// Opens a desktop WebSocket pool with configurable connect and close handshake timeouts.
+pub fn open_ws_with_timeouts(
+    ca_der: Option<&[u8]>,
+    proxy_override: Option<String>,
+    connect_timeout: Duration,
+    close_timeout: Duration,
+) -> Result<Arc<DesktopWsClient>, String> {
     let tls_config = build_tls_config(ca_der)?;
     let waker = Waker::new().map_err(|e| format!("cannot create WebSocket waker: {e}"))?;
     let (cmd_tx, cmd_rx) = mpsc::channel();
@@ -168,9 +290,12 @@ pub fn open_ws_with_options(
         cmd_tx: Mutex::new(Some(cmd_tx)),
         waker,
         closed: AtomicBool::new(false),
+        poll_wakeups: AtomicU64::new(0),
         tls_config,
         rng: SystemRandom::new(),
         proxy_override,
+        connect_timeout,
+        close_timeout,
     });
     let loop_shared = shared.clone();
     let worker = thread::Builder::new()
@@ -208,6 +333,11 @@ fn build_tls_config(ca_der: Option<&[u8]>) -> Result<Arc<ClientConfig>, String> 
 }
 
 impl DesktopWsClient {
+    /// Number of times `poll`/`WSAPoll` has returned (used to verify zero idle busy wakeups).
+    pub fn poll_wakeups(&self) -> u64 {
+        self.shared.poll_wakeups.load(Ordering::Relaxed)
+    }
+
     fn send_cmd(&self, cmd: Cmd) {
         if let Some(tx) = self
             .shared
@@ -276,22 +406,92 @@ impl Drop for DesktopWsClient {
     }
 }
 
-fn random_bytes<const N: usize>(rng: &SystemRandom) -> [u8; N] {
+fn random_bytes<const N: usize>(rng: &SystemRandom) -> Result<[u8; N], WsFailure> {
     let mut out = [0u8; N];
-    let _ = rng.fill(&mut out);
-    out
+    rng.fill(&mut out)
+        .map_err(|_| WsFailure::new(WsErrorKind::Other, "system CSPRNG unavailable"))?;
+    Ok(out)
+}
+
+fn next_poll_timeout_ms(conns: &BTreeMap<u64, Conn>) -> i32 {
+    let mut earliest: Option<Instant> = None;
+    for c in conns.values() {
+        if c.terminated {
+            continue;
+        }
+        for d in [c.connect_deadline, c.close_deadline].into_iter().flatten() {
+            earliest = Some(match earliest {
+                Some(prev) => prev.min(d),
+                None => d,
+            });
+        }
+    }
+    match earliest {
+        None => -1,
+        Some(t) => {
+            let now = Instant::now();
+            if t <= now {
+                1
+            } else {
+                t.saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(1, i32::MAX as u128) as i32
+            }
+        }
+    }
+}
+
+fn process_deadlines(conns: &mut BTreeMap<u64, Conn>) {
+    let now = Instant::now();
+    let mut dead = Vec::new();
+    for (&id, conn) in conns.iter_mut() {
+        if conn.terminated {
+            dead.push(id);
+            continue;
+        }
+        if !conn.ws_opened && conn.connect_deadline.is_some_and(|d| now >= d) {
+            conn.dial_cancel.store(true, Ordering::Release);
+            fail_conn(
+                conn,
+                WsFailure::new(WsErrorKind::Timeout, "WebSocket connect timed out"),
+            );
+            dead.push(id);
+            continue;
+        }
+        if conn.closing && conn.close_deadline.is_some_and(|d| now >= d) {
+            terminate_closed(conn, 1006, "close handshake timed out".into(), false);
+            dead.push(id);
+        }
+    }
+    for id in dead {
+        conns.remove(&id);
+    }
 }
 
 fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
     let mut conns: BTreeMap<u64, Conn> = BTreeMap::new();
     let mut read_buf = vec![0u8; 64 * 1024];
+    let mut poll_ids: Vec<u64> = Vec::new();
+    let mut fds: Vec<PollFd> = Vec::new();
 
     loop {
-        // Drain all pending commands before polling sockets.
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                Cmd::Shutdown => return,
+                Cmd::Shutdown => {
+                    for (_, mut c) in std::mem::take(&mut conns) {
+                        c.dial_cancel.store(true, Ordering::Release);
+                        fail_pending_sends(&mut c, "WebSocket pool closed");
+                    }
+                    return;
+                }
                 Cmd::Connect { id, req, on_event } => {
+                    if let Some(mut prev) = conns.remove(&id) {
+                        prev.dial_cancel.store(true, Ordering::Release);
+                        fail_conn(
+                            &mut prev,
+                            WsFailure::new(WsErrorKind::Cancelled, "duplicate socket id replaced"),
+                        );
+                    }
                     start_connect(&shared, &mut conns, id, req, on_event);
                 }
                 Cmd::Connected { id, result } => {
@@ -299,17 +499,25 @@ fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
                 }
                 Cmd::Send { id, seq, frame } => {
                     if let Some(conn) = conns.get_mut(&id) {
-                        queue_ws_frame(&shared.rng, conn, seq, frame);
-                        pump_write(conn);
-                        if conn.terminated {
-                            conns.remove(&id);
+                        if !conn.ws_opened && !conn.terminated && !conn.closing {
+                            conn.pre_open_sends.push_back((seq, frame));
+                        } else {
+                            queue_ws_frame(&shared.rng, conn, seq, frame);
+                            pump_write(conn);
+                            maybe_finish_after_drain(conn);
+                            if conn.terminated {
+                                conns.remove(&id);
+                            }
                         }
                     }
                 }
                 Cmd::Read { id, credits } => {
                     if let Some(conn) = conns.get_mut(&id) {
                         conn.credits = conn.credits.saturating_add(credits);
-                        drain_frames(&shared.rng, conn);
+                        if conn.ws_opened {
+                            drain_frames(&shared.rng, conn, shared.close_timeout);
+                            maybe_finish_after_drain(conn);
+                        }
                         if conn.terminated {
                             conns.remove(&id);
                         }
@@ -317,41 +525,36 @@ fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
                 }
                 Cmd::Close { id, code, reason } => {
                     if let Some(conn) = conns.get_mut(&id) {
-                        if !conn.close_sent && conn.ws_opened && !conn.terminated {
-                            conn.close_sent = true;
-                            let payload = if code == 0 {
-                                Vec::new()
-                            } else {
-                                rfc6455::encode_close_payload(code, &reason)
-                            };
-                            let mask = random_bytes::<4>(&shared.rng);
-                            let encoded = rfc6455::encode_client_frame(OP_CLOSE, &payload, mask);
-                            queue_plain_bytes(conn, encoded, 0);
-                            pump_write(conn);
-                            if conn.terminated {
-                                conns.remove(&id);
-                            }
+                        handle_close_cmd(&shared, conn, code, reason);
+                        if conn.terminated {
+                            conns.remove(&id);
                         }
                     }
                 }
                 Cmd::DropSocket { id } => {
-                    conns.remove(&id);
+                    if let Some(mut conn) = conns.remove(&id) {
+                        conn.dial_cancel.store(true, Ordering::Release);
+                        conn.terminated = true;
+                        fail_pending_sends(&mut conn, "WebSocket dropped");
+                    }
                 }
             }
         }
 
-        // Build poll set: [waker, active connected sockets...]
-        let mut poll_ids: Vec<u64> = Vec::with_capacity(conns.len());
-        let mut fds: Vec<PollFd> = Vec::with_capacity(conns.len() + 1);
-        fds.push(PollFd::new_read(&shared.waker.rx));
+        process_deadlines(&mut conns);
+
+        poll_ids.clear();
+        fds.clear();
+        fds.push(shared.waker.poll_fd());
         for (&id, conn) in &conns {
             let Some(stream) = &conn.stream else {
                 continue;
             };
-            let want_read = !conn.ws_opened
-                || conn.tls.as_ref().is_some_and(|t| t.is_handshaking())
-                || conn.credits > 0
-                || conn.close_sent;
+            let want_read = !conn.peer_eof
+                && (!conn.ws_opened
+                    || conn.tls.as_ref().is_some_and(|t| t.is_handshaking())
+                    || conn.credits > 0
+                    || conn.closing);
             let want_write = conn.raw_out_off < conn.raw_out.len()
                 || !conn.out_queue.is_empty()
                 || conn.tls.as_ref().is_some_and(|t| t.wants_write());
@@ -368,7 +571,9 @@ fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
             }
         }
 
-        let rc = poll_fds(&mut fds, 250);
+        let timeout_ms = next_poll_timeout_ms(&conns);
+        let rc = poll_fds(&mut fds, timeout_ms);
+        shared.poll_wakeups.fetch_add(1, Ordering::Relaxed);
         if rc <= 0 {
             continue;
         }
@@ -385,11 +590,21 @@ fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
             let Some(conn) = conns.get_mut(&id) else {
                 continue;
             };
+            if (revents & POLLNVAL) != 0 {
+                fail_conn(
+                    conn,
+                    WsFailure::new(WsErrorKind::Other, "WebSocket descriptor invalidated"),
+                );
+                dead.push(id);
+                continue;
+            }
             if (revents & POLLOUT) != 0 && !conn.terminated {
                 pump_write(conn);
+                maybe_finish_after_drain(conn);
             }
             if (revents & (POLLIN | POLLHUP | POLLERR)) != 0 && !conn.terminated {
-                pump_read(&shared.rng, conn, &mut read_buf);
+                pump_read(&shared, conn, &mut read_buf);
+                maybe_finish_after_drain(conn);
             }
             if conn.terminated {
                 dead.push(id);
@@ -401,6 +616,46 @@ fn run_event_loop(shared: Arc<Shared>, cmd_rx: mpsc::Receiver<Cmd>) {
     }
 }
 
+fn handle_close_cmd(shared: &Shared, conn: &mut Conn, code: u16, reason: String) {
+    if conn.terminated {
+        return;
+    }
+    if !conn.ws_opened {
+        conn.dial_cancel.store(true, Ordering::Release);
+        terminate_closed(conn, 1006, reason, false);
+        return;
+    }
+    if conn.close_sent || conn.closing {
+        return;
+    }
+    if reason.len() > 123 {
+        fail_conn(
+            conn,
+            WsFailure::new(WsErrorKind::InvalidInput, "close reason exceeds 123 bytes"),
+        );
+        return;
+    }
+    conn.close_sent = true;
+    conn.closing = true;
+    conn.close_deadline = Some(Instant::now() + shared.close_timeout);
+    let payload = if code == 0 || code == 1005 {
+        Vec::new()
+    } else {
+        rfc6455::encode_close_payload(code, &reason)
+    };
+    let mask = match random_bytes::<4>(&shared.rng) {
+        Ok(m) => m,
+        Err(e) => {
+            fail_conn(conn, e);
+            return;
+        }
+    };
+    let encoded = rfc6455::encode_client_frame(OP_CLOSE, &payload, mask);
+    queue_plain_bytes(conn, encoded, 0);
+    pump_write(conn);
+    maybe_finish_after_drain(conn);
+}
+
 fn start_connect(
     shared: &Arc<Shared>,
     conns: &mut BTreeMap<u64, Conn>,
@@ -408,19 +663,31 @@ fn start_connect(
     req: SocketOpenRequest,
     on_event: OnWsEvent,
 ) {
-    let key = rfc6455::generate_key(random_bytes::<16>(&shared.rng));
+    let entropy = match random_bytes::<16>(&shared.rng) {
+        Ok(b) => b,
+        Err(e) => {
+            on_event(WsEvent::Failed(e));
+            return;
+        }
+    };
+    let key = rfc6455::generate_key(entropy);
     let handshake_req =
         match rfc6455::build_handshake_request(&req.url, &key, &req.headers, &req.protocols) {
             Ok(b) => b,
             Err(why) => {
-                on_event(WsEvent::Failed(why));
+                on_event(WsEvent::Failed(WsFailure::new(
+                    WsErrorKind::InvalidInput,
+                    why,
+                )));
                 return;
             }
         };
+    let dial_cancel = Arc::new(AtomicBool::new(false));
     conns.insert(
         id,
         Conn {
             on_event,
+            dial_cancel: dial_cancel.clone(),
             stream: None,
             tls: None,
             ws_opened: false,
@@ -431,8 +698,17 @@ fn start_connect(
             out_queue: VecDeque::new(),
             raw_out: Vec::new(),
             raw_out_off: 0,
+            raw_enqueued_total: 0,
+            raw_written_total: 0,
+            tls_pending_acks: VecDeque::new(),
+            pre_open_sends: VecDeque::new(),
             credits: 0,
+            connect_deadline: Some(Instant::now() + shared.connect_timeout),
             close_sent: false,
+            closing: false,
+            close_deadline: None,
+            peer_closed: None,
+            peer_eof: false,
             terminated: false,
         },
     );
@@ -440,8 +716,7 @@ fn start_connect(
     let url = req.url;
     let protocols = req.protocols;
     let proxy_override = shared.proxy_override.clone();
-    // Run DNS resolution + TCP connect (+ optional HTTP CONNECT proxy tunnel) off the event loop
-    // so slow connects never stall other open WebSockets.
+    let connect_timeout = shared.connect_timeout;
     let spawned = thread::Builder::new()
         .name("exact-ws-dial".into())
         .spawn(move || {
@@ -451,6 +726,8 @@ fn start_connect(
                 key,
                 protocols,
                 proxy_override.as_deref(),
+                connect_timeout,
+                &dial_cancel,
             );
             if let Some(tx) = shared_bg
                 .cmd_tx
@@ -466,137 +743,11 @@ fn start_connect(
         if let Some(mut conn) = conns.remove(&id) {
             fail_conn(
                 &mut conn,
-                format!("cannot start WebSocket connect thread: {e}"),
+                WsFailure::new(
+                    WsErrorKind::Other,
+                    format!("cannot start WebSocket connect thread: {e}"),
+                ),
             );
-        }
-    }
-}
-
-fn dial_tcp(
-    url: &str,
-    handshake_req: Vec<u8>,
-    expected_key: String,
-    protocols: Vec<String>,
-    proxy_override: Option<&str>,
-) -> Result<ConnectedSock, String> {
-    let parsed = Url::parse(url).map_err(|e| format!("bad WebSocket URL: {e}"))?;
-    let secure = parsed.scheme().eq_ignore_ascii_case("wss");
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| "WebSocket URL has no host".to_owned())?
-        .trim_matches(['[', ']'])
-        .to_owned();
-    let port = parsed.port().unwrap_or(if secure { 443 } else { 80 });
-
-    let (stream, prefetched) =
-        if let Some(proxy_addr) = resolve_ws_proxy(&host, secure, proxy_override) {
-            dial_via_http_connect(&proxy_addr, &host, port)?
-        } else {
-            let addrs: Vec<SocketAddr> = (host.as_str(), port)
-                .to_socket_addrs()
-                .map_err(|e| format!("DNS resolution failed for {host}: {e}"))?
-                .collect();
-            let mut last_err = "no addresses resolved".to_owned();
-            let mut connected = None;
-            for addr in addrs {
-                match TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(15)) {
-                    Ok(s) => {
-                        connected = Some(s);
-                        break;
-                    }
-                    Err(e) => last_err = e.to_string(),
-                }
-            }
-            (
-                connected.ok_or_else(|| format!("WebSocket connect failed: {last_err}"))?,
-                Vec::new(),
-            )
-        };
-    let _ = stream.set_nodelay(true);
-    stream
-        .set_nonblocking(true)
-        .map_err(|e| format!("nonblocking socket failed: {e}"))?;
-    Ok(ConnectedSock {
-        stream,
-        host,
-        secure,
-        handshake_req,
-        expected_key,
-        protocols,
-        prefetched,
-    })
-}
-
-fn resolve_ws_proxy(host: &str, secure: bool, proxy_override: Option<&str>) -> Option<String> {
-    if let Some(p) = proxy_override {
-        return Some(p.to_owned());
-    }
-    if host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1" {
-        return None;
-    }
-    let vars: &[&str] = if secure {
-        &["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-    } else {
-        &["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
-    };
-    for var in vars {
-        if let Ok(val) = std::env::var(var) {
-            let trimmed = val.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
-}
-
-fn dial_via_http_connect(
-    proxy: &str,
-    host: &str,
-    port: u16,
-) -> Result<(TcpStream, Vec<u8>), String> {
-    let normalized = if proxy.contains("://") {
-        proxy.to_owned()
-    } else {
-        format!("http://{proxy}")
-    };
-    let parsed = Url::parse(&normalized).map_err(|e| format!("bad proxy URL: {e}"))?;
-    let p_host = parsed.host_str().ok_or("proxy has no host")?;
-    let p_port = parsed.port().unwrap_or(8080);
-    let mut stream =
-        TcpStream::connect((p_host, p_port)).map_err(|e| format!("proxy connect failed: {e}"))?;
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(15)));
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(15)));
-    let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| format!("proxy CONNECT write failed: {e}"))?;
-    let mut buf = Vec::new();
-    let mut tmp = [0u8; 1024];
-    loop {
-        let n = stream
-            .read(&mut tmp)
-            .map_err(|e| format!("proxy CONNECT read failed: {e}"))?;
-        if n == 0 {
-            return Err("proxy closed connection during CONNECT".into());
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let status_line = std::str::from_utf8(&buf[..end])
-                .unwrap_or("")
-                .lines()
-                .next()
-                .unwrap_or("");
-            if !status_line.contains(" 200") {
-                return Err(format!("proxy CONNECT rejected: {status_line}"));
-            }
-            let leftover = buf[end + 4..].to_vec();
-            let _ = stream.set_read_timeout(None);
-            let _ = stream.set_write_timeout(None);
-            return Ok((stream, leftover));
-        }
-        if buf.len() > 16384 {
-            return Err("proxy CONNECT response too large".into());
         }
     }
 }
@@ -605,7 +756,7 @@ fn finish_connect(
     shared: &Arc<Shared>,
     conns: &mut BTreeMap<u64, Conn>,
     id: u64,
-    result: Result<ConnectedSock, String>,
+    result: Result<ConnectedSock, WsFailure>,
 ) {
     let Some(conn) = conns.get_mut(&id) else {
         return;
@@ -622,7 +773,13 @@ fn finish_connect(
         let server_name = match ServerName::try_from(sock.host.clone()) {
             Ok(n) => n,
             Err(_) => {
-                fail_conn(conn, format!("invalid TLS server name: {}", sock.host));
+                fail_conn(
+                    conn,
+                    WsFailure::new(
+                        WsErrorKind::InvalidInput,
+                        format!("invalid TLS server name: {}", sock.host),
+                    ),
+                );
                 conns.remove(&id);
                 return;
             }
@@ -630,7 +787,10 @@ fn finish_connect(
         let tls = match ClientConnection::new(shared.tls_config.clone(), server_name) {
             Ok(c) => c,
             Err(e) => {
-                fail_conn(conn, format!("TLS setup failed: {e}"));
+                fail_conn(
+                    conn,
+                    WsFailure::new(WsErrorKind::Tls, format!("TLS setup failed: {e}")),
+                );
                 conns.remove(&id);
                 return;
             }
@@ -645,18 +805,40 @@ fn finish_connect(
         if let Some(tls) = &mut conn.tls {
             let mut cursor = io::Cursor::new(&sock.prefetched);
             let _ = tls.read_tls(&mut cursor);
+            if let Err(e) = tls.process_new_packets() {
+                fail_conn(
+                    conn,
+                    WsFailure::new(WsErrorKind::Tls, format!("TLS error: {e}")),
+                );
+                conns.remove(&id);
+                return;
+            }
+            let mut tmp = [0u8; 4096];
+            while let Ok(n) = tls.reader().read(&mut tmp) {
+                if n == 0 {
+                    break;
+                }
+                conn.handshake_in.extend_from_slice(&tmp[..n]);
+            }
         } else {
             conn.handshake_in.extend_from_slice(&sock.prefetched);
         }
+        try_parse_handshake(shared, conn);
     }
-    pump_write(conn);
+    if !conn.terminated {
+        pump_write(conn);
+        if conn.ws_opened && !conn.terminated {
+            drain_frames(&shared.rng, conn, shared.close_timeout);
+            maybe_finish_after_drain(conn);
+        }
+    }
     if conn.terminated {
         conns.remove(&id);
     }
 }
 
 fn queue_ws_frame(rng: &SystemRandom, conn: &mut Conn, seq: u64, frame: WsFrame) {
-    if conn.terminated || !conn.ws_opened || conn.close_sent {
+    if conn.terminated || !conn.ws_opened || conn.close_sent || conn.closing {
         (conn.on_event)(WsEvent::Sent {
             seq,
             ok: false,
@@ -670,7 +852,25 @@ fn queue_ws_frame(rng: &SystemRandom, conn: &mut Conn, seq: u64, frame: WsFrame)
         WsMessageKind::Ping => OP_PING,
         WsMessageKind::Pong => OP_PONG,
     };
-    let mask = random_bytes::<4>(rng);
+    if matches!(opcode, OP_PING | OP_PONG) && frame.payload.len() > 125 {
+        (conn.on_event)(WsEvent::Sent {
+            seq,
+            ok: false,
+            reason: "control frame payload exceeds 125 bytes".into(),
+        });
+        return;
+    }
+    let mask = match random_bytes::<4>(rng) {
+        Ok(m) => m,
+        Err(e) => {
+            (conn.on_event)(WsEvent::Sent {
+                seq,
+                ok: false,
+                reason: e.message,
+            });
+            return;
+        }
+    };
     let encoded = rfc6455::encode_client_frame(opcode, &frame.payload, mask);
     queue_plain_bytes(conn, encoded, seq);
 }
@@ -688,8 +888,6 @@ fn pump_write(conn: &mut Conn) {
         return;
     };
     if let Some(tls) = &mut conn.tls {
-        // Seal plaintext into TLS records while keeping track of sent seq acknowledgments.
-        let mut acked = Vec::new();
         while let Some(front) = conn.out_queue.front_mut() {
             let slice = &front.bytes[front.offset..];
             match tls.writer().write(slice) {
@@ -697,8 +895,25 @@ fn pump_write(conn: &mut Conn) {
                     front.offset += n;
                     if front.offset >= front.bytes.len() {
                         let done = conn.out_queue.pop_front().unwrap();
+                        while tls.wants_write() {
+                            let before = conn.raw_out.len();
+                            if tls.write_tls(&mut conn.raw_out).is_err() {
+                                if done.seq != 0 {
+                                    conn.tls_pending_acks.push_back((u64::MAX, done.seq));
+                                }
+                                fail_conn(
+                                    conn,
+                                    WsFailure::new(WsErrorKind::Tls, "TLS write failed"),
+                                );
+                                return;
+                            }
+                            conn.raw_enqueued_total = conn
+                                .raw_enqueued_total
+                                .saturating_add((conn.raw_out.len() - before) as u64);
+                        }
                         if done.seq != 0 {
-                            acked.push(done.seq);
+                            conn.tls_pending_acks
+                                .push_back((conn.raw_enqueued_total, done.seq));
                         }
                     }
                 }
@@ -706,21 +921,29 @@ fn pump_write(conn: &mut Conn) {
             }
         }
         while tls.wants_write() {
+            let before = conn.raw_out.len();
             if tls.write_tls(&mut conn.raw_out).is_err() {
-                fail_conn(conn, "TLS write failed".into());
+                fail_conn(conn, WsFailure::new(WsErrorKind::Tls, "TLS write failed"));
                 return;
             }
+            conn.raw_enqueued_total = conn
+                .raw_enqueued_total
+                .saturating_add((conn.raw_out.len() - before) as u64);
         }
         while conn.raw_out_off < conn.raw_out.len() {
             match stream.write(&conn.raw_out[conn.raw_out_off..]) {
                 Ok(0) => {
-                    fail_conn(conn, "socket closed during write".into());
+                    handle_io_error(conn, "socket closed during write".into());
                     return;
                 }
-                Ok(n) => conn.raw_out_off += n,
+                Ok(n) => {
+                    conn.raw_out_off += n;
+                    conn.raw_written_total = conn.raw_written_total.saturating_add(n as u64);
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => {
-                    fail_conn(conn, format!("WebSocket write failed: {e}"));
+                    handle_io_error(conn, format!("WebSocket write failed: {e}"));
                     return;
                 }
             }
@@ -729,18 +952,23 @@ fn pump_write(conn: &mut Conn) {
             conn.raw_out.clear();
             conn.raw_out_off = 0;
         }
-        for seq in acked {
-            (conn.on_event)(WsEvent::Sent {
-                seq,
-                ok: true,
-                reason: String::new(),
-            });
+        while let Some(&(end_byte, seq)) = conn.tls_pending_acks.front() {
+            if conn.raw_written_total >= end_byte {
+                conn.tls_pending_acks.pop_front();
+                (conn.on_event)(WsEvent::Sent {
+                    seq,
+                    ok: true,
+                    reason: String::new(),
+                });
+            } else {
+                break;
+            }
         }
     } else {
         while let Some(front) = conn.out_queue.front_mut() {
             match stream.write(&front.bytes[front.offset..]) {
                 Ok(0) => {
-                    fail_conn(conn, "socket closed during write".into());
+                    handle_io_error(conn, "socket closed during write".into());
                     return;
                 }
                 Ok(n) => {
@@ -756,9 +984,10 @@ fn pump_write(conn: &mut Conn) {
                         }
                     }
                 }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => {
-                    fail_conn(conn, format!("WebSocket write failed: {e}"));
+                    handle_io_error(conn, format!("WebSocket write failed: {e}"));
                     return;
                 }
             }
@@ -766,8 +995,15 @@ fn pump_write(conn: &mut Conn) {
     }
 }
 
-fn pump_read(rng: &SystemRandom, conn: &mut Conn, read_buf: &mut [u8]) {
-    let mut eof = false;
+fn handle_io_error(conn: &mut Conn, msg: String) {
+    if conn.ws_opened {
+        terminate_closed(conn, 1006, msg, false);
+    } else {
+        fail_conn(conn, WsFailure::new(WsErrorKind::NoConnection, msg));
+    }
+}
+
+fn pump_read(shared: &Shared, conn: &mut Conn, read_buf: &mut [u8]) {
     let mut plaintext = Vec::new();
     {
         let Some(stream) = &mut conn.stream else {
@@ -777,29 +1013,40 @@ fn pump_read(rng: &SystemRandom, conn: &mut Conn, read_buf: &mut [u8]) {
             loop {
                 match tls.read_tls(stream) {
                     Ok(0) => {
-                        eof = true;
+                        conn.peer_eof = true;
                         break;
                     }
                     Ok(_) => {
                         if let Err(e) = tls.process_new_packets() {
-                            fail_conn(conn, format!("TLS error: {e}"));
+                            fail_conn(
+                                conn,
+                                WsFailure::new(WsErrorKind::Tls, format!("TLS error: {e}")),
+                            );
                             return;
                         }
                         loop {
                             match tls.reader().read(read_buf) {
                                 Ok(0) => break,
                                 Ok(n) => plaintext.extend_from_slice(&read_buf[..n]),
+                                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                                 Err(e) => {
-                                    fail_conn(conn, format!("TLS read error: {e}"));
+                                    handle_io_error(conn, format!("TLS read error: {e}"));
                                     return;
                                 }
                             }
+                            if conn.ws_opened && plaintext.len() >= MAX_PLAINTEXT_READ_PER_TURN {
+                                break;
+                            }
+                        }
+                        if conn.ws_opened && plaintext.len() >= MAX_PLAINTEXT_READ_PER_TURN {
+                            break;
                         }
                     }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                     Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                     Err(e) => {
-                        fail_conn(conn, format!("socket read error: {e}"));
+                        handle_io_error(conn, format!("socket read error: {e}"));
                         return;
                     }
                 }
@@ -808,20 +1055,19 @@ fn pump_read(rng: &SystemRandom, conn: &mut Conn, read_buf: &mut [u8]) {
             loop {
                 match stream.read(read_buf) {
                     Ok(0) => {
-                        eof = true;
+                        conn.peer_eof = true;
                         break;
                     }
                     Ok(n) => {
                         plaintext.extend_from_slice(&read_buf[..n]);
-                        // Respect backpressure: stop reading more from TCP once we have data to
-                        // satisfy the current credits (or handshake).
-                        if conn.ws_opened && plaintext.len() >= 64 * 1024 {
+                        if conn.ws_opened && plaintext.len() >= MAX_PLAINTEXT_READ_PER_TURN {
                             break;
                         }
                     }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
                     Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                     Err(e) => {
-                        fail_conn(conn, format!("socket read error: {e}"));
+                        handle_io_error(conn, format!("socket read error: {e}"));
                         return;
                     }
                 }
@@ -838,132 +1084,204 @@ fn pump_read(rng: &SystemRandom, conn: &mut Conn, read_buf: &mut [u8]) {
     if !plaintext.is_empty() {
         if !conn.ws_opened {
             conn.handshake_in.extend_from_slice(&plaintext);
-            match rfc6455::parse_handshake_response(
-                &conn.handshake_in,
-                &conn.expected_key,
-                &conn.protocols,
-            ) {
-                Ok(Some((consumed, opened))) => {
-                    let leftover = conn.handshake_in.split_off(consumed);
-                    conn.handshake_in.clear();
-                    conn.ws_opened = true;
-                    (conn.on_event)(WsEvent::Opened(opened));
-                    if !leftover.is_empty() {
-                        conn.decoder.push(&leftover);
-                    }
-                }
-                Ok(None) => {}
-                Err(why) => {
-                    fail_conn(conn, why);
-                    return;
-                }
-            }
+            try_parse_handshake(shared, conn);
         } else {
             conn.decoder.push(&plaintext);
         }
     }
 
     if conn.ws_opened && !conn.terminated {
-        drain_frames(rng, conn);
+        drain_frames(&shared.rng, conn, shared.close_timeout);
+    } else if conn.peer_eof && !conn.terminated {
+        fail_conn(
+            conn,
+            WsFailure::new(
+                WsErrorKind::NoConnection,
+                "WebSocket closed before handshake completed",
+            ),
+        );
     }
+}
 
-    if eof && !conn.terminated {
-        conn.terminated = true;
-        if conn.ws_opened {
-            (conn.on_event)(WsEvent::Closed {
-                code: 1006,
-                reason: String::new(),
-                clean: false,
-            });
-        } else {
-            (conn.on_event)(WsEvent::Failed(
-                "WebSocket closed before handshake completed".into(),
-            ));
+fn try_parse_handshake(shared: &Shared, conn: &mut Conn) {
+    match rfc6455::parse_handshake_response(&conn.handshake_in, &conn.expected_key, &conn.protocols)
+    {
+        Ok(Some((consumed, opened))) => {
+            let leftover = conn.handshake_in.split_off(consumed);
+            conn.handshake_in.clear();
+            conn.ws_opened = true;
+            conn.connect_deadline = None;
+            (conn.on_event)(WsEvent::Opened(opened));
+            if !leftover.is_empty() {
+                conn.decoder.push(&leftover);
+            }
+            while let Some((seq, frame)) = conn.pre_open_sends.pop_front() {
+                queue_ws_frame(&shared.rng, conn, seq, frame);
+            }
+            pump_write(conn);
+        }
+        Ok(None) => {}
+        Err(err) => {
+            fail_conn(conn, err.into_ws_failure());
         }
     }
 }
 
-fn drain_frames(rng: &SystemRandom, conn: &mut Conn) {
-    while !conn.terminated {
-        // Gate data message decoding on credits while still processing control frames if already
-        // buffered or closing.
-        if conn.credits == 0 && !conn.close_sent {
+fn drain_frames(rng: &SystemRandom, conn: &mut Conn, close_timeout: Duration) {
+    while !conn.terminated && conn.peer_closed.is_none() {
+        if conn.credits == 0 && !conn.closing {
             break;
         }
         match conn.decoder.next_event() {
             Ok(Some(DecodedFrame::Text(t))) => {
-                conn.credits = conn.credits.saturating_sub(1);
-                (conn.on_event)(WsEvent::Message(WsFrame {
-                    kind: WsMessageKind::Text,
-                    payload: t.into_bytes(),
-                }));
+                if !conn.closing {
+                    conn.credits = conn.credits.saturating_sub(1);
+                    (conn.on_event)(WsEvent::Message(WsFrame {
+                        kind: WsMessageKind::Text,
+                        payload: t.into_bytes(),
+                    }));
+                }
             }
             Ok(Some(DecodedFrame::Binary(b))) => {
-                conn.credits = conn.credits.saturating_sub(1);
-                (conn.on_event)(WsEvent::Message(WsFrame {
-                    kind: WsMessageKind::Binary,
-                    payload: b,
-                }));
+                if !conn.closing {
+                    conn.credits = conn.credits.saturating_sub(1);
+                    (conn.on_event)(WsEvent::Message(WsFrame {
+                        kind: WsMessageKind::Binary,
+                        payload: b,
+                    }));
+                }
             }
             Ok(Some(DecodedFrame::Ping(p))) => {
-                let mask = random_bytes::<4>(rng);
-                queue_plain_bytes(conn, rfc6455::encode_client_frame(OP_PONG, &p, mask), 0);
-                pump_write(conn);
+                if !conn.close_sent {
+                    if let Ok(mask) = random_bytes::<4>(rng) {
+                        queue_plain_bytes(conn, rfc6455::encode_client_frame(OP_PONG, &p, mask), 0);
+                        pump_write(conn);
+                    }
+                }
             }
             Ok(Some(DecodedFrame::Pong(p))) => {
-                conn.credits = conn.credits.saturating_sub(1);
-                (conn.on_event)(WsEvent::Message(WsFrame {
-                    kind: WsMessageKind::Pong,
-                    payload: p,
-                }));
+                if !conn.closing {
+                    conn.credits = conn.credits.saturating_sub(1);
+                    (conn.on_event)(WsEvent::Message(WsFrame {
+                        kind: WsMessageKind::Pong,
+                        payload: p,
+                    }));
+                }
             }
             Ok(Some(DecodedFrame::Close { code, reason })) => {
+                conn.peer_closed = Some((code, reason));
                 if !conn.close_sent {
                     conn.close_sent = true;
-                    let payload = rfc6455::encode_close_payload(code, &reason);
-                    let mask = random_bytes::<4>(rng);
-                    queue_plain_bytes(
-                        conn,
-                        rfc6455::encode_client_frame(OP_CLOSE, &payload, mask),
-                        0,
-                    );
-                    pump_write(conn);
+                    conn.closing = true;
+                    conn.close_deadline = Some(Instant::now() + close_timeout);
+                    // RFC 6455 §7.4.1: never send pseudo-code 1005 on the wire.
+                    let payload = if code == 1005 {
+                        Vec::new()
+                    } else {
+                        rfc6455::encode_close_payload(code, "")
+                    };
+                    if let Ok(mask) = random_bytes::<4>(rng) {
+                        queue_plain_bytes(
+                            conn,
+                            rfc6455::encode_client_frame(OP_CLOSE, &payload, mask),
+                            0,
+                        );
+                        pump_write(conn);
+                    }
                 }
-                conn.terminated = true;
-                (conn.on_event)(WsEvent::Closed {
-                    code,
-                    reason,
-                    clean: true,
-                });
-                return;
+                break;
             }
             Ok(None) => break,
-            Err((_, why)) => {
-                fail_conn(conn, why);
+            Err((close_code, why)) => {
+                if conn.ws_opened && !conn.close_sent {
+                    conn.close_sent = true;
+                    if let Ok(mask) = random_bytes::<4>(rng) {
+                        let pay = rfc6455::encode_close_payload(close_code, &why);
+                        queue_plain_bytes(
+                            conn,
+                            rfc6455::encode_client_frame(OP_CLOSE, &pay, mask),
+                            0,
+                        );
+                        pump_write(conn);
+                    }
+                }
+                fail_conn(conn, WsFailure::new(WsErrorKind::Protocol, why));
                 return;
             }
         }
     }
 }
 
-fn fail_conn(conn: &mut Conn, why: String) {
+fn maybe_finish_after_drain(conn: &mut Conn) {
     if conn.terminated {
         return;
     }
-    conn.terminated = true;
+    let writes_drained = conn.out_queue.is_empty() && conn.raw_out_off >= conn.raw_out.len();
+    if let Some((code, reason)) = conn.peer_closed.as_ref() {
+        if writes_drained {
+            let (code, reason) = (*code, reason.clone());
+            terminate_closed(conn, code, reason, true);
+        }
+        return;
+    }
+    if conn.peer_eof {
+        // Wait until all buffered frames in `decoder` are delivered via `credits` before reporting EOF.
+        if conn.closing || conn.credits > 0 {
+            terminate_closed(conn, 1006, "connection closed unexpectedly".into(), false);
+        }
+    }
+}
+
+fn fail_pending_sends(conn: &mut Conn, why: &str) {
+    while let Some((_, seq)) = conn.tls_pending_acks.pop_front() {
+        (conn.on_event)(WsEvent::Sent {
+            seq,
+            ok: false,
+            reason: why.to_owned(),
+        });
+    }
     while let Some(pending) = conn.out_queue.pop_front() {
         if pending.seq != 0 {
             (conn.on_event)(WsEvent::Sent {
                 seq: pending.seq,
                 ok: false,
-                reason: why.clone(),
+                reason: why.to_owned(),
             });
         }
     }
-    (conn.on_event)(WsEvent::Failed(why));
+    while let Some((seq, _)) = conn.pre_open_sends.pop_front() {
+        (conn.on_event)(WsEvent::Sent {
+            seq,
+            ok: false,
+            reason: why.to_owned(),
+        });
+    }
 }
 
-// Thin cross-platform `poll` (Unix) / `WSAPoll` (Windows) wrapper with zero extra dependencies.
+fn terminate_closed(conn: &mut Conn, code: u16, reason: String, clean: bool) {
+    if conn.terminated {
+        return;
+    }
+    conn.terminated = true;
+    conn.dial_cancel.store(true, Ordering::Release);
+    fail_pending_sends(conn, "WebSocket closed");
+    (conn.on_event)(WsEvent::Closed {
+        code,
+        reason,
+        clean,
+    });
+}
+
+fn fail_conn(conn: &mut Conn, failure: WsFailure) {
+    if conn.terminated {
+        return;
+    }
+    conn.terminated = true;
+    conn.dial_cancel.store(true, Ordering::Release);
+    fail_pending_sends(conn, &failure.message);
+    (conn.on_event)(WsEvent::Failed(failure));
+}
+
 #[cfg(unix)]
 const POLLIN: i16 = 0x0001;
 #[cfg(unix)]
@@ -972,6 +1290,8 @@ const POLLOUT: i16 = 0x0004;
 const POLLERR: i16 = 0x0008;
 #[cfg(unix)]
 const POLLHUP: i16 = 0x0010;
+#[cfg(unix)]
+const POLLNVAL: i16 = 0x0020;
 
 #[cfg(windows)]
 const POLLIN: i16 = 0x0100; // POLLRDNORM
@@ -981,6 +1301,8 @@ const POLLOUT: i16 = 0x0010; // POLLWRNORM
 const POLLERR: i16 = 0x0001;
 #[cfg(windows)]
 const POLLHUP: i16 = 0x0002;
+#[cfg(windows)]
+const POLLNVAL: i16 = 0x0004;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -994,10 +1316,6 @@ struct PollFd {
 }
 
 impl PollFd {
-    fn new_read(stream: &TcpStream) -> Self {
-        Self::new(stream, POLLIN)
-    }
-
     fn new(stream: &TcpStream, events: i16) -> Self {
         Self {
             #[cfg(unix)]
@@ -1012,10 +1330,14 @@ impl PollFd {
 
 #[cfg(unix)]
 fn poll_fds(fds: &mut [PollFd], timeout_ms: i32) -> i32 {
+    #[cfg(target_os = "linux")]
+    type Nfds = u64;
+    #[cfg(not(target_os = "linux"))]
+    type Nfds = u32;
     unsafe extern "C" {
-        fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+        fn poll(fds: *mut PollFd, nfds: Nfds, timeout: i32) -> i32;
     }
-    unsafe { poll(fds.as_mut_ptr(), fds.len(), timeout_ms) }
+    unsafe { poll(fds.as_mut_ptr(), fds.len() as Nfds, timeout_ms) }
 }
 
 #[cfg(windows)]
@@ -1028,294 +1350,5 @@ fn poll_fds(fds: &mut [PollFd], timeout_ms: i32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    fn accept_ws_server_handshake(stream: &mut TcpStream) -> (String, Vec<(String, String)>) {
-        let mut buf = Vec::new();
-        let mut tmp = [0u8; 1024];
-        while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = stream.read(&mut tmp).unwrap();
-            assert!(n > 0);
-            buf.extend_from_slice(&tmp[..n]);
-        }
-        let text = String::from_utf8_lossy(&buf);
-        let mut key = String::new();
-        let mut proto = None;
-        let mut headers = Vec::new();
-        for (i, line) in text.split("\r\n").enumerate() {
-            if i == 0 || line.is_empty() {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once(':') {
-                let v = v.trim().to_owned();
-                if k.eq_ignore_ascii_case("sec-websocket-key") {
-                    key = v.clone();
-                } else if k.eq_ignore_ascii_case("sec-websocket-protocol") {
-                    proto = v.split(',').next().map(|s| s.trim().to_owned());
-                }
-                headers.push((k.trim().to_owned(), v));
-            }
-        }
-        let accept = rfc6455::accept_key(&key);
-        let mut resp = format!(
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n"
-        );
-        if let Some(p) = &proto {
-            resp.push_str(&format!("Sec-WebSocket-Protocol: {p}\r\n"));
-        }
-        resp.push_str("\r\n");
-        stream.write_all(resp.as_bytes()).unwrap();
-        (proto.unwrap_or_default(), headers)
-    }
-
-    fn read_client_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
-        let mut head = [0u8; 2];
-        stream.read_exact(&mut head).unwrap();
-        let opcode = head[0] & 0x0F;
-        let masked = (head[1] & 0x80) != 0;
-        assert!(masked, "client frames must be masked");
-        let len_code = head[1] & 0x7F;
-        let len: usize = if len_code < 126 {
-            len_code as usize
-        } else if len_code == 126 {
-            let mut ext = [0u8; 2];
-            stream.read_exact(&mut ext).unwrap();
-            u16::from_be_bytes(ext) as usize
-        } else {
-            let mut ext = [0u8; 8];
-            stream.read_exact(&mut ext).unwrap();
-            u64::from_be_bytes(ext) as usize
-        };
-        let mut mask = [0u8; 4];
-        stream.read_exact(&mut mask).unwrap();
-        let mut payload = vec![0u8; len];
-        stream.read_exact(&mut payload).unwrap();
-        for (i, b) in payload.iter_mut().enumerate() {
-            *b ^= mask[i % 4];
-        }
-        (opcode, payload)
-    }
-
-    fn write_server_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) {
-        let mut frame = Vec::with_capacity(payload.len() + 10);
-        frame.push(0x80 | opcode);
-        if payload.len() < 126 {
-            frame.push(payload.len() as u8);
-        } else if payload.len() <= u16::MAX as usize {
-            frame.push(126);
-            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        } else {
-            frame.push(127);
-            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
-        }
-        frame.extend_from_slice(payload);
-        stream.write_all(&frame).unwrap();
-    }
-
-    #[test]
-    fn desktop_ws_pool_verifies_headers_protocol_frames_backpressure_and_100_sockets() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        listener.set_nonblocking(true).unwrap();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_s = stop.clone();
-        let server = thread::spawn(move || {
-            let mut handles = Vec::new();
-            while !stop_s.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                        let stop_c = stop_s.clone();
-                        handles.push(thread::spawn(move || {
-                            let (_, headers) = accept_ws_server_handshake(&mut stream);
-                            let is_multi = headers
-                                .iter()
-                                .any(|(k, v)| k.eq_ignore_ascii_case("x-mode") && v == "hold");
-                            if is_multi {
-                                write_server_frame(&mut stream, OP_TEXT, b"held");
-                                while !stop_c.load(Ordering::Relaxed) {
-                                    let _ =
-                                        stream.set_read_timeout(Some(Duration::from_millis(50)));
-                                    let mut b = [0u8; 1];
-                                    match stream.read(&mut b) {
-                                        Ok(0) => break,
-                                        Err(e)
-                                            if matches!(
-                                                e.kind(),
-                                                ErrorKind::WouldBlock | ErrorKind::TimedOut
-                                            ) => {}
-                                        _ => break,
-                                    }
-                                }
-                                return;
-                            }
-                            let mut seen_custom = headers
-                                .iter()
-                                .any(|(k, v)| k.eq_ignore_ascii_case("x-auth") && v == "tok-42");
-                            assert!(seen_custom);
-                            seen_custom = true;
-                            let _ = seen_custom;
-                            loop {
-                                let (op, payload) = read_client_frame(&mut stream);
-                                match op {
-                                    OP_TEXT => {
-                                        // Echo text, then send an extra binary frame to test
-                                        // credit gating.
-                                        write_server_frame(&mut stream, OP_TEXT, &payload);
-                                        write_server_frame(&mut stream, OP_BINARY, b"extra");
-                                    }
-                                    OP_PING => {
-                                        write_server_frame(&mut stream, OP_PONG, &payload);
-                                    }
-                                    OP_CLOSE => {
-                                        write_server_frame(&mut stream, OP_CLOSE, &payload);
-                                        break;
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }));
-                    }
-                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(2));
-                    }
-                    Err(_) => break,
-                }
-            }
-            for h in handles {
-                let _ = h.join();
-            }
-        });
-
-        let client = open_ws_client().unwrap();
-
-        // 1. Headers, subprotocol, text/binary/ping/pong, credit backpressure, close code/reason.
-        let (tx, rx) = mpsc::channel();
-        client.connect(
-            1,
-            SocketOpenRequest {
-                url: format!("ws://127.0.0.1:{port}/chat"),
-                origin: exact_service_http::Origin::new("ws", "127.0.0.1", port),
-                headers: vec![("X-Auth".into(), "tok-42".into())],
-                protocols: vec!["chat.v2".into(), "chat.v1".into()],
-            },
-            Arc::new(move |ev| {
-                let _ = tx.send(ev);
-            }),
-        );
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WsEvent::Opened(o) => assert_eq!(o.protocol, "chat.v2"),
-            other => panic!("expected Opened, got {other:?}"),
-        }
-
-        client.send(
-            1,
-            10,
-            WsFrame {
-                kind: WsMessageKind::Text,
-                payload: b"hello".to_vec(),
-            },
-        );
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WsEvent::Sent {
-                seq: 10, ok: true, ..
-            } => {}
-            other => panic!("expected Sent(10), got {other:?}"),
-        }
-
-        // With 0 credits, neither echoed frame is delivered yet!
-        assert!(rx.recv_timeout(Duration::from_millis(120)).is_err());
-
-        // Grant 1 credit -> exactly the text frame arrives, binary frame stays gated.
-        client.read(1, 1);
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WsEvent::Message(f) => {
-                assert_eq!(f.kind, WsMessageKind::Text);
-                assert_eq!(f.payload, b"hello");
-            }
-            other => panic!("expected Text, got {other:?}"),
-        }
-        assert!(rx.recv_timeout(Duration::from_millis(120)).is_err());
-
-        // Grant 1 more credit -> binary frame arrives.
-        client.read(1, 1);
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WsEvent::Message(f) => {
-                assert_eq!(f.kind, WsMessageKind::Binary);
-                assert_eq!(f.payload, b"extra");
-            }
-            other => panic!("expected Binary, got {other:?}"),
-        }
-
-        // Ping -> Pong delivered with credit.
-        client.read(1, 1);
-        client.send(
-            1,
-            11,
-            WsFrame {
-                kind: WsMessageKind::Ping,
-                payload: b"ping!".to_vec(),
-            },
-        );
-        let mut saw_sent = false;
-        let mut saw_pong = false;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !(saw_sent && saw_pong) {
-            assert!(Instant::now() < deadline);
-            match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-                WsEvent::Sent {
-                    seq: 11, ok: true, ..
-                } => saw_sent = true,
-                WsEvent::Message(f) if f.kind == WsMessageKind::Pong => {
-                    assert_eq!(f.payload, b"ping!");
-                    saw_pong = true;
-                }
-                other => panic!("unexpected during ping: {other:?}"),
-            }
-        }
-
-        // Close with custom code & reason.
-        client.close(1, 4002, "bye".into());
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            WsEvent::Closed {
-                code: 4002,
-                reason,
-                clean: true,
-            } => assert_eq!(reason, "bye"),
-            other => panic!("expected Closed(4002), got {other:?}"),
-        }
-
-        // 2. 100 simultaneous open sockets on the single event-loop thread.
-        let (mtx, mrx) = mpsc::channel();
-        for id in 100..200u64 {
-            let mtx = mtx.clone();
-            client.connect(
-                id,
-                SocketOpenRequest {
-                    url: format!("ws://127.0.0.1:{port}/hold/{id}"),
-                    origin: exact_service_http::Origin::new("ws", "127.0.0.1", port),
-                    headers: vec![("X-Mode".into(), "hold".into())],
-                    protocols: Vec::new(),
-                },
-                Arc::new(move |ev| {
-                    if matches!(ev, WsEvent::Opened(_)) {
-                        let _ = mtx.send(id);
-                    }
-                }),
-            );
-        }
-        for _ in 0..100 {
-            let _ = mrx.recv_timeout(Duration::from_secs(10)).unwrap();
-        }
-        for id in 100..200u64 {
-            client.drop_socket(id);
-        }
-
-        drop(client);
-        stop.store(true, Ordering::Relaxed);
-        server.join().unwrap();
-    }
-}
+#[path = "ws_tests.rs"]
+mod tests;

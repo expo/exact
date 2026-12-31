@@ -101,7 +101,7 @@ impl OwnedEmulator {
 
         let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
         let avd_root = home.join(".android/avd");
-        fs::create_dir_all(&avd_root).expect("create ~/.android/avd");
+        fs::create_dir_all(&avd_root).expect("create android avd directory");
         let name = format!("exact_phone_check_{}", std::process::id());
         let avd_ini = avd_root.join(format!("{name}.ini"));
         let avd_dir = avd_root.join(format!("{name}.avd"));

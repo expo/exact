@@ -156,6 +156,91 @@ impl App for NetApp {
                     ws.flush().await?;
                     Ok(Answer::Value(Value::Text("unexpected".into())))
                 }
+                "wsFiftySlow" => {
+                    let url = str_arg(&args, 0)?;
+                    let ws = socket::connect(&url).await?;
+                    let mut got = Vec::new();
+                    while let Some(msg) = ws.recv().await? {
+                        if let socket::Message::Text(t) = msg {
+                            got.push(t);
+                        }
+                        exact_app::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    let code = ws.close_info().map(|c| c.code).unwrap_or(0);
+                    let ok_order = got.len() == 50
+                        && got.iter().enumerate().all(|(i, s)| s == &format!("m-{i}"));
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{}:{}:{code}",
+                        got.len(),
+                        ok_order
+                    ))))
+                }
+                "saveFile404" => {
+                    let url = str_arg(&args, 0)?;
+                    files::private::write("keep.bin", b"original").await?;
+                    let rep = http::get(&url).save_to_file("keep.bin").await?;
+                    let after = files::private::read("keep.bin").await?.unwrap_or_default();
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{}:{}:{}",
+                        rep.status,
+                        rep.bytes_written,
+                        String::from_utf8_lossy(&after)
+                    ))))
+                }
+                "progressCheck" => {
+                    let url = str_arg(&args, 0)?;
+                    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(bool, u64)>::new()));
+                    let seen_c = seen.clone();
+                    let rep = http::get(&url)
+                        .on_progress(move |p| seen_c.borrow_mut().push((p.upload, p.bytes_done)))
+                        .save_to_file("prog.bin")
+                        .await?;
+                    let events = seen.borrow();
+                    let max_dl = events
+                        .iter()
+                        .filter(|(u, _)| !*u)
+                        .map(|(_, n)| *n)
+                        .max()
+                        .unwrap_or(0);
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{}:{}:{}",
+                        rep.bytes_written,
+                        events.len(),
+                        max_dl
+                    ))))
+                }
+                "errorKinds" => {
+                    let denied_url = str_arg(&args, 0)?;
+                    let slow_url = str_arg(&args, 1)?;
+                    let k_denied = match http::get(&denied_url).send().await {
+                        Err(e) => format!("{:?}", e.kind()),
+                        Ok(_) => "ok".into(),
+                    };
+                    let k_timeout = match http::get(&slow_url)
+                        .timeout(std::time::Duration::from_millis(50))
+                        .send()
+                        .await
+                    {
+                        Err(e) => format!("{:?}", e.kind()),
+                        Ok(_) => "ok".into(),
+                    };
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{k_denied}|{k_timeout}"
+                    ))))
+                }
+                "badRange" => {
+                    let url = str_arg(&args, 0)?;
+                    files::private::write("tiny.bin", b"abc").await?;
+                    let res = http::put(&url)
+                        .body_file_range("tiny.bin", 10, 5)
+                        .send()
+                        .await;
+                    let label = match res {
+                        Err(e) => format!("err:{:?}", e.kind()),
+                        Ok(r) => format!("ok:{}", r.status),
+                    };
+                    Ok(Answer::Value(Value::Text(label)))
+                }
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })

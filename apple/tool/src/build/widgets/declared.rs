@@ -363,7 +363,6 @@ fn module(
         if http {
             args.extend(strings(&["-D", "EXACT_WIDGET_LIBRARY_HTTP"]));
             optional.push("native-views/LibraryHttp");
-            optional.push("native-views/LibraryHttpTransfers");
         }
     }
     let choices = chooses(&widgets);

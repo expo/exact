@@ -37,6 +37,7 @@ pub struct HttpOpenRequest {
     pub body: HttpBodySpec,
     pub response: HttpResponseSpec,
     pub timeout: Timeout,
+    pub report_progress: bool,
 }
 
 impl HttpOpenRequest {
@@ -78,17 +79,25 @@ pub enum HttpStreamEvent {
     BodyWant {
         max_bytes: usize,
     },
+    Progress {
+        upload: bool,
+        bytes_done: u64,
+        bytes_total: Option<u64>,
+    },
     FileDone {
         bytes_written: u64,
     },
-    Failed(String),
+    Failed {
+        kind: u8,
+        reason: String,
+    },
 }
 
 impl HttpStreamEvent {
     pub(crate) fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Self::Chunk { done: true, .. } | Self::FileDone { .. } | Self::Failed(_)
+            Self::Chunk { done: true, .. } | Self::FileDone { .. } | Self::Failed { .. }
         )
     }
 }
@@ -118,6 +127,8 @@ pub struct TransferEventWire {
     pub bytes_total: Option<u64>,
     pub status: Option<u16>,
     pub error: Option<String>,
+    pub response_headers: Vec<(String, String)>,
+    pub response_body_b64: Option<String>,
 }
 
 /// Decoded `EXACT_WS_CONNECT` work record.
@@ -149,12 +160,17 @@ pub enum WsEventWire {
         reason: String,
         clean: bool,
     },
-    Failed(String),
+    Failed {
+        kind: u8,
+        reason: String,
+        status: Option<u16>,
+        headers: Vec<(String, String)>,
+    },
 }
 
 impl WsEventWire {
     pub(crate) fn is_terminal(&self) -> bool {
-        matches!(self, Self::Closed { .. } | Self::Failed(_))
+        matches!(self, Self::Closed { .. } | Self::Failed { .. })
     }
 }
 
@@ -311,7 +327,7 @@ pub(crate) fn decode_net_work(kind: u8, fields: &[Value], views: &[Table]) -> Op
     Some(match (kind, fields) {
         (
             work::HTTP_OPEN,
-            [call, request, method, url, headers, body_spec, response_spec, timeout],
+            [call, request, method, url, headers, body_spec, response_spec, timeout, Value::Bool(report_progress)],
         ) => NetWork::HttpOpen {
             call: whole(call)?,
             request: whole(request)?,
@@ -322,6 +338,7 @@ pub(crate) fn decode_net_work(kind: u8, fields: &[Value], views: &[Table]) -> Op
                 body: decode_body_spec(body_spec, views)?,
                 response: decode_response_spec(response_spec)?,
                 timeout: decode_timeout(timeout)?,
+                report_progress: *report_progress,
             },
         },
         (work::HTTP_READ, [request]) => NetWork::HttpRead {
@@ -410,15 +427,34 @@ pub(crate) fn encode_http_stream_event(
             Value::Number(max_bytes as f64),
         ])
         .to_bytes(),
+        HttpStreamEvent::Progress {
+            upload,
+            bytes_done,
+            bytes_total,
+        } => {
+            let total = match bytes_total {
+                Some(n) => Value::Option(Some(Rc::new(Value::Number(n as f64)))),
+                None => Value::Option(None),
+            };
+            Value::list(vec![
+                Value::Number(f64::from(event::HTTP_PROGRESS)),
+                Value::Number(request as f64),
+                Value::Number(if upload { 0.0 } else { 1.0 }),
+                Value::Number(bytes_done as f64),
+                total,
+            ])
+            .to_bytes()
+        }
         HttpStreamEvent::FileDone { bytes_written } => Value::list(vec![
             Value::Number(f64::from(event::HTTP_FILE_DONE)),
             Value::Number(request as f64),
             Value::Number(bytes_written as f64),
         ])
         .to_bytes(),
-        HttpStreamEvent::Failed(reason) => Value::list(vec![
+        HttpStreamEvent::Failed { kind, reason } => Value::list(vec![
             Value::Number(f64::from(event::HTTP_FAILED)),
             Value::Number(request as f64),
+            Value::Number(f64::from(kind)),
             Value::str(&reason),
         ])
         .to_bytes(),
@@ -434,6 +470,11 @@ pub(crate) fn encode_transfer_event(ev: TransferEventWire) -> Vec<u8> {
         Some(s) => Value::Option(Some(Rc::new(Value::str(&s)))),
         None => Value::Option(None),
     };
+    let hdrs = ev
+        .response_headers
+        .into_iter()
+        .map(|(k, v)| Value::list(vec![Value::str(&k), Value::str(&v)]))
+        .collect();
     Value::list(vec![
         Value::Number(f64::from(event::TRANSFER_EVENT)),
         Value::str(&ev.transfer_id),
@@ -442,6 +483,8 @@ pub(crate) fn encode_transfer_event(ev: TransferEventWire) -> Vec<u8> {
         opt_num(ev.bytes_total),
         opt_num(ev.status.map(u64::from)),
         opt_str(ev.error),
+        Value::list(hdrs),
+        opt_str(ev.response_body_b64),
     ])
     .to_bytes()
 }
@@ -498,11 +541,29 @@ pub(crate) fn encode_ws_event(
             Value::Bool(clean),
         ])
         .to_bytes(),
-        WsEventWire::Failed(reason) => Value::list(vec![
-            Value::Number(f64::from(event::WS_FAILED)),
-            Value::Number(socket as f64),
-            Value::str(&reason),
-        ])
-        .to_bytes(),
+        WsEventWire::Failed {
+            kind,
+            reason,
+            status,
+            headers,
+        } => {
+            let st = match status {
+                Some(s) => Value::Option(Some(Rc::new(Value::Number(f64::from(s))))),
+                None => Value::Option(None),
+            };
+            let hdrs = headers
+                .into_iter()
+                .map(|(k, v)| Value::list(vec![Value::str(&k), Value::str(&v)]))
+                .collect();
+            Value::list(vec![
+                Value::Number(f64::from(event::WS_FAILED)),
+                Value::Number(socket as f64),
+                Value::Number(f64::from(kind)),
+                Value::str(&reason),
+                st,
+                Value::list(hdrs),
+            ])
+            .to_bytes()
+        }
     }
 }

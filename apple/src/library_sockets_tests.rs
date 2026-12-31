@@ -20,11 +20,13 @@ use std::{
 };
 
 fn load_swift_socket_hooks() -> ExactLibrarySocketsHooks {
-    let dir = std::env::temp_dir().join(format!(
-        "exact-library-sockets-test-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
+    static LOADED: std::sync::OnceLock<ExactLibrarySocketsHooks> = std::sync::OnceLock::new();
+    *LOADED.get_or_init(compile_and_load_swift_socket_hooks)
+}
+
+fn compile_and_load_swift_socket_hooks() -> ExactLibrarySocketsHooks {
+    let dir =
+        std::env::temp_dir().join(format!("exact-library-sockets-test-{}", std::process::id(),));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let header = dir.join("Bridge.h");
@@ -246,6 +248,18 @@ fn start_ws_server() -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
                                 }
                             }
                         }
+                        if path == "/401" {
+                            let _ = writer.write_all(
+                                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"app\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                            return;
+                        }
+                        if path == "/503" {
+                            let _ = writer.write_all(
+                                b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 42\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                            return;
+                        }
                         let accept = accept_key(&key);
                         let mut resp = format!(
                             "HTTP/1.1 101 Switching Protocols\r\n\
@@ -259,6 +273,65 @@ fn start_ws_server() -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>) {
                         }
                         resp.push_str("\r\n");
                         if writer.write_all(resp.as_bytes()).is_err() {
+                            return;
+                        }
+                        if path == "/fifty-close" {
+                            for i in 0..50u32 {
+                                let msg = format!("m-{i}");
+                                if write_server_ws_frame(&mut writer, 0x1, msg.as_bytes()).is_err()
+                                {
+                                    return;
+                                }
+                            }
+                            let _ = write_server_ws_frame(
+                                &mut writer,
+                                0x8,
+                                &encode_close_payload(1000, "all-50"),
+                            );
+                            let _ = writer.shutdown(std::net::Shutdown::Write);
+                            let _ = read_client_ws_frame(&mut reader);
+                            return;
+                        }
+                        if path == "/delayed-close" {
+                            let mut seen = Vec::new();
+                            while let Some((op, data)) = read_client_ws_frame(&mut reader) {
+                                if op == 0x1 {
+                                    seen.push(String::from_utf8_lossy(&data).into_owned());
+                                } else if op == 0x8 {
+                                    std::thread::sleep(Duration::from_millis(120));
+                                    let reason = format!("got:{}", seen.len());
+                                    let _ = write_server_ws_frame(
+                                        &mut writer,
+                                        0x8,
+                                        &encode_close_payload(4002, &reason),
+                                    );
+                                    break;
+                                }
+                            }
+                            return;
+                        }
+                        if path == "/rst-on-close" {
+                            use std::os::fd::AsRawFd;
+                            while let Some((op, _)) = read_client_ws_frame(&mut reader) {
+                                if op == 0x8 {
+                                    let linger = libc::linger {
+                                        l_onoff: 1,
+                                        l_linger: 0,
+                                    };
+                                    unsafe {
+                                        libc::setsockopt(
+                                            writer.as_raw_fd(),
+                                            libc::SOL_SOCKET,
+                                            libc::SO_LINGER,
+                                            (&linger as *const libc::linger).cast(),
+                                            std::mem::size_of::<libc::linger>() as libc::socklen_t,
+                                        );
+                                    }
+                                    drop(writer);
+                                    drop(reader);
+                                    return;
+                                }
+                            }
                             return;
                         }
                         if path == "/blast" {
@@ -498,6 +571,359 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
         client.close(*id, 1000, String::new());
     }
 
+    drop(client);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+}
+
+#[test]
+fn item_18_ws_close_handshake_drains_sends_and_returns_peer_code_or_unclean() {
+    let hooks = load_swift_socket_hooks();
+    let (port, stop, server) = start_ws_server();
+    let client = open_client(hooks).unwrap();
+
+    // 1. Queued messages flush before Close, client waits for server's Close frame and returns server's code/reason.
+    let (tx, rx) = mpsc::channel();
+    client.connect(
+        1,
+        SocketOpenRequest {
+            url: format!("ws://127.0.0.1:{port}/delayed-close"),
+            origin: Origin::new("ws", "127.0.0.1", port),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx.send(ev);
+        }),
+    );
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        WsEvent::Opened(_)
+    ));
+    let t0 = Instant::now();
+    for i in 0..5u64 {
+        client.send(
+            1,
+            i + 1,
+            WsFrame {
+                kind: WsMessageKind::Text,
+                payload: format!("q-{i}").into_bytes(),
+            },
+        );
+    }
+    client.close(1, 4001, "client-bye".into());
+    let mut sent_ok = 0usize;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap()
+        {
+            WsEvent::Sent { ok: true, .. } => sent_ok += 1,
+            WsEvent::Closed {
+                code,
+                reason,
+                clean,
+            } => {
+                assert_eq!(
+                    sent_ok, 5,
+                    "all 5 queued messages must be sent before close"
+                );
+                assert_eq!(code, 4002, "expected peer close code 4002, got {code}");
+                assert_eq!(
+                    reason, "got:5",
+                    "expected server to see all 5 messages: {reason}"
+                );
+                assert!(clean, "peer close handshake must be clean");
+                assert!(
+                    t0.elapsed() >= Duration::from_millis(100),
+                    "closed immediately without waiting for peer close frame ({:?})",
+                    t0.elapsed()
+                );
+                break;
+            }
+            other => panic!("unexpected ws event: {other:?}"),
+        }
+    }
+
+    // 2. Peer TCP RST on close must report clean == false.
+    let (tx2, rx2) = mpsc::channel();
+    client.connect(
+        2,
+        SocketOpenRequest {
+            url: format!("ws://127.0.0.1:{port}/rst-on-close"),
+            origin: Origin::new("ws", "127.0.0.1", port),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx2.send(ev);
+        }),
+    );
+    assert!(matches!(
+        rx2.recv_timeout(Duration::from_secs(5)).unwrap(),
+        WsEvent::Opened(_)
+    ));
+    client.close(2, 4001, "client-bye".into());
+    match rx2.recv_timeout(Duration::from_secs(5)).unwrap() {
+        WsEvent::Closed { clean, .. } => {
+            assert!(!clean, "RST during close handshake must report clean=false");
+        }
+        other => panic!("expected unclean Closed, got {other:?}"),
+    }
+
+    drop(client);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+}
+
+#[test]
+fn item_19_ws_50_messages_and_close_with_20ms_reader() {
+    let hooks = load_swift_socket_hooks();
+    let (port, stop, server) = start_ws_server();
+    let client = open_client(hooks).unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    client.connect(
+        1,
+        SocketOpenRequest {
+            url: format!("ws://127.0.0.1:{port}/fifty-close"),
+            origin: Origin::new("ws", "127.0.0.1", port),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx.send(ev);
+        }),
+    );
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        WsEvent::Opened(_)
+    ));
+    // Wait long enough for the server to finish blasting all 50 messages + Close + TCP FIN
+    // BEFORE the reader begins taking 1 message every 20 ms.
+    std::thread::sleep(Duration::from_millis(100));
+
+    let mut received = Vec::new();
+    let mut closed = None;
+    for _ in 0..55 {
+        client.read(1, 1);
+        std::thread::sleep(Duration::from_millis(20));
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            WsEvent::Message(WsFrame {
+                kind: WsMessageKind::Text,
+                payload,
+            }) => received.push(String::from_utf8(payload).unwrap()),
+            WsEvent::Closed {
+                code,
+                reason,
+                clean,
+            } => {
+                closed = Some((code, reason, clean));
+                break;
+            }
+            other => panic!(
+                "unexpected ws event after {} msgs: {other:?}",
+                received.len()
+            ),
+        }
+    }
+    let expected: Vec<String> = (0..50).map(|i| format!("m-{i}")).collect();
+    assert_eq!(received, expected);
+    assert_eq!(closed, Some((1000, "all-50".into(), true)));
+
+    drop(client);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+}
+
+#[test]
+fn item_20_ws_refused_handshake_exposes_401_and_503_status_headers_and_error_kinds() {
+    let hooks = load_swift_socket_hooks();
+    let (port, stop, server) = start_ws_server();
+    let client = open_client(hooks).unwrap();
+
+    // 401 with WWW-Authenticate
+    let (tx, rx) = mpsc::channel();
+    client.connect(
+        1,
+        SocketOpenRequest {
+            url: format!("ws://127.0.0.1:{port}/401"),
+            origin: Origin::new("ws", "127.0.0.1", port),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx.send(ev);
+        }),
+    );
+    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        WsEvent::Failed(f) => {
+            assert_eq!(f.kind, WsErrorKind::HttpStatus, "got {f:?}");
+            assert_eq!(f.status, Some(401), "got {f:?}");
+            assert!(
+                f.headers.iter().any(
+                    |(k, v)| k.eq_ignore_ascii_case("www-authenticate") && v.contains("Bearer")
+                ),
+                "missing WWW-Authenticate: {:?}",
+                f.headers
+            );
+        }
+        other => panic!("expected Failed(401), got {other:?}"),
+    }
+
+    // 503 with Retry-After
+    let (tx, rx) = mpsc::channel();
+    client.connect(
+        2,
+        SocketOpenRequest {
+            url: format!("ws://127.0.0.1:{port}/503"),
+            origin: Origin::new("ws", "127.0.0.1", port),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx.send(ev);
+        }),
+    );
+    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        WsEvent::Failed(f) => {
+            assert_eq!(f.kind, WsErrorKind::HttpStatus, "got {f:?}");
+            assert_eq!(f.status, Some(503), "got {f:?}");
+            assert!(
+                f.headers
+                    .iter()
+                    .any(|(k, v)| k.eq_ignore_ascii_case("retry-after") && v == "42"),
+                "missing Retry-After: {:?}",
+                f.headers
+            );
+        }
+        other => panic!("expected Failed(503), got {other:?}"),
+    }
+
+    // Connection refused -> NoConnection
+    let unused_port = {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let (tx, rx) = mpsc::channel();
+    client.connect(
+        3,
+        SocketOpenRequest {
+            url: format!("ws://127.0.0.1:{unused_port}/"),
+            origin: Origin::new("ws", "127.0.0.1", unused_port),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx.send(ev);
+        }),
+    );
+    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        WsEvent::Failed(f) => assert_eq!(f.kind, WsErrorKind::NoConnection, "got {f:?}"),
+        other => panic!("expected Failed(NoConnection), got {other:?}"),
+    }
+
+    // Bad DNS -> NameNotFound
+    let (tx, rx) = mpsc::channel();
+    client.connect(
+        4,
+        SocketOpenRequest {
+            url: "ws://no-such-ws-host.exact-step5b.invalid/".into(),
+            origin: Origin::new("ws", "no-such-ws-host.exact-step5b.invalid", 80),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx.send(ev);
+        }),
+    );
+    match rx.recv_timeout(Duration::from_secs(8)).unwrap() {
+        WsEvent::Failed(f) => assert_eq!(f.kind, WsErrorKind::NameNotFound, "got {f:?}"),
+        other => panic!("expected Failed(NameNotFound), got {other:?}"),
+    }
+
+    drop(client);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+}
+
+#[test]
+fn item_22_300_open_ws_sockets_plus_one() {
+    let hooks = load_swift_socket_hooks();
+    let (port, stop, server) = start_ws_server();
+    let client = open_client(hooks).unwrap();
+
+    let mut rxs = Vec::with_capacity(301);
+    for idx in 0..300u64 {
+        let id = 1000 + idx;
+        let (tx, rx) = mpsc::channel();
+        client.connect(
+            id,
+            SocketOpenRequest {
+                url: format!("ws://127.0.0.1:{port}/echo"),
+                origin: Origin::new("ws", "127.0.0.1", port),
+                headers: Vec::new(),
+                protocols: Vec::new(),
+            },
+            Arc::new(move |ev| {
+                let _ = tx.send(ev);
+            }),
+        );
+        rxs.push((id, rx));
+    }
+    for (id, rx) in &rxs {
+        assert!(
+            matches!(
+                rx.recv_timeout(Duration::from_secs(15)).unwrap(),
+                WsEvent::Opened(_)
+            ),
+            "ws socket {id} failed to open"
+        );
+    }
+
+    // 301st socket opens and echoes while all 300 stay open.
+    let (tx, rx) = mpsc::channel();
+    client.connect(
+        2000,
+        SocketOpenRequest {
+            url: format!("ws://127.0.0.1:{port}/echo"),
+            origin: Origin::new("ws", "127.0.0.1", port),
+            headers: Vec::new(),
+            protocols: Vec::new(),
+        },
+        Arc::new(move |ev| {
+            let _ = tx.send(ev);
+        }),
+    );
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+        WsEvent::Opened(_)
+    ));
+    client.read(2000, 1);
+    client.send(
+        2000,
+        1,
+        WsFrame {
+            kind: WsMessageKind::Text,
+            payload: b"socket-301".to_vec(),
+        },
+    );
+    loop {
+        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            WsEvent::Message(f) => {
+                assert_eq!(f.payload, b"socket-301");
+                break;
+            }
+            WsEvent::Sent { ok: true, .. } => {}
+            other => panic!("socket 301 unexpected event: {other:?}"),
+        }
+    }
+
+    for (id, _) in &rxs {
+        client.drop_socket(*id);
+    }
+    client.drop_socket(2000);
     drop(client);
     stop.store(true, Ordering::Relaxed);
     server.join().unwrap();

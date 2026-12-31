@@ -1,22 +1,29 @@
-# Sockets & Streaming Bench (LLP 1279 Step 5b)
+# AppCode Release Check (`dev.exact.appcode`, LLP 1279 Step 5b)
 
-Self-contained release app for iPhone and Android measuring and verifying Step 5b capabilities:
+Standalone release app for iPhone (unsigned) and Android verifying all 7 networking checks against a build-time test server (`EXACT_PHONE_CHECK_SERVER`, default `http://127.0.0.1:18441`), printing one line per check in the form `PHONE <check> OK|WRONG: <values>`:
 
-1. **Verify All** — streaming HTTP response + >300 response headers, streaming request body (`body_channel`), byte-range direct file upload (`body_file_range`), direct staged file download (`save_to_file`), background transfer (`background_download`), WebSocket custom header + subprotocol + echo + close code 4001, and loopback TCP & UDP (`std::net` + `blocking`).
-2. **1 GB Download** — streams 1 GiB chunk-by-chunk via `http::get(...).open()`, reporting elapsed seconds, MiB/s, and peak RSS.
-3. **1 GB Upload** — streams 1 GiB via `http::put(...).body_channel_len(1 GiB)`, reporting elapsed seconds, MiB/s, and peak RSS.
-4. **10,000 Small WebSocket Messages Each Way** — pipelines 10,000 round-trip messages over `socket::connect`, reporting wall time, rate, and peak RSS.
-5. **100 Open WebSockets** — opens 100 simultaneous WebSockets, exchanges a message on every socket, and reports connect time, total time, and peak RSS.
-6. **Latency & 200 Concurrent Requests** — measures single-request median latency (20 sequential requests), 200 concurrent 1-byte requests, and 200 concurrent 300 ms HTTP/1.1 requests.
+1. `reply_parts` — 16 MiB streaming reply with a 2 s slow-reader pause while the server counts bytes sent.
+2. `body_parts` — chunked and fixed-length streaming request bodies sent in parts.
+3. `file_progress` — direct file download (`save_to_file`) and file upload (`body_file`) with foreground progress callbacks.
+4. `bg_transfer` — background download that completes while the app is suspended and is found again on return to the foreground (or relaunch).
+5. `ws_50_close` — WebSocket receiving 50 messages and an RFC 6455 close `(1000, "all-50")` under a 20 ms slow reader.
+6. `ws_refused` — refused WebSocket handshakes distinguishing `401` (`WWW-Authenticate`) from `503` (`Retry-After`) with `ErrorKind::HttpStatus`.
+7. `tcp_udp` — raw TCP and UDP echo over `std::net` via `exact_app::blocking`.
 
-Point **Server URL** at `http://127.0.0.1:18440` (embedded loopback server, zero setup) or at a local HTTPS/H2 + WSS server (e.g. `https://<host-ip>:8443`).
+## Start the Mac test server
+
+```sh
+node target/phone-check/server.mjs
+```
 
 ## Build
 
 ```sh
 # Unsigned iPhone arm64 release (.app)
-cargo run --offline -p exact-apple-tool -- build device core --app app-library/sockets-bench/app.contract
+EXACT_PHONE_CHECK_SERVER=http://<mac-ip>:18441 \
+  cargo run --offline -p exact-apple-tool -- build device core --app app-library/sockets-bench/app.contract
 
 # Android release APK
-(cd app-library/sockets-bench && exact build android --release)
+(cd app-library/sockets-bench && \
+  EXACT_PHONE_CHECK_SERVER=http://<mac-ip>:18441 exact build android --release)
 ```

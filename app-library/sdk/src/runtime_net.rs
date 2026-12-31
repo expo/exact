@@ -17,7 +17,7 @@ pub(crate) struct UploadChannelState {
     pub(crate) want_waker: Option<Waker>,
     pub(crate) closed: bool,
     pub(crate) eof_sent: bool,
-    pub(crate) failed: Option<String>,
+    pub(crate) failed: Option<http::Error>,
 }
 
 impl Default for UploadChannelState {
@@ -35,36 +35,40 @@ impl Default for UploadChannelState {
 
 pub(crate) struct HttpStreamState {
     pub(crate) call: u64,
-    pub(crate) head: Option<Result<(u16, Vec<(String, String)>), String>>,
+    pub(crate) head: Option<Result<(u16, Vec<(String, String)>), http::Error>>,
     pub(crate) head_waker: Option<Waker>,
     pub(crate) chunks: VecDeque<Vec<u8>>,
     pub(crate) done: bool,
     pub(crate) file_done: Option<u64>,
     pub(crate) file_waker: Option<Waker>,
-    pub(crate) error: Option<String>,
+    pub(crate) error: Option<http::Error>,
     pub(crate) chunk_waker: Option<Waker>,
     /// True while a response chunk has already been demanded (initial open grants 1 chunk).
     pub(crate) read_in_flight: bool,
     pub(crate) upload: Option<Rc<RefCell<UploadChannelState>>>,
+    pub(crate) progress: Option<Box<dyn FnMut(http::Progress)>>,
 }
 
 pub(crate) struct WsSocketState {
-    pub(crate) opened: Option<Result<(String, Vec<(String, String)>), String>>,
+    pub(crate) open_call: u64,
+    pub(crate) opened: Option<Result<(String, Vec<(String, String)>), socket::Error>>,
     pub(crate) open_waker: Option<Waker>,
     pub(crate) messages: VecDeque<socket::Message>,
     pub(crate) recv_waker: Option<Waker>,
     /// Incoming message credits currently outstanding at the host transport.
     pub(crate) in_flight_credits: u32,
-    /// Consecutive `recv()` polls that found a message ready or completed immediately, used to
-    /// smoothly ramp credit from 1 (strict slow-reader bound) up to 32 (fast bulk drain).
+    /// Consecutive same-turn `recv()` drains, used to ramp credit from 1 (strict slow-reader
+    /// bound) up to 32 (fast bulk drain) and reset immediately when the reader pauses across turns.
     pub(crate) fast_streak: u32,
+    pub(crate) last_msg_turn: u64,
+    pub(crate) last_pop_turn: u64,
     pub(crate) next_send_seq: u64,
     pub(crate) pending_sends: BTreeMap<u64, usize>,
     pub(crate) pending_send_bytes: usize,
     pub(crate) send_waiters: Vec<Waker>,
-    pub(crate) send_error: Option<String>,
+    pub(crate) send_error: Option<socket::Error>,
     pub(crate) closed: Option<socket::CloseInfo>,
-    pub(crate) failed: Option<String>,
+    pub(crate) failed: Option<socket::Error>,
     pub(crate) close_waiters: Vec<Waker>,
     pub(crate) close_sent: bool,
 }
@@ -72,12 +76,15 @@ pub(crate) struct WsSocketState {
 impl Default for WsSocketState {
     fn default() -> Self {
         Self {
+            open_call: abi::SESSION,
             opened: None,
             open_waker: None,
             messages: VecDeque::new(),
             recv_waker: None,
             in_flight_credits: 0,
             fast_streak: 0,
+            last_msg_turn: 0,
+            last_pop_turn: 0,
             next_send_seq: 0,
             pending_sends: BTreeMap::new(),
             pending_send_bytes: 0,
@@ -120,6 +127,7 @@ pub(crate) enum OpenResponse {
 }
 
 impl Runtime {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn http_open(
         &self,
         method: String,
@@ -128,6 +136,7 @@ impl Runtime {
         body: OpenBody,
         response: OpenResponse,
         timeout: Timeout,
+        progress: Option<Box<dyn FnMut(http::Progress)>>,
     ) -> (u64, Rc<RefCell<HttpStreamState>>) {
         let (call, number) = self.next_request();
         let headers_val = headers
@@ -135,6 +144,7 @@ impl Runtime {
             .map(|(k, v)| Value::List(vec![Value::Text(k), Value::Text(v)]))
             .collect();
         let mut upload_state = None;
+        let mut send_eof_after = false;
         let (body_spec, payload) = match body {
             OpenBody::None => (
                 Value::List(vec![Value::Number(f64::from(abi::http_body_kind::NONE))]),
@@ -148,24 +158,19 @@ impl Runtime {
                 WorkPayload::BodySpecView { index: 6, bytes },
             ),
             OpenBody::Stream { length, state } => {
-                let send_eof_now = {
+                {
                     let mut st = state.borrow_mut();
                     st.request_id = Some(number);
-                    let eof = st.closed && !st.eof_sent;
-                    if eof {
+                    if st.closed && !st.eof_sent {
                         st.eof_sent = true;
+                        send_eof_after = true;
                     }
-                    eof
-                };
+                }
                 upload_state = Some(state);
                 let spec = Value::List(vec![
                     Value::Number(f64::from(abi::http_body_kind::STREAM)),
                     Value::Option(length.map(|n| Box::new(Value::Number(n as f64)))),
                 ]);
-                if send_eof_now {
-                    // Queue EOF right after HTTP_OPEN below.
-                    let _ = send_eof_now;
-                }
                 (spec, WorkPayload::Record)
             }
             OpenBody::File {
@@ -193,10 +198,7 @@ impl Runtime {
             ]),
         };
 
-        let send_eof_after = upload_state
-            .as_ref()
-            .is_some_and(|u| u.borrow().closed && !u.borrow().eof_sent);
-
+        let report_progress = progress.is_some();
         let stream_state = Rc::new(RefCell::new(HttpStreamState {
             call,
             head: None,
@@ -209,6 +211,7 @@ impl Runtime {
             chunk_waker: None,
             read_in_flight: is_stream,
             upload: upload_state.clone(),
+            progress,
         }));
         self.net
             .borrow_mut()
@@ -223,15 +226,13 @@ impl Runtime {
             body_spec,
             resp_spec,
             timeout.encode(),
+            Value::Bool(report_progress),
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Http(number),
             ..self.work(call, abi::work::HTTP_OPEN, fields, payload)
         });
         if send_eof_after {
-            if let Some(u) = &upload_state {
-                u.borrow_mut().eof_sent = true;
-            }
             self.http_body_chunk(number, None, true);
         }
         (number, stream_state)
@@ -240,7 +241,7 @@ impl Runtime {
     pub(crate) fn http_read(&self, request: u64) {
         self.work.borrow_mut().push_back(Work {
             call: abi::SESSION,
-            request: None,
+            refuse: WasmRefuse::Http(request),
             fields: vec![
                 Value::Number(f64::from(abi::work::HTTP_READ)),
                 Value::Number(request as f64),
@@ -256,7 +257,7 @@ impl Runtime {
         };
         self.work.borrow_mut().push_back(Work {
             call: abi::SESSION,
-            request: None,
+            refuse: WasmRefuse::Http(request),
             fields: vec![
                 Value::Number(f64::from(abi::work::HTTP_BODY_CHUNK)),
                 Value::Number(request as f64),
@@ -271,14 +272,16 @@ impl Runtime {
         if let Some(st) = self.net.borrow_mut().http_streams.remove(&request) {
             if let Some(up) = &st.borrow().upload {
                 let mut u = up.borrow_mut();
-                u.failed.get_or_insert_with(|| "request cancelled".into());
+                u.failed.get_or_insert_with(|| {
+                    http::Error::new(http::ErrorKind::Cancelled, "E_NETWORK", "request cancelled")
+                });
                 if let Some(w) = u.want_waker.take() {
                     w.wake();
                 }
             }
             self.work.borrow_mut().push_back(Work {
                 call: abi::SESSION,
-                request: None,
+                refuse: WasmRefuse::Ignore,
                 fields: vec![
                     Value::Number(f64::from(abi::work::HTTP_CANCEL)),
                     Value::Number(request as f64),
@@ -293,7 +296,7 @@ impl Runtime {
         request: u64,
         state: &Rc<RefCell<HttpStreamState>>,
         cx: &mut Context<'_>,
-    ) -> Poll<Result<Option<Vec<u8>>, String>> {
+    ) -> Poll<Result<Option<Vec<u8>>, http::Error>> {
         let mut st = state.borrow_mut();
         if let Some(chunk) = st.chunks.pop_front() {
             return Poll::Ready(Ok(Some(chunk)));
@@ -318,7 +321,21 @@ impl Runtime {
     pub(crate) async fn upload_send(
         upload: &Rc<RefCell<UploadChannelState>>,
         mut bytes: Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<(), http::Error> {
+        if bytes.is_empty() {
+            let u = upload.borrow();
+            if let Some(err) = &u.failed {
+                return Err(err.clone());
+            }
+            if u.closed {
+                return Err(http::Error::new(
+                    http::ErrorKind::InvalidInput,
+                    "E_INVALID",
+                    "upload body stream is closed",
+                ));
+            }
+            return Ok(());
+        }
         let mut offset = 0usize;
         while offset < bytes.len() {
             poll_fn(|cx| {
@@ -327,7 +344,11 @@ impl Runtime {
                     return Poll::Ready(Err(err.clone()));
                 }
                 if u.closed {
-                    return Poll::Ready(Err("upload body stream is closed".into()));
+                    return Poll::Ready(Err(http::Error::new(
+                        http::ErrorKind::InvalidInput,
+                        "E_INVALID",
+                        "upload body stream is closed",
+                    )));
                 }
                 let Some(request_id) = u.request_id else {
                     u.want_waker = Some(cx.waker().clone());
@@ -396,7 +417,7 @@ impl Runtime {
             extra,
         ];
         self.work.borrow_mut().push_back(Work {
-            request: Some(number),
+            refuse: WasmRefuse::Service(number),
             ..self.work(call, abi::work::TRANSFER, fields, WorkPayload::Record)
         });
         slot.wait()
@@ -443,7 +464,10 @@ impl Runtime {
             net.next_socket += 1;
             net.next_socket
         };
-        let state = Rc::new(RefCell::new(WsSocketState::default()));
+        let state = Rc::new(RefCell::new(WsSocketState {
+            open_call: call,
+            ..WsSocketState::default()
+        }));
         self.net
             .borrow_mut()
             .sockets
@@ -460,7 +484,7 @@ impl Runtime {
             Value::List(protos),
         ];
         self.work.borrow_mut().push_back(Work {
-            request: None,
+            refuse: WasmRefuse::WsConnect(socket_id),
             ..self.work(call, abi::work::WS_CONNECT, fields, WorkPayload::Record)
         });
         (socket_id, state)
@@ -471,8 +495,9 @@ impl Runtime {
         state: &Rc<RefCell<WsSocketState>>,
         kind: u8,
         payload: Vec<u8>,
-    ) -> Result<(), String> {
+    ) -> Result<(), socket::Error> {
         let len = payload.len();
+        let mut payload = Some(payload);
         poll_fn(|cx| {
             let mut st = state.borrow_mut();
             if let Some(err) = &st.failed {
@@ -482,13 +507,18 @@ impl Runtime {
                 return Poll::Ready(Err(err.clone()));
             }
             if st.closed.is_some() || st.close_sent {
-                return Poll::Ready(Err("WebSocket is closed".into()));
+                return Poll::Ready(Err(socket::Error::new(
+                    socket::ErrorKind::NoConnection,
+                    "WebSocket is closed",
+                )));
             }
             if !st.pending_sends.is_empty()
                 && (st.pending_sends.len() >= WS_MAX_IN_FLIGHT_FRAMES
                     || st.pending_send_bytes.saturating_add(len) > WS_MAX_IN_FLIGHT_BYTES)
             {
-                st.send_waiters.push(cx.waker().clone());
+                if !st.send_waiters.iter().any(|w| w.will_wake(cx.waker())) {
+                    st.send_waiters.push(cx.waker().clone());
+                }
                 return Poll::Pending;
             }
             st.next_send_seq += 1;
@@ -496,18 +526,19 @@ impl Runtime {
             st.pending_sends.insert(seq, len);
             st.pending_send_bytes = st.pending_send_bytes.saturating_add(len);
             drop(st);
+            let bytes = payload.take().unwrap_or_default();
             current(|rt| {
-                let work_payload = if payload.is_empty() {
+                let work_payload = if bytes.is_empty() {
                     WorkPayload::Record
                 } else {
-                    WorkPayload::ViewAt {
-                        index: 4,
-                        bytes: payload.clone(),
-                    }
+                    WorkPayload::ViewAt { index: 4, bytes }
                 };
                 rt.work.borrow_mut().push_back(Work {
                     call: abi::SESSION,
-                    request: None,
+                    refuse: WasmRefuse::WsSend {
+                        socket: socket_id,
+                        seq,
+                    },
                     fields: vec![
                         Value::Number(f64::from(abi::work::WS_SEND)),
                         Value::Number(socket_id as f64),
@@ -523,7 +554,7 @@ impl Runtime {
         .await
     }
 
-    pub(crate) async fn ws_flush(state: &Rc<RefCell<WsSocketState>>) -> Result<(), String> {
+    pub(crate) async fn ws_flush(state: &Rc<RefCell<WsSocketState>>) -> Result<(), socket::Error> {
         poll_fn(|cx| {
             let mut st = state.borrow_mut();
             if let Some(err) = &st.send_error {
@@ -535,7 +566,15 @@ impl Runtime {
             if st.pending_sends.is_empty() {
                 return Poll::Ready(Ok(()));
             }
-            st.send_waiters.push(cx.waker().clone());
+            if st.closed.is_some() {
+                return Poll::Ready(Err(socket::Error::new(
+                    socket::ErrorKind::NoConnection,
+                    "WebSocket closed before queued sends finished",
+                )));
+            }
+            if !st.send_waiters.iter().any(|w| w.will_wake(cx.waker())) {
+                st.send_waiters.push(cx.waker().clone());
+            }
             Poll::Pending
         })
         .await
@@ -547,7 +586,7 @@ impl Runtime {
         }
         self.work.borrow_mut().push_back(Work {
             call: abi::SESSION,
-            request: None,
+            refuse: WasmRefuse::Ignore,
             fields: vec![
                 Value::Number(f64::from(abi::work::WS_READ)),
                 Value::Number(socket_id as f64),
@@ -562,13 +601,19 @@ impl Runtime {
         socket_id: u64,
         state: &Rc<RefCell<WsSocketState>>,
         cx: &mut Context<'_>,
-    ) -> Poll<Result<Option<socket::Message>, String>> {
+    ) -> Poll<Result<Option<socket::Message>, socket::Error>> {
+        let now_turn = self.turn.get();
         let mut st = state.borrow_mut();
         if let Some(msg) = st.messages.pop_front() {
-            st.fast_streak = st.fast_streak.saturating_add(1);
-            // Only top up credits while the caller is actively draining a burst; on the first
-            // message (fast_streak == 1) keep total buffered + in-flight bounded to 1 so a slow
-            // reader that pauses after message 1 immediately pauses the peer.
+            if now_turn == st.last_msg_turn {
+                st.fast_streak = st.fast_streak.saturating_add(1);
+            } else {
+                st.fast_streak = 0;
+            }
+            st.last_pop_turn = now_turn;
+            // Only top up credits while the caller is draining in the same turn messages arrive;
+            // on the first message or after any inter-turn pause, keep total buffered + in-flight
+            // bounded to 1 so a slow reader immediately pauses the peer.
             let target = if st.fast_streak <= 1 {
                 1u32
             } else {
@@ -594,7 +639,10 @@ impl Runtime {
         if st.closed.is_some() {
             return Poll::Ready(Ok(None));
         }
-        // Buffer is empty and caller is actively waiting: demand credits if none are in flight.
+        // If a timer or other turn intervened since the last popped message, drop back to 1 credit.
+        if now_turn != st.last_pop_turn {
+            st.fast_streak = 0;
+        }
         let want = if st.in_flight_credits == 0 {
             let target = if st.fast_streak == 0 {
                 1u32
@@ -633,7 +681,7 @@ impl Runtime {
         if send {
             self.work.borrow_mut().push_back(Work {
                 call: abi::SESSION,
-                request: None,
+                refuse: WasmRefuse::Ignore,
                 fields: vec![
                     Value::Number(f64::from(abi::work::WS_CLOSE)),
                     Value::Number(socket_id as f64),
@@ -654,11 +702,15 @@ impl Runtime {
             .collect();
         for (_, st) in stopped {
             let mut s = st.borrow_mut();
-            let msg = "the call that sent it was dropped".to_owned();
+            let err = http::Error::new(
+                http::ErrorKind::Cancelled,
+                "E_NETWORK",
+                "the call that sent it was dropped",
+            );
             if s.head.is_none() {
-                s.head = Some(Err(msg.clone()));
+                s.head = Some(Err(err.clone()));
             }
-            s.error.get_or_insert_with(|| msg.clone());
+            s.error.get_or_insert_with(|| err.clone());
             s.done = true;
             let mut wakers = Vec::new();
             if let Some(w) = s.head_waker.take() {
@@ -672,7 +724,7 @@ impl Runtime {
             }
             if let Some(up) = &s.upload {
                 let mut u = up.borrow_mut();
-                u.failed.get_or_insert(msg);
+                u.failed.get_or_insert(err);
                 if let Some(w) = u.want_waker.take() {
                     wakers.push(w);
                 }
@@ -682,33 +734,119 @@ impl Runtime {
                 w.wake();
             }
         }
+        // Clean up any pending `WS_CONNECT` owned by the dropped call that has not opened yet.
+        let pending_ws: Vec<_> = self
+            .net
+            .borrow_mut()
+            .sockets
+            .extract_if(.., |_, st| {
+                let s = st.borrow();
+                s.open_call == call_id && s.opened.is_none()
+            })
+            .collect();
+        for (_, st) in pending_ws {
+            let mut s = st.borrow_mut();
+            let err = socket::Error::new(
+                socket::ErrorKind::Cancelled,
+                "the call that opened the WebSocket was dropped",
+            );
+            s.opened = Some(Err(err.clone()));
+            s.failed.get_or_insert(err);
+            let mut wakers = Vec::new();
+            if let Some(w) = s.open_waker.take() {
+                wakers.push(w);
+            }
+            if let Some(w) = s.recv_waker.take() {
+                wakers.push(w);
+            }
+            wakers.extend(std::mem::take(&mut s.send_waiters));
+            wakers.extend(std::mem::take(&mut s.close_waiters));
+            drop(s);
+            for w in wakers {
+                w.wake();
+            }
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn refuse_wasm_net(&self, request: u64, why: &str) -> bool {
+    pub(crate) fn refuse_wasm_http(&self, request: u64, why: &str) {
         if let Some(st) = self.net.borrow_mut().http_streams.remove(&request) {
-            let mut s = st.borrow_mut();
-            if s.head.is_none() {
-                s.head = Some(Err(why.to_owned()));
+            let err = http::Error::new(http::ErrorKind::InvalidInput, "E_TOO_LARGE", why);
+            let mut wakers = Vec::new();
+            {
+                let mut s = st.borrow_mut();
+                if s.head.is_none() {
+                    s.head = Some(Err(err.clone()));
+                }
+                s.error.get_or_insert_with(|| err.clone());
+                s.done = true;
+                if let Some(w) = s.head_waker.take() {
+                    wakers.push(w);
+                }
+                if let Some(w) = s.chunk_waker.take() {
+                    wakers.push(w);
+                }
+                if let Some(w) = s.file_waker.take() {
+                    wakers.push(w);
+                }
+                if let Some(up) = &s.upload {
+                    let mut u = up.borrow_mut();
+                    u.failed.get_or_insert(err);
+                    if let Some(w) = u.want_waker.take() {
+                        wakers.push(w);
+                    }
+                }
             }
-            s.error.get_or_insert_with(|| why.to_owned());
-            s.done = true;
-            let w1 = s.head_waker.take();
-            let w2 = s.chunk_waker.take();
-            let w3 = s.file_waker.take();
-            drop(s);
-            if let Some(w) = w1 {
+            for w in wakers {
                 w.wake();
             }
-            if let Some(w) = w2 {
-                w.wake();
-            }
-            if let Some(w) = w3 {
-                w.wake();
-            }
-            return true;
         }
-        false
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn refuse_wasm_ws_connect(&self, socket_id: u64, why: &str) {
+        if let Some(st) = self.net.borrow_mut().sockets.remove(&socket_id) {
+            let err = socket::Error::new(socket::ErrorKind::InvalidInput, why);
+            let mut wakers = Vec::new();
+            {
+                let mut s = st.borrow_mut();
+                if s.opened.is_none() {
+                    s.opened = Some(Err(err.clone()));
+                }
+                s.failed.get_or_insert(err);
+                if let Some(w) = s.open_waker.take() {
+                    wakers.push(w);
+                }
+                if let Some(w) = s.recv_waker.take() {
+                    wakers.push(w);
+                }
+                wakers.extend(std::mem::take(&mut s.send_waiters));
+                wakers.extend(std::mem::take(&mut s.close_waiters));
+            }
+            for w in wakers {
+                w.wake();
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn refuse_wasm_ws_send(&self, socket_id: u64, seq: u64, why: &str) {
+        let st = self.net.borrow().sockets.get(&socket_id).cloned();
+        if let Some(st) = st {
+            let wakers = {
+                let mut s = st.borrow_mut();
+                if let Some(len) = s.pending_sends.remove(&seq) {
+                    s.pending_send_bytes = s.pending_send_bytes.saturating_sub(len);
+                }
+                s.send_error.get_or_insert_with(|| {
+                    socket::Error::new(socket::ErrorKind::InvalidInput, why)
+                });
+                std::mem::take(&mut s.send_waiters)
+            };
+            for w in wakers {
+                w.wake();
+            }
+        }
     }
 
     pub(crate) fn hear_net(
@@ -802,17 +940,44 @@ impl Runtime {
                     }
                 }
             }
+            abi::event::HTTP_PROGRESS => {
+                let request = next()?.whole()?;
+                let dir = next()?.whole()?;
+                let bytes_done = next()?.whole()?;
+                let bytes_total = match next()? {
+                    Value::Option(Some(v)) => Some(v.whole()?),
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let st = self.net.borrow().http_streams.get(&request).cloned();
+                if let Some(st) = st {
+                    let cb = st.borrow_mut().progress.take();
+                    if let Some(mut cb) = cb {
+                        cb(http::Progress {
+                            upload: dir == 0,
+                            bytes_done,
+                            bytes_total,
+                        });
+                        let mut s = st.borrow_mut();
+                        if s.progress.is_none() {
+                            s.progress = Some(cb);
+                        }
+                    }
+                }
+            }
             abi::event::HTTP_FAILED => {
                 let request = next()?.whole()?;
+                let kind_code = u8::try_from(next()?.whole()?).ok()?;
                 let reason = next()?.text()?.to_owned();
+                let err = http::Error::from_wire(kind_code, reason);
                 if let Some(st) = self.net.borrow_mut().http_streams.remove(&request) {
                     let mut wakers = Vec::new();
                     {
                         let mut s = st.borrow_mut();
                         if s.head.is_none() {
-                            s.head = Some(Err(reason.clone()));
+                            s.head = Some(Err(err.clone()));
                         }
-                        s.error.get_or_insert_with(|| reason.clone());
+                        s.error.get_or_insert_with(|| err.clone());
                         s.done = true;
                         if let Some(w) = s.head_waker.take() {
                             wakers.push(w);
@@ -825,7 +990,7 @@ impl Runtime {
                         }
                         if let Some(up) = &s.upload {
                             let mut u = up.borrow_mut();
-                            u.failed.get_or_insert(reason);
+                            u.failed.get_or_insert(err);
                             if let Some(w) = u.want_waker.take() {
                                 wakers.push(w);
                             }
@@ -871,6 +1036,12 @@ impl Runtime {
                     Value::Option(None) => None,
                     _ => return None,
                 };
+                let response_headers = decode_headers(next()?)?;
+                let response_body = match next()? {
+                    Value::Option(Some(v)) => Some(http::decode_b64(v.text()?)?),
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
                 if let Some(ev) = http::TransferEvent::from_wire(
                     transfer_id,
                     ev_kind,
@@ -878,6 +1049,8 @@ impl Runtime {
                     bytes_total,
                     status,
                     error,
+                    response_headers,
+                    response_body,
                 ) {
                     let mut wakers = Vec::new();
                     for (queue, waker) in self.net.borrow_mut().transfer_subs.values_mut() {
@@ -918,23 +1091,52 @@ impl Runtime {
                     Value::Option(None) => Vec::new(),
                     _ => return None,
                 };
-                let msg = match msg_kind {
-                    abi::ws_kind::TEXT => socket::Message::Text(String::from_utf8(payload).ok()?),
-                    abi::ws_kind::BINARY => socket::Message::Binary(payload),
-                    abi::ws_kind::PING => socket::Message::Ping(payload),
-                    abi::ws_kind::PONG => socket::Message::Pong(payload),
+                let parsed = match msg_kind {
+                    abi::ws_kind::TEXT => match String::from_utf8(payload) {
+                        Ok(text) => Ok(socket::Message::Text(text)),
+                        Err(_) => Err(socket::Error::new(
+                            socket::ErrorKind::Protocol,
+                            "WebSocket text message is not valid UTF-8",
+                        )),
+                    },
+                    abi::ws_kind::BINARY => Ok(socket::Message::Binary(payload)),
+                    abi::ws_kind::PING => Ok(socket::Message::Ping(payload)),
+                    abi::ws_kind::PONG => Ok(socket::Message::Pong(payload)),
                     _ => return None,
                 };
-                let st = self.net.borrow().sockets.get(&socket_id).cloned();
-                if let Some(st) = st {
-                    let waker = {
-                        let mut s = st.borrow_mut();
-                        s.in_flight_credits = s.in_flight_credits.saturating_sub(1);
-                        s.messages.push_back(msg);
-                        s.recv_waker.take()
-                    };
-                    if let Some(w) = waker {
-                        w.wake();
+                match parsed {
+                    Ok(msg) => {
+                        let st = self.net.borrow().sockets.get(&socket_id).cloned();
+                        if let Some(st) = st {
+                            let waker = {
+                                let mut s = st.borrow_mut();
+                                s.in_flight_credits = s.in_flight_credits.saturating_sub(1);
+                                s.last_msg_turn = self.turn.get();
+                                s.messages.push_back(msg);
+                                s.recv_waker.take()
+                            };
+                            if let Some(w) = waker {
+                                w.wake();
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(st) = self.net.borrow_mut().sockets.remove(&socket_id) {
+                            self.ws_send_close(socket_id, &st, 1007, "invalid UTF-8".into());
+                            let mut wakers = Vec::new();
+                            {
+                                let mut s = st.borrow_mut();
+                                s.failed.get_or_insert(err);
+                                if let Some(w) = s.recv_waker.take() {
+                                    wakers.push(w);
+                                }
+                                wakers.extend(std::mem::take(&mut s.send_waiters));
+                                wakers.extend(std::mem::take(&mut s.close_waiters));
+                            }
+                            for w in wakers {
+                                w.wake();
+                            }
+                        }
                     }
                 }
             }
@@ -951,7 +1153,9 @@ impl Runtime {
                             s.pending_send_bytes = s.pending_send_bytes.saturating_sub(len);
                         }
                         if !ok {
-                            s.send_error.get_or_insert(reason);
+                            s.send_error.get_or_insert_with(|| {
+                                socket::Error::new(socket::ErrorKind::NoConnection, reason)
+                            });
                         }
                         std::mem::take(&mut s.send_waiters)
                     };
@@ -975,8 +1179,9 @@ impl Runtime {
                             clean,
                         };
                         if s.opened.is_none() {
-                            s.opened = Some(Err(format!(
-                                "WebSocket closed before opening ({code}: {reason})"
+                            s.opened = Some(Err(socket::Error::new(
+                                socket::ErrorKind::NoConnection,
+                                format!("WebSocket closed before opening ({code}: {reason})"),
                             )));
                         }
                         s.closed = Some(info);
@@ -996,15 +1201,23 @@ impl Runtime {
             }
             abi::event::WS_FAILED => {
                 let socket_id = next()?.whole()?;
+                let kind_code = u8::try_from(next()?.whole()?).ok()?;
                 let reason = next()?.text()?.to_owned();
+                let status = match next()? {
+                    Value::Option(Some(v)) => Some(u16::try_from(v.whole()?).ok()?),
+                    Value::Option(None) => None,
+                    _ => return None,
+                };
+                let headers = decode_headers(next()?)?;
+                let err = socket::Error::from_wire(kind_code, reason, status, headers);
                 if let Some(st) = self.net.borrow_mut().sockets.remove(&socket_id) {
                     let mut wakers = Vec::new();
                     {
                         let mut s = st.borrow_mut();
                         if s.opened.is_none() {
-                            s.opened = Some(Err(reason.clone()));
+                            s.opened = Some(Err(err.clone()));
                         }
-                        s.failed.get_or_insert(reason);
+                        s.failed.get_or_insert(err);
                         if let Some(w) = s.open_waker.take() {
                             wakers.push(w);
                         }

@@ -56,14 +56,16 @@ pub mod event {
     pub const HTTP_CHUNK: u8 = 31;
     /// request, max_bytes
     pub const HTTP_BODY_WANT: u8 = 32;
-    /// request, reason
+    /// request, kind (EXACT_NET_ERR_*), reason
     pub const HTTP_FAILED: u8 = 33;
     /// request, bytes_written
     pub const HTTP_FILE_DONE: u8 = 34;
     /// request, ok, value, error code, error message
     pub const TRANSFER_RESULT: u8 = 35;
-    /// transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error
+    /// transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error, response headers, optional response body (base64)
     pub const TRANSFER_EVENT: u8 = 36;
+    /// request, direction (0=upload, 1=download), bytes_done, optional bytes_total
+    pub const HTTP_PROGRESS: u8 = 37;
     /// socket, protocol, headers (list of [name, value])
     pub const WS_OPENED: u8 = 40;
     /// socket, kind (EXACT_WS_*), optional payload view place
@@ -72,7 +74,7 @@ pub mod event {
     pub const WS_SENT: u8 = 42;
     /// socket, code, reason, clean
     pub const WS_CLOSED: u8 = 43;
-    /// socket, reason
+    /// socket, kind (EXACT_NET_ERR_*), reason, optional status, headers (list of [name, value])
     pub const WS_FAILED: u8 = 44;
 }
 
@@ -109,7 +111,7 @@ pub mod work {
     pub const FILE: u8 = 25;
     /// call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value
     pub const BG: u8 = 27;
-    /// call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit)
+    /// call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit), report_progress (bool)
     pub const HTTP_OPEN: u8 = 30;
     /// request to pull the next response chunk
     pub const HTTP_READ: u8 = 31;
@@ -282,6 +284,31 @@ pub mod transfer_action {
     pub const CANCEL: u8 = 4;
     /// query the current status of one background transfer
     pub const STATUS: u8 = 5;
+    /// remove a finished background transfer record and its persisted reply
+    pub const FORGET: u8 = 6;
+}
+
+pub mod net_error_kind {
+    /// unclassified network or transfer error
+    pub const OTHER: u8 = 0;
+    /// idle, total, connect, or close handshake timeout
+    pub const TIMEOUT: u8 = 1;
+    /// connection refused, reset, offline, or unreachable peer
+    pub const NO_CONNECTION: u8 = 2;
+    /// DNS name resolution failed
+    pub const NAME_NOT_FOUND: u8 = 3;
+    /// TLS certificate, trust, or handshake error
+    pub const TLS: u8 = 4;
+    /// outside app.json grants, local-network/metadata refusal, or non-local plain HTTP/WS
+    pub const REFUSED_BY_GRANT: u8 = 5;
+    /// cancelled by the author, call drop, or library close
+    pub const CANCELLED: u8 = 6;
+    /// HTTP status refusal (e.g. WebSocket handshake 401/503 or non-2xx background transfer)
+    pub const HTTP_STATUS: u8 = 7;
+    /// malformed URL, forbidden header, invalid close code/reason, or invalid file range
+    pub const INVALID_INPUT: u8 = 8;
+    /// malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit
+    pub const PROTOCOL: u8 = 9;
 }
 
 pub mod transfer_event {

@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 
 #[cfg(exact_app_http)]
 pub type MakeTransfers =
-    dyn Fn() -> Option<Arc<dyn exact_service_http::BackgroundTransferBackend>> + Send + Sync;
+    dyn Fn(&str) -> Option<Arc<dyn exact_service_http::BackgroundTransferBackend>> + Send + Sync;
 
 #[cfg(exact_app_http)]
 #[derive(Clone)]
@@ -262,7 +262,7 @@ impl Session {
                     let transfers = installed
                         .as_ref()
                         .and_then(|i| i.make_transfers.as_ref())
-                        .and_then(|f| f());
+                        .and_then(|f| f(grants));
                     let http = http.clone();
                     let make_client: Arc<MakeClient> = Arc::new(move || {
                         let inst = http
@@ -282,6 +282,8 @@ impl Session {
 
                 #[cfg(exact_app_sockets)]
                 let grants_owned = grants.to_owned();
+                #[cfg(exact_app_sockets)]
+                exact_library_session::sockets::SocketsBackend::validate_grants(&grants_owned)?;
                 #[cfg(exact_app_sockets)]
                 let ws_cell = sockets_cell.clone();
                 #[cfg(exact_app_sockets)]
@@ -342,7 +344,7 @@ impl Session {
                     #[cfg(exact_app_sockets)]
                     {
                         let ws_cell = ws_cell.clone();
-                        let (ws_backend, ws_closes) =
+                        if let Ok((ws_backend, ws_closes)) =
                             exact_library_session::sockets::SocketsBackend::new(
                                 &grants_owned,
                                 Arc::new(move || {
@@ -353,9 +355,11 @@ impl Session {
                                 }),
                                 replies,
                             )
-                            .expect("valid Android net.websocket grants");
-                        *ws_closes_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(ws_closes);
-                        bundle = bundle.with_sockets(ws_backend);
+                        {
+                            *ws_closes_slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                                Some(ws_closes);
+                            bundle = bundle.with_sockets(ws_backend);
+                        }
                     }
                     bundle
                 };
@@ -402,7 +406,7 @@ impl Session {
                     let transfers = installed
                         .as_ref()
                         .and_then(|i| i.make_transfers.as_ref())
-                        .and_then(|f| f());
+                        .and_then(|f| f(grants));
                     let http = http.clone();
                     let make_client: Arc<MakeClient> = Arc::new(move || {
                         let inst = http

@@ -14,13 +14,31 @@ pub use address::check_resolved_ips;
 use address::crosses_local_network;
 use download::{Download, StagedFile, Written};
 use exact_grants::{origin_of, Operation};
-pub use exact_grants::{HttpMethod, Origin};
-use exact_service_authority::{
-    BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
-};
+pub use exact_grants::{policy::APP_PRINCIPAL, HttpMethod, Origin};
+pub use exact_service_authority::CapSecSession;
+use exact_service_authority::{BudgetDebit, BudgetLease, DenialReason, DenialRecord};
+
+/// Builds a resolved `CapSecSession` for `net.fetch` grant lines, returning `Ok(None)` when no
+/// `net.fetch` lines are present.
+pub fn fetch_session_from_grants(grants: &str) -> Result<Option<CapSecSession>, String> {
+    let fetch: Vec<_> = grants
+        .lines()
+        .filter(|line| line.split_whitespace().next() == Some("net.fetch"))
+        .collect();
+    if fetch.is_empty() {
+        return Ok(None);
+    }
+    let policy = exact_grants::policy::AppGrantPolicy {
+        app: exact_grants::GrantSet::parse(&fetch.join("\n"))?,
+        ..exact_grants::policy::AppGrantPolicy::empty()
+    }
+    .resolve(&Default::default())
+    .map_err(|why| why.join("; "))?;
+    Ok(Some(CapSecSession::new(Arc::new(policy))))
+}
 pub use exchange::{
-    AdmittedHop, AsyncHttpClient, HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout,
-    HttpExchange, OnHopEvent,
+    classify_carrier_error, classify_io_error, AdmittedHop, AsyncHttpClient, HeadOutcome, HopBody,
+    HopDest, HopError, HopEvent, HopRequest, HopTimeout, HttpExchange, NetErrorKind, OnHopEvent,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -28,8 +46,11 @@ use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
 pub use transfer::{
-    admit_transfer, BackgroundTransferBackend, OnTransferUpdate, TransferDirection,
-    TransferEventKind, TransferInfo, TransferSpec, TransferState, TransferUpdate,
+    admit_transfer, b64_decode, b64_encode, generate_transfer_id, now_epoch_ms,
+    BackgroundTransferBackend, OnTransferUpdate, TransferDirection, TransferEventKind,
+    TransferInfo, TransferNotification, TransferOpError, TransferSpec, TransferState,
+    TransferUpdate, ERR_ALREADY_RUNNING, TRANSFER_MAX_FINISHED, TRANSFER_MAX_REPLY_BODY,
+    TRANSFER_TTL_MS,
 };
 use upload::{FilePart, RequestBody, Upload};
 use url::Url;

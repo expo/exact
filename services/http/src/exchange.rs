@@ -102,6 +102,160 @@ pub enum HopDest {
     File { path: String },
 }
 
+/// Structured network error classification shared across every host (matches `EXACT_NET_ERR_*`).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NetErrorKind {
+    #[default]
+    Other = 0,
+    Timeout = 1,
+    NoConnection = 2,
+    NameNotFound = 3,
+    Tls = 4,
+    RefusedByGrant = 5,
+    Cancelled = 6,
+    HttpStatus = 7,
+    InvalidInput = 8,
+    Protocol = 9,
+}
+
+impl NetErrorKind {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Timeout,
+            2 => Self::NoConnection,
+            3 => Self::NameNotFound,
+            4 => Self::Tls,
+            5 => Self::RefusedByGrant,
+            6 => Self::Cancelled,
+            7 => Self::HttpStatus,
+            8 => Self::InvalidInput,
+            9 => Self::Protocol,
+            _ => Self::Other,
+        }
+    }
+
+    /// Best-effort fallback classification for error strings when a platform code was not mapped.
+    pub fn classify_message(msg: &str) -> Self {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("timed out") || lower.contains("timeout") {
+            Self::Timeout
+        } else if lower.contains("cancelled")
+            || lower.contains("canceled")
+            || lower.contains("dropped")
+        {
+            Self::Cancelled
+        } else if lower.contains("outside grants")
+            || lower.contains("denied")
+            || lower.contains("local network")
+            || lower.contains("use https for")
+            || lower.contains("use wss for")
+        {
+            Self::RefusedByGrant
+        } else if lower.contains("dns")
+            || lower.contains("name not resolved")
+            || lower.contains("unknownhost")
+            || lower.contains("could not resolve")
+            || lower.contains("cannot find host")
+            || lower.contains("no such host")
+            || lower.contains("nodename nor servname")
+            || lower.contains("name or service not known")
+        {
+            Self::NameNotFound
+        } else if lower.contains("tls")
+            || lower.contains("ssl")
+            || lower.contains("certificate")
+            || lower.contains("handshake")
+            || lower.contains("x509")
+        {
+            Self::Tls
+        } else if lower.contains("connection refused")
+            || lower.contains("cannot connect")
+            || lower.contains("connection reset")
+            || lower.contains("network is unreachable")
+            || lower.contains("offline")
+            || lower.contains("broken pipe")
+            || lower.contains("connection closed")
+            || lower.contains("connection lost")
+            || lower.contains("socket closed")
+        {
+            Self::NoConnection
+        } else if lower.contains("too many http redirects")
+            || lower.contains("malformed")
+            || lower.contains("truncated")
+            || lower.contains("streaming request body")
+        {
+            Self::Protocol
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Classifies a Rust `std::io::Error` into a [`NetErrorKind`].
+pub fn classify_io_error(err: &std::io::Error) -> NetErrorKind {
+    use std::io::ErrorKind;
+    match err.kind() {
+        ErrorKind::TimedOut => NetErrorKind::Timeout,
+        ErrorKind::ConnectionRefused
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::NotConnected
+        | ErrorKind::BrokenPipe
+        | ErrorKind::HostUnreachable
+        | ErrorKind::NetworkUnreachable
+        | ErrorKind::NetworkDown
+        | ErrorKind::UnexpectedEof => NetErrorKind::NoConnection,
+        ErrorKind::InvalidInput => NetErrorKind::InvalidInput,
+        ErrorKind::InvalidData => NetErrorKind::Protocol,
+        _ => NetErrorKind::classify_message(&err.to_string()),
+    }
+}
+
+/// Classifies a [`CarrierError`] into a [`NetErrorKind`].
+pub fn classify_carrier_error(err: &CarrierError) -> NetErrorKind {
+    match err {
+        CarrierError::Denied(_) => NetErrorKind::RefusedByGrant,
+        CarrierError::InvalidInput(_) => NetErrorKind::InvalidInput,
+        CarrierError::HeapBudgetExceeded(_) => NetErrorKind::Protocol,
+        CarrierError::Transport(msg) => NetErrorKind::classify_message(msg),
+    }
+}
+
+/// Structured transport failure emitted by an [`AsyncHttpClient`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HopError {
+    pub kind: NetErrorKind,
+    pub message: String,
+}
+
+impl HopError {
+    pub fn new(kind: NetErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    pub fn classified(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let kind = NetErrorKind::classify_message(&message);
+        Self { kind, message }
+    }
+}
+
+impl From<String> for HopError {
+    fn from(message: String) -> Self {
+        Self::classified(message)
+    }
+}
+
+impl From<&str> for HopError {
+    fn from(message: &str) -> Self {
+        Self::classified(message)
+    }
+}
+
 /// One non-redirecting HTTP hop handed to an [`AsyncHttpClient`].
 #[derive(Clone, Debug)]
 pub struct HopRequest {
@@ -116,6 +270,8 @@ pub struct HopRequest {
     /// header asking for a write); the client must send it at most once and must not retry after
     /// a dropped connection.
     pub writes: bool,
+    /// True when the caller attached a progress callback and wants `HopEvent::Progress` updates.
+    pub report_progress: bool,
     /// Caller-chosen tag passed through untouched across every hop, including redirects.
     pub tag: u64,
 }
@@ -132,10 +288,16 @@ pub enum HopEvent {
     Chunk { bytes: Vec<u8>, done: bool },
     /// Transport is ready for up to `max_bytes` of request body for [`HopBody::Stream`].
     BodyWant { max_bytes: usize },
+    /// Foreground upload (`upload == true`) or download (`upload == false`) byte progress.
+    Progress {
+        upload: bool,
+        bytes_done: u64,
+        bytes_total: Option<u64>,
+    },
     /// Final completion of [`HopDest::File`].
     FileDone { bytes_written: u64 },
     /// Terminal failure of the hop (no further events arrive after this).
-    Failed(String),
+    Failed(HopError),
 }
 
 /// Event callback invoked from any transport thread for one hop.
@@ -166,7 +328,7 @@ pub trait AsyncHttpClient: Send + Sync {
 pub struct AdmittedHop {
     pub request: HopRequest,
     lease: BudgetLease,
-    response_bytes: usize,
+    response_bytes: u64,
 }
 
 /// Decision after inspecting a hop's response head (`status` and `headers`).
@@ -194,6 +356,7 @@ pub struct HttpExchange {
     deadline: Option<Instant>,
     prev_origin: Option<Origin>,
     hop: usize,
+    report_progress: bool,
     tag: u64,
 }
 
@@ -233,8 +396,15 @@ impl HttpExchange {
             deadline,
             prev_origin: None,
             hop: 0,
+            report_progress: false,
             tag: 0,
         })
+    }
+
+    /// Enables foreground upload/download progress events on every hop of this exchange.
+    pub fn with_progress(mut self, report_progress: bool) -> Self {
+        self.report_progress = report_progress;
+        self
     }
 
     /// Attaches a caller-chosen tag carried through every [`HopRequest`], including redirects.
@@ -281,6 +451,7 @@ impl HttpExchange {
             dest: self.dest.clone(),
             timeout,
             writes,
+            report_progress: self.report_progress,
             tag: self.tag,
         };
         Ok(AdmittedHop {
@@ -297,7 +468,7 @@ impl HttpExchange {
         status: u16,
         headers: Vec<(String, String)>,
     ) -> Result<HeadOutcome, CarrierError> {
-        let head_size = header_bytes(&headers).saturating_add(3);
+        let head_size = header_bytes(&headers).saturating_add(3) as u64;
         self.debit_response(admitted, head_size)?;
         let mut dummy_body = Vec::new();
         if let Some((next_url, body_cleared)) = apply_redirect(
@@ -328,25 +499,31 @@ impl HttpExchange {
     pub fn debit_response(
         &self,
         admitted: &mut AdmittedHop,
-        byte_count: usize,
+        byte_count: u64,
     ) -> Result<(), CarrierError> {
         let next_total = admitted.response_bytes.saturating_add(byte_count);
         if let Some(max) = self.max_bytes {
-            if next_total > max {
+            if next_total > max as u64 {
                 return Err(CarrierError::HeapBudgetExceeded(reply_too_large(max)));
             }
         }
         admitted.response_bytes = next_total;
         self.session
-            .debit_response_bytes(&admitted.lease, byte_count as u64)
+            .debit_response_bytes(&admitted.lease, byte_count)
             .map_err(CarrierError::Denied)
     }
 
     /// Map a transport failure while still reporting session revocation first.
-    pub fn fail_hop(&self, admitted: &AdmittedHop, error: String) -> CarrierError {
+    pub fn fail_hop(&self, admitted: &AdmittedHop, error: HopError) -> (NetErrorKind, String) {
         if let Err(denial) = self.session.debit_response_bytes(&admitted.lease, 0) {
-            return CarrierError::Denied(denial);
+            return (
+                NetErrorKind::RefusedByGrant,
+                format!(
+                    "{} is outside grants in app.json: {}",
+                    admitted.request.url, denial.operation_summary
+                ),
+            );
         }
-        CarrierError::Transport(error)
+        (error.kind, error.message)
     }
 }

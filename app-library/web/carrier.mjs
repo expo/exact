@@ -59,6 +59,7 @@ const EVENT_HTTP_FAILED = 33;
 const EVENT_HTTP_FILE_DONE = 34;
 const EVENT_TRANSFER_RESULT = 35;
 const EVENT_TRANSFER_EVENT = 36;
+const EVENT_HTTP_PROGRESS = 37;
 const EVENT_WS_OPENED = 40;
 const EVENT_WS_MESSAGE = 41;
 const EVENT_WS_SENT = 42;
@@ -163,6 +164,18 @@ const TRANSFER_START_UPLOAD = 2;
 const TRANSFER_LIST = 3;
 const TRANSFER_CANCEL = 4;
 const TRANSFER_STATUS = 5;
+const TRANSFER_FORGET = 6;
+
+const NET_ERR_OTHER = 0;
+const NET_ERR_TIMEOUT = 1;
+const NET_ERR_NO_CONNECTION = 2;
+const NET_ERR_NAME_NOT_FOUND = 3;
+const NET_ERR_TLS = 4;
+const NET_ERR_REFUSED_BY_GRANT = 5;
+const NET_ERR_CANCELLED = 6;
+const NET_ERR_HTTP_STATUS = 7;
+const NET_ERR_INVALID_INPUT = 8;
+const NET_ERR_PROTOCOL = 9;
 
 const TRANSFER_EVENT_PROGRESS = 1;
 const TRANSFER_EVENT_COMPLETED = 2;
@@ -179,6 +192,7 @@ const NET_IDS = {
   EVENT_HTTP_HEAD,
   EVENT_HTTP_CHUNK,
   EVENT_HTTP_BODY_WANT,
+  EVENT_HTTP_PROGRESS,
   EVENT_HTTP_FAILED,
   EVENT_HTTP_FILE_DONE,
   EVENT_TRANSFER_RESULT,
@@ -464,6 +478,7 @@ export function start(module, services) {
             head: EVENT_HTTP_HEAD,
             chunk: EVENT_HTTP_CHUNK,
             body_want: EVENT_HTTP_BODY_WANT,
+            progress: EVENT_HTTP_PROGRESS,
             file_done: EVENT_HTTP_FILE_DONE,
             failed: EVENT_HTTP_FAILED,
           };
@@ -695,6 +710,7 @@ export function start(module, services) {
     const answered = new Set();
     const kept = new Set(state.kept.keys());
     const timers = new Set(state.timers.keys());
+    const sockets = new Set(state.sockets);
     let lastRequest = state.lastRequest;
     for (const item of work) {
       const waits = (id) => state.calls.has(id) && !answered.has(id);
@@ -725,7 +741,8 @@ export function start(module, services) {
           break;
         case WORK_WS_CONNECT:
           if (item.call !== SESSION && !waits(item.call)) return 'a socket for a call that does not wait';
-          if (item.socket === 0 || state.sockets.has(item.socket)) return 'the number of a socket is used twice';
+          if (item.socket === 0 || sockets.has(item.socket)) return 'the number of a socket is used twice';
+          sockets.add(item.socket);
           break;
         case WORK_HTTP_READ:
         case WORK_HTTP_BODY_CHUNK:
@@ -831,7 +848,11 @@ export function start(module, services) {
             writeNetEvent(
               state.events,
               EVENT_HTTP_FAILED,
-              { request: item.request, reason: 'nobody waits for this call any more' },
+              {
+                request: item.request,
+                errorKind: NET_ERR_CANCELLED,
+                reason: 'nobody waits for this call any more',
+              },
               () => (state.lastHandle += 1n),
               NET_IDS,
             );
@@ -885,12 +906,34 @@ export function start(module, services) {
         break;
       }
       case WORK_WS_CONNECT: {
+        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) {
+          writeNetEvent(
+            state.events,
+            EVENT_WS_FAILED,
+            {
+              socket: item.socket,
+              errorKind: NET_ERR_CANCELLED,
+              reason: 'nobody waits for this call any more',
+              status: null,
+              headers: [],
+            },
+            () => (state.lastHandle += 1n),
+            NET_IDS,
+          );
+          return;
+        }
         state.sockets.add(item.socket);
         const token = { opening: state.number, socket: item.socket };
         if (typeof hostServices.wsConnect === 'function') {
           hostServices.wsConnect(token, item.requestObj);
         } else {
-          replies.giveWsEvent(token, { kind: 'failed', reason: 'WebSockets are not available' });
+          replies.giveWsEvent(token, {
+            kind: 'failed',
+            errorKind: NET_ERR_OTHER,
+            reason: 'WebSockets are not available',
+            status: null,
+            headers: [],
+          });
         }
         break;
       }
@@ -1138,6 +1181,7 @@ export function start(module, services) {
       for (const [request, callId] of [...state.requests.entries()]) {
         if (dropped.has(callId)) {
           state.requests.delete(request);
+          state.streamBridged.delete(request);
           const ac = state.assetAborts.get(request);
           if (ac) {
             state.assetAborts.delete(request);

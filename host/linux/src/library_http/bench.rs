@@ -94,6 +94,7 @@ fn peak_rss_mib() -> f64 {
 
 struct TlsBenchServer {
     port: u16,
+    accepted: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -127,6 +128,8 @@ fn start_tls_server() -> TlsBenchServer {
 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind tls bench");
     let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let s_acc = accepted.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let s_stop = stop.clone();
     let shared_block = Arc::new(vec![b'D'; CHUNK_BYTES]);
@@ -137,6 +140,7 @@ fn start_tls_server() -> TlsBenchServer {
                 break;
             }
             let Ok(tcp) = incoming else { continue };
+            s_acc.fetch_add(1, Ordering::Relaxed);
             let _ = tcp.set_nodelay(true);
             let cfg = tls_cfg.clone();
             let block = shared_block.clone();
@@ -151,6 +155,7 @@ fn start_tls_server() -> TlsBenchServer {
 
     TlsBenchServer {
         port,
+        accepted,
         stop,
         handle: Some(handle),
     }
@@ -382,7 +387,7 @@ fn open_exact_tls_client() -> Arc<dyn AsyncHttpClient> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-fn bench_exact_http(port: u16) {
+fn bench_exact_http(port: u16, accepted: &AtomicUsize) {
     let client = open_exact_tls_client();
     let origin = Origin::new("https", "127.0.0.1", port);
 
@@ -401,6 +406,7 @@ fn bench_exact_http(port: u16) {
                 dest: HopDest::Stream,
                 timeout: HopTimeout::Idle,
                 writes: false,
+                report_progress: false,
                 tag: 0,
             },
             Arc::new(move |ev| match ev {
@@ -422,16 +428,19 @@ fn bench_exact_http(port: u16) {
             .expect("1b ok");
     };
     run_1b(1);
+    let acc_before = accepted.load(Ordering::Relaxed);
     let mut lats = Vec::with_capacity(30);
     for i in 0..30u64 {
         let t0 = Instant::now();
         run_1b(10 + i);
         lats.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
+    let acc_delta = accepted.load(Ordering::Relaxed).saturating_sub(acc_before);
     lats.sort_by(f64::total_cmp);
     println!(
-        "[BENCH] exact_http 1req_med={:.3}ms rss={:.1}MiB",
+        "[BENCH] exact_http 1req_med={:.3}ms new_conns={} rss={:.1}MiB",
         lats[lats.len() / 2],
+        acc_delta,
         peak_rss_mib()
     );
 
@@ -455,6 +464,7 @@ fn bench_exact_http(port: u16) {
                 dest: HopDest::Stream,
                 timeout: HopTimeout::Idle,
                 writes: false,
+                report_progress: false,
                 tag: 0,
             },
             Arc::new(move |ev| match ev {
@@ -501,6 +511,7 @@ fn bench_exact_http(port: u16) {
             dest: HopDest::Stream,
             timeout: HopTimeout::None,
             writes: false,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| match ev {
@@ -551,6 +562,7 @@ fn bench_exact_http(port: u16) {
             dest: HopDest::Stream,
             timeout: HopTimeout::None,
             writes: true,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| match ev {
@@ -836,6 +848,410 @@ fn bench_exact_ws(port: u16) {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn bench_direct_libsoup(port: u16) {
+    use super::soup_ffi::{
+        GError, SoupApi, SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE, SOUP_MESSAGE_NO_REDIRECT,
+    };
+    use std::ffi::{c_char, CString};
+    use std::os::fd::IntoRawFd;
+    use std::os::unix::net::UnixStream;
+    use std::ptr;
+
+    let api = SoupApi::load().expect("load libsoup-3.0");
+    let ca_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tls/local-ca.pem");
+    let ca_c = CString::new(ca_path.as_os_str().as_encoded_bytes()).unwrap();
+    let session = unsafe {
+        (api.soup_session_new_with_options)(
+            c"max-conns".as_ptr(),
+            256u32,
+            c"max-conns-per-host".as_ptr(),
+            256u32,
+            c"timeout".as_ptr(),
+            0u32,
+            ptr::null::<c_char>(),
+        )
+    };
+    assert!(!session.is_null());
+    let mut gerr: *mut GError = ptr::null_mut();
+    let db = unsafe { (api.g_tls_file_database_new)(ca_c.as_ptr(), &mut gerr) };
+    assert!(!db.is_null());
+    unsafe {
+        (api.soup_session_set_tls_database)(session, db);
+        (api.g_object_unref)(db);
+    }
+
+    let drain_stream = |stream: *mut std::ffi::c_void, buf: &mut [u8]| -> usize {
+        let mut total = 0usize;
+        loop {
+            let mut err: *mut GError = ptr::null_mut();
+            let n = unsafe {
+                (api.g_input_stream_read)(
+                    stream,
+                    buf.as_mut_ptr().cast(),
+                    buf.len(),
+                    ptr::null_mut(),
+                    &mut err,
+                )
+            };
+            assert!(err.is_null() && n >= 0, "direct libsoup read error");
+            if n == 0 {
+                break;
+            }
+            total += n as usize;
+        }
+        total
+    };
+
+    let mut read_buf = vec![0u8; CHUNK_BYTES];
+    let url_1b = CString::new(format!("https://127.0.0.1:{port}/1b")).unwrap();
+    let run_1b = |buf: &mut [u8]| {
+        let msg = unsafe { (api.soup_message_new)(c"GET".as_ptr(), url_1b.as_ptr()) };
+        unsafe {
+            (api.soup_message_add_flags)(
+                msg,
+                SOUP_MESSAGE_NO_REDIRECT | SOUP_MESSAGE_DO_NOT_USE_AUTH_CACHE,
+            );
+        }
+        let mut err: *mut GError = ptr::null_mut();
+        let st = unsafe { (api.soup_session_send)(session, msg, ptr::null_mut(), &mut err) };
+        assert!(err.is_null() && !st.is_null());
+        assert_eq!(drain_stream(st, buf), 1);
+        unsafe {
+            (api.g_object_unref)(st);
+            (api.g_object_unref)(msg);
+        }
+    };
+    run_1b(&mut read_buf);
+    let mut lats = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let t0 = Instant::now();
+        run_1b(&mut read_buf);
+        lats.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    lats.sort_by(f64::total_cmp);
+    println!(
+        "[BENCH] direct_libsoup 1req_med={:.3}ms rss={:.1}MiB",
+        lats[lats.len() / 2],
+        peak_rss_mib()
+    );
+
+    let url_1gb = CString::new(format!("https://127.0.0.1:{port}/1gb")).unwrap();
+    let t0 = Instant::now();
+    let msg = unsafe { (api.soup_message_new)(c"GET".as_ptr(), url_1gb.as_ptr()) };
+    let mut err: *mut GError = ptr::null_mut();
+    let st = unsafe { (api.soup_session_send)(session, msg, ptr::null_mut(), &mut err) };
+    assert!(err.is_null() && !st.is_null());
+    assert_eq!(drain_stream(st, &mut read_buf), ONE_GIB);
+    unsafe {
+        (api.g_object_unref)(st);
+        (api.g_object_unref)(msg);
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    println!(
+        "[BENCH] direct_libsoup dl_1gb={:.3}s ({:.1} MiB/s) rss={:.1}MiB",
+        secs,
+        1024.0 / secs.max(1e-6),
+        peak_rss_mib()
+    );
+
+    // 1 GB upload fed straight into GUnixInputStream on a UnixStream pipe (libsoup-3.0 ceiling).
+    let url_up = CString::new(format!("https://127.0.0.1:{port}/upload")).unwrap();
+    let (reader, mut writer) = UnixStream::pair().unwrap();
+    let feeder = std::thread::spawn(move || {
+        let block = vec![b'U'; CHUNK_BYTES];
+        for _ in 0..(ONE_GIB / block.len()) {
+            writer.write_all(&block).unwrap();
+        }
+    });
+    let t0 = Instant::now();
+    let msg = unsafe { (api.soup_message_new)(c"PUT".as_ptr(), url_up.as_ptr()) };
+    let gstream = unsafe { (api.g_unix_input_stream_new)(reader.into_raw_fd(), 1) };
+    unsafe {
+        (api.soup_message_set_request_body)(msg, ptr::null(), gstream, ONE_GIB as isize);
+        (api.g_object_unref)(gstream);
+    }
+    let mut err: *mut GError = ptr::null_mut();
+    let st = unsafe { (api.soup_session_send)(session, msg, ptr::null_mut(), &mut err) };
+    assert!(err.is_null() && !st.is_null());
+    let n = drain_stream(st, &mut read_buf);
+    assert!(n > 0);
+    feeder.join().unwrap();
+    unsafe {
+        (api.g_object_unref)(st);
+        (api.g_object_unref)(msg);
+        (api.g_object_unref)(session);
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    println!(
+        "[BENCH] direct_libsoup ul_1gb={:.3}s ({:.1} MiB/s) rss={:.1}MiB",
+        secs,
+        1024.0 / secs.max(1e-6),
+        peak_rss_mib()
+    );
+}
+
+#[cfg(target_os = "windows")]
+fn bench_direct_winhttp(port: u16, access_type: u32, label: &str) {
+    use super::winhttp_ffi::*;
+    use std::ptr;
+
+    let agent = to_wide("DirectBench");
+    let session = unsafe { WinHttpOpen(agent.as_ptr(), access_type, ptr::null(), ptr::null(), 0) };
+    assert!(!session.is_null());
+    let host = to_wide("127.0.0.1");
+    let conn = unsafe { WinHttpConnect(session, host.as_ptr(), port, 0) };
+    assert!(!conn.is_null());
+
+    let verb_get = to_wide("GET");
+    let verb_put = to_wide("PUT");
+    let obj_1b = to_wide("/1b");
+    let obj_1gb = to_wide("/1gb");
+    let obj_up = to_wide("/upload");
+    let sec_flags: u32 = SECURITY_FLAG_IGNORE_UNKNOWN_CA;
+    let mut buf = vec![0u8; CHUNK_BYTES];
+
+    let run_get = |obj: &[u16], buf: &mut [u8]| -> usize {
+        let req = unsafe {
+            WinHttpOpenRequest(
+                conn,
+                verb_get.as_ptr(),
+                obj.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            )
+        };
+        assert!(!req.is_null());
+        unsafe {
+            WinHttpSetOption(
+                req,
+                WINHTTP_OPTION_SECURITY_FLAGS,
+                (&raw const sec_flags).cast(),
+                4,
+            );
+            assert_ne!(
+                WinHttpSendRequest(req, ptr::null(), 0, ptr::null(), 0, 0, 0),
+                0
+            );
+            assert_ne!(WinHttpReceiveResponse(req, ptr::null_mut()), 0);
+        }
+        let mut total = 0usize;
+        loop {
+            let mut got: u32 = 0;
+            let ok = unsafe {
+                WinHttpReadData(req, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got)
+            };
+            assert_ne!(ok, 0);
+            if got == 0 {
+                break;
+            }
+            total += got as usize;
+        }
+        unsafe { WinHttpCloseHandle(req) };
+        total
+    };
+
+    assert_eq!(run_get(&obj_1b, &mut buf), 1);
+    let mut lats = Vec::with_capacity(30);
+    for _ in 0..30 {
+        let t0 = Instant::now();
+        assert_eq!(run_get(&obj_1b, &mut buf), 1);
+        lats.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    lats.sort_by(f64::total_cmp);
+    println!(
+        "[BENCH] {label} 1req_med={:.3}ms rss={:.1}MiB",
+        lats[lats.len() / 2],
+        peak_rss_mib()
+    );
+
+    if access_type == WINHTTP_ACCESS_TYPE_NO_PROXY {
+        let t0 = Instant::now();
+        assert_eq!(run_get(&obj_1gb, &mut buf), ONE_GIB);
+        let secs = t0.elapsed().as_secs_f64();
+        println!(
+            "[BENCH] {label} dl_1gb={:.3}s ({:.1} MiB/s) rss={:.1}MiB",
+            secs,
+            1024.0 / secs.max(1e-6),
+            peak_rss_mib()
+        );
+
+        let block = vec![b'U'; CHUNK_BYTES];
+        let t0 = Instant::now();
+        let req = unsafe {
+            WinHttpOpenRequest(
+                conn,
+                verb_put.as_ptr(),
+                obj_up.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            )
+        };
+        assert!(!req.is_null());
+        unsafe {
+            WinHttpSetOption(
+                req,
+                WINHTTP_OPTION_SECURITY_FLAGS,
+                (&raw const sec_flags).cast(),
+                4,
+            );
+            assert_ne!(
+                WinHttpSendRequest(req, ptr::null(), 0, ptr::null(), 0, ONE_GIB as u32, 0),
+                0
+            );
+            for _ in 0..(ONE_GIB / block.len()) {
+                let mut written: u32 = 0;
+                assert_ne!(
+                    WinHttpWriteData(req, block.as_ptr().cast(), block.len() as u32, &mut written),
+                    0
+                );
+            }
+            assert_ne!(WinHttpReceiveResponse(req, ptr::null_mut()), 0);
+            loop {
+                let mut got: u32 = 0;
+                assert_ne!(
+                    WinHttpReadData(req, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got),
+                    0
+                );
+                if got == 0 {
+                    break;
+                }
+            }
+            WinHttpCloseHandle(req);
+        }
+        let secs = t0.elapsed().as_secs_f64();
+        println!(
+            "[BENCH] {label} ul_1gb={:.3}s ({:.1} MiB/s) rss={:.1}MiB",
+            secs,
+            1024.0 / secs.max(1e-6),
+            peak_rss_mib()
+        );
+    }
+
+    unsafe {
+        WinHttpCloseHandle(conn);
+        WinHttpCloseHandle(session);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn bench_direct_winhttp_async_1req(port: u16, proto: u32, label: &str) {
+    use super::winhttp_ffi::*;
+    use std::ffi::c_void;
+    use std::ptr;
+
+    struct AsyncCtx {
+        tx: mpsc::Sender<()>,
+        buf: [u8; 64],
+    }
+    unsafe extern "system" fn cb(h: Hinternet, ctx: usize, st: u32, info: *mut c_void, len: u32) {
+        if ctx == 0 || st == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING {
+            return;
+        }
+        let c = unsafe { &mut *(ctx as *mut AsyncCtx) };
+        match st {
+            WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE => unsafe {
+                WinHttpReceiveResponse(h, ptr::null_mut());
+            },
+            WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE => unsafe {
+                WinHttpQueryDataAvailable(h, ptr::null_mut());
+            },
+            WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE => {
+                let av = unsafe { *(info as *const u32) };
+                if av == 0 {
+                    let _ = c.tx.send(());
+                } else {
+                    unsafe {
+                        WinHttpReadData(h, c.buf.as_mut_ptr().cast(), av.min(64), ptr::null_mut());
+                    }
+                }
+            }
+            WINHTTP_CALLBACK_STATUS_READ_COMPLETE => {
+                if len == 0 {
+                    let _ = c.tx.send(());
+                } else {
+                    unsafe { WinHttpQueryDataAvailable(h, ptr::null_mut()) };
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let ag = to_wide("DirectAsync");
+    let hs = to_wide("127.0.0.1");
+    let vg = to_wide("GET");
+    let ob = to_wide("/1b");
+    let s = unsafe {
+        WinHttpOpen(
+            ag.as_ptr(),
+            WINHTTP_ACCESS_TYPE_NO_PROXY,
+            ptr::null(),
+            ptr::null(),
+            WINHTTP_FLAG_ASYNC,
+        )
+    };
+    if proto != 0 {
+        unsafe {
+            WinHttpSetOption(
+                s,
+                WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+                (&raw const proto).cast(),
+                4,
+            );
+        }
+    }
+    let cn = unsafe { WinHttpConnect(s, hs.as_ptr(), port, 0) };
+    let sec_flags: u32 = SECURITY_FLAG_IGNORE_UNKNOWN_CA;
+    let mut lats = Vec::new();
+    for i in 0..31 {
+        let t0 = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        let mut ctx = Box::new(AsyncCtx { tx, buf: [0; 64] });
+        let p = (&raw mut *ctx) as usize;
+        let rq = unsafe {
+            WinHttpOpenRequest(
+                cn,
+                vg.as_ptr(),
+                ob.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            )
+        };
+        unsafe {
+            WinHttpSetOption(
+                rq,
+                WINHTTP_OPTION_SECURITY_FLAGS,
+                (&raw const sec_flags).cast(),
+                4,
+            );
+            WinHttpSetStatusCallback(rq, cb, WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS, 0);
+            WinHttpSendRequest(rq, ptr::null(), 0, ptr::null(), 0, 0, p);
+        }
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        unsafe { WinHttpCloseHandle(rq) };
+        if i > 0 {
+            lats.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    lats.sort_by(f64::total_cmp);
+    println!(
+        "[BENCH] {label} 1req_med={:.3}ms min={:.3}ms",
+        lats[lats.len() / 2],
+        lats[0]
+    );
+    unsafe {
+        WinHttpCloseHandle(cn);
+        WinHttpCloseHandle(s);
+    }
+}
+
 #[test]
 #[ignore = "throughput and memory benchmark; run with --release -- --ignored --nocapture"]
 fn bench_desktop_https_and_wss() {
@@ -846,8 +1262,39 @@ fn bench_desktop_https_and_wss() {
         std::env::consts::ARCH,
         peak_rss_mib()
     );
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    bench_exact_http(srv.port);
+    #[cfg(target_os = "linux")]
+    {
+        // Interleaved head-to-head Exact SoupClient vs direct libsoup-3.0.
+        bench_direct_libsoup(srv.port);
+        bench_exact_http(srv.port, &srv.accepted);
+        bench_direct_libsoup(srv.port);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use super::winhttp_ffi::{
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
+        };
+        // Interleaved head-to-head Exact WinHttpClient vs direct WinHTTP (NO_PROXY & AUTOMATIC_PROXY).
+        bench_direct_winhttp(
+            srv.port,
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            "direct_winhttp_auto_proxy",
+        );
+        bench_direct_winhttp(
+            srv.port,
+            WINHTTP_ACCESS_TYPE_NO_PROXY,
+            "direct_winhttp_no_proxy",
+        );
+        bench_direct_winhttp_async_1req(srv.port, 0, "direct_winhttp_async_h1");
+        bench_direct_winhttp_async_1req(srv.port, 1, "direct_winhttp_async_h2");
+        bench_direct_winhttp_async_1req(srv.port, 3, "direct_winhttp_async_h2h3");
+        bench_exact_http(srv.port, &srv.accepted);
+        bench_direct_winhttp(
+            srv.port,
+            WINHTTP_ACCESS_TYPE_NO_PROXY,
+            "direct_winhttp_no_proxy",
+        );
+    }
     #[cfg(feature = "http-tls")]
     bench_direct_ureq(srv.port);
     bench_exact_ws(srv.port);

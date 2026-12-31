@@ -11,14 +11,80 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::Poll;
 
+pub use crate::http::ErrorKind;
+
 /// Why a WebSocket operation failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
+    pub(crate) kind: ErrorKind,
     pub(crate) code: &'static str,
+    pub(crate) status: Option<u16>,
+    pub(crate) headers: Vec<(String, String)>,
     pub(crate) message: String,
 }
 
 impl Error {
+    pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        let code = match kind {
+            ErrorKind::Timeout => "E_TIMEOUT",
+            ErrorKind::RefusedByGrant => "E_DENIED",
+            ErrorKind::Cancelled => "E_CANCELLED",
+            ErrorKind::InvalidInput => "E_INVALID",
+            ErrorKind::Protocol => "E_PROTOCOL",
+            _ => "E_SOCKET",
+        };
+        Self {
+            kind,
+            code,
+            status: None,
+            headers: Vec::new(),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn from_wire(
+        kind_code: u8,
+        message: String,
+        status: Option<u16>,
+        headers: Vec<(String, String)>,
+    ) -> Self {
+        let kind = if status.is_some() {
+            ErrorKind::HttpStatus
+        } else {
+            ErrorKind::from_wire(kind_code)
+        };
+        let mut err = Self::new(kind, message);
+        err.status = status;
+        err.headers = headers;
+        err
+    }
+
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+
+    /// HTTP status code when the server refused the WebSocket upgrade handshake (e.g. 401 or 503).
+    pub fn status(&self) -> Option<u16> {
+        self.status
+    }
+
+    /// HTTP response headers returned when the server refused the WebSocket upgrade handshake.
+    pub fn headers(&self) -> &[(String, String)] {
+        &self.headers
+    }
+
+    /// Case-insensitive lookup of the first refused-handshake header matching `name`.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
     pub fn message(&self) -> &str {
         &self.message
     }
@@ -101,6 +167,15 @@ impl IntoFuture for Connect {
         Box::pin(async move {
             let (socket_id, state) =
                 runtime::current(|rt| rt.ws_connect(self.url, self.headers, self.protocols));
+            struct CloseGuard(Option<(u64, Rc<RefCell<WsSocketState>>)>);
+            impl Drop for CloseGuard {
+                fn drop(&mut self) {
+                    if let Some((id, st)) = self.0.take() {
+                        runtime::try_current(|rt| rt.ws_send_close(id, &st, 1000, String::new()));
+                    }
+                }
+            }
+            let mut guard = CloseGuard(Some((socket_id, state.clone())));
             let opened = poll_fn(|cx| {
                 let mut st = state.borrow_mut();
                 if let Some(res) = st.opened.take() {
@@ -110,11 +185,8 @@ impl IntoFuture for Connect {
                     Poll::Pending
                 }
             })
-            .await
-            .map_err(|message| Error {
-                code: "E_SOCKET",
-                message,
-            })?;
+            .await?;
+            guard.0 = None;
             Ok(Socket {
                 inner: Rc::new(SocketInner {
                     id: socket_id,
@@ -209,12 +281,7 @@ impl Socket {
 
     /// Waits until all queued outbound frames have been accepted by the transport.
     pub async fn flush(&self) -> Result<(), Error> {
-        runtime::Runtime::ws_flush(&self.inner.state)
-            .await
-            .map_err(|message| Error {
-                code: "E_SOCKET",
-                message,
-            })
+        runtime::Runtime::ws_flush(&self.inner.state).await
     }
 
     /// Receives the next message, returning `Ok(None)` once closed. Pulls messages on demand so
@@ -262,12 +329,7 @@ impl SocketSender {
     }
 
     pub async fn flush(&self) -> Result<(), Error> {
-        runtime::Runtime::ws_flush(&self.inner.state)
-            .await
-            .map_err(|message| Error {
-                code: "E_SOCKET",
-                message,
-            })
+        runtime::Runtime::ws_flush(&self.inner.state).await
     }
 
     pub async fn close(&self, code: u16, reason: impl Into<String>) -> Result<CloseInfo, Error> {
@@ -290,21 +352,11 @@ impl SocketReceiver {
 }
 
 async fn send_inner(inner: &SocketInner, kind: u8, payload: Vec<u8>) -> Result<(), Error> {
-    runtime::Runtime::ws_send(inner.id, &inner.state, kind, payload)
-        .await
-        .map_err(|message| Error {
-            code: "E_SOCKET",
-            message,
-        })
+    runtime::Runtime::ws_send(inner.id, &inner.state, kind, payload).await
 }
 
 async fn recv_inner(inner: &SocketInner) -> Result<Option<Message>, Error> {
-    poll_fn(|cx| runtime::current(|rt| rt.poll_ws_recv(inner.id, &inner.state, cx)))
-        .await
-        .map_err(|message| Error {
-            code: "E_SOCKET",
-            message,
-        })
+    poll_fn(|cx| runtime::current(|rt| rt.poll_ws_recv(inner.id, &inner.state, cx))).await
 }
 
 async fn close_inner(inner: &SocketInner, code: u16, reason: String) -> Result<CloseInfo, Error> {
@@ -315,12 +367,11 @@ async fn close_inner(inner: &SocketInner, code: u16, reason: String) -> Result<C
         if let Some(info) = st.closed.clone() {
             Poll::Ready(Ok(info))
         } else if let Some(err) = st.failed.clone() {
-            Poll::Ready(Err(Error {
-                code: "E_SOCKET",
-                message: err,
-            }))
+            Poll::Ready(Err(err))
         } else {
-            st.close_waiters.push(cx.waker().clone());
+            if !st.close_waiters.iter().any(|w| w.will_wake(cx.waker())) {
+                st.close_waiters.push(cx.waker().clone());
+            }
             Poll::Pending
         }
     })

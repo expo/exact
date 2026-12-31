@@ -14,19 +14,21 @@ use exact_library_carrier::{
 use exact_plan::Value;
 use exact_service_authority::CapSecSession;
 use exact_service_http::{
-    admit_transfer, AdmittedHop, AsyncHttpClient, BackgroundTransferBackend, CarrierError,
-    HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout, HttpExchange,
-    TransferDirection, TransferEventKind, TransferInfo, TransferSpec, TransferUpdate,
+    admit_transfer, b64_encode, classify_carrier_error, generate_transfer_id, AdmittedHop,
+    AsyncHttpClient, BackgroundTransferBackend, CarrierError, HeadOutcome, HopBody, HopDest,
+    HopEvent, HopRequest, HopTimeout, HttpExchange, NetErrorKind, TransferDirection,
+    TransferEventKind, TransferInfo, TransferNotification, TransferSpec, TransferUpdate,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
-    },
+    sync::{mpsc, Arc, Mutex},
 };
+
+/// Upper bound on single upfront `Content-Length` pre-reservation for buffered replies so a
+/// bogus multi-gigabyte header cannot cause an upfront OOM allocation before bytes arrive.
+const MAX_PREALLOC_BYTES: usize = 256 * 1024 * 1024;
 
 /// Creates one pooled asynchronous streaming HTTP client for one opened library.
 pub type MakeClient = dyn Fn() -> Result<Arc<dyn AsyncHttpClient>, String> + Send + Sync;
@@ -39,7 +41,7 @@ struct Shared {
     replies: Replies,
     file_root: Option<PathBuf>,
     transfers: Option<Arc<dyn BackgroundTransferBackend>>,
-    next_transfer_id: AtomicU64,
+    transfer_worker: Mutex<Option<mpsc::Sender<Box<dyn FnOnce() + Send>>>>,
     state: Arc<Mutex<State>>,
 }
 
@@ -54,16 +56,44 @@ struct ActiveRequest {
     head_accepted: bool,
 }
 
+enum ActiveSlot {
+    Live(ActiveRequest),
+    /// Placeholder kept while cancelling hop `hop_id` and starting its redirect target so a
+    /// concurrent `stop`, `HttpCancel`, or `close_opening` removes the key and stops the redirect.
+    Redirecting {
+        hop_id: u64,
+    },
+}
+
+impl ActiveSlot {
+    fn hop_id(&self) -> u64 {
+        match self {
+            Self::Live(req) => req.hop_id,
+            Self::Redirecting { hop_id } => *hop_id,
+        }
+    }
+}
+
+#[derive(Default)]
+struct BufferedBody {
+    bytes: Vec<u8>,
+    has_body: bool,
+}
+
 enum DeliveryMode {
     /// Legacy `EXACT_SEND` (whole reply assembled from the same streaming chunks).
+    /// Copying and pre-reservation happen under `body`'s per-request lock, never under `State`.
     Buffered {
         status: u16,
         headers: Vec<(String, String)>,
-        body: Vec<u8>,
-        has_body: bool,
+        expected_len: Option<usize>,
+        body: Arc<Mutex<BufferedBody>>,
     },
     /// Pull-based `EXACT_HTTP_OPEN` streaming response.
-    Stream,
+    Stream {
+        download_done: u64,
+        download_total: Option<u64>,
+    },
     /// Direct file download `EXACT_HTTP_OPEN` with `HopDest::File`.
     File,
 }
@@ -72,10 +102,12 @@ enum DeliveryMode {
 struct State {
     closed: bool,
     next_hop: u64,
+    /// Openings already closed; prevents late redirects or connects from recreating a pool.
+    closed_openings: BTreeSet<u64>,
     /// One platform connection pool per library opening, dropped when the opening closes (P12).
     clients: BTreeMap<u64, Arc<dyn AsyncHttpClient>>,
     /// Live requests keyed by `(opening, request_id)` for streaming reads, body pushes, and cancel.
-    active: BTreeMap<(u64, u64), ActiveRequest>,
+    active: BTreeMap<(u64, u64), ActiveSlot>,
 }
 
 /// Cancels all in-flight requests and drops every per-opening connection pool when the session
@@ -92,8 +124,10 @@ impl Drop for Closes {
                 std::mem::take(&mut state.clients),
             )
         };
-        for (_, req) in active {
-            req.client.cancel(req.hop_id);
+        for (_, slot) in active {
+            if let ActiveSlot::Live(req) = slot {
+                req.client.cancel(req.hop_id);
+            }
         }
         drop(clients);
     }
@@ -107,8 +141,9 @@ fn map_timeout(timeout: Timeout) -> HopTimeout {
     }
 }
 
-fn format_error(url: &str, why: CarrierError) -> String {
-    match why {
+fn format_error(url: &str, why: CarrierError) -> (NetErrorKind, String) {
+    let kind = classify_carrier_error(&why);
+    let msg = match why {
         CarrierError::Denied(denial) => {
             format!(
                 "{url} is outside grants in app.json: {}",
@@ -118,7 +153,30 @@ fn format_error(url: &str, why: CarrierError) -> String {
         CarrierError::InvalidInput(why)
         | CarrierError::HeapBudgetExceeded(why)
         | CarrierError::Transport(why) => why,
+    };
+    (kind, msg)
+}
+
+fn known_uncompressed_length(headers: &[(String, String)]) -> Option<usize> {
+    if headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("content-encoding") && !v.trim().eq_ignore_ascii_case("identity")
+    }) {
+        return None;
     }
+    let mut found = None;
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("content-length") {
+            let len = v.trim().parse::<usize>().ok()?;
+            if let Some(prev) = found {
+                if prev != len {
+                    return None;
+                }
+            } else {
+                found = Some(len);
+            }
+        }
+    }
+    found
 }
 
 /// Resolves a file path for `body_file`, `save_to_file`, or background transfers.
@@ -186,7 +244,7 @@ impl Network {
                 replies,
                 file_root,
                 transfers,
-                next_transfer_id: AtomicU64::new(1),
+                transfer_worker: Mutex::new(None),
                 state,
             }))
         };
@@ -214,7 +272,8 @@ impl Services for Network {
         ) {
             Ok(exchange) => exchange.with_tag(token.call_id()),
             Err(why) => {
-                self.0.replies.give(token, Err(format_error(&url, why)));
+                let (_, msg) = format_error(&url, why);
+                self.0.replies.give(token, Err(msg));
                 return;
             }
         };
@@ -225,8 +284,8 @@ impl Services for Network {
             DeliveryMode::Buffered {
                 status: 0,
                 headers: Vec::new(),
-                body: Vec::new(),
-                has_body: false,
+                expected_len: None,
+                body: Arc::default(),
             },
             &url,
         );
@@ -240,7 +299,7 @@ impl Services for Network {
             .unwrap_or_else(|e| e.into_inner())
             .active
             .remove(&(token.opening(), token.request_id()));
-        if let Some(req) = cancelled {
+        if let Some(ActiveSlot::Live(req)) = cancelled {
             req.client.cancel(req.hop_id);
         }
     }
@@ -248,10 +307,14 @@ impl Services for Network {
     fn close_opening(&mut self, opening: u64) {
         let (cancelled, client) = {
             let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.closed_openings.insert(opening);
             let cancelled: Vec<_> = state
                 .active
                 .extract_if(.., |(op, _), _| *op == opening)
-                .map(|(_, req)| (req.hop_id, req.client))
+                .filter_map(|(_, slot)| match slot {
+                    ActiveSlot::Live(req) => Some((req.hop_id, req.client)),
+                    ActiveSlot::Redirecting { .. } => None,
+                })
                 .collect();
             let client = state.clients.remove(&opening);
             (cancelled, client)
@@ -272,10 +335,10 @@ impl Services for Network {
             ServiceOp::HttpRead { opening, request } => {
                 let target = {
                     let state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
-                    state
-                        .active
-                        .get(&(opening, request))
-                        .map(|r| (r.hop_id, r.client.clone()))
+                    match state.active.get(&(opening, request)) {
+                        Some(ActiveSlot::Live(r)) => Some((r.hop_id, r.client.clone())),
+                        _ => None,
+                    }
                 };
                 if let Some((hop_id, client)) = target {
                     client.read_next(hop_id);
@@ -289,10 +352,10 @@ impl Services for Network {
             } => {
                 let target = {
                     let state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
-                    state
-                        .active
-                        .get(&(opening, request))
-                        .map(|r| (r.hop_id, r.client.clone()))
+                    match state.active.get(&(opening, request)) {
+                        Some(ActiveSlot::Live(r)) => Some((r.hop_id, r.client.clone())),
+                        _ => None,
+                    }
                 };
                 if let Some((hop_id, client)) = target {
                     let data = bytes.map_or_else(Vec::new, |t| t.bytes().to_vec());
@@ -307,7 +370,7 @@ impl Services for Network {
                     .unwrap_or_else(|e| e.into_inner())
                     .active
                     .remove(&(opening, request));
-                if let Some(req) = cancelled {
+                if let Some(ActiveSlot::Live(req)) = cancelled {
                     req.client.cancel(req.hop_id);
                 }
             }
@@ -341,18 +404,36 @@ impl Shared {
                     length,
                 },
                 Err(why) => {
-                    self.replies.push_http(token, HttpStreamEvent::Failed(why));
+                    self.replies.push_http(
+                        token,
+                        HttpStreamEvent::Failed {
+                            kind: abi::net_error_kind::INVALID_INPUT,
+                            reason: why,
+                        },
+                    );
                     return;
                 }
             },
         };
         let (dest, mode) = match req.response {
-            HttpResponseSpec::Stream => (HopDest::Stream, DeliveryMode::Stream),
+            HttpResponseSpec::Stream => (
+                HopDest::Stream,
+                DeliveryMode::Stream {
+                    download_done: 0,
+                    download_total: None,
+                },
+            ),
             HttpResponseSpec::File { path } => {
                 match resolve_transfer_path(self.file_root.as_deref(), &path) {
                     Ok(resolved) => (HopDest::File { path: resolved }, DeliveryMode::File),
                     Err(why) => {
-                        self.replies.push_http(token, HttpStreamEvent::Failed(why));
+                        self.replies.push_http(
+                            token,
+                            HttpStreamEvent::Failed {
+                                kind: abi::net_error_kind::INVALID_INPUT,
+                                reason: why,
+                            },
+                        );
                         return;
                     }
                 }
@@ -369,10 +450,18 @@ impl Shared {
             None,
             map_timeout(req.timeout),
         ) {
-            Ok(exchange) => exchange.with_tag(token.call_id()),
+            Ok(exchange) => exchange
+                .with_progress(req.report_progress)
+                .with_tag(token.call_id()),
             Err(why) => {
-                self.replies
-                    .push_http(token, HttpStreamEvent::Failed(format_error(&url, why)));
+                let (kind, reason) = format_error(&url, why);
+                self.replies.push_http(
+                    token,
+                    HttpStreamEvent::Failed {
+                        kind: kind as u8,
+                        reason,
+                    },
+                );
                 return;
             }
         };
@@ -392,7 +481,8 @@ impl Shared {
             Ok(admitted) => admitted,
             Err(why) => {
                 if self.finish_key(key, prev_hop) {
-                    self.deliver_error(token, &mode, format_error(fallback_url, why));
+                    let (kind, reason) = format_error(fallback_url, why);
+                    self.deliver_error(token, &mode, kind, reason);
                 }
                 return;
             }
@@ -401,11 +491,11 @@ impl Shared {
         let opening = token.opening();
         let existing_client = {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state.closed {
+            if state.closed || state.closed_openings.contains(&opening) {
                 return;
             }
             if let Some(prev) = prev_hop {
-                if !state.active.get(&key).is_some_and(|r| r.hop_id == prev) {
+                if !state.active.get(&key).is_some_and(|s| s.hop_id() == prev) {
                     return;
                 }
             }
@@ -418,7 +508,7 @@ impl Shared {
                 Ok(c) => c,
                 Err(why) => {
                     if self.finish_key(key, prev_hop) {
-                        self.deliver_error(token, &mode, why);
+                        self.deliver_error(token, &mode, NetErrorKind::Other, why);
                     }
                     return;
                 }
@@ -435,16 +525,17 @@ impl Shared {
             dest: admitted.request.dest.clone(),
             timeout: admitted.request.timeout,
             writes: admitted.request.writes,
+            report_progress: admitted.request.report_progress,
             tag: admitted.request.tag,
         };
 
         let (hop_id, chosen_client) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state.closed {
+            if state.closed || state.closed_openings.contains(&opening) {
                 return;
             }
             if let Some(prev) = prev_hop {
-                if !state.active.get(&key).is_some_and(|r| r.hop_id == prev) {
+                if !state.active.get(&key).is_some_and(|s| s.hop_id() == prev) {
                     return;
                 }
             }
@@ -453,7 +544,7 @@ impl Shared {
             let hop_id = state.next_hop;
             state.active.insert(
                 key,
-                ActiveRequest {
+                ActiveSlot::Live(ActiveRequest {
                     token,
                     hop_id,
                     client: chosen.clone(),
@@ -462,7 +553,7 @@ impl Shared {
                     admitted,
                     mode,
                     head_accepted: false,
-                },
+                }),
             );
             (hop_id, chosen)
         };
@@ -480,7 +571,13 @@ impl Shared {
     fn on_hop_event(self: &Arc<Self>, key: (u64, u64), hop_id: u64, event: HopEvent) {
         enum Action {
             None,
-            ReadNext(Arc<dyn AsyncHttpClient>, u64),
+            AppendBuffered {
+                body: Arc<Mutex<BufferedBody>>,
+                expected_len: Option<usize>,
+                bytes: Vec<u8>,
+                done: Option<(Token, u16, Vec<(String, String)>)>,
+                read_next: Option<(Arc<dyn AsyncHttpClient>, u64)>,
+            },
             Redirect {
                 token: Token,
                 cancel: Arc<dyn AsyncHttpClient>,
@@ -490,9 +587,11 @@ impl Shared {
             },
             GiveReply(Token, Result<Reply, String>),
             PushHttp(Token, HttpStreamEvent),
+            PushHttpTwo(Token, HttpStreamEvent, HttpStreamEvent),
             FailAndCancel {
                 token: Token,
                 buffered: bool,
+                kind: NetErrorKind,
                 reason: String,
                 cancel: Arc<dyn AsyncHttpClient>,
             },
@@ -503,7 +602,7 @@ impl Shared {
             if state.closed {
                 return;
             }
-            let Some(req) = state.active.get_mut(&key) else {
+            let Some(ActiveSlot::Live(req)) = state.active.get_mut(&key) else {
                 return;
             };
             if req.hop_id != hop_id {
@@ -513,7 +612,11 @@ impl Shared {
                 HopEvent::Head { status, headers } => {
                     match req.exchange.accept_head(&mut req.admitted, status, headers) {
                         Ok(HeadOutcome::Redirect) => {
-                            let removed = state.active.remove(&key).unwrap();
+                            let Some(ActiveSlot::Live(removed)) =
+                                state.active.insert(key, ActiveSlot::Redirecting { hop_id })
+                            else {
+                                unreachable!();
+                            };
                             Action::Redirect {
                                 token: removed.token,
                                 cancel: removed.client,
@@ -529,24 +632,37 @@ impl Shared {
                                 DeliveryMode::Buffered {
                                     status: st,
                                     headers: hdrs,
+                                    expected_len,
                                     ..
                                 } => {
+                                    *expected_len = known_uncompressed_length(&headers);
                                     *st = status;
                                     *hdrs = headers;
                                     Action::None
                                 }
-                                DeliveryMode::Stream | DeliveryMode::File => Action::PushHttp(
+                                DeliveryMode::Stream { download_total, .. } => {
+                                    *download_total =
+                                        known_uncompressed_length(&headers).map(|n| n as u64);
+                                    Action::PushHttp(
+                                        token,
+                                        HttpStreamEvent::Head { status, headers },
+                                    )
+                                }
+                                DeliveryMode::File => Action::PushHttp(
                                     token,
                                     HttpStreamEvent::Head { status, headers },
                                 ),
                             }
                         }
                         Err(why) => {
-                            let removed = state.active.remove(&key).unwrap();
-                            let reason = format_error(&removed.hop_url, why);
+                            let Some(ActiveSlot::Live(removed)) = state.active.remove(&key) else {
+                                unreachable!();
+                            };
+                            let (kind, reason) = format_error(&removed.hop_url, why);
                             Action::FailAndCancel {
                                 token: removed.token,
                                 buffered: matches!(removed.mode, DeliveryMode::Buffered { .. }),
+                                kind,
                                 reason,
                                 cancel: removed.client,
                             }
@@ -557,12 +673,18 @@ impl Shared {
                     if !req.head_accepted {
                         return;
                     }
-                    if let Err(why) = req.exchange.debit_response(&mut req.admitted, bytes.len()) {
-                        let removed = state.active.remove(&key).unwrap();
-                        let reason = format_error(&removed.hop_url, why);
+                    if let Err(why) = req
+                        .exchange
+                        .debit_response(&mut req.admitted, bytes.len() as u64)
+                    {
+                        let Some(ActiveSlot::Live(removed)) = state.active.remove(&key) else {
+                            unreachable!();
+                        };
+                        let (kind, reason) = format_error(&removed.hop_url, why);
                         Action::FailAndCancel {
                             token: removed.token,
                             buffered: matches!(removed.mode, DeliveryMode::Buffered { .. }),
+                            kind,
                             reason,
                             cancel: removed.client,
                         }
@@ -571,50 +693,62 @@ impl Shared {
                             DeliveryMode::Buffered {
                                 status,
                                 headers,
+                                expected_len,
                                 body,
-                                has_body,
                             } => {
+                                let body_arc = body.clone();
+                                let expected = *expected_len;
                                 if done {
-                                    let final_bytes = if !*has_body {
-                                        bytes
-                                    } else {
-                                        body.extend_from_slice(&bytes);
-                                        std::mem::take(body)
-                                    };
-                                    let status = *status;
-                                    let headers = std::mem::take(headers);
+                                    let st = *status;
+                                    let hdrs = std::mem::take(headers);
                                     let token = req.token;
                                     state.active.remove(&key);
-                                    Action::GiveReply(
-                                        token,
-                                        Ok(Reply {
-                                            status,
-                                            headers,
-                                            body: Table::from_vec(final_bytes),
-                                        }),
-                                    )
-                                } else {
-                                    if !bytes.is_empty() {
-                                        if !*has_body {
-                                            *body = bytes;
-                                            *has_body = true;
-                                        } else {
-                                            body.extend_from_slice(&bytes);
-                                        }
+                                    Action::AppendBuffered {
+                                        body: body_arc,
+                                        expected_len: expected,
+                                        bytes,
+                                        done: Some((token, st, hdrs)),
+                                        read_next: None,
                                     }
-                                    Action::ReadNext(req.client.clone(), hop_id)
+                                } else {
+                                    let client = req.client.clone();
+                                    Action::AppendBuffered {
+                                        body: body_arc,
+                                        expected_len: expected,
+                                        bytes,
+                                        done: None,
+                                        read_next: Some((client, hop_id)),
+                                    }
                                 }
                             }
-                            DeliveryMode::Stream => {
+                            DeliveryMode::Stream {
+                                download_done,
+                                download_total,
+                            } => {
                                 let token = req.token;
+                                let report_progress = req.admitted.request.report_progress;
+                                let chunk_len = bytes.len() as u64;
+                                *download_done = download_done.saturating_add(chunk_len);
+                                let prog_done = *download_done;
+                                let prog_total = *download_total;
                                 if done {
                                     state.active.remove(&key);
                                 }
                                 let table = (!bytes.is_empty()).then(|| Table::from_vec(bytes));
-                                Action::PushHttp(
-                                    token,
-                                    HttpStreamEvent::Chunk { bytes: table, done },
-                                )
+                                let chunk_ev = HttpStreamEvent::Chunk { bytes: table, done };
+                                if report_progress && (chunk_len > 0 || done) {
+                                    Action::PushHttpTwo(
+                                        token,
+                                        HttpStreamEvent::Progress {
+                                            upload: false,
+                                            bytes_done: prog_done,
+                                            bytes_total: prog_total,
+                                        },
+                                        chunk_ev,
+                                    )
+                                } else {
+                                    Action::PushHttp(token, chunk_ev)
+                                }
                             }
                             DeliveryMode::File => Action::None,
                         }
@@ -628,28 +762,60 @@ impl Shared {
                         Action::PushHttp(token, HttpStreamEvent::BodyWant { max_bytes })
                     }
                 }
+                HopEvent::Progress {
+                    upload,
+                    bytes_done,
+                    bytes_total,
+                } => {
+                    let token = req.token;
+                    if matches!(req.mode, DeliveryMode::Buffered { .. }) {
+                        Action::None
+                    } else {
+                        Action::PushHttp(
+                            token,
+                            HttpStreamEvent::Progress {
+                                upload,
+                                bytes_done,
+                                bytes_total,
+                            },
+                        )
+                    }
+                }
                 HopEvent::FileDone { bytes_written } => {
-                    let removed = state.active.remove(&key).unwrap();
+                    let Some(ActiveSlot::Live(mut removed)) = state.active.remove(&key) else {
+                        unreachable!();
+                    };
                     if let Err(why) = removed
                         .exchange
-                        .debit_response(&mut { removed.admitted }, bytes_written as usize)
+                        .debit_response(&mut removed.admitted, bytes_written)
                     {
+                        let (kind, reason) = format_error(&removed.hop_url, why);
                         Action::PushHttp(
                             removed.token,
-                            HttpStreamEvent::Failed(format_error(&removed.hop_url, why)),
+                            HttpStreamEvent::Failed {
+                                kind: kind as u8,
+                                reason,
+                            },
                         )
                     } else {
                         Action::PushHttp(removed.token, HttpStreamEvent::FileDone { bytes_written })
                     }
                 }
                 HopEvent::Failed(error) => {
-                    let removed = state.active.remove(&key).unwrap();
-                    let why = removed.exchange.fail_hop(&removed.admitted, error);
-                    let reason = format_error(&removed.hop_url, why);
+                    let Some(ActiveSlot::Live(removed)) = state.active.remove(&key) else {
+                        unreachable!();
+                    };
+                    let (kind, reason) = removed.exchange.fail_hop(&removed.admitted, error);
                     if matches!(removed.mode, DeliveryMode::Buffered { .. }) {
                         Action::GiveReply(removed.token, Err(reason))
                     } else {
-                        Action::PushHttp(removed.token, HttpStreamEvent::Failed(reason))
+                        Action::PushHttp(
+                            removed.token,
+                            HttpStreamEvent::Failed {
+                                kind: kind as u8,
+                                reason,
+                            },
+                        )
                     }
                 }
             }
@@ -657,7 +823,64 @@ impl Shared {
 
         match action {
             Action::None => {}
-            Action::ReadNext(client, id) => client.read_next(id),
+            Action::AppendBuffered {
+                body,
+                expected_len,
+                bytes,
+                done,
+                read_next,
+            } => {
+                // Append and pre-reserve outside the shared session lock so large copies never
+                // stall other requests.
+                let finished = {
+                    let mut guard = body.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((token, status, headers)) = done {
+                        let final_bytes = if !guard.has_body {
+                            bytes
+                        } else {
+                            if !bytes.is_empty() {
+                                guard.bytes.extend_from_slice(&bytes);
+                            }
+                            std::mem::take(&mut guard.bytes)
+                        };
+                        Some((token, status, headers, final_bytes))
+                    } else {
+                        if !bytes.is_empty() {
+                            if !guard.has_body {
+                                if let Some(cl) = expected_len
+                                    .filter(|&n| n > bytes.len() && n <= MAX_PREALLOC_BYTES)
+                                {
+                                    let mut reserved = Vec::new();
+                                    if reserved.try_reserve_exact(cl).is_ok() {
+                                        reserved.extend_from_slice(&bytes);
+                                        guard.bytes = reserved;
+                                    } else {
+                                        guard.bytes = bytes;
+                                    }
+                                } else {
+                                    guard.bytes = bytes;
+                                }
+                                guard.has_body = true;
+                            } else {
+                                guard.bytes.extend_from_slice(&bytes);
+                            }
+                        }
+                        None
+                    }
+                };
+                if let Some((token, status, headers, final_bytes)) = finished {
+                    self.replies.give(
+                        token,
+                        Ok(Reply {
+                            status,
+                            headers,
+                            body: Table::from_vec(final_bytes),
+                        }),
+                    );
+                } else if let Some((client, id)) = read_next {
+                    client.read_next(id);
+                }
+            }
             Action::Redirect {
                 token,
                 cancel,
@@ -666,13 +889,18 @@ impl Shared {
                 hop_url,
             } => {
                 cancel.cancel(hop_id);
-                self.start_hop(token, None, exchange, mode, &hop_url);
+                self.start_hop(token, Some(hop_id), exchange, mode, &hop_url);
             }
             Action::GiveReply(token, reply) => self.replies.give(token, reply),
             Action::PushHttp(token, ev) => self.replies.push_http(token, ev),
+            Action::PushHttpTwo(token, first, second) => {
+                self.replies.push_http(token, first);
+                self.replies.push_http(token, second);
+            }
             Action::FailAndCancel {
                 token,
                 buffered,
+                kind,
                 reason,
                 cancel,
             } => {
@@ -680,19 +908,29 @@ impl Shared {
                 if buffered {
                     self.replies.give(token, Err(reason));
                 } else {
-                    self.replies
-                        .push_http(token, HttpStreamEvent::Failed(reason));
+                    self.replies.push_http(
+                        token,
+                        HttpStreamEvent::Failed {
+                            kind: kind as u8,
+                            reason,
+                        },
+                    );
                 }
             }
         }
     }
 
-    fn deliver_error(&self, token: Token, mode: &DeliveryMode, reason: String) {
+    fn deliver_error(&self, token: Token, mode: &DeliveryMode, kind: NetErrorKind, reason: String) {
         if matches!(mode, DeliveryMode::Buffered { .. }) {
             self.replies.give(token, Err(reason));
         } else {
-            self.replies
-                .push_http(token, HttpStreamEvent::Failed(reason));
+            self.replies.push_http(
+                token,
+                HttpStreamEvent::Failed {
+                    kind: kind as u8,
+                    reason,
+                },
+            );
         }
     }
 
@@ -704,7 +942,7 @@ impl Shared {
         match expected_hop {
             None => true,
             Some(hop_id) => {
-                if state.active.get(&key).is_some_and(|r| r.hop_id == hop_id) {
+                if state.active.get(&key).is_some_and(|s| s.hop_id() == hop_id) {
                     state.active.remove(&key);
                     true
                 } else {
@@ -714,8 +952,37 @@ impl Shared {
         }
     }
 
+    /// Dispatches a background transfer backend operation off the library's own turn thread.
+    fn run_off_turn(self: &Arc<Self>, job: impl FnOnce() + Send + 'static) -> Result<(), String> {
+        let mut slot = self
+            .transfer_worker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut boxed: Box<dyn FnOnce() + Send> = Box::new(job);
+        if let Some(tx) = slot.as_ref() {
+            match tx.send(boxed) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::SendError(returned)) => boxed = returned,
+            }
+        }
+        let (tx, rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        std::thread::Builder::new()
+            .name("exact-transfer-ops".into())
+            .spawn(move || {
+                while let Ok(task) = rx.recv() {
+                    task();
+                }
+            })
+            .map_err(|e| format!("cannot start transfer worker thread: {e}"))?;
+        let send_res = tx
+            .send(boxed)
+            .map_err(|_| "transfer worker exited".to_owned());
+        *slot = Some(tx);
+        send_res
+    }
+
     fn handle_transfer(self: &Arc<Self>, token: Token, req: TransferRequest) {
-        let Some(backend) = self.transfers.as_ref() else {
+        let Some(backend) = self.transfers.clone() else {
             self.replies.give_service(
                 token,
                 ServiceReply::Transfer(Err(ServiceError::unsupported(
@@ -724,97 +991,128 @@ impl Shared {
             );
             return;
         };
-        let reply = match req.action {
-            abi::transfer_action::START_DOWNLOAD | abi::transfer_action::START_UPLOAD => {
-                let direction = if req.action == abi::transfer_action::START_DOWNLOAD {
-                    TransferDirection::Download
-                } else {
-                    TransferDirection::Upload
-                };
-                match decode_start_transfer(&req.extra) {
-                    Err(msg) => Err(ServiceError::new("E_INVALID", msg)),
-                    Ok((method_str, url, headers, raw_path)) => {
-                        match resolve_transfer_path(self.file_root.as_deref(), &raw_path) {
-                            Err(msg) => Err(ServiceError::new("E_INVALID", msg)),
-                            Ok(file_path) => match admit_transfer(
-                                &self.session,
-                                exact_grants::policy::APP_PRINCIPAL,
-                                &method_str,
-                                &url,
-                                headers,
-                            ) {
-                                Err(why) => {
-                                    Err(ServiceError::new("E_DENIED", format_error(&url, why)))
-                                }
-                                Ok((method, normalized_url, headers)) => {
-                                    let id = if req.transfer_id.is_empty() {
-                                        let n =
-                                            self.next_transfer_id.fetch_add(1, Ordering::Relaxed);
-                                        format!("transfer-{n}")
-                                    } else {
-                                        req.transfer_id
-                                    };
-                                    let spec = TransferSpec {
-                                        id,
-                                        direction,
-                                        method,
-                                        url: normalized_url,
-                                        headers,
-                                        file_path,
-                                    };
-                                    backend
-                                        .start(spec)
-                                        .map(|info| TransferReply {
-                                            value: encode_transfer_info(&info).to_bytes(),
-                                        })
-                                        .map_err(|msg| ServiceError::new("E_TRANSFER", msg))
-                                }
-                            },
+        let shared = self.clone();
+        let replies_on_err = self.replies.clone();
+        if let Err(msg) = self.run_off_turn(move || {
+            let reply = match req.action {
+                abi::transfer_action::START_DOWNLOAD | abi::transfer_action::START_UPLOAD => {
+                    let direction = if req.action == abi::transfer_action::START_DOWNLOAD {
+                        TransferDirection::Download
+                    } else {
+                        TransferDirection::Upload
+                    };
+                    match decode_start_transfer(&req.extra) {
+                        Err(msg) => Err(ServiceError::new("E_INVALID", msg)),
+                        Ok((method_str, url, headers, raw_path, user_initiated)) => {
+                            match resolve_transfer_path(shared.file_root.as_deref(), &raw_path) {
+                                Err(msg) => Err(ServiceError::new("E_INVALID", msg)),
+                                Ok(file_path) => match admit_transfer(
+                                    &shared.session,
+                                    exact_grants::policy::APP_PRINCIPAL,
+                                    &method_str,
+                                    &url,
+                                    headers,
+                                ) {
+                                    Err(why) => {
+                                        let code = match why {
+                                            CarrierError::Denied(_) => "E_DENIED",
+                                            CarrierError::InvalidInput(_) => "E_INVALID",
+                                            _ => "E_TRANSFER",
+                                        };
+                                        let (_, msg) = format_error(&url, why);
+                                        Err(ServiceError::new(code, msg))
+                                    }
+                                    Ok((method, normalized_url, headers)) => {
+                                        let id = if req.transfer_id.is_empty() {
+                                            generate_transfer_id()
+                                        } else {
+                                            req.transfer_id
+                                        };
+                                        let spec = TransferSpec {
+                                            id,
+                                            direction,
+                                            method,
+                                            url: normalized_url,
+                                            headers,
+                                            file_path,
+                                            user_initiated,
+                                        };
+                                        backend
+                                            .start(spec)
+                                            .map(|info| TransferReply {
+                                                value: encode_transfer_info(&info).to_bytes(),
+                                            })
+                                            .map_err(|err| ServiceError::new(err.code, err.message))
+                                    }
+                                },
+                            }
                         }
                     }
                 }
-            }
-            abi::transfer_action::LIST => backend
-                .list()
-                .map(|rows| TransferReply {
-                    value: Value::list(rows.iter().map(encode_transfer_info).collect()).to_bytes(),
-                })
-                .map_err(|msg| ServiceError::new("E_TRANSFER", msg)),
-            abi::transfer_action::STATUS => backend
-                .status(&req.transfer_id)
-                .map(|opt| TransferReply {
-                    value: match opt {
-                        Some(info) => Value::Option(Some(Rc::new(encode_transfer_info(&info)))),
-                        None => Value::Option(None),
-                    }
-                    .to_bytes(),
-                })
-                .map_err(|msg| ServiceError::new("E_TRANSFER", msg)),
-            abi::transfer_action::CANCEL => backend
-                .cancel(&req.transfer_id)
-                .map(|ok| TransferReply {
-                    value: Value::Bool(ok).to_bytes(),
-                })
-                .map_err(|msg| ServiceError::new("E_TRANSFER", msg)),
-            other => Err(ServiceError::new(
-                "E_INVALID",
-                format!("unknown background transfer action {other}"),
-            )),
-        };
-        self.replies
-            .give_service(token, ServiceReply::Transfer(reply));
+                abi::transfer_action::LIST => backend
+                    .list()
+                    .map(|rows| TransferReply {
+                        value: Value::list(rows.iter().map(encode_transfer_info).collect())
+                            .to_bytes(),
+                    })
+                    .map_err(|err| ServiceError::new(err.code, err.message)),
+                abi::transfer_action::STATUS => backend
+                    .status(&req.transfer_id)
+                    .map(|opt| TransferReply {
+                        value: match opt {
+                            Some(info) => Value::Option(Some(Rc::new(encode_transfer_info(&info)))),
+                            None => Value::Option(None),
+                        }
+                        .to_bytes(),
+                    })
+                    .map_err(|err| ServiceError::new(err.code, err.message)),
+                abi::transfer_action::CANCEL => backend
+                    .cancel(&req.transfer_id)
+                    .map(|ok| TransferReply {
+                        value: Value::Bool(ok).to_bytes(),
+                    })
+                    .map_err(|err| ServiceError::new(err.code, err.message)),
+                abi::transfer_action::FORGET => backend
+                    .forget(&req.transfer_id)
+                    .map(|ok| TransferReply {
+                        value: Value::Bool(ok).to_bytes(),
+                    })
+                    .map_err(|err| ServiceError::new(err.code, err.message)),
+                other => Err(ServiceError::new(
+                    "E_INVALID",
+                    format!("unknown background transfer action {other}"),
+                )),
+            };
+            shared
+                .replies
+                .give_service(token, ServiceReply::Transfer(reply));
+        }) {
+            replies_on_err.give_service(
+                token,
+                ServiceReply::Transfer(Err(ServiceError::new("E_TRANSFER", msg))),
+            );
+        }
     }
 }
 
 fn decode_start_transfer(
     extra: &[u8],
-) -> Result<(String, String, Vec<(String, String)>, String), String> {
+) -> Result<
+    (
+        String,
+        String,
+        Vec<(String, String)>,
+        String,
+        Option<TransferNotification>,
+    ),
+    String,
+> {
     let val = Value::from_bytes(extra).map_err(|e| format!("bad transfer payload: {e:?}"))?;
     let Value::List(items) = val else {
         return Err("transfer payload is not a list".into());
     };
-    if items.len() != 4 {
-        return Err("transfer payload expects 4 fields".into());
+    if items.len() != 4 && items.len() != 5 {
+        return Err("transfer payload expects 4 or 5 fields".into());
     }
     let method = items[0]
         .as_str()
@@ -849,7 +1147,33 @@ fn decode_start_transfer(
         .as_str()
         .ok_or_else(|| "missing file path".to_owned())?
         .to_owned();
-    Ok((method, url, headers, file_path))
+    let user_initiated = match items.get(4) {
+        None | Some(Value::Option(None)) => None,
+        Some(Value::Option(Some(inner))) => {
+            let Value::List(parts) = inner.as_ref() else {
+                return Err("invalid transfer notification".into());
+            };
+            if parts.len() != 2 {
+                return Err("transfer notification expects [title, body]".into());
+            }
+            let title = parts[0]
+                .as_str()
+                .ok_or_else(|| "notification title not text".to_owned())?
+                .to_owned();
+            let body = match &parts[1] {
+                Value::Option(None) => None,
+                Value::Option(Some(b)) => Some(
+                    b.as_str()
+                        .ok_or_else(|| "notification body not text".to_owned())?
+                        .to_owned(),
+                ),
+                _ => return Err("invalid notification body".into()),
+            };
+            Some(TransferNotification { title, body })
+        }
+        _ => return Err("invalid user_initiated field".into()),
+    };
+    Ok((method, url, headers, file_path, user_initiated))
 }
 
 fn encode_transfer_info(info: &TransferInfo) -> Value {
@@ -861,6 +1185,12 @@ fn encode_transfer_info(info: &TransferInfo) -> Value {
         Some(s) => Value::Option(Some(Rc::new(Value::str(s)))),
         None => Value::Option(None),
     };
+    let hdrs = info
+        .response_headers
+        .iter()
+        .map(|(k, v)| Value::list(vec![Value::str(k), Value::str(v)]))
+        .collect();
+    let body_b64 = info.response_body.as_deref().map(b64_encode);
     Value::list(vec![
         Value::str(&info.id),
         Value::str(info.direction.as_str()),
@@ -871,6 +1201,8 @@ fn encode_transfer_info(info: &TransferInfo) -> Value {
         opt_num(info.bytes_total),
         opt_num(info.status.map(u64::from)),
         opt_str(info.error.as_deref()),
+        Value::list(hdrs),
+        opt_str(body_b64.as_deref()),
     ])
 }
 
@@ -888,385 +1220,11 @@ fn wire_transfer_update(update: TransferUpdate) -> TransferEventWire {
         bytes_total: update.bytes_total,
         status: update.status,
         error: update.error,
+        response_headers: update.response_headers,
+        response_body_b64: update.response_body.as_deref().map(b64_encode),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use exact_library_carrier::{abi, AnswerValue, Carrier, Library};
-    use exact_service_http::{HopRequest, OnHopEvent};
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        mpsc,
-    };
-
-    fn said(error: exact_app::http::Error) -> String {
-        let error = exact_app::Error::from(error);
-        format!("{}:{}", error.code, error.message)
-    }
-
-    #[derive(Default)]
-    struct MockPoolState {
-        created: AtomicUsize,
-        dropped: AtomicUsize,
-        cancelled: AtomicUsize,
-        reads: Mutex<BTreeMap<u64, usize>>,
-        pushed: Mutex<BTreeMap<u64, (Vec<u8>, bool)>>,
-        in_flight: Mutex<BTreeMap<u64, (HopRequest, OnHopEvent)>>,
-    }
-
-    struct MockClient(Arc<MockPoolState>);
-
-    impl Drop for MockClient {
-        fn drop(&mut self) {
-            self.0.dropped.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
-    impl AsyncHttpClient for MockClient {
-        fn start(&self, id: u64, req: HopRequest, on_event: OnHopEvent) {
-            self.0.in_flight.lock().unwrap().insert(id, (req, on_event));
-        }
-
-        fn read_next(&self, id: u64) {
-            *self.0.reads.lock().unwrap().entry(id).or_default() += 1;
-        }
-
-        fn push_body(&self, id: u64, bytes: Vec<u8>, eof: bool) {
-            let mut map = self.0.pushed.lock().unwrap();
-            let entry = map.entry(id).or_default();
-            entry.0.extend_from_slice(&bytes);
-            if eof {
-                entry.1 = true;
-            }
-        }
-
-        fn cancel(&self, id: u64) {
-            self.0.cancelled.fetch_add(1, Ordering::SeqCst);
-            self.0.in_flight.lock().unwrap().remove(&id);
-        }
-    }
-
-    fn value(answer: &AnswerValue) -> exact_plan::Value {
-        let AnswerValue::Bytes(bytes) = answer else {
-            panic!("expected a value, got a table")
-        };
-        exact_plan::Value::from_bytes(bytes).unwrap()
-    }
-
-    fn emit_whole(
-        on_event: &OnHopEvent,
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: Vec<u8>,
-    ) {
-        on_event(HopEvent::Head { status, headers });
-        on_event(HopEvent::Chunk {
-            bytes: body,
-            done: true,
-        });
-    }
-
-    #[test]
-    fn two_hundred_requests_are_all_in_flight_at_once_on_one_client_and_closed_with_opening() {
-        let pool = Arc::new(MockPoolState::default());
-        let p = pool.clone();
-        let make: Arc<MakeClient> = Arc::new(move || {
-            p.created.fetch_add(1, Ordering::SeqCst);
-            Ok(Arc::new(MockClient(p.clone())))
-        });
-
-        let (make_net, closes) = Network::new("net.fetch https://api.example.test", make).unwrap();
-        #[derive(Default)]
-        struct FanOut;
-        impl exact_app::__private::App for FanOut {
-            fn call(
-                self: std::rc::Rc<Self>,
-                source: &str,
-                args: Vec<exact_app::__private::Value>,
-                _: Vec<exact_app::__private::RawTable>,
-            ) -> exact_app::__private::Answering {
-                let source = source.to_owned();
-                Box::pin(async move {
-                    match source.as_str() {
-                        "burst" => {
-                            let n = match args.first() {
-                                Some(exact_app::__private::Value::Number(n)) => *n as usize,
-                                _ => 0,
-                            };
-                            let results = exact_app::join_all((0..n).map(|i| {
-                                exact_app::http::get(format!("https://api.example.test/{i}"))
-                                    .timeout(std::time::Duration::from_secs(5))
-                                    .send()
-                            }))
-                            .await;
-                            let mut ok = 0usize;
-                            for r in results {
-                                if r?.status == 200 {
-                                    ok += 1;
-                                }
-                            }
-                            Ok(exact_app::__private::Value::Number(ok as f64).into())
-                        }
-                        "big" => {
-                            let reply = exact_app::http::get("https://api.example.test/big")
-                                .no_timeout()
-                                .send()
-                                .await?;
-                            Ok(exact_app::__private::Value::Number(reply.body.len() as f64).into())
-                        }
-                        "reopen" => {
-                            exact_app::reopen();
-                            Ok(exact_app::__private::Value::Unit.into())
-                        }
-                        _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
-                    }
-                })
-            }
-        }
-        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-        let lib = LIB.get_or_init(|| {
-            exact_app::__private::library::<FanOut>(
-                exact_app::__private::exports(&["burst", "big", "reopen"]),
-                &[],
-            )
-        });
-        let library = unsafe { Library::new(lib) }.unwrap();
-        let carrier = Carrier::start(library, make_net);
-
-        let (tx, rx) = mpsc::channel();
-        carrier.ask(
-            "burst",
-            exact_plan::Value::list(vec![exact_plan::Value::Number(200.0)]).to_bytes(),
-            Vec::new(),
-            move |ans| {
-                let _ = tx.send(ans);
-            },
-        );
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while pool.in_flight.lock().unwrap().len() < 200 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "only {} requests reached transport",
-                pool.in_flight.lock().unwrap().len()
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_eq!(pool.created.load(Ordering::SeqCst), 1);
-
-        let pending = std::mem::take(&mut *pool.in_flight.lock().unwrap());
-        assert_eq!(pending.len(), 200);
-        for (_, (req, on_ev)) in pending {
-            assert!(
-                matches!(req.timeout, HopTimeout::LimitMs(ms) if (4000..=5000).contains(&ms)),
-                "unexpected timeout: {:?}",
-                req.timeout
-            );
-            assert!(!req.writes);
-            emit_whole(&on_ev, 200, Vec::new(), b"ok".to_vec());
-        }
-        let ans = rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-            .unwrap();
-        assert_eq!(value(&ans), exact_plan::Value::Number(200.0));
-
-        // Reply larger than 16 MiB succeeds on native hosts.
-        let (tx2, rx2) = mpsc::channel();
-        carrier.ask(
-            "big",
-            exact_plan::Value::list(vec![]).to_bytes(),
-            Vec::new(),
-            move |ans| {
-                let _ = tx2.send(ans);
-            },
-        );
-        let big_size = (16 << 20) + 4096;
-        loop {
-            if let Some((_, (req, on_ev))) = pool.in_flight.lock().unwrap().pop_first() {
-                assert_eq!(req.timeout, HopTimeout::None);
-                emit_whole(&on_ev, 200, Vec::new(), vec![b'z'; big_size]);
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        let ans = rx2
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-            .unwrap();
-        assert_eq!(value(&ans), exact_plan::Value::Number(big_size as f64));
-
-        // Reopening closes opening 1's client.
-        let (tx3, rx3) = mpsc::channel();
-        carrier.ask(
-            "reopen",
-            exact_plan::Value::list(vec![]).to_bytes(),
-            Vec::new(),
-            move |ans| {
-                let _ = tx3.send(ans);
-            },
-        );
-        rx3.recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while pool.dropped.load(Ordering::SeqCst) < 1 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "client not dropped on reopen"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_eq!(pool.dropped.load(Ordering::SeqCst), 1);
-
-        drop(closes);
-        carrier.close();
-    }
-
-    #[test]
-    fn streaming_reply_pulls_chunks_on_demand_and_full_duplex_upload_streams() {
-        let pool = Arc::new(MockPoolState::default());
-        let p = pool.clone();
-        let make: Arc<MakeClient> = Arc::new(move || Ok(Arc::new(MockClient(p.clone()))));
-        let (make_net, closes) = Network::new("net.fetch https://api.example.test", make).unwrap();
-
-        #[derive(Default)]
-        struct StreamApp;
-        impl exact_app::__private::App for StreamApp {
-            fn call(
-                self: std::rc::Rc<Self>,
-                source: &str,
-                _: Vec<exact_app::__private::Value>,
-                _: Vec<exact_app::__private::RawTable>,
-            ) -> exact_app::__private::Answering {
-                let source = source.to_owned();
-                Box::pin(async move {
-                    match source.as_str() {
-                        "stream" => {
-                            let (tx, body) = exact_app::http::body_channel();
-                            exact_app::spawn(async move {
-                                let _ = tx.send(b"up-1-".to_vec()).await;
-                                let _ = tx.send(b"up-2".to_vec()).await;
-                                tx.close();
-                            });
-                            let mut reply =
-                                exact_app::http::post("https://api.example.test/duplex")
-                                    .body_stream(body)
-                                    .open()
-                                    .await
-                                    .map_err(|e| exact_app::Error::code("E_NET", said(e)))?;
-                            let tag = reply.header("x-stream").unwrap_or("").to_owned();
-                            let mut got = Vec::new();
-                            while let Some(part) = reply.chunk().await? {
-                                got.extend_from_slice(&part);
-                            }
-                            Ok(exact_app::__private::Value::Text(format!(
-                                "{}:{}:{}",
-                                reply.status,
-                                tag,
-                                String::from_utf8_lossy(&got)
-                            ))
-                            .into())
-                        }
-                        _ => Err(exact_app::Error::code("E_UNKNOWN", source)),
-                    }
-                })
-            }
-        }
-        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-        let lib = LIB.get_or_init(|| {
-            exact_app::__private::library::<StreamApp>(
-                exact_app::__private::exports(&["stream"]),
-                &[],
-            )
-        });
-        let library = unsafe { Library::new(lib) }.unwrap();
-        let carrier = Carrier::start(library, make_net);
-
-        let (tx, rx) = mpsc::channel();
-        carrier.ask(
-            "stream",
-            exact_plan::Value::list(vec![]).to_bytes(),
-            Vec::new(),
-            move |a| {
-                let _ = tx.send(a);
-            },
-        );
-
-        let (hop_id, req, on_ev) = loop {
-            if let Some((id, (req, ev))) = pool.in_flight.lock().unwrap().pop_first() {
-                break (id, req, ev);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        };
-        assert_eq!(req.body, HopBody::Stream { length: None });
-        assert!(req.writes);
-
-        // Deliver head while upload is still open (full-duplex!).
-        on_ev(HopEvent::Head {
-            status: 200,
-            headers: vec![("X-Stream".into(), "yes".into())],
-        });
-        // Demand upload bytes in two small windows to prove upload backpressure.
-        on_ev(HopEvent::BodyWant { max_bytes: 5 });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while pool
-            .pushed
-            .lock()
-            .unwrap()
-            .get(&hop_id)
-            .is_none_or(|(b, _)| b.len() < 5)
-        {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_eq!(pool.pushed.lock().unwrap()[&hop_id].0, b"up-1-");
-        assert!(!pool.pushed.lock().unwrap()[&hop_id].1);
-
-        on_ev(HopEvent::BodyWant { max_bytes: 64 });
-        while pool
-            .pushed
-            .lock()
-            .unwrap()
-            .get(&hop_id)
-            .is_none_or(|(_, eof)| !eof)
-        {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_eq!(pool.pushed.lock().unwrap()[&hop_id].0, b"up-1-up-2");
-
-        // Deliver chunk 1 (not done): library must issue HTTP_READ to pull chunk 2!
-        on_ev(HopEvent::Chunk {
-            bytes: b"part-a-".to_vec(),
-            done: false,
-        });
-        while pool
-            .reads
-            .lock()
-            .unwrap()
-            .get(&hop_id)
-            .copied()
-            .unwrap_or(0)
-            < 1
-        {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        on_ev(HopEvent::Chunk {
-            bytes: b"part-b".to_vec(),
-            done: true,
-        });
-
-        let ans = rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap()
-            .unwrap();
-        assert_eq!(value(&ans), exact_plan::Value::str("200:yes:part-a-part-b"));
-
-        drop(closes);
-        carrier.close();
-    }
-}
+#[path = "network_tests.rs"]
+mod tests;

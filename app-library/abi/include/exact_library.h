@@ -103,15 +103,16 @@ enum {
     EXACT_HTTP_HEAD = 30, /* request, status, headers (list of [name, value]) */
     EXACT_HTTP_CHUNK = 31, /* request, optional chunk view place, done (bool) */
     EXACT_HTTP_BODY_WANT = 32, /* request, max_bytes */
-    EXACT_HTTP_FAILED = 33, /* request, reason */
+    EXACT_HTTP_FAILED = 33, /* request, kind (EXACT_NET_ERR_*), reason */
     EXACT_HTTP_FILE_DONE = 34, /* request, bytes_written */
     EXACT_TRANSFER_RESULT = 35, /* request, ok, value, error code, error message */
-    EXACT_TRANSFER_EVENT = 36, /* transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error */
+    EXACT_TRANSFER_EVENT = 36, /* transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error, response headers, optional response body (base64) */
+    EXACT_HTTP_PROGRESS = 37, /* request, direction (0=upload, 1=download), bytes_done, optional bytes_total */
     EXACT_WS_OPENED = 40, /* socket, protocol, headers (list of [name, value]) */
     EXACT_WS_MESSAGE = 41, /* socket, kind (EXACT_WS_*), optional payload view place */
     EXACT_WS_SENT = 42, /* socket, seq, ok, reason */
     EXACT_WS_CLOSED = 43, /* socket, code, reason, clean */
-    EXACT_WS_FAILED = 44 /* socket, reason */
+    EXACT_WS_FAILED = 44 /* socket, kind (EXACT_NET_ERR_*), reason, optional status, headers (list of [name, value]) */
 };
 
 enum {
@@ -131,7 +132,7 @@ enum {
     EXACT_SECRET = 24, /* call (or EXACT_SESSION), request, action (EXACT_SECRET_*), key, optional data view place, options list */
     EXACT_FILE = 25, /* call (or EXACT_SESSION), request, action (EXACT_FILE_*), arg, optional data view place, extra value */
     EXACT_BG = 27, /* call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value */
-    EXACT_HTTP_OPEN = 30, /* call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit) */
+    EXACT_HTTP_OPEN = 30, /* call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit), report_progress (bool) */
     EXACT_HTTP_READ = 31, /* request to pull the next response chunk */
     EXACT_HTTP_BODY_CHUNK = 32, /* request, optional chunk view place, eof (bool) */
     EXACT_HTTP_CANCEL = 33, /* request to cancel */
@@ -234,7 +235,21 @@ enum {
     EXACT_TRANSFER_START_UPLOAD = 2, /* start a background upload from a file path */
     EXACT_TRANSFER_LIST = 3, /* list active and recently finished background transfers */
     EXACT_TRANSFER_CANCEL = 4, /* cancel an active background transfer */
-    EXACT_TRANSFER_STATUS = 5 /* query the current status of one background transfer */
+    EXACT_TRANSFER_STATUS = 5, /* query the current status of one background transfer */
+    EXACT_TRANSFER_FORGET = 6 /* remove a finished background transfer record and its persisted reply */
+};
+
+enum {
+    EXACT_NET_ERR_OTHER = 0, /* unclassified network or transfer error */
+    EXACT_NET_ERR_TIMEOUT = 1, /* idle, total, connect, or close handshake timeout */
+    EXACT_NET_ERR_NO_CONNECTION = 2, /* connection refused, reset, offline, or unreachable peer */
+    EXACT_NET_ERR_NAME_NOT_FOUND = 3, /* DNS name resolution failed */
+    EXACT_NET_ERR_TLS = 4, /* TLS certificate, trust, or handshake error */
+    EXACT_NET_ERR_REFUSED_BY_GRANT = 5, /* outside app.json grants, local-network/metadata refusal, or non-local plain HTTP/WS */
+    EXACT_NET_ERR_CANCELLED = 6, /* cancelled by the author, call drop, or library close */
+    EXACT_NET_ERR_HTTP_STATUS = 7, /* HTTP status refusal (e.g. WebSocket handshake 401/503 or non-2xx background transfer) */
+    EXACT_NET_ERR_INVALID_INPUT = 8, /* malformed URL, forbidden header, invalid close code/reason, or invalid file range */
+    EXACT_NET_ERR_PROTOCOL = 9 /* malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit */
 };
 
 enum {

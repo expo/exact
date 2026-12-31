@@ -157,9 +157,9 @@ impl TestServices {
         self.folders.data.join("private")
     }
 
-    /// Cache folder persisted across `reload` within one test for background transfer journals.
+    /// App-support folder persisted across `reload` within one test for background transfer journals.
     pub fn transfer_store_dir(&self) -> PathBuf {
-        self.folders.caches.join("transfers")
+        self.folders.data.join("exact-transfers")
     }
 
     /// Attaches Step 5a & 5b test services around `http` for the main compiled library carrier.
@@ -183,7 +183,12 @@ impl TestServices {
         let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
         let wake = self.wake.clone();
         let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> = Arc::new(move || {
+            let client_id = ws_hub
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .alloc_client_id();
             Ok(Arc::new(crate::libraries_net::TestWsClient {
+                client_id,
                 hub: ws_hub.clone(),
                 owned: Mutex::default(),
                 wake: wake.clone(),

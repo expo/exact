@@ -28,8 +28,11 @@ if lib_bg == '1':
         xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application', 1)
     if 'exact.android.LibraryBackgroundService' not in xml:
         xml = xml.replace('</application>', '    <service android:name="exact.android.LibraryBackgroundService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>')
-if lib_http == '1' and 'exact.android.LibraryTransferService' not in xml:
-    xml = xml.replace('</application>', '    <service android:name="exact.android.LibraryTransferService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>')
+if lib_http == '1':
+    if 'android.permission.RUN_USER_INITIATED_JOBS' not in xml:
+        xml = xml.replace('<application', '<uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />\n    <application', 1)
+    if 'exact.android.LibraryTransferService' not in xml:
+        xml = xml.replace('</application>', '    <service android:name="exact.android.LibraryTransferService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>')
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
 # `with_television` in the verifier makes the same edit for a relinked host.

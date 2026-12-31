@@ -2,7 +2,8 @@
 //! (LLP 1279 step 5b, P9, P12).
 
 use exact_service_sockets::{
-    AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsEvent, WsFrame, WsMessageKind, WsOpened,
+    AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsErrorKind, WsEvent, WsFailure, WsFrame,
+    WsMessageKind, WsOpened,
 };
 use std::{
     collections::BTreeMap,
@@ -191,7 +192,17 @@ unsafe extern "C" fn on_ws_event(
             reason: String::from_utf8_lossy(b1).into_owned(),
             clean: arg_u64 != 0,
         }),
-        EV_FAILED => sink(WsEvent::Failed(String::from_utf8_lossy(b1).into_owned())),
+        EV_FAILED => {
+            let kind = WsErrorKind::from_u8(arg_u64 as u8);
+            let message = String::from_utf8_lossy(b1).into_owned();
+            let failure = if arg_u16 != 0 {
+                let headers = decode_ws_headers(b2).unwrap_or_default();
+                WsFailure::http_status(arg_u16, headers, message)
+            } else {
+                WsFailure::new(kind, message)
+            };
+            sink(WsEvent::Failed(failure));
+        }
         _ => {}
     }
 }

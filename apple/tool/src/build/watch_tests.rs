@@ -983,10 +983,6 @@ impl App {{
             .join("apple/native-views/LibraryHttp.swift")
             .to_str()
             .unwrap(),
-        root()
-            .join("apple/native-views/LibraryHttpTransfers.swift")
-            .to_str()
-            .unwrap(),
         widget_work.join("Scene.swift").to_str().unwrap(),
         declared_probe.to_str().unwrap(),
         widget_probe_src.to_str().unwrap(),

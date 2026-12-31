@@ -79,7 +79,24 @@ fn handshake_request_and_response_validate_headers_and_subprotocol() {
 
     // Unrequested subprotocol is rejected.
     let err = parse_handshake_response(resp, key, &["chat.v1".into()]).unwrap_err();
-    assert!(err.contains("unrequested"), "{err}");
+    assert!(err.to_string().contains("unrequested"), "{err}");
+
+    // Refused handshake preserves HTTP status and headers (401 vs 503).
+    let resp_401 = b"HTTP/1.1 401 Unauthorized\r\n\
+        WWW-Authenticate: Bearer realm=\"chat\"\r\n\
+        X-Reason: expired\r\n\r\n";
+    let err_401 = parse_handshake_response(resp_401, key, &[]).unwrap_err();
+    match err_401 {
+        exact_service_sockets::rfc6455::HandshakeError::HttpRejected {
+            status, headers, ..
+        } => {
+            assert_eq!(status, 401);
+            assert!(headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("www-authenticate") && v.contains("Bearer")));
+        }
+        other => panic!("expected HttpRejected 401, got {other:?}"),
+    }
 }
 
 #[test]
@@ -194,4 +211,39 @@ fn websocket_admission_enforces_grants_headers_subprotocols_close_codes_and_ssrf
     assert!(validate_close(4000, "custom").is_ok());
     assert!(validate_close(1006, "").is_err());
     assert!(validate_close(1000, &"x".repeat(124)).is_err());
+
+    // 6to4 embedding metadata IP (2002:a9fe:a9fe::1) and deprecated site-local (fec0::1) must be blocked.
+    let six_to_four = check_ws_resolved_ips(
+        &session,
+        APP_PRINCIPAL,
+        &admitted.request.origin,
+        &["2002:a9fe:a9fe::1".parse().unwrap()],
+    );
+    assert!(matches!(six_to_four, Err(SocketError::Denied(_))));
+    let site_local = check_ws_resolved_ips(
+        &session,
+        APP_PRINCIPAL,
+        &admitted.request.origin,
+        &["fec0::1".parse().unwrap()],
+    );
+    assert!(matches!(site_local, Err(SocketError::Denied(_))));
+
+    // Explicit `net.websocket ws://localhost:9000` grant must be allowed!
+    let localhost_sess = session_with("net.websocket ws://localhost:9000");
+    assert!(admit_websocket(
+        &localhost_sess,
+        APP_PRINCIPAL,
+        "ws://localhost:9000/live",
+        vec![],
+        vec![],
+    )
+    .is_ok());
+
+    // Unsolicited Sec-WebSocket-Extensions must be rejected.
+    let bad_ext = b"HTTP/1.1 101 Switching Protocols\r\n\
+        Upgrade: websocket\r\n\
+        Connection: Upgrade\r\n\
+        Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\
+        Sec-WebSocket-Extensions: permessage-deflate\r\n\r\n";
+    assert!(parse_handshake_response(bad_ext, "dGhlIHNhbXBsZSBub25jZQ==", &[]).is_err());
 }

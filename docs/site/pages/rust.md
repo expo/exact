@@ -271,7 +271,7 @@ spawn(async {
 });
 ```
 
-All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 connections per host on macOS, iOS, Linux, Windows, and Android's `HttpURLConnection` pool (while Android `HttpEngine` multiplexes HTTP/2 and HTTP/3). Work that you `spawn` ends when the app closes or the person signs out.
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. On native hosts, Exact imposes no artificial per-host connection cap, so hundreds of long-lived HTTP/1.1 streams stay open without stalling unrelated requests to the same host. Work that you `spawn` ends when the app closes or the person signs out.
 
 ### Stream replies, stream uploads, and transfer files
 
@@ -287,9 +287,15 @@ while let Some(chunk) = resp.chunk().await? {
 }
 ```
 
-- **Streaming uploads:** attach `.body_channel()` (chunked transfer encoding on HTTP/1.1, streaming frames on HTTP/2) or `.body_channel_len(total)` to push chunks through `BodySender::send` and `BodySender::finish` on demand. On native hosts, request and response streaming run full-duplex when the server answers while reading; on the web, browser `fetch` requires HTTP/2 or HTTP/3 and half-duplex streaming.
-- **Direct file uploads and downloads:** `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?` transfer straight between disk and the network without copying bytes through your library (staging downloads to a temporary file and replacing the destination atomically on 2xx). On the web, paths name files in `files::private` (OPFS).
-- **Background transfers:** `http::background_download(id, url, dest)`, `http::background_upload(id, url, src)`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, and `http::transfer_events()` continue downloads and uploads while the app is suspended (`URLSession` background sessions on Apple, `JobScheduler` on Android, and persistent resuming journals on Linux and Windows). Refused on the web.
+- **Streaming uploads:** attach `.body_channel()` (chunked transfer encoding on HTTP/1.1, streaming frames on HTTP/2) or `.body_channel_len(total)` to push chunks through `BodySender::send` and `BodySender::close` on demand. On native hosts, request and response streaming run full-duplex when the server answers while reading; on the web, browser `fetch` requires HTTP/2 or HTTP/3 and half-duplex streaming.
+- **Direct file uploads and downloads:** `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?` transfer straight between disk and the network without copying bytes through your library (staging downloads to a temporary file and replacing the destination atomically on 2xx; non-2xx replies leave any existing destination file untouched). On the web, paths name files in `files::private` (OPFS).
+- **Foreground progress:** attach `.on_progress(|p| ...)` on `send()`, `open()`, or `save_to_file()` to receive `http::Progress { upload, bytes_done, bytes_total }` samples as request bytes go out and response bytes arrive.
+- **Structured errors:** `http::Error::kind()` classifies failures across every host (`Timeout`, `NoConnection`, `NameNotFound`, `Tls`, `RefusedByGrant`, `Cancelled`, `HttpStatus`, `InvalidInput`, `Protocol`, `Other`).
+- **Background transfers:** `http::background_download(url, dest).id(id).start()`, `http::background_upload(url, src).id(id).start()`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, `http::forget_background_transfer(id)`, and `http::transfer_events()` continue downloads and uploads while the app is suspended and are refused on the web:
+  - **Host daemons:** Apple uses `URLSessionConfiguration.background` (`nsurlsessiond`) wired into `application(_:handleEventsForBackgroundURLSession:completionHandler:)` so finished transfers collect results and wake `onBackgroundTransfer` if exported; Android uses `JobScheduler` (`LibraryTransferService`) resuming interrupted downloads with `Range` and `If-Range`, and supporting `.user_initiated(title)` for API 34+ [user-initiated data transfer jobs](https://developer.android.com/develop/background-work/background-tasks/uidt) with a notification (chosen over `DownloadManager` because `JobScheduler` supports both downloads and uploads into app-private storage, arbitrary headers, upload replies, and per-hop grant checks); Linux and Windows persist journals and resume downloads when the app runs again.
+  - **Redirects:** foreground requests and Android/desktop background transfers check `net.fetch` grants and strip cross-origin credentials on every redirect hop. Apple background `URLSession` transfers follow redirects inside `nsurlsessiond` while the app is suspended, so grant checks apply only to the initial request URL on Apple background transfers.
+  - **At-least-once uploads:** if the app or device terminates after the server receives a background upload and before the host persists the reply, the system daemon or journal may send the upload again. Attach an `Idempotency-Key` header on background uploads so the server deduplicates retries.
+  - **Uniqueness, replies, and retention:** starting a transfer with an `id` that is already queued or running fails with `E_ALREADY_RUNNING`. Non-2xx downloads fail without modifying the destination file. Upload replies (status, headers, and body up to 4 MiB) persist across relaunch. Call `forget_background_transfer(id)` to delete a finished record; finished records older than 7 days or beyond 256 are pruned automatically, and any record marked running without a live system task becomes `Failed`.
 
 ### Allow web pages
 
@@ -323,7 +329,8 @@ while let Some(msg) = rx.next().await? {
 tx.close(1000, "done").await?;
 ```
 
-- **Backpressure:** `rx.next().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering.
+- **Backpressure and ordered close:** `rx.recv().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering and drains every queued message before observing the peer's close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
+- **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
 - **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and refuse `net.websocket local-network`.
 
 ## TCP, UDP, and your own async runtime
@@ -587,7 +594,7 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 | Windows | Yes | Rust and Visual Studio's "Desktop development with C++" build tools (MSVC). Standalone `app.rs` builds need no `clang-cl`; combining `app.rs` with `app.ts` also needs `clang-cl` (`CC_x86_64_pc_windows_msvc`) when building a host from source |
 | `exact test`, `exact test web` | Yes | Rust (hostless `exact test` builds and runs `app.rs` natively) |
 
-On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only when `net.fetch` is granted) with HTTP/2, system certificates and GNOME/environment proxy settings. On Windows, requests use Windows' asynchronous WinHTTP client (linked only when `net.fetch` is granted) with HTTP/2 and HTTP/3, system certificates and Windows proxy settings.
+On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only when `net.fetch` is granted) with HTTP/2, system certificates and GNOME/environment proxy settings. On Windows, requests use Windows' asynchronous WinHTTP client (linked only when `net.fetch` is granted) with HTTP/2, system certificates and Windows proxy settings.
 
 ### Widgets and Apple Watch
 

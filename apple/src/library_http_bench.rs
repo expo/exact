@@ -164,6 +164,7 @@ typedef struct ExactLibraryTransferHooks {
   void (*list)(void *, void *, void (*)(void *, bool, const uint8_t *, size_t));
   void (*status)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool, const uint8_t *, size_t));
   bool (*cancel)(void *, const uint8_t *, size_t);
+  bool (*forget)(void *, const uint8_t *, size_t);
   void (*close)(void *);
 } ExactLibraryTransferHooks;
 bool exact_library_http_install(void *, const ExactLibraryHttpHooks *, const ExactLibraryTransferHooks *, const uint8_t *, size_t, const uint8_t *, size_t);
@@ -604,6 +605,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
                 dest: HopDest::Stream,
                 timeout: HopTimeout::Idle,
                 writes: false,
+                report_progress: false,
                 tag: 0,
             },
             Arc::new(move |ev| match ev {
@@ -615,7 +617,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
                     }
                 }
                 HopEvent::Failed(e) => {
-                    let _ = tx.send(Err(e));
+                    let _ = tx.send(Err(e.message));
                 }
                 _ => {}
             }),
@@ -656,6 +658,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
                 dest: HopDest::Stream,
                 timeout: HopTimeout::Idle,
                 writes: false,
+                report_progress: false,
                 tag: 0,
             },
             Arc::new(move |ev| match ev {
@@ -669,7 +672,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
                     }
                 }
                 HopEvent::Failed(e) => {
-                    let _ = tx.send(Err(e));
+                    let _ = tx.send(Err(e.message));
                 }
                 _ => {}
             }),
@@ -699,6 +702,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
             dest: HopDest::Stream,
             timeout: HopTimeout::None,
             writes: false,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| match ev {
@@ -711,7 +715,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
                 }
             }
             HopEvent::Failed(e) => {
-                let _ = tx.send(Err(e));
+                let _ = tx.send(Err(e.message));
             }
             _ => {}
         }),
@@ -747,6 +751,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
             dest: HopDest::Stream,
             timeout: HopTimeout::None,
             writes: true,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| match ev {
@@ -761,7 +766,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
                 }
             }
             HopEvent::Failed(e) => {
-                let _ = tx.send(Err(e));
+                let _ = tx.send(Err(e.message));
             }
             _ => {}
         }),
@@ -800,6 +805,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
             dest: HopDest::Stream,
             timeout: HopTimeout::None,
             writes: true,
+            report_progress: false,
             tag: 0,
         },
         Arc::new(move |ev| match ev {
@@ -824,7 +830,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
                 }
             }
             HopEvent::Failed(e) => {
-                let _ = tx.send(Err(e));
+                let _ = tx.send(Err(e.message));
             }
             _ => {}
         }),
@@ -966,4 +972,15 @@ fn bench_macos_exact_vs_direct_urlsession() {
 
     drop(ws_client);
     drop(http_client);
+
+    // 3. Second interleaved direct URLSession pass to rule out thermal/warmup drift.
+    unsafe {
+        run_direct(
+            port,
+            ca_str.as_ptr(),
+            ca_str.len(),
+            ul_str.as_ptr(),
+            ul_str.len(),
+        );
+    }
 }

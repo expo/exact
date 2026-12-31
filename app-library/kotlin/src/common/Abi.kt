@@ -32,6 +32,7 @@ internal object Abi {
     const val EVENT_HTTP_FILE_DONE = 34
     const val EVENT_TRANSFER_RESULT = 35
     const val EVENT_TRANSFER_EVENT = 36
+    const val EVENT_HTTP_PROGRESS = 37
     const val EVENT_WS_OPENED = 40
     const val EVENT_WS_MESSAGE = 41
     const val EVENT_WS_SENT = 42
@@ -136,6 +137,18 @@ internal object Abi {
     const val TRANSFER_LIST = 3
     const val TRANSFER_CANCEL = 4
     const val TRANSFER_STATUS = 5
+    const val TRANSFER_FORGET = 6
+
+    const val NET_ERR_OTHER = 0
+    const val NET_ERR_TIMEOUT = 1
+    const val NET_ERR_NO_CONNECTION = 2
+    const val NET_ERR_NAME_NOT_FOUND = 3
+    const val NET_ERR_TLS = 4
+    const val NET_ERR_REFUSED_BY_GRANT = 5
+    const val NET_ERR_CANCELLED = 6
+    const val NET_ERR_HTTP_STATUS = 7
+    const val NET_ERR_INVALID_INPUT = 8
+    const val NET_ERR_PROTOCOL = 9
 
     const val TRANSFER_EVENT_PROGRESS = 1
     const val TRANSFER_EVENT_COMPLETED = 2

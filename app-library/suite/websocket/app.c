@@ -70,16 +70,16 @@ static void on_event(void *raw, exact_runtime *rt, int kind, exact_val_r *r, uin
                 free(msg);
             }
         }
-    } else if (kind == EXACT_WS_FAILED && fields == 3u) {
-        double sid = 0; exact_str why = {0};
-        if (!exact_val_r_f64(r, &sid) || !exact_val_r_str(r, &why)) return;
+    } else if (kind == EXACT_WS_FAILED && fields == 6u) {
+        uint64_t sid = 0; exact_ws_error err = {0};
+        if (!exact_ws_read_failed_event(rt, r, &sid, &err)) return;
         exact_call *call = st->wait_call ? exact_call_by_id(rt, st->wait_call) : NULL;
         st->wait_call = 0u;
         if (!call) return;
-        if (sid == st->denied_sock && st->op == 4) {
+        if ((double)sid == st->denied_sock && st->op == 4) {
             exact_answer_wsOp(call, exact_str_lit("denied"));
         } else {
-            exact_fail_str(call, exact_str_lit("E_SOCKET"), why);
+            exact_fail_str(call, exact_str_lit("E_SOCKET"), err.message);
         }
     }
 }

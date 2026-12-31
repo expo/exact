@@ -2,12 +2,13 @@
 //! for compiled app libraries on Android (LLP 1279, step 2 & step 5b).
 //!
 //! Each opened library owns one `LibraryHttpPool` (`AndroidLibraryHttpPool` pairing `HttpEngine`
-//! with a 100-connection HTTP/1.1 pool on API 34+ / API 31-33 S-ext >= 7, or
-//! `UrlConnectionLibraryHttpPool` on API 29-30), closed with it.
+//! with an unbounded `UrlConnectionLibraryHttpPool` for HTTP/1.1 origins on API 34+ / API 31-33
+//! S-ext >= 7, or `UrlConnectionLibraryHttpPool` on API 29-30), closed with it.
 
 use exact_service_http::{
-    HopEvent, OnHopEvent, TransferDirection, TransferEventKind, TransferInfo, TransferSpec,
-    TransferState, TransferUpdate,
+    b64_decode, HopError, HopEvent, NetErrorKind, OnHopEvent, TransferDirection, TransferEventKind,
+    TransferInfo, TransferOpError, TransferSpec, TransferState, TransferUpdate,
+    ERR_ALREADY_RUNNING,
 };
 use std::{
     collections::BTreeMap,
@@ -19,6 +20,13 @@ pub(crate) const EV_CHUNK: i32 = 2;
 pub(crate) const EV_BODY_WANT: i32 = 3;
 pub(crate) const EV_FILE_DONE: i32 = 4;
 pub(crate) const EV_FAILED: i32 = 5;
+pub(crate) const EV_PROGRESS: i32 = 6;
+
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
+pub(crate) const FLAG_REPORT_PROGRESS: i32 = 0x80;
 
 #[cfg_attr(
     not(any(target_os = "android", exact_android_open_url)),
@@ -109,7 +117,7 @@ impl PoolState {
                 Ok(headers) => sink(HopEvent::Head { status, headers }),
                 Err(why) => {
                     self.remove(id);
-                    sink(HopEvent::Failed(why));
+                    sink(HopEvent::Failed(HopError::new(NetErrorKind::Protocol, why)));
                 }
             },
             EV_CHUNK => sink(HopEvent::Chunk {
@@ -117,22 +125,36 @@ impl PoolState {
                 done: extra != 0,
             }),
             EV_BODY_WANT => sink(HopEvent::BodyWant {
-                max_bytes: extra.max(0) as usize,
+                max_bytes: usize::try_from(extra.max(0)).unwrap_or(usize::MAX),
             }),
+            EV_PROGRESS => {
+                let bytes_total = if data.len() == 8 {
+                    Some(u64::from_le_bytes(data.try_into().unwrap()))
+                } else {
+                    None
+                };
+                sink(HopEvent::Progress {
+                    upload: status == 0,
+                    bytes_done: extra.max(0) as u64,
+                    bytes_total,
+                });
+            }
             EV_FILE_DONE => sink(HopEvent::FileDone {
                 bytes_written: extra.max(0) as u64,
             }),
-            EV_FAILED => sink(HopEvent::Failed(
+            EV_FAILED => sink(HopEvent::Failed(HopError::new(
+                NetErrorKind::from_u8(status as u8),
                 String::from_utf8_lossy(&data).into_owned(),
-            )),
+            ))),
             _ => {}
         }
     }
 }
 
 fn push_str(out: &mut Vec<u8>, s: &str) {
-    out.extend_from_slice(&(s.len() as u32).to_le_bytes());
-    out.extend_from_slice(s.as_bytes());
+    let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&s.as_bytes()[..len as usize]);
 }
 
 #[cfg_attr(
@@ -171,7 +193,28 @@ pub(crate) fn encode_transfer_spec(spec: &TransferSpec) -> Vec<u8> {
         push_str(&mut out, k);
         push_str(&mut out, v);
     }
+    if let Some(notif) = &spec.user_initiated {
+        out.push(1);
+        push_str(&mut out, &notif.title);
+        push_str(&mut out, notif.body.as_deref().unwrap_or(""));
+    } else {
+        out.push(0);
+    }
     out
+}
+
+#[cfg_attr(
+    not(any(target_os = "android", exact_android_open_url)),
+    allow(dead_code)
+)]
+pub(crate) fn decode_transfer_op_error(msg: String) -> TransferOpError {
+    if let Some(rest) = msg.strip_prefix("E_ALREADY_RUNNING:") {
+        TransferOpError::new(ERR_ALREADY_RUNNING, rest)
+    } else if let Some(rest) = msg.strip_prefix("E_INVALID:") {
+        TransferOpError::invalid(rest)
+    } else {
+        TransferOpError::transfer(msg)
+    }
 }
 
 pub(crate) fn decode_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, String> {
@@ -195,6 +238,10 @@ pub(crate) fn decode_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, Stri
         std::str::from_utf8(slice).map_err(|_| "invalid UTF-8 in response header".to_owned())
     };
     let count = read_u32(&mut at)?;
+    let max_possible = (bytes.len().saturating_sub(at)) / 8;
+    if count > max_possible {
+        return Err("truncated response header table".into());
+    }
     let mut pairs = Vec::with_capacity(count);
     for _ in 0..count {
         let name = read_str(&mut at)?;
@@ -207,7 +254,7 @@ pub(crate) fn decode_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, Stri
     Ok(pairs)
 }
 
-/// Zero-dependency parser for the flat JSON objects emitted by `LibraryTransferManager`.
+/// Zero-dependency parser for JSON objects emitted by `LibraryTransferManager`.
 #[cfg_attr(
     not(any(target_os = "android", exact_android_open_url)),
     allow(dead_code)
@@ -215,7 +262,8 @@ pub(crate) fn decode_headers(bytes: &[u8]) -> Result<Vec<(String, String)>, Stri
 pub(crate) fn parse_transfer_info(bytes: &[u8]) -> Result<TransferInfo, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 transfer json".to_owned())?;
     let mut cur = JsonCur::new(text);
-    let obj = cur.parse_flat_object()?;
+    let obj = cur.parse_object()?;
+    cur.expect_eof()?;
     transfer_info_from_map(&obj)
 }
 
@@ -232,9 +280,10 @@ pub(crate) fn parse_transfer_list(bytes: &[u8]) -> Result<Vec<TransferInfo>, Str
     loop {
         cur.skip_ws();
         if cur.peek() == Some(b']') {
+            cur.pos += 1;
             break;
         }
-        let obj = cur.parse_flat_object()?;
+        let obj = cur.parse_object()?;
         out.push(transfer_info_from_map(&obj)?);
         cur.skip_ws();
         if cur.peek() == Some(b',') {
@@ -244,6 +293,7 @@ pub(crate) fn parse_transfer_list(bytes: &[u8]) -> Result<Vec<TransferInfo>, Str
             break;
         }
     }
+    cur.expect_eof()?;
     Ok(out)
 }
 
@@ -254,7 +304,8 @@ pub(crate) fn parse_transfer_list(bytes: &[u8]) -> Result<Vec<TransferInfo>, Str
 pub(crate) fn parse_transfer_update(bytes: &[u8]) -> Option<TransferUpdate> {
     let text = std::str::from_utf8(bytes).ok()?;
     let mut cur = JsonCur::new(text);
-    let obj = cur.parse_flat_object().ok()?;
+    let obj = cur.parse_object().ok()?;
+    cur.expect_eof().ok()?;
     let id = obj.get("id")?.as_str()?.to_owned();
     let kind = match obj.get("kind")?.as_str()? {
         "progress" => TransferEventKind::Progress,
@@ -266,80 +317,114 @@ pub(crate) fn parse_transfer_update(bytes: &[u8]) -> Option<TransferUpdate> {
     Some(TransferUpdate {
         id,
         kind,
-        bytes_done: obj.get("bytesDone").and_then(FlatVal::as_u64).unwrap_or(0),
-        bytes_total: obj.get("bytesTotal").and_then(FlatVal::as_u64),
+        bytes_done: obj.get("bytesDone").and_then(JsonVal::as_u64).unwrap_or(0),
+        bytes_total: obj.get("bytesTotal").and_then(JsonVal::as_u64),
         status: obj
             .get("status")
-            .and_then(FlatVal::as_u64)
+            .and_then(JsonVal::as_u64)
             .and_then(|n| u16::try_from(n).ok()),
         error: obj
             .get("error")
-            .and_then(FlatVal::as_str)
+            .and_then(JsonVal::as_str)
             .map(str::to_owned),
+        response_headers: obj
+            .get("responseHeaders")
+            .map(JsonVal::as_header_pairs)
+            .unwrap_or_default(),
+        response_body: obj
+            .get("responseBodyBase64")
+            .and_then(JsonVal::as_str)
+            .and_then(b64_decode),
     })
 }
 
-fn transfer_info_from_map(obj: &BTreeMap<String, FlatVal>) -> Result<TransferInfo, String> {
+fn transfer_info_from_map(obj: &BTreeMap<String, JsonVal>) -> Result<TransferInfo, String> {
     Ok(TransferInfo {
         id: obj
             .get("id")
-            .and_then(FlatVal::as_str)
+            .and_then(JsonVal::as_str)
             .ok_or("missing transfer id")?
             .to_owned(),
         direction: TransferDirection::parse(
             obj.get("direction")
-                .and_then(FlatVal::as_str)
+                .and_then(JsonVal::as_str)
                 .unwrap_or("download"),
         )
         .unwrap_or(TransferDirection::Download),
         url: obj
             .get("url")
-            .and_then(FlatVal::as_str)
+            .and_then(JsonVal::as_str)
             .unwrap_or("")
             .to_owned(),
         file_path: obj
             .get("filePath")
-            .and_then(FlatVal::as_str)
+            .and_then(JsonVal::as_str)
             .unwrap_or("")
             .to_owned(),
         state: TransferState::parse(
             obj.get("state")
-                .and_then(FlatVal::as_str)
+                .and_then(JsonVal::as_str)
                 .unwrap_or("running"),
         )
         .unwrap_or(TransferState::Running),
-        bytes_done: obj.get("bytesDone").and_then(FlatVal::as_u64).unwrap_or(0),
-        bytes_total: obj.get("bytesTotal").and_then(FlatVal::as_u64),
+        bytes_done: obj.get("bytesDone").and_then(JsonVal::as_u64).unwrap_or(0),
+        bytes_total: obj.get("bytesTotal").and_then(JsonVal::as_u64),
         status: obj
             .get("status")
-            .and_then(FlatVal::as_u64)
+            .and_then(JsonVal::as_u64)
             .and_then(|n| u16::try_from(n).ok()),
         error: obj
             .get("error")
-            .and_then(FlatVal::as_str)
+            .and_then(JsonVal::as_str)
             .map(str::to_owned),
+        response_headers: obj
+            .get("responseHeaders")
+            .map(JsonVal::as_header_pairs)
+            .unwrap_or_default(),
+        response_body: obj
+            .get("responseBodyBase64")
+            .and_then(JsonVal::as_str)
+            .and_then(b64_decode),
     })
 }
 
-enum FlatVal {
+enum JsonVal {
     Str(String),
     Num(u64),
+    Array(Vec<JsonVal>),
     Null,
 }
 
-impl FlatVal {
+impl JsonVal {
     fn as_str(&self) -> Option<&str> {
         match self {
-            FlatVal::Str(s) => Some(s.as_str()),
+            JsonVal::Str(s) => Some(s.as_str()),
             _ => None,
         }
     }
 
     fn as_u64(&self) -> Option<u64> {
         match self {
-            FlatVal::Num(n) => Some(*n),
+            JsonVal::Num(n) => Some(*n),
             _ => None,
         }
+    }
+
+    fn as_header_pairs(&self) -> Vec<(String, String)> {
+        let JsonVal::Array(rows) = self else {
+            return Vec::new();
+        };
+        rows.iter()
+            .filter_map(|row| {
+                let JsonVal::Array(pair) = row else {
+                    return None;
+                };
+                Some((
+                    pair.first()?.as_str()?.to_owned(),
+                    pair.get(1)?.as_str()?.to_owned(),
+                ))
+            })
+            .collect()
     }
 }
 
@@ -375,6 +460,27 @@ impl<'a> JsonCur<'a> {
         }
     }
 
+    fn expect_eof(&mut self) -> Result<(), String> {
+        self.skip_ws();
+        if self.pos == self.bytes.len() {
+            Ok(())
+        } else {
+            Err("trailing characters in transfer json".into())
+        }
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, String> {
+        let hex = self
+            .bytes
+            .get(self.pos..self.pos + 4)
+            .ok_or("truncated \\u escape")?;
+        self.pos += 4;
+        std::str::from_utf8(hex)
+            .ok()
+            .and_then(|s| u16::from_str_radix(s, 16).ok())
+            .ok_or_else(|| "invalid \\u hex escape".to_owned())
+    }
+
     fn parse_string(&mut self) -> Result<String, String> {
         self.expect(b'"')?;
         let mut out = String::new();
@@ -389,27 +495,33 @@ impl<'a> JsonCur<'a> {
                         b'"' => out.push('"'),
                         b'\\' => out.push('\\'),
                         b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000C}'),
                         b'n' => out.push('\n'),
                         b'r' => out.push('\r'),
                         b't' => out.push('\t'),
                         b'u' => {
-                            let hex = self
-                                .bytes
-                                .get(self.pos..self.pos + 4)
-                                .ok_or("truncated \\u escape")?;
-                            self.pos += 4;
-                            let code = std::str::from_utf8(hex)
-                                .ok()
-                                .and_then(|s| u32::from_str_radix(s, 16).ok())
-                                .and_then(char::from_u32)
-                                .unwrap_or('\u{FFFD}');
-                            out.push(code);
+                            let u1 = self.parse_hex4()?;
+                            if (0xD800..=0xDBFF).contains(&u1) {
+                                if self.bytes.get(self.pos..self.pos + 2) == Some(b"\\u") {
+                                    self.pos += 2;
+                                    let u2 = self.parse_hex4()?;
+                                    if (0xDC00..=0xDFFF).contains(&u2) {
+                                        let cp = 0x10000
+                                            + (((u1 as u32 - 0xD800) << 10) | (u2 as u32 - 0xDC00));
+                                        out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
+                                        continue;
+                                    }
+                                }
+                                out.push('\u{FFFD}');
+                            } else {
+                                out.push(char::from_u32(u1 as u32).unwrap_or('\u{FFFD}'));
+                            }
                         }
                         other => out.push(other as char),
                     }
                 }
                 _ => {
-                    // Preserve UTF-8 multi-byte sequences cleanly.
                     let start = self.pos - 1;
                     while let Some(c) = self.peek() {
                         if c == b'"' || c == b'\\' {
@@ -426,7 +538,57 @@ impl<'a> JsonCur<'a> {
         Err("unterminated json string".into())
     }
 
-    fn parse_flat_object(&mut self) -> Result<BTreeMap<String, FlatVal>, String> {
+    fn parse_value(&mut self, depth: u8) -> Result<JsonVal, String> {
+        if depth > 4 {
+            return Err("transfer json nested too deeply".into());
+        }
+        self.skip_ws();
+        match self.peek() {
+            Some(b'"') => Ok(JsonVal::Str(self.parse_string()?)),
+            Some(b'[') => {
+                self.pos += 1;
+                let mut items = Vec::new();
+                loop {
+                    self.skip_ws();
+                    if self.peek() == Some(b']') {
+                        self.pos += 1;
+                        break;
+                    }
+                    items.push(self.parse_value(depth + 1)?);
+                    self.skip_ws();
+                    if self.peek() == Some(b',') {
+                        self.pos += 1;
+                    } else {
+                        self.expect(b']')?;
+                        break;
+                    }
+                }
+                Ok(JsonVal::Array(items))
+            }
+            Some(b'n') => {
+                if self.bytes.get(self.pos..self.pos + 4) == Some(b"null") {
+                    self.pos += 4;
+                    Ok(JsonVal::Null)
+                } else {
+                    Err("invalid null token".into())
+                }
+            }
+            Some(b'0'..=b'9') => {
+                let start = self.pos;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+                let num = std::str::from_utf8(&self.bytes[start..self.pos])
+                    .map_err(|_| "invalid integer in transfer json")?
+                    .parse::<u64>()
+                    .map_err(|_| "integer overflow in transfer json")?;
+                Ok(JsonVal::Num(num))
+            }
+            _ => Err("unexpected value in transfer json".into()),
+        }
+    }
+
+    fn parse_object(&mut self) -> Result<BTreeMap<String, JsonVal>, String> {
         self.skip_ws();
         self.expect(b'{')?;
         let mut map = BTreeMap::new();
@@ -439,33 +601,7 @@ impl<'a> JsonCur<'a> {
             let key = self.parse_string()?;
             self.skip_ws();
             self.expect(b':')?;
-            self.skip_ws();
-            let val = match self.peek() {
-                Some(b'"') => FlatVal::Str(self.parse_string()?),
-                Some(b'n') => {
-                    if self.bytes.get(self.pos..self.pos + 4) == Some(b"null") {
-                        self.pos += 4;
-                        FlatVal::Null
-                    } else {
-                        return Err("invalid null token".into());
-                    }
-                }
-                Some(b'-' | b'0'..=b'9') => {
-                    let start = self.pos;
-                    if self.peek() == Some(b'-') {
-                        self.pos += 1;
-                    }
-                    while matches!(self.peek(), Some(b'0'..=b'9')) {
-                        self.pos += 1;
-                    }
-                    let num = std::str::from_utf8(&self.bytes[start..self.pos])
-                        .ok()
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(0);
-                    FlatVal::Num(num)
-                }
-                _ => return Err("unexpected value in transfer json".into()),
-            };
+            let val = self.parse_value(1)?;
             map.insert(key, val);
             self.skip_ws();
             if self.peek() == Some(b',') {

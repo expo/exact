@@ -1,38 +1,44 @@
 //! Hostless `exact test` Step 5b transports for compiled app code (LLP 1279 step 5b, P12):
 //! - Streaming [`TestClient`] (`AsyncHttpClient`) supporting pull-based chunked replies
-//!   (`answer fetch ... parts [...]`), slow-reader backpressure, streaming request bodies, and
-//!   direct file uploads/downloads.
+//!   (`answer fetch ... parts [...]`), slow-reader backpressure, streaming request bodies,
+//!   foreground progress events, and direct file uploads/downloads.
 //! - Persisted [`TestTransferBackend`] (`BackgroundTransferBackend`) surviving `reload` inside
 //!   the test's isolated directory while running over `TestClient` / `answer fetch`.
 //! - Credit-gated [`TestWsClient`] (`AsyncWebSocketClient`) reusing `faults.lock().servers`
 //!   (`answer socket` / `expect sent`) with slow-reader backpressure.
 
-use crate::scripts::sockets::Schedule;
-use crate::test_faults::Faults;
+#[path = "libraries_ws.rs"]
+mod ws;
+
+pub(crate) use ws::{TestWsClient, TestWsHub};
+
 use contract_syntax::StreamEvent;
 use exact_engine_api::Reply;
-use exact_js_ibex::actor::sockets::SocketMessage;
 use exact_library_session::abi;
 use exact_library_session::network::MakeClient;
 use exact_service_http::{
-    AsyncHttpClient, BackgroundTransferBackend, HopBody, HopDest, HopEvent, HopRequest, HopTimeout,
-    HttpMethod, OnHopEvent, OnTransferUpdate, Origin, TransferDirection, TransferEventKind,
-    TransferInfo, TransferSpec, TransferState, TransferUpdate,
+    b64_decode, b64_encode, now_epoch_ms, AsyncHttpClient, BackgroundTransferBackend, HopBody,
+    HopDest, HopError, HopEvent, HopRequest, HopTimeout, HttpMethod, NetErrorKind, OnHopEvent,
+    OnTransferUpdate, Origin, TransferDirection, TransferEventKind, TransferInfo, TransferOpError,
+    TransferSpec, TransferState, TransferUpdate, TRANSFER_MAX_FINISHED, TRANSFER_MAX_REPLY_BODY,
+    TRANSFER_TTL_MS,
 };
-use exact_service_sockets::{
-    AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsEvent, WsFrame, WsMessageKind, WsOpened,
-};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
 };
 
+/// Composite key `(client_id, local_id)` preventing ID collisions across compiled libraries and
+/// openings sharing one hostless test session.
+pub(crate) type HopKey = (u64, u64);
+
 pub(crate) struct PendingHop {
-    pub hop_id: u64,
+    pub hop_key: HopKey,
     pub req: HopRequest,
     pub body_bytes: Vec<u8>,
 }
@@ -41,12 +47,14 @@ struct LiveHop {
     on_event: OnHopEvent,
     dest: HopDest,
     tag: u64,
+    report_progress: bool,
     stream_body: Option<StreamBodyCollector>,
 }
 
 struct StreamBodyCollector {
     req: HopRequest,
     bytes: Vec<u8>,
+    expected_len: Option<u64>,
 }
 
 struct ActiveStream {
@@ -60,21 +68,27 @@ struct ActiveStream {
 
 #[derive(Default)]
 pub(crate) struct HttpInbox {
+    next_client: u64,
     pub incoming: VecDeque<PendingHop>,
-    live: BTreeMap<u64, LiveHop>,
-    streams: BTreeMap<u64, ActiveStream>,
-    early_credits: BTreeMap<u64, u32>,
+    live: BTreeMap<HopKey, LiveHop>,
+    streams: BTreeMap<HopKey, ActiveStream>,
+    early_credits: BTreeMap<HopKey, u32>,
 }
 
 impl HttpInbox {
-    pub fn is_live(&self, hop_id: u64) -> bool {
-        self.live.contains_key(&hop_id)
+    pub fn alloc_client_id(&mut self) -> u64 {
+        self.next_client += 1;
+        self.next_client
     }
 
-    pub fn take_live(&mut self, hop_id: u64) -> Option<OnHopEvent> {
-        self.streams.remove(&hop_id);
-        self.early_credits.remove(&hop_id);
-        self.live.remove(&hop_id).map(|h| h.on_event)
+    pub fn is_live(&self, key: HopKey) -> bool {
+        self.live.contains_key(&key)
+    }
+
+    pub fn take_live(&mut self, key: HopKey) -> Option<OnHopEvent> {
+        self.streams.remove(&key);
+        self.early_credits.remove(&key);
+        self.live.remove(&key).map(|h| h.on_event)
     }
 
     pub fn has_pending(&self, now_ms: f64) -> bool {
@@ -86,7 +100,7 @@ impl HttpInbox {
                 return false;
             };
             let due = s.start_ms + f64::from(*at) <= now_ms;
-            due && (s.credits > 0 || !matches!(ev, StreamEvent::Value(_)))
+            due && (s.credits > 0 || matches!(ev, StreamEvent::Error))
         })
     }
 
@@ -110,7 +124,7 @@ impl HttpInbox {
             .values()
             .filter_map(|s| {
                 let (at, ev) = s.events.get(s.next)?;
-                if s.credits == 0 && matches!(ev, StreamEvent::Value(_)) {
+                if s.credits == 0 && !matches!(ev, StreamEvent::Error) {
                     return None;
                 }
                 Some(s.start_ms + f64::from(*at))
@@ -120,17 +134,20 @@ impl HttpInbox {
 
     pub fn deliver_reply(
         &mut self,
-        hop_id: u64,
+        key: HopKey,
         reply: Reply,
         parts: Option<Vec<(u32, StreamEvent)>>,
         now_ms: f64,
     ) -> Vec<(OnHopEvent, HopEvent)> {
-        let Some(live) = self.live.remove(&hop_id) else {
+        let Some(live) = self.live.remove(&key) else {
             return Vec::new();
         };
-        let extra_credits = self.early_credits.remove(&hop_id).unwrap_or(0);
+        let extra_credits = self.early_credits.remove(&key).unwrap_or(0);
         match reply {
-            Reply::Failed { message, .. } => vec![(live.on_event, HopEvent::Failed(message))],
+            Reply::Failed { message, .. } => vec![(
+                live.on_event,
+                HopEvent::Failed(HopError::new(classify_test_error(&message), message)),
+            )],
             Reply::Response {
                 status,
                 headers,
@@ -146,14 +163,36 @@ impl HttpInbox {
                         evs.iter().any(|(_, e)| matches!(e, StreamEvent::Error))
                     });
                     if has_err {
-                        out.push((live.on_event, HopEvent::Failed("Stream interrupted".into())));
+                        out.push((
+                            live.on_event,
+                            HopEvent::Failed(HopError::new(
+                                NetErrorKind::Protocol,
+                                "Stream interrupted",
+                            )),
+                        ));
                         return out;
                     }
-                    let final_ev = match write_file_atomic(&path, &body) {
-                        Ok(n) => HopEvent::FileDone { bytes_written: n },
-                        Err(why) => HopEvent::Failed(why),
-                    };
-                    out.push((live.on_event, final_ev));
+                    match write_file_atomic(&path, &body) {
+                        Ok(n) => {
+                            if live.report_progress {
+                                out.push((
+                                    live.on_event.clone(),
+                                    HopEvent::Progress {
+                                        upload: false,
+                                        bytes_done: n,
+                                        bytes_total: Some(n),
+                                    },
+                                ));
+                            }
+                            out.push((live.on_event, HopEvent::FileDone { bytes_written: n }));
+                        }
+                        Err(why) => {
+                            out.push((
+                                live.on_event,
+                                HopEvent::Failed(HopError::new(NetErrorKind::Other, why)),
+                            ));
+                        }
+                    }
                     out
                 }
                 HopDest::Stream => {
@@ -179,7 +218,7 @@ impl HttpInbox {
                         }
                         Some(events) => {
                             self.streams.insert(
-                                hop_id,
+                                key,
                                 ActiveStream {
                                     on_event: live.on_event,
                                     tag: live.tag,
@@ -202,7 +241,7 @@ impl HttpInbox {
     pub fn pump_streams(&mut self, now_ms: f64) -> Vec<(OnHopEvent, HopEvent)> {
         let mut emitted = Vec::new();
         let mut finished = Vec::new();
-        for (&hop_id, stream) in &mut self.streams {
+        for (&key, stream) in &mut self.streams {
             while let Some((at, ev)) = stream.events.get(stream.next) {
                 if stream.start_ms + f64::from(*at) > now_ms {
                     break;
@@ -223,11 +262,15 @@ impl HttpInbox {
                             },
                         ));
                         if done {
-                            finished.push(hop_id);
+                            finished.push(key);
                             break;
                         }
                     }
                     StreamEvent::Close => {
+                        if stream.credits == 0 {
+                            break;
+                        }
+                        stream.credits -= 1;
                         stream.next = stream.events.len();
                         emitted.push((
                             stream.on_event.clone(),
@@ -236,23 +279,26 @@ impl HttpInbox {
                                 done: true,
                             },
                         ));
-                        finished.push(hop_id);
+                        finished.push(key);
                         break;
                     }
                     StreamEvent::Error => {
                         stream.next = stream.events.len();
                         emitted.push((
                             stream.on_event.clone(),
-                            HopEvent::Failed("Stream interrupted".into()),
+                            HopEvent::Failed(HopError::new(
+                                NetErrorKind::Protocol,
+                                "Stream interrupted",
+                            )),
                         ));
-                        finished.push(hop_id);
+                        finished.push(key);
                         break;
                     }
                 }
             }
         }
-        for id in finished {
-            self.streams.remove(&id);
+        for key in finished {
+            self.streams.remove(&key);
         }
         emitted
     }
@@ -265,8 +311,28 @@ impl HttpInbox {
     }
 }
 
+fn classify_test_error(msg: &str) -> NetErrorKind {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("timed out") || lower.contains("timeout") {
+        NetErrorKind::Timeout
+    } else if lower.contains("tls") || lower.contains("certificate") {
+        NetErrorKind::Tls
+    } else if lower.contains("dns") || lower.contains("name not found") {
+        NetErrorKind::NameNotFound
+    } else if lower.contains("offline")
+        || lower.contains("refused")
+        || lower.contains("connection")
+        || lower.contains("unreachable")
+    {
+        NetErrorKind::NoConnection
+    } else {
+        NetErrorKind::Other
+    }
+}
+
 /// Asynchronous test streaming HTTP client used by hostless `exact test`.
 pub(crate) struct TestClient {
+    pub client_id: u64,
     pub inbox: Arc<Mutex<HttpInbox>>,
     pub owned: Mutex<BTreeSet<u64>>,
     pub wake: Arc<dyn Fn() + Send + Sync>,
@@ -274,21 +340,26 @@ pub(crate) struct TestClient {
 
 impl AsyncHttpClient for TestClient {
     fn start(&self, id: u64, req: HopRequest, on_event: OnHopEvent) {
+        let key = (self.client_id, id);
+        let report_progress = req.report_progress;
         match &req.body {
-            HopBody::Stream { .. } => {
+            HopBody::Stream { length } => {
+                let expected_len = *length;
                 let dest = req.dest.clone();
                 let tag = req.tag;
                 {
                     let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
                     inbox.live.insert(
-                        id,
+                        key,
                         LiveHop {
                             on_event: on_event.clone(),
                             dest,
                             tag,
+                            report_progress,
                             stream_body: Some(StreamBodyCollector {
                                 req,
                                 bytes: Vec::new(),
+                                expected_len,
                             }),
                         },
                     );
@@ -306,21 +377,24 @@ impl AsyncHttpClient for TestClient {
                 length,
             } => match read_file_slice(path, *start, *length) {
                 Ok(body_bytes) => {
+                    let len = body_bytes.len() as u64;
                     let dest = req.dest.clone();
                     let tag = req.tag;
+                    let progress_cb = report_progress.then(|| on_event.clone());
                     {
                         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
                         inbox.live.insert(
-                            id,
+                            key,
                             LiveHop {
                                 on_event,
                                 dest,
                                 tag,
+                                report_progress,
                                 stream_body: None,
                             },
                         );
                         inbox.incoming.push_back(PendingHop {
-                            hop_id: id,
+                            hop_key: key,
                             req,
                             body_bytes,
                         });
@@ -329,29 +403,39 @@ impl AsyncHttpClient for TestClient {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(id);
+                    if let Some(cb) = progress_cb {
+                        cb(HopEvent::Progress {
+                            upload: true,
+                            bytes_done: len,
+                            bytes_total: Some(len),
+                        });
+                    }
                     (self.wake)();
                 }
-                Err(why) => {
-                    on_event(HopEvent::Failed(why));
+                Err((kind, why)) => {
+                    on_event(HopEvent::Failed(HopError::new(kind, why)));
                 }
             },
             HopBody::Empty | HopBody::Bytes(_) => {
                 let body_bytes = req.body.as_bytes().to_vec();
+                let len = body_bytes.len() as u64;
                 let dest = req.dest.clone();
                 let tag = req.tag;
+                let progress_cb = (report_progress && len > 0).then(|| on_event.clone());
                 {
                     let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
                     inbox.live.insert(
-                        id,
+                        key,
                         LiveHop {
                             on_event,
                             dest,
                             tag,
+                            report_progress,
                             stream_body: None,
                         },
                     );
                     inbox.incoming.push_back(PendingHop {
-                        hop_id: id,
+                        hop_key: key,
                         req,
                         body_bytes,
                     });
@@ -360,35 +444,52 @@ impl AsyncHttpClient for TestClient {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(id);
+                if let Some(cb) = progress_cb {
+                    cb(HopEvent::Progress {
+                        upload: true,
+                        bytes_done: len,
+                        bytes_total: Some(len),
+                    });
+                }
                 (self.wake)();
             }
         }
     }
 
     fn read_next(&self, id: u64) {
+        let key = (self.client_id, id);
         {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(stream) = inbox.streams.get_mut(&id) {
+            if let Some(stream) = inbox.streams.get_mut(&key) {
                 stream.credits = stream.credits.saturating_add(1);
-            } else if inbox.live.contains_key(&id) {
-                *inbox.early_credits.entry(id).or_default() += 1;
+            } else if inbox.live.contains_key(&key) {
+                *inbox.early_credits.entry(key).or_default() += 1;
             }
         }
         (self.wake)();
     }
 
     fn push_body(&self, id: u64, bytes: Vec<u8>, eof: bool) {
-        let ask_more = {
+        let key = (self.client_id, id);
+        let (progress, ask_more) = {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
             let mut finish_pending = None;
             let mut want = None;
-            if let Some(live) = inbox.live.get_mut(&id) {
+            let mut prog = None;
+            if let Some(live) = inbox.live.get_mut(&key) {
+                let report = live.report_progress;
                 if let Some(collector) = live.stream_body.as_mut() {
+                    let added = bytes.len();
                     collector.bytes.extend_from_slice(&bytes);
+                    if report && (added > 0 || eof) {
+                        let done_len = collector.bytes.len() as u64;
+                        let total = collector.expected_len.or_else(|| eof.then_some(done_len));
+                        prog = Some((live.on_event.clone(), done_len, total));
+                    }
                     if eof {
                         let done = live.stream_body.take().unwrap();
                         finish_pending = Some(PendingHop {
-                            hop_id: id,
+                            hop_key: key,
                             req: done.req,
                             body_bytes: done.bytes,
                         });
@@ -400,8 +501,15 @@ impl AsyncHttpClient for TestClient {
             if let Some(pending) = finish_pending {
                 inbox.incoming.push_back(pending);
             }
-            want
+            (prog, want)
         };
+        if let Some((cb, bytes_done, bytes_total)) = progress {
+            cb(HopEvent::Progress {
+                upload: true,
+                bytes_done,
+                bytes_total,
+            });
+        }
         if let Some(cb) = ask_more {
             cb(HopEvent::BodyWant { max_bytes: 65_536 });
         }
@@ -409,11 +517,12 @@ impl AsyncHttpClient for TestClient {
     }
 
     fn cancel(&self, id: u64) {
+        let key = (self.client_id, id);
         let removed = {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
-            inbox.streams.remove(&id);
-            inbox.early_credits.remove(&id);
-            inbox.live.remove(&id)
+            inbox.streams.remove(&key);
+            inbox.early_credits.remove(&key);
+            inbox.live.remove(&key)
         };
         self.owned
             .lock()
@@ -434,41 +543,65 @@ impl Drop for TestClient {
         }
         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
         for id in ids {
-            inbox.live.remove(&id);
-            inbox.streams.remove(&id);
-            inbox.early_credits.remove(&id);
+            let key = (self.client_id, id);
+            inbox.live.remove(&key);
+            inbox.streams.remove(&key);
+            inbox.early_credits.remove(&key);
         }
     }
 }
 
-fn read_file_slice(path: &str, start: u64, length: Option<u64>) -> Result<Vec<u8>, String> {
-    let mut f = File::open(Path::new(path)).map_err(|e| format!("open upload file {path}: {e}"))?;
+fn read_file_slice(
+    path: &str,
+    start: u64,
+    length: Option<u64>,
+) -> Result<Vec<u8>, (NetErrorKind, String)> {
+    let mut f = File::open(Path::new(path)).map_err(|e| {
+        (
+            NetErrorKind::InvalidInput,
+            format!("open upload file {path}: {e}"),
+        )
+    })?;
     let meta = f
         .metadata()
-        .map_err(|e| format!("stat upload file {path}: {e}"))?;
+        .map_err(|e| (NetErrorKind::Other, format!("stat upload file {path}: {e}")))?;
     let total = meta.len();
     if start > total {
-        return Err(format!("upload start {start} exceeds file length {total}"));
+        return Err((
+            NetErrorKind::InvalidInput,
+            format!("upload start {start} exceeds file length {total}"),
+        ));
     }
     let avail = total - start;
     let len = match length {
         Some(n) if n > avail => {
-            return Err(format!("upload length {n} exceeds remaining bytes {avail}"));
+            return Err((
+                NetErrorKind::InvalidInput,
+                format!("upload length {n} exceeds remaining bytes {avail}"),
+            ));
         }
         Some(n) => n,
         None => avail,
     };
+    let len_usize = usize::try_from(len).map_err(|_| {
+        (
+            NetErrorKind::InvalidInput,
+            format!("upload slice length {len} exceeds addressable memory"),
+        )
+    })?;
     if start > 0 {
         f.seek(SeekFrom::Start(start))
-            .map_err(|e| format!("seek upload file {path}: {e}"))?;
+            .map_err(|e| (NetErrorKind::Other, format!("seek upload file {path}: {e}")))?;
     }
-    let mut buf = vec![0u8; len as usize];
-    if len > 0 {
+    let mut buf = vec![0u8; len_usize];
+    if len_usize > 0 {
         f.read_exact(&mut buf)
-            .map_err(|e| format!("read upload file {path}: {e}"))?;
+            .map_err(|e| (NetErrorKind::Other, format!("read upload file {path}: {e}")))?;
     }
     Ok(buf)
 }
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn write_file_atomic(path: &str, bytes: &[u8]) -> Result<u64, String> {
     let dest = Path::new(path);
@@ -478,14 +611,29 @@ fn write_file_atomic(path: &str, bytes: &[u8]) -> Result<u64, String> {
                 .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
         }
     }
-    let tmp = PathBuf::from(format!("{path}.exact-test-tmp"));
-    fs::write(&tmp, bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    fs::rename(&tmp, dest)
-        .or_else(|_| {
-            let _ = fs::remove_file(dest);
-            fs::rename(&tmp, dest)
-        })
-        .map_err(|e| format!("publish {}: {e}", dest.display()))?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = PathBuf::from(format!("{path}.exact-tmp-{}-{seq}", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+    if let Err(e) = file.write_all(bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("write {}: {e}", tmp.display()));
+    }
+    drop(file);
+    #[cfg(unix)]
+    let rename_res = fs::rename(&tmp, dest);
+    #[cfg(not(unix))]
+    let rename_res = fs::rename(&tmp, dest).or_else(|_| {
+        let _ = fs::remove_file(dest);
+        fs::rename(&tmp, dest)
+    });
+    if let Err(e) = rename_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("publish {}: {e}", dest.display()));
+    }
     Ok(bytes.len() as u64)
 }
 
@@ -493,9 +641,33 @@ fn write_file_atomic(path: &str, bytes: &[u8]) -> Result<u64, String> {
 // Persisted hostless test background transfers (survive `reload`)
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Serialize, Deserialize)]
+struct PersistedTransfer {
+    id: String,
+    direction: String,
+    url: String,
+    file_path: String,
+    state: String,
+    bytes_done: u64,
+    bytes_total: Option<u64>,
+    status: Option<u16>,
+    error: Option<String>,
+    #[serde(default)]
+    response_headers: Vec<(String, String)>,
+    #[serde(default)]
+    response_body_b64: Option<String>,
+    #[serde(default)]
+    finished_at_ms: Option<u64>,
+}
+
+struct StoredRecord {
+    info: TransferInfo,
+    finished_at_ms: Option<u64>,
+}
+
 struct TransferStore {
     file: PathBuf,
-    records: BTreeMap<String, TransferInfo>,
+    records: BTreeMap<String, StoredRecord>,
     active: BTreeMap<String, (u64, Arc<dyn AsyncHttpClient>)>,
     listener: Option<OnTransferUpdate>,
 }
@@ -509,8 +681,28 @@ pub(crate) struct TestTransferBackend {
 impl TestTransferBackend {
     pub fn open(store_dir: PathBuf, make_client: Arc<MakeClient>) -> Arc<Self> {
         let _ = fs::create_dir_all(&store_dir);
-        let file = store_dir.join("bg-transfers.tsv");
-        let records = load_transfers(&file);
+        let file = store_dir.join("bg-transfers.json");
+        let mut records = load_transfers(&file);
+        let now = now_epoch_ms();
+        let mut dirty = false;
+        // Any record persisted as queued/running without a live task on reopen becomes failed.
+        for rec in records.values_mut() {
+            if matches!(
+                rec.info.state,
+                TransferState::Queued | TransferState::Running
+            ) {
+                rec.info.state = TransferState::Failed;
+                rec.info.error = Some("transfer interrupted before completion".into());
+                rec.finished_at_ms = Some(now);
+                dirty = true;
+            }
+        }
+        if prune_finished(&mut records, now) {
+            dirty = true;
+        }
+        if dirty {
+            save_transfers(&file, &records);
+        }
         Arc::new(Self {
             store: Arc::new(Mutex::new(TransferStore {
                 file,
@@ -532,15 +724,17 @@ impl BackgroundTransferBackend for TestTransferBackend {
             .listener = Some(on_update);
     }
 
-    fn start(&self, spec: TransferSpec) -> Result<TransferInfo, String> {
+    fn start(&self, spec: TransferSpec) -> Result<TransferInfo, TransferOpError> {
+        let origin = parse_origin(&spec.url).map_err(TransferOpError::invalid)?;
         let total = if spec.direction == TransferDirection::Upload {
-            let meta = fs::metadata(&spec.file_path)
-                .map_err(|e| format!("upload file {}: {e}", spec.file_path))?;
+            let meta = fs::metadata(&spec.file_path).map_err(|e| {
+                TransferOpError::invalid(format!("upload file {}: {e}", spec.file_path))
+            })?;
             Some(meta.len())
         } else {
             None
         };
-        let client = (self.make_client)()?;
+        let client = (self.make_client)().map_err(TransferOpError::transfer)?;
         let info = TransferInfo {
             id: spec.id.clone(),
             direction: spec.direction,
@@ -551,11 +745,27 @@ impl BackgroundTransferBackend for TestTransferBackend {
             bytes_total: total,
             status: None,
             error: None,
+            response_headers: Vec::new(),
+            response_body: None,
         };
         let hop_id = self.next_hop.fetch_add(1, Ordering::Relaxed);
         {
             let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-            st.records.insert(spec.id.clone(), info.clone());
+            if let Some(existing) = st.records.get(&spec.id) {
+                if matches!(
+                    existing.info.state,
+                    TransferState::Queued | TransferState::Running
+                ) {
+                    return Err(TransferOpError::already_running(&spec.id));
+                }
+            }
+            st.records.insert(
+                spec.id.clone(),
+                StoredRecord {
+                    info: info.clone(),
+                    finished_at_ms: None,
+                },
+            );
             st.active.insert(spec.id.clone(), (hop_id, client.clone()));
             save_transfers(&st.file, &st.records);
         }
@@ -578,7 +788,6 @@ impl BackgroundTransferBackend for TestTransferBackend {
                 !matches!(spec.method, HttpMethod::Get | HttpMethod::Head),
             ),
         };
-        let origin = parse_origin(&spec.url)?;
         let req = HopRequest {
             url: spec.url,
             origin,
@@ -588,51 +797,118 @@ impl BackgroundTransferBackend for TestTransferBackend {
             dest,
             timeout: HopTimeout::Idle,
             writes,
+            report_progress: true,
             tag: abi::SESSION,
         };
         let store = self.store.clone();
         let id = spec.id;
         let client_ref = client.clone();
-        let status_slot = Arc::new(Mutex::new(None::<u16>));
+        struct ReplyAcc {
+            status: Option<u16>,
+            headers: Vec<(String, String)>,
+            body: Vec<u8>,
+        }
+        let reply_acc = Arc::new(Mutex::new(ReplyAcc {
+            status: None,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }));
         client.start(
             hop_id,
             req,
             Arc::new(move |ev| match ev {
-                HopEvent::Head { status, .. } => {
-                    *status_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(status);
+                HopEvent::Head { status, headers } => {
+                    let mut acc = reply_acc.lock().unwrap_or_else(|e| e.into_inner());
+                    acc.status = Some(status);
+                    acc.headers = headers;
                 }
-                HopEvent::Chunk { done, .. } => {
+                HopEvent::Progress {
+                    bytes_done,
+                    bytes_total,
+                    ..
+                } => {
+                    emit_bg_progress(&store, &id, bytes_done, bytes_total);
+                }
+                HopEvent::Chunk { bytes, done } => {
+                    {
+                        let mut acc = reply_acc.lock().unwrap_or_else(|e| e.into_inner());
+                        if !bytes.is_empty() && acc.body.len() < TRANSFER_MAX_REPLY_BODY {
+                            let take = (TRANSFER_MAX_REPLY_BODY - acc.body.len()).min(bytes.len());
+                            acc.body.extend_from_slice(&bytes[..take]);
+                        }
+                    }
                     if !done {
                         client_ref.read_next(hop_id);
                         return;
                     }
                     if spec.direction == TransferDirection::Upload {
-                        let status = *status_slot.lock().unwrap_or_else(|e| e.into_inner());
+                        let (status, headers, body) = {
+                            let mut acc = reply_acc.lock().unwrap_or_else(|e| e.into_inner());
+                            (
+                                acc.status,
+                                std::mem::take(&mut acc.headers),
+                                Some(std::mem::take(&mut acc.body)),
+                            )
+                        };
+                        let ok_status = status.is_none_or(|s| (200..300).contains(&s));
                         finish_bg(
                             &store,
                             &id,
-                            TransferState::Completed,
+                            if ok_status {
+                                TransferState::Completed
+                            } else {
+                                TransferState::Failed
+                            },
                             total.unwrap_or(0),
                             total,
                             status,
-                            None,
+                            if ok_status {
+                                None
+                            } else {
+                                Some(format!("HTTP {}", status.unwrap_or(0)))
+                            },
+                            headers,
+                            body,
                         );
                     }
                 }
                 HopEvent::FileDone { bytes_written } => {
-                    let status = *status_slot.lock().unwrap_or_else(|e| e.into_inner());
-                    finish_bg(
-                        &store,
-                        &id,
-                        TransferState::Completed,
-                        bytes_written,
-                        Some(bytes_written),
-                        status,
-                        None,
-                    );
+                    let (status, headers) = {
+                        let mut acc = reply_acc.lock().unwrap_or_else(|e| e.into_inner());
+                        (acc.status, std::mem::take(&mut acc.headers))
+                    };
+                    let ok_status = status.is_none_or(|s| (200..300).contains(&s));
+                    if ok_status {
+                        finish_bg(
+                            &store,
+                            &id,
+                            TransferState::Completed,
+                            bytes_written,
+                            Some(bytes_written),
+                            status,
+                            None,
+                            headers,
+                            None,
+                        );
+                    } else {
+                        finish_bg(
+                            &store,
+                            &id,
+                            TransferState::Failed,
+                            0,
+                            None,
+                            status,
+                            Some(format!("HTTP {}", status.unwrap_or(0))),
+                            headers,
+                            None,
+                        );
+                    }
                 }
                 HopEvent::Failed(err) => {
-                    let status = *status_slot.lock().unwrap_or_else(|e| e.into_inner());
+                    let (status, headers) = {
+                        let mut acc = reply_acc.lock().unwrap_or_else(|e| e.into_inner());
+                        (acc.status, std::mem::take(&mut acc.headers))
+                    };
                     finish_bg(
                         &store,
                         &id,
@@ -640,7 +916,9 @@ impl BackgroundTransferBackend for TestTransferBackend {
                         0,
                         total,
                         status,
-                        Some(err),
+                        Some(err.message),
+                        headers,
+                        None,
                     );
                 }
                 HopEvent::BodyWant { .. } => {}
@@ -649,28 +927,40 @@ impl BackgroundTransferBackend for TestTransferBackend {
         Ok(info)
     }
 
-    fn list(&self) -> Result<Vec<TransferInfo>, String> {
-        let st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(st.records.values().cloned().collect())
+    fn list(&self) -> Result<Vec<TransferInfo>, TransferOpError> {
+        let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if prune_finished(&mut st.records, now_epoch_ms()) {
+            save_transfers(&st.file, &st.records);
+        }
+        Ok(st.records.values().map(|r| r.info.clone()).collect())
     }
 
-    fn status(&self, id: &str) -> Result<Option<TransferInfo>, String> {
-        let st = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        Ok(st.records.get(id).cloned())
+    fn status(&self, id: &str) -> Result<Option<TransferInfo>, TransferOpError> {
+        let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if prune_finished(&mut st.records, now_epoch_ms()) {
+            save_transfers(&st.file, &st.records);
+        }
+        Ok(st.records.get(id).map(|r| r.info.clone()))
     }
 
-    fn cancel(&self, id: &str) -> Result<bool, String> {
+    fn cancel(&self, id: &str) -> Result<bool, TransferOpError> {
         let (hop, cb, update) = {
             let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let Some(rec) = st.records.get_mut(id) else {
                 return Ok(false);
             };
-            if matches!(rec.state, TransferState::Queued | TransferState::Running) {
-                rec.state = TransferState::Cancelled;
+            if !matches!(
+                rec.info.state,
+                TransferState::Queued | TransferState::Running
+            ) {
+                return Ok(false);
             }
-            let done = rec.bytes_done;
-            let total = rec.bytes_total;
-            let status = rec.status;
+            rec.info.state = TransferState::Cancelled;
+            rec.finished_at_ms = Some(now_epoch_ms());
+            let done = rec.info.bytes_done;
+            let total = rec.info.bytes_total;
+            let status = rec.info.status;
+            prune_finished(&mut st.records, now_epoch_ms());
             save_transfers(&st.file, &st.records);
             let hop = st.active.remove(id);
             (
@@ -683,6 +973,8 @@ impl BackgroundTransferBackend for TestTransferBackend {
                     bytes_total: total,
                     status,
                     error: None,
+                    response_headers: Vec::new(),
+                    response_body: None,
                 },
             )
         };
@@ -694,8 +986,60 @@ impl BackgroundTransferBackend for TestTransferBackend {
         }
         Ok(true)
     }
+
+    fn forget(&self, id: &str) -> Result<bool, TransferOpError> {
+        let mut st = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let removable = st.records.get(id).is_some_and(|r| {
+            !matches!(r.info.state, TransferState::Queued | TransferState::Running)
+        });
+        if !removable {
+            return Ok(false);
+        }
+        st.records.remove(id);
+        save_transfers(&st.file, &st.records);
+        Ok(true)
+    }
 }
 
+fn emit_bg_progress(
+    store: &Mutex<TransferStore>,
+    id: &str,
+    bytes_done: u64,
+    bytes_total: Option<u64>,
+) {
+    let (cb, update) = {
+        let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(rec) = st.records.get_mut(id) else {
+            return;
+        };
+        if rec.info.state != TransferState::Running {
+            return;
+        }
+        rec.info.bytes_done = bytes_done;
+        if bytes_total.is_some() {
+            rec.info.bytes_total = bytes_total;
+        }
+        let total = rec.info.bytes_total;
+        (
+            st.listener.clone(),
+            TransferUpdate {
+                id: id.to_owned(),
+                kind: TransferEventKind::Progress,
+                bytes_done,
+                bytes_total: total,
+                status: None,
+                error: None,
+                response_headers: Vec::new(),
+                response_body: None,
+            },
+        )
+    };
+    if let Some(cb) = cb {
+        cb(update);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn finish_bg(
     store: &Mutex<TransferStore>,
     id: &str,
@@ -704,6 +1048,8 @@ fn finish_bg(
     bytes_total: Option<u64>,
     status: Option<u16>,
     error: Option<String>,
+    response_headers: Vec<(String, String)>,
+    response_body: Option<Vec<u8>>,
 ) {
     let (cb, update) = {
         let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
@@ -711,21 +1057,25 @@ fn finish_bg(
         let Some(rec) = st.records.get_mut(id) else {
             return;
         };
-        if rec.state == TransferState::Cancelled {
+        if rec.info.state == TransferState::Cancelled {
             return;
         }
-        rec.state = state;
-        rec.bytes_done = bytes_done;
+        rec.info.state = state;
+        rec.info.bytes_done = bytes_done;
         if bytes_total.is_some() {
-            rec.bytes_total = bytes_total;
+            rec.info.bytes_total = bytes_total;
         }
         if status.is_some() {
-            rec.status = status;
+            rec.info.status = status;
         }
-        rec.error = error.clone();
-        let done = rec.bytes_done;
-        let total = rec.bytes_total;
-        let st_code = rec.status;
+        rec.info.error = error.clone();
+        rec.info.response_headers = response_headers.clone();
+        rec.info.response_body = response_body.clone();
+        rec.finished_at_ms = Some(now_epoch_ms());
+        let done = rec.info.bytes_done;
+        let total = rec.info.bytes_total;
+        let st_code = rec.info.status;
+        prune_finished(&mut st.records, now_epoch_ms());
         save_transfers(&st.file, &st.records);
         let kind = match state {
             TransferState::Completed => TransferEventKind::Completed,
@@ -742,12 +1092,50 @@ fn finish_bg(
                 bytes_total: total,
                 status: st_code,
                 error,
+                response_headers,
+                response_body,
             },
         )
     };
     if let Some(cb) = cb {
         cb(update);
     }
+}
+
+fn prune_finished(records: &mut BTreeMap<String, StoredRecord>, now_ms: u64) -> bool {
+    let mut removed = false;
+    let cutoff = now_ms.saturating_sub(TRANSFER_TTL_MS);
+    let mut finished: Vec<(u64, String)> = Vec::new();
+    for (id, rec) in records.iter() {
+        if !matches!(
+            rec.info.state,
+            TransferState::Queued | TransferState::Running
+        ) {
+            let ts = rec.finished_at_ms.unwrap_or(now_ms);
+            if ts < cutoff {
+                finished.push((0, id.clone()));
+            } else {
+                finished.push((ts, id.clone()));
+            }
+        }
+    }
+    for (ts, id) in &finished {
+        if *ts == 0 {
+            records.remove(id);
+            removed = true;
+        }
+    }
+    let mut remaining: Vec<(u64, String)> =
+        finished.into_iter().filter(|(ts, _)| *ts != 0).collect();
+    if remaining.len() > TRANSFER_MAX_FINISHED {
+        remaining.sort_by_key(|(ts, _)| *ts);
+        let excess = remaining.len() - TRANSFER_MAX_FINISHED;
+        for (_, id) in remaining.into_iter().take(excess) {
+            records.remove(&id);
+            removed = true;
+        }
+    }
+    removed
 }
 
 fn parse_origin(url: &str) -> Result<Origin, String> {
@@ -767,394 +1155,64 @@ fn parse_origin(url: &str) -> Result<Origin, String> {
     Ok(Origin::new(scheme, host, port))
 }
 
-fn save_transfers(path: &Path, map: &BTreeMap<String, TransferInfo>) {
-    let mut text = String::new();
-    for t in map.values() {
-        text.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-            t.id,
-            t.direction.as_str(),
-            t.url,
-            t.file_path,
-            t.state.as_str(),
-            t.bytes_done,
-            t.bytes_total.map(|n| n.to_string()).unwrap_or_default(),
-            t.status.map(|n| n.to_string()).unwrap_or_default(),
-            t.error.as_deref().unwrap_or(""),
-        ));
+fn save_transfers(path: &Path, map: &BTreeMap<String, StoredRecord>) {
+    let rows: Vec<PersistedTransfer> = map
+        .values()
+        .map(|r| PersistedTransfer {
+            id: r.info.id.clone(),
+            direction: r.info.direction.as_str().to_owned(),
+            url: r.info.url.clone(),
+            file_path: r.info.file_path.clone(),
+            state: r.info.state.as_str().to_owned(),
+            bytes_done: r.info.bytes_done,
+            bytes_total: r.info.bytes_total,
+            status: r.info.status,
+            error: r.info.error.clone(),
+            response_headers: r.info.response_headers.clone(),
+            response_body_b64: r.info.response_body.as_deref().map(b64_encode),
+            finished_at_ms: r.finished_at_ms,
+        })
+        .collect();
+    if let Ok(bytes) = serde_json::to_vec(&rows) {
+        let _ = write_file_atomic(&path.to_string_lossy(), &bytes);
     }
-    let _ = fs::write(path, text);
 }
 
-fn load_transfers(path: &Path) -> BTreeMap<String, TransferInfo> {
+fn load_transfers(path: &Path) -> BTreeMap<String, StoredRecord> {
     let mut map = BTreeMap::new();
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(bytes) = fs::read(path) else {
         return map;
     };
-    for raw in text.lines() {
-        let p: Vec<&str> = raw.trim_end_matches(['\r', '\n']).split('\t').collect();
-        if p.len() < 9 {
-            continue;
-        }
-        let (Some(dir), Some(state)) = (TransferDirection::parse(p[1]), TransferState::parse(p[4]))
-        else {
+    let Ok(rows) = serde_json::from_slice::<Vec<PersistedTransfer>>(&bytes) else {
+        return map;
+    };
+    for row in rows {
+        let (Some(dir), Some(state)) = (
+            TransferDirection::parse(&row.direction),
+            TransferState::parse(&row.state),
+        ) else {
             continue;
         };
+        let response_body = row.response_body_b64.as_deref().and_then(b64_decode);
         map.insert(
-            p[0].to_owned(),
-            TransferInfo {
-                id: p[0].to_owned(),
-                direction: dir,
-                url: p[2].to_owned(),
-                file_path: p[3].to_owned(),
-                state,
-                bytes_done: p[5].parse().unwrap_or(0),
-                bytes_total: p[6].parse().ok(),
-                status: p[7].parse().ok(),
-                error: (!p[8].is_empty()).then(|| p[8].to_owned()),
+            row.id.clone(),
+            StoredRecord {
+                info: TransferInfo {
+                    id: row.id,
+                    direction: dir,
+                    url: row.url,
+                    file_path: row.file_path,
+                    state,
+                    bytes_done: row.bytes_done,
+                    bytes_total: row.bytes_total,
+                    status: row.status,
+                    error: row.error,
+                    response_headers: row.response_headers,
+                    response_body,
+                },
+                finished_at_ms: row.finished_at_ms,
             },
         );
     }
     map
-}
-
-// ---------------------------------------------------------------------------
-// Credit-gated hostless test WebSockets reusing `answer socket` / `expect sent`
-// ---------------------------------------------------------------------------
-
-enum WsCmd {
-    Connect {
-        id: u64,
-        req: SocketOpenRequest,
-        on_event: OnWsEvent,
-    },
-    Send {
-        id: u64,
-        seq: u64,
-        frame: WsFrame,
-    },
-    Read {
-        id: u64,
-        credits: u32,
-    },
-    Close {
-        id: u64,
-        code: u16,
-        reason: String,
-    },
-    Drop {
-        id: u64,
-    },
-}
-
-struct TestWsConn {
-    url: String,
-    schedule: Arc<Schedule>,
-    start_ms: f64,
-    next: usize,
-    credits: u32,
-    pongs: VecDeque<Vec<u8>>,
-    on_event: OnWsEvent,
-}
-
-#[derive(Default)]
-pub(crate) struct TestWsHub {
-    cmds: VecDeque<WsCmd>,
-    open: BTreeMap<u64, TestWsConn>,
-}
-
-impl TestWsHub {
-    pub fn clear(&mut self) {
-        self.cmds.clear();
-        self.open.clear();
-    }
-
-    pub fn has_pending(&self, now_ms: f64) -> bool {
-        if !self.cmds.is_empty() {
-            return true;
-        }
-        self.open.values().any(|c| {
-            if c.credits > 0 && !c.pongs.is_empty() {
-                return true;
-            }
-            let Some((at, ev)) = c.schedule.events.get(c.next) else {
-                return false;
-            };
-            let due = c.start_ms + f64::from(*at) <= now_ms;
-            due && (c.credits > 0 || !matches!(ev, StreamEvent::Value(_)))
-        })
-    }
-
-    pub fn has_clock_waiter(&self, now_ms: f64) -> bool {
-        self.open.values().any(|c| {
-            c.credits > 0
-                && match c.schedule.events.get(c.next) {
-                    Some((at, _)) => c.start_ms + f64::from(*at) > now_ms,
-                    None => true,
-                }
-        })
-    }
-
-    pub fn next_deadline_ms(&self) -> Option<f64> {
-        self.open
-            .values()
-            .filter_map(|c| {
-                let (at, ev) = c.schedule.events.get(c.next)?;
-                if c.credits == 0 && matches!(ev, StreamEvent::Value(_)) {
-                    return None;
-                }
-                Some(c.start_ms + f64::from(*at))
-            })
-            .reduce(f64::min)
-    }
-
-    pub fn advance(&mut self, now_ms: f64, faults: Option<&Faults>) -> Vec<(OnWsEvent, WsEvent)> {
-        let mut out = Vec::new();
-        while let Some(cmd) = self.cmds.pop_front() {
-            match cmd {
-                WsCmd::Connect { id, req, on_event } => {
-                    let found = faults.and_then(|f| f.lock().servers.schedule(&req.url).cloned());
-                    let Some(schedule) = found else {
-                        let why = format!("No server for {}. Add `answer socket`.", req.url);
-                        if let Some(f) = faults {
-                            f.lock().error(why.clone());
-                        }
-                        out.push((on_event, WsEvent::Failed(why)));
-                        continue;
-                    };
-                    let protocol = req.protocols.into_iter().next().unwrap_or_default();
-                    self.open.insert(
-                        id,
-                        TestWsConn {
-                            url: req.url,
-                            schedule,
-                            start_ms: now_ms,
-                            next: 0,
-                            credits: 0,
-                            pongs: VecDeque::new(),
-                            on_event: on_event.clone(),
-                        },
-                    );
-                    out.push((
-                        on_event,
-                        WsEvent::Opened(WsOpened {
-                            protocol,
-                            headers: Vec::new(),
-                        }),
-                    ));
-                }
-                WsCmd::Send { id, seq, frame } => {
-                    let Some(conn) = self.open.get_mut(&id) else {
-                        continue;
-                    };
-                    match frame.kind {
-                        WsMessageKind::Text => {
-                            let text = String::from_utf8_lossy(&frame.payload).into_owned();
-                            if let Some(f) = faults {
-                                f.lock()
-                                    .servers
-                                    .record_sent(conn.url.clone(), SocketMessage::Text(text));
-                            }
-                        }
-                        WsMessageKind::Binary => {
-                            if let Some(f) = faults {
-                                f.lock().servers.record_sent(
-                                    conn.url.clone(),
-                                    SocketMessage::Binary(frame.payload),
-                                );
-                            }
-                        }
-                        WsMessageKind::Ping => {
-                            conn.pongs.push_back(frame.payload);
-                        }
-                        WsMessageKind::Pong => {}
-                    }
-                    out.push((
-                        conn.on_event.clone(),
-                        WsEvent::Sent {
-                            seq,
-                            ok: true,
-                            reason: String::new(),
-                        },
-                    ));
-                }
-                WsCmd::Read { id, credits } => {
-                    if let Some(conn) = self.open.get_mut(&id) {
-                        conn.credits = conn.credits.saturating_add(credits);
-                    }
-                }
-                WsCmd::Close { id, code, reason } => {
-                    if let Some(conn) = self.open.remove(&id) {
-                        out.push((
-                            conn.on_event,
-                            WsEvent::Closed {
-                                code,
-                                reason,
-                                clean: true,
-                            },
-                        ));
-                    }
-                }
-                WsCmd::Drop { id } => {
-                    self.open.remove(&id);
-                }
-            }
-        }
-
-        // Adopt updated schedules armed mid-test, matching `scripts/sockets.rs`.
-        if let Some(faults) = faults {
-            let table = faults.lock();
-            for conn in self.open.values_mut() {
-                if let Some(given) = table.servers.schedule(&conn.url) {
-                    if !Arc::ptr_eq(given, &conn.schedule) {
-                        conn.schedule = given.clone();
-                        conn.start_ms = now_ms;
-                        conn.next = 0;
-                    }
-                }
-            }
-        }
-
-        let mut closed = Vec::new();
-        for (&id, conn) in &mut self.open {
-            while conn.credits > 0 {
-                let Some(pong) = conn.pongs.pop_front() else {
-                    break;
-                };
-                conn.credits -= 1;
-                out.push((
-                    conn.on_event.clone(),
-                    WsEvent::Message(WsFrame {
-                        kind: WsMessageKind::Pong,
-                        payload: pong,
-                    }),
-                ));
-            }
-            while let Some((at, ev)) = conn.schedule.events.get(conn.next) {
-                if conn.start_ms + f64::from(*at) > now_ms {
-                    break;
-                }
-                match ev {
-                    StreamEvent::Value(text) => {
-                        if conn.credits == 0 {
-                            break;
-                        }
-                        conn.credits -= 1;
-                        conn.next += 1;
-                        out.push((
-                            conn.on_event.clone(),
-                            WsEvent::Message(WsFrame {
-                                kind: WsMessageKind::Text,
-                                payload: text.as_bytes().to_vec(),
-                            }),
-                        ));
-                    }
-                    StreamEvent::Close => {
-                        conn.next = conn.schedule.events.len();
-                        out.push((
-                            conn.on_event.clone(),
-                            WsEvent::Closed {
-                                code: conn.schedule.code,
-                                reason: String::new(),
-                                clean: true,
-                            },
-                        ));
-                        closed.push(id);
-                        break;
-                    }
-                    StreamEvent::Error => {
-                        conn.next = conn.schedule.events.len();
-                        out.push((
-                            conn.on_event.clone(),
-                            WsEvent::Failed("The server dropped the connection".into()),
-                        ));
-                        closed.push(id);
-                        break;
-                    }
-                }
-            }
-        }
-        for id in closed {
-            self.open.remove(&id);
-        }
-        out
-    }
-}
-
-pub(crate) struct TestWsClient {
-    pub hub: Arc<Mutex<TestWsHub>>,
-    pub owned: Mutex<BTreeSet<u64>>,
-    pub wake: Arc<dyn Fn() + Send + Sync>,
-}
-
-impl AsyncWebSocketClient for TestWsClient {
-    fn connect(&self, id: u64, req: SocketOpenRequest, on_event: OnWsEvent) {
-        self.owned
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id);
-        self.hub
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cmds
-            .push_back(WsCmd::Connect { id, req, on_event });
-        (self.wake)();
-    }
-
-    fn send(&self, id: u64, seq: u64, frame: WsFrame) {
-        self.hub
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cmds
-            .push_back(WsCmd::Send { id, seq, frame });
-        (self.wake)();
-    }
-
-    fn read(&self, id: u64, credits: u32) {
-        self.hub
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cmds
-            .push_back(WsCmd::Read { id, credits });
-        (self.wake)();
-    }
-
-    fn close(&self, id: u64, code: u16, reason: String) {
-        self.owned
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
-        self.hub
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cmds
-            .push_back(WsCmd::Close { id, code, reason });
-        (self.wake)();
-    }
-
-    fn drop_socket(&self, id: u64) {
-        self.owned
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id);
-        self.hub
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .cmds
-            .push_back(WsCmd::Drop { id });
-        (self.wake)();
-    }
-}
-
-impl Drop for TestWsClient {
-    fn drop(&mut self) {
-        let ids = std::mem::take(&mut *self.owned.lock().unwrap_or_else(|e| e.into_inner()));
-        if ids.is_empty() {
-            return;
-        }
-        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        for id in ids {
-            hub.open.remove(&id);
-        }
-    }
 }

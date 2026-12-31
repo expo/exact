@@ -46,7 +46,155 @@ pub enum SocketError {
     Transport(String),
 }
 
+/// Structured WebSocket error kind matching `EXACT_NET_ERR_*` across every host (P11, P15).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WsErrorKind {
+    #[default]
+    Other = 0,
+    Timeout = 1,
+    NoConnection = 2,
+    NameNotFound = 3,
+    Tls = 4,
+    RefusedByGrant = 5,
+    Cancelled = 6,
+    HttpStatus = 7,
+    InvalidInput = 8,
+    Protocol = 9,
+}
+
+impl WsErrorKind {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Timeout,
+            2 => Self::NoConnection,
+            3 => Self::NameNotFound,
+            4 => Self::Tls,
+            5 => Self::RefusedByGrant,
+            6 => Self::Cancelled,
+            7 => Self::HttpStatus,
+            8 => Self::InvalidInput,
+            9 => Self::Protocol,
+            _ => Self::Other,
+        }
+    }
+
+    pub fn classify_message(msg: &str) -> Self {
+        let lower = msg.to_ascii_lowercase();
+        if lower.contains("timed out") || lower.contains("timeout") {
+            Self::Timeout
+        } else if lower.contains("cancelled")
+            || lower.contains("canceled")
+            || lower.contains("dropped")
+        {
+            Self::Cancelled
+        } else if lower.contains("denied")
+            || lower.contains("outside grants")
+            || lower.contains("use wss for")
+            || lower.contains("local-network")
+        {
+            Self::RefusedByGrant
+        } else if lower.contains("dns")
+            || lower.contains("unknownhost")
+            || lower.contains("cannot find host")
+            || lower.contains("name not resolved")
+            || lower.contains("no such host")
+            || lower.contains("name or service not known")
+            || lower.contains("nodename nor servname")
+        {
+            Self::NameNotFound
+        } else if lower.contains("tls")
+            || lower.contains("ssl")
+            || lower.contains("certificate")
+            || lower.contains("x509")
+        {
+            Self::Tls
+        } else if lower.contains("connection refused")
+            || lower.contains("cannot connect")
+            || lower.contains("connection reset")
+            || lower.contains("network is unreachable")
+            || lower.contains("broken pipe")
+            || lower.contains("offline")
+        {
+            Self::NoConnection
+        } else if lower.contains("handshake") || lower.contains("frame") || lower.contains("utf-8")
+        {
+            Self::Protocol
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Structured failure delivered by [`WsEvent::Failed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WsFailure {
+    pub kind: WsErrorKind,
+    pub message: String,
+    pub status: Option<u16>,
+    pub headers: Vec<(String, String)>,
+}
+
+impl WsFailure {
+    pub fn new(kind: WsErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            status: None,
+            headers: Vec::new(),
+        }
+    }
+
+    pub fn classified(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let kind = WsErrorKind::classify_message(&message);
+        Self {
+            kind,
+            message,
+            status: None,
+            headers: Vec::new(),
+        }
+    }
+
+    pub fn http_status(
+        status: u16,
+        headers: Vec<(String, String)>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: WsErrorKind::HttpStatus,
+            message: message.into(),
+            status: Some(status),
+            headers,
+        }
+    }
+}
+
+impl From<String> for WsFailure {
+    fn from(message: String) -> Self {
+        Self::classified(message)
+    }
+}
+
+impl From<&str> for WsFailure {
+    fn from(message: &str) -> Self {
+        Self::classified(message)
+    }
+}
+
 impl SocketError {
+    pub fn kind(&self) -> WsErrorKind {
+        match self {
+            Self::Denied(_) => WsErrorKind::RefusedByGrant,
+            Self::InvalidInput(_) => WsErrorKind::InvalidInput,
+            Self::Transport(msg) => WsErrorKind::classify_message(msg),
+        }
+    }
+
+    pub fn to_failure(&self) -> WsFailure {
+        WsFailure::new(self.kind(), self.user_message())
+    }
+
     pub fn user_message(&self) -> String {
         match self {
             Self::Denied(d) => {
@@ -121,7 +269,7 @@ pub enum WsEvent {
         reason: String,
         clean: bool,
     },
-    Failed(String),
+    Failed(WsFailure),
 }
 
 /// Event sink for one WebSocket connection. May be called from any transport thread.
@@ -298,18 +446,19 @@ fn check_ws_host_without_dns(
     origin: &Origin,
 ) -> Result<(), SocketError> {
     let bare = origin.host.trim_matches(['[', ']']);
-    let literal = bare.parse::<IpAddr>().ok().or_else(|| {
+    let is_localhost_name = {
         let name = bare.trim_end_matches('.');
-        if name.eq_ignore_ascii_case("localhost")
+        name.eq_ignore_ascii_case("localhost")
             || (name.len() > ".localhost".len()
                 && name[name.len() - ".localhost".len()..].eq_ignore_ascii_case(".localhost"))
-        {
-            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        } else {
-            None
-        }
-    });
-    if let Some(ip) = literal {
+    };
+    if is_localhost_name {
+        // Explicit `net.websocket ws://localhost:<port>` (or `wss://localhost:<port>`) was already
+        // authorized by `session.authorize_at_epoch` against the exact `origin`, so do not reject
+        // it when only `localhost` (and not `127.0.0.1`) is listed in `app.json`.
+        return Ok(());
+    }
+    if let Ok(ip) = bare.parse::<IpAddr>() {
         check_ws_resolved_ips(session, principal, origin, &[ip])?;
         return Ok(());
     }
@@ -341,7 +490,16 @@ fn check_ws_resolved_ip(
     let pkg_grants = session.policy().grants_for_principal(principal);
     let admits_ip = |grants: &exact_grants::GrantSet| {
         grants.iter().any(|g| match g {
-            Grant::WebSocket(o) => o == &ip_origin,
+            Grant::WebSocket(o) => {
+                o == &ip_origin
+                    || (ip.is_loopback() && o == req_origin && {
+                        let n = req_origin.host.trim_end_matches('.');
+                        n.eq_ignore_ascii_case("localhost")
+                            || (n.len() > ".localhost".len()
+                                && n[n.len() - ".localhost".len()..]
+                                    .eq_ignore_ascii_case(".localhost"))
+                    })
+            }
             Grant::WebSocketLocalNetwork { loopback } => {
                 matches!(ip_origin.scheme.as_str(), "ws" | "wss")
                     && is_local_network(&ip_host, *loopback)
@@ -456,44 +614,77 @@ fn ipv4_compatible_v6(v6: Ipv6Addr) -> Option<Ipv4Addr> {
 fn is_globally_routable_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_globally_routable_v4(v4),
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped().or_else(|| ipv4_compatible_v6(v6)) {
-                return is_globally_routable_v4(v4);
-            }
-            let seg = v6.segments();
-            if v6.is_unspecified()
-                || v6.is_loopback()
-                || v6.is_multicast()
-                || v6.is_unique_local()
-                || v6.is_unicast_link_local()
-                || (seg[0] == 0x2001 && seg[1] == 0x0db8)
-                || (seg[0] == 0x0064 && seg[1] == 0xff9b)
-                || (seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0)
-            {
-                return false;
-            }
-            (seg[0] & 0xe000) == 0x2000
-        }
+        IpAddr::V6(v6) => is_globally_routable_v6(v6),
     }
 }
 
 fn is_globally_routable_v4(v4: Ipv4Addr) -> bool {
-    let o = v4.octets();
-    let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
-    let is_benchmark = o[0] == 198 && matches!(o[1], 18 | 19);
-    let is_ietf_protocol = o[0] == 192 && o[1] == 0 && o[2] == 0;
-    let is_reserved = o[0] >= 240;
-    let is_this_network = o[0] == 0;
-    !(v4.is_private()
+    let [a, b, c, _] = v4.octets();
+    if a == 0 {
+        return false;
+    }
+    if v4.is_private()
         || v4.is_loopback()
         || v4.is_link_local()
+        || v4.is_multicast()
         || v4.is_broadcast()
         || v4.is_documentation()
         || v4.is_unspecified()
-        || v4.is_multicast()
-        || is_cgnat
-        || is_benchmark
-        || is_ietf_protocol
-        || is_reserved
-        || is_this_network)
+    {
+        return false;
+    }
+    if a == 100 && (64..=127).contains(&b) {
+        return false;
+    }
+    if a == 192 && b == 0 && c == 0 {
+        return false;
+    }
+    if a == 192 && b == 88 && c == 99 {
+        return false;
+    }
+    if a == 198 && matches!(b, 18 | 19) {
+        return false;
+    }
+    if a >= 240 {
+        return false;
+    }
+    true
+}
+
+fn is_globally_routable_v6(v6: Ipv6Addr) -> bool {
+    if v6.is_unspecified() || v6.is_loopback() || v6.is_multicast() {
+        return false;
+    }
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_globally_routable_v4(v4);
+    }
+    if ipv4_compatible_v6(v6).is_some() {
+        return false;
+    }
+    let s = v6.segments();
+    if s[0] == 0x0064 && s[1] == 0xff9b {
+        if s[2..6] == [0, 0, 0, 0] {
+            let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+            return is_globally_routable_v4(v4);
+        }
+        if s[2] == 1 {
+            return false;
+        }
+    }
+    if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
+        return false;
+    }
+    if s[0] == 0x2001 && (s[1] == 0x0db8 || (s[1] == 0x0002 && s[2] == 0) || s[1] < 0x0020) {
+        return false;
+    }
+    if s[0] == 0x2002 {
+        return false;
+    }
+    if s[0] == 0x3fff && s[1] < 0x1000 {
+        return false;
+    }
+    if (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80 || (s[0] & 0xffc0) == 0xfec0 {
+        return false;
+    }
+    (s[0] & 0xe000) == 0x2000
 }

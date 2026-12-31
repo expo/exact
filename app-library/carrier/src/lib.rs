@@ -281,14 +281,14 @@ pub(crate) struct Asked {
 /// Tracks messages sent to the carrier worker whose turns have not yet settled (P12: per carrier).
 pub(crate) struct Activity {
     pending: AtomicUsize,
-    on_idle: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_idle: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl Activity {
     pub(crate) fn new(on_idle: Option<Arc<dyn Fn() + Send + Sync>>) -> Arc<Self> {
         Arc::new(Self {
             pending: AtomicUsize::new(0),
-            on_idle,
+            on_idle: std::sync::Mutex::new(on_idle),
         })
     }
 
@@ -301,15 +301,26 @@ impl Activity {
             return;
         }
         if self.pending.fetch_sub(count, Ordering::AcqRel) == count {
-            if let Some(wake) = &self.on_idle {
+            let wake = self
+                .on_idle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(wake) = wake {
                 wake();
             }
         }
     }
 
     pub(crate) fn clear(&self) {
-        if self.pending.swap(0, Ordering::AcqRel) > 0 {
-            if let Some(wake) = &self.on_idle {
+        let had = self.pending.swap(0, Ordering::AcqRel) > 0;
+        let wake = self
+            .on_idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if had {
+            if let Some(wake) = wake {
                 wake();
             }
         }

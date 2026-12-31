@@ -4,6 +4,50 @@ pub const APP_HTTP_STUB: &str = "@inline(__always) func installIbexHTTP(_ worker
 pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
 
 pub const LIBRARY_HTTP_STUB: &str = "@inline(__always) func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n";
+pub const LIBRARY_TRANSFERS_STUB: &str =
+    "@inline(__always) func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }\n";
+pub const LIBRARY_TRANSFER_WAKE_HEADER: &str = "\
+int32_t exact_library_transfer_wake(const void *, const ExactLibraryHttpHooks *, const ExactLibraryTransferHooks *, const uint8_t *, size_t, const uint8_t *, size_t, uint64_t);\n";
+pub const LIBRARY_TRANSFERS_APP_DELEGATE: &str = "\
+extension AppDelegate {\n\
+  func application(\n\
+    _ application: UIApplication,\n\
+    handleEventsForBackgroundURLSession identifier: String,\n\
+    completionHandler: @escaping () -> Void\n\
+  ) {\n\
+    exactHandleLibraryBackgroundURLSession(\n\
+      self,\n\
+      identifier: identifier,\n\
+      completionHandler: completionHandler,\n\
+      wakeLibrary: { sessionId, _, done in\n\
+        DispatchQueue.global(qos: .utility).async {\n\
+          defer { done() }\n\
+          guard let libs = loadAppCodeLibraries(), var tHooks = makeLibraryTransferHooks() else { return }\n\
+          var hHooks = ExactLibraryHttpHooks(\n\
+            open: openLibraryHTTP,\n\
+            start: startLibraryHTTP,\n\
+            read_next: readNextLibraryHTTP,\n\
+            push_body: pushBodyLibraryHTTP,\n\
+            cancel: cancelLibraryHTTP,\n\
+            close: closeLibraryHTTP\n\
+          )\n\
+          let dataDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path ?? NSTemporaryDirectory()\n\
+          let idBytes = Array(sessionId.utf8)\n\
+          let dataBytes = Array(dataDir.utf8)\n\
+          withUnsafePointer(to: &hHooks) { hPtr in\n\
+            withUnsafePointer(to: &tHooks) { tPtr in\n\
+              idBytes.withUnsafeBufferPointer { idBuf in\n\
+                dataBytes.withUnsafeBufferPointer { dataBuf in\n\
+                  _ = exact_library_transfer_wake(libs, hPtr, tPtr, idBuf.baseAddress, idBuf.count, dataBuf.baseAddress, dataBuf.count, 25_000)\n\
+                }\n\
+              }\n\
+            }\n\
+          }\n\
+        }\n\
+      }\n\
+    )\n\
+  }\n\
+}\n";
 pub const LIBRARY_HTTP_HEADER: &str = "\
 typedef struct ExactLibraryHttpHooks {\n\
   void *(*open)(void *, void (*)(void *, uint64_t, uint8_t, uint16_t, const uint8_t *, size_t, uint64_t), void (*)(void *));\n\
@@ -19,6 +63,7 @@ typedef struct ExactLibraryTransferHooks {\n\
   void (*list)(void *, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
   void (*status)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
   bool (*cancel)(void *, const uint8_t *, size_t);\n\
+  bool (*forget)(void *, const uint8_t *, size_t);\n\
   void (*close)(void *);\n\
 } ExactLibraryTransferHooks;\n\
 bool exact_library_http_install(void *, const ExactLibraryHttpHooks *, const ExactLibraryTransferHooks *, const uint8_t *, size_t, const uint8_t *, size_t);\n";

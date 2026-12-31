@@ -10,7 +10,7 @@ use exact_service_sockets::{
     admit_websocket, validate_close, AsyncWebSocketClient, WsEvent, WsFrame, WsMessageKind,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
 
@@ -23,6 +23,7 @@ pub struct SocketCloses(Arc<Mutex<State>>);
 #[derive(Default)]
 struct State {
     closed: bool,
+    closed_openings: BTreeSet<u64>,
     clients: BTreeMap<u64, Arc<dyn AsyncWebSocketClient>>,
     active: BTreeMap<(u64, u64), Arc<dyn AsyncWebSocketClient>>,
 }
@@ -52,6 +53,21 @@ pub struct SocketsBackend {
 }
 
 impl SocketsBackend {
+    pub fn validate_grants(grants: &str) -> Result<(), String> {
+        let ws_lines: Vec<_> = grants
+            .lines()
+            .filter(|line| line.split_whitespace().next() == Some("net.websocket"))
+            .collect();
+        let policy = exact_grants::policy::AppGrantPolicy {
+            app: exact_grants::GrantSet::parse(&ws_lines.join("\n"))?,
+            ..exact_grants::policy::AppGrantPolicy::empty()
+        };
+        policy
+            .resolve(&Default::default())
+            .map(|_| ())
+            .map_err(|why| why.join("; "))
+    }
+
     pub fn new(
         grants: &str,
         make_client: Arc<MakeSocketClient>,
@@ -97,17 +113,23 @@ impl SocketsBackend {
                 ) {
                     Ok(a) => a,
                     Err(err) => {
+                        let fail = err.to_failure();
                         self.replies.push_ws(
                             opening,
                             socket,
-                            WsEventWire::Failed(err.user_message()),
+                            WsEventWire::Failed {
+                                kind: fail.kind as u8,
+                                reason: fail.message,
+                                status: fail.status,
+                                headers: fail.headers,
+                            },
                         );
                         return;
                     }
                 };
                 let existing = {
                     let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if state.closed {
+                    if state.closed || state.closed_openings.contains(&opening) {
                         return;
                     }
                     state.clients.get(&opening).cloned()
@@ -117,15 +139,23 @@ impl SocketsBackend {
                     None => match (self.make_client)() {
                         Ok(c) => c,
                         Err(why) => {
-                            self.replies
-                                .push_ws(opening, socket, WsEventWire::Failed(why));
+                            self.replies.push_ws(
+                                opening,
+                                socket,
+                                WsEventWire::Failed {
+                                    kind: abi::net_error_kind::OTHER,
+                                    reason: why,
+                                    status: None,
+                                    headers: Vec::new(),
+                                },
+                            );
                             return;
                         }
                     },
                 };
                 let chosen = {
                     let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if state.closed {
+                    if state.closed || state.closed_openings.contains(&opening) {
                         return;
                     }
                     let chosen = state.clients.entry(opening).or_insert(client).clone();
@@ -175,13 +205,18 @@ impl SocketsBackend {
                                     clean,
                                 }
                             }
-                            WsEvent::Failed(reason) => {
+                            WsEvent::Failed(failure) => {
                                 shared_state
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
                                     .active
                                     .remove(&(opening, socket));
-                                WsEventWire::Failed(reason)
+                                WsEventWire::Failed {
+                                    kind: failure.kind as u8,
+                                    reason: failure.message,
+                                    status: failure.status,
+                                    headers: failure.headers,
+                                }
                             }
                         };
                         replies.push_ws(opening, socket, wire);
@@ -233,6 +268,32 @@ impl SocketsBackend {
                     return;
                 };
                 let bytes = payload.map_or_else(Vec::new, |t| t.bytes().to_vec());
+                if matches!(msg_kind, WsMessageKind::Ping | WsMessageKind::Pong)
+                    && bytes.len() > 125
+                {
+                    self.replies.push_ws(
+                        opening,
+                        socket,
+                        WsEventWire::Sent {
+                            seq,
+                            ok: false,
+                            reason: "WebSocket control frame payload exceeds 125 bytes".into(),
+                        },
+                    );
+                    return;
+                }
+                if msg_kind == WsMessageKind::Text && std::str::from_utf8(&bytes).is_err() {
+                    self.replies.push_ws(
+                        opening,
+                        socket,
+                        WsEventWire::Sent {
+                            seq,
+                            ok: false,
+                            reason: "WebSocket text frame is not valid UTF-8".into(),
+                        },
+                    );
+                    return;
+                }
                 client.send(
                     socket,
                     seq,
@@ -274,8 +335,17 @@ impl SocketsBackend {
                     if let Some(client) = removed {
                         client.drop_socket(socket);
                     }
-                    self.replies
-                        .push_ws(opening, socket, WsEventWire::Failed(err.user_message()));
+                    let fail = err.to_failure();
+                    self.replies.push_ws(
+                        opening,
+                        socket,
+                        WsEventWire::Failed {
+                            kind: fail.kind as u8,
+                            reason: fail.message,
+                            status: fail.status,
+                            headers: fail.headers,
+                        },
+                    );
                     return;
                 }
                 let client = self
@@ -296,6 +366,7 @@ impl SocketsBackend {
     pub fn close_opening(&mut self, opening: u64) {
         let (dropped_sockets, client) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.closed_openings.insert(opening);
             let dropped: Vec<_> = state
                 .active
                 .extract_if(.., |(op, _), _| *op == opening)

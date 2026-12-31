@@ -1,14 +1,50 @@
-//! Shared file-staging, upload-slice, and response-length helpers for Linux (`libsoup-3.0`) and
-//! Windows (`WinHTTP`) streaming HTTP clients (LLP 1279 step 5b).
+//! Shared file-staging, upload-slice, atomic replacement, and response-length helpers for Linux
+//! (`libsoup-3.0`) and Windows (`WinHTTP`) streaming HTTP clients (LLP 1279 step 5b).
 
 use std::{
-    fs::{self, File},
-    io::{Seek, SeekFrom, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-/// Staged file writer for [`exact_service_http::HopDest::File`]. Writes into a sibling temp file
-/// and atomically publishes at `final_path` on EOF; cleans up the temp file on drop if uncommitted.
+static NEXT_PART_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Atomically replaces `dest` with `tmp` without any delete-first window where `dest` is missing.
+pub fn atomic_replace(tmp: &Path, dest: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::rename(tmp, dest)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+        const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(src: *const u16, dst: *const u16, flags: u32) -> i32;
+        }
+        let src: Vec<u16> = tmp.as_os_str().encode_wide().chain([0]).collect();
+        let dst: Vec<u16> = dest.as_os_str().encode_wide().chain([0]).collect();
+        let ok = unsafe {
+            MoveFileExW(
+                src.as_ptr(),
+                dst.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok != 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+/// Staged file writer for [`exact_service_http::HopDest::File`]. Writes into a unique sibling
+/// temp file (`create_new`), fsyncs, and atomically publishes at `final_path` on EOF; removes the
+/// temp file on drop if uncommitted.
 pub struct StagingFile {
     tmp_path: PathBuf,
     final_path: PathBuf,
@@ -19,15 +55,19 @@ pub struct StagingFile {
 impl StagingFile {
     pub fn create(final_path: &str, id: u64) -> Result<Self, String> {
         let dest = PathBuf::from(final_path);
-        if let Some(parent) = dest.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
-            }
-        }
+        let parent = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create directory {}: {e}", parent.display()))?;
         let pid = std::process::id();
-        let tmp_path = PathBuf::from(format!("{final_path}.exact-part-{pid}-{id}"));
-        let file = File::create(&tmp_path)
+        let seq = NEXT_PART_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = parent.join(format!(".exact-part-{pid}-{id}-{seq}"));
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
             .map_err(|e| format!("create staging file {}: {e}", tmp_path.display()))?;
         Ok(Self {
             tmp_path,
@@ -50,17 +90,16 @@ impl StagingFile {
         Ok(())
     }
 
+    pub fn written(&self) -> u64 {
+        self.written
+    }
+
     pub fn commit(mut self) -> Result<u64, String> {
-        if let Some(mut file) = self.file.take() {
-            file.flush()
-                .map_err(|e| format!("flush staging file {}: {e}", self.tmp_path.display()))?;
+        if let Some(file) = self.file.take() {
+            file.sync_all()
+                .map_err(|e| format!("sync staging file {}: {e}", self.tmp_path.display()))?;
         }
-        let res = fs::rename(&self.tmp_path, &self.final_path).or_else(|_| {
-            // Windows `MoveFile` fails when destination exists; replace after removing existing.
-            let _ = fs::remove_file(&self.final_path);
-            fs::rename(&self.tmp_path, &self.final_path)
-        });
-        match res {
+        match atomic_replace(&self.tmp_path, &self.final_path) {
             Ok(()) => {
                 self.tmp_path = PathBuf::new();
                 Ok(self.written)
@@ -127,19 +166,50 @@ pub fn open_upload_file(
     Ok((file, upload_len, file_len))
 }
 
+/// Reads up to `buf.len()` bytes from an upload file, failing if the file shrank before `remaining`
+/// reached zero instead of silently truncating a declared `Content-Length` upload.
+pub fn read_upload_exact(file: &mut File, buf: &mut [u8], remaining: u64) -> Result<usize, String> {
+    let want = remaining.min(buf.len() as u64) as usize;
+    if want == 0 {
+        return Ok(0);
+    }
+    loop {
+        match file.read(&mut buf[..want]) {
+            Ok(0) => {
+                return Err("upload file shrank before expected length was sent".into());
+            }
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("read upload file failed: {e}")),
+        }
+    }
+}
+
 /// Declared uncompressed `Content-Length` if the response body must match it exactly.
+/// Inspects every `Transfer-Encoding`, `Content-Encoding`, and `Content-Length` header.
 pub fn declared_length(status: u16, headers: &[(String, String)]) -> Option<u64> {
-    let value = |name: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    };
-    if status == 204 || status == 304 || value("transfer-encoding").is_some() {
+    if status == 204 || status == 304 {
         return None;
     }
-    match value("content-encoding") {
-        Some(coding) if !coding.eq_ignore_ascii_case("identity") => None,
-        _ => value("content-length")?.trim().parse().ok(),
+    let mut found: Option<u64> = None;
+    for (k, v) in headers {
+        if k.eq_ignore_ascii_case("transfer-encoding") {
+            return None;
+        }
+        if k.eq_ignore_ascii_case("content-encoding") && !v.trim().eq_ignore_ascii_case("identity")
+        {
+            return None;
+        }
+        if k.eq_ignore_ascii_case("content-length") {
+            let parsed = v.trim().parse::<u64>().ok()?;
+            if let Some(prev) = found {
+                if prev != parsed {
+                    return None;
+                }
+            } else {
+                found = Some(parsed);
+            }
+        }
     }
+    found
 }

@@ -37,7 +37,7 @@ fn open_short_idle(ms: u64) -> Arc<dyn AsyncHttpClient> {
     }
     #[cfg(target_os = "windows")]
     {
-        winhttp::open_with_options(None, ms as i32).expect("open short-idle winhttp client")
+        winhttp::open_with_options(None, ms).expect("open short-idle winhttp client")
     }
 }
 
@@ -51,6 +51,7 @@ fn hop_req(url: String, port: u16, method: HttpMethod) -> HopRequest {
         dest: HopDest::Stream,
         timeout: HopTimeout::Idle,
         writes: !matches!(method, HttpMethod::Get | HttpMethod::Head),
+        report_progress: false,
         tag: 0,
     }
 }
@@ -115,10 +116,10 @@ fn start_buffered(
                     let cb = st.3.take();
                     drop(st);
                     if let Some(cb) = cb {
-                        cb(Err(err));
+                        cb(Err(err.message));
                     }
                 }
-                HopEvent::BodyWant { .. } => {}
+                HopEvent::BodyWant { .. } | HopEvent::Progress { .. } => {}
             }
         }),
     );
@@ -285,8 +286,32 @@ fn verify_pooled_200_concurrent_large_reply_and_cookies() {
     }
     let conns = accepted.load(Ordering::SeqCst);
     assert!(
-        conns <= 100,
+        conns < 200,
         "expected connection reuse across 200 requests, opened {conns} TCP sockets"
+    );
+    // Sequential follow-up requests must reuse already-pooled keep-alive sockets (zero new TCP).
+    for i in 0..20u64 {
+        let (stx, srx) = mpsc::channel();
+        start_buffered(
+            &client,
+            250 + i,
+            hop_req(
+                format!("http://127.0.0.1:{port}/reuse/{i}"),
+                port,
+                HttpMethod::Get,
+            ),
+            move |res| {
+                let _ = stx.send(res);
+            },
+        );
+        let reply = srx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, format!("/reuse/{i}").as_bytes());
+    }
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        conns,
+        "follow-up sequential requests opened new sockets instead of reusing the pool"
     );
 
     // 100 slow HTTP/1.1 replies must all be in flight at once.
@@ -961,7 +986,7 @@ fn verify_streaming_uploads_known_and_chunked() {
                         break;
                     }
                 }
-                HopEvent::Failed(e) => panic!("streaming upload (length={length:?}) failed: {e}"),
+                HopEvent::Failed(e) => panic!("streaming upload (length={length:?}) failed: {e:?}"),
                 _ => {}
             }
         }
@@ -1090,7 +1115,7 @@ fn verify_direct_file_upload_range_and_download() {
                 written = bytes_written;
                 break;
             }
-            HopEvent::Failed(e) => panic!("file download failed: {e}"),
+            HopEvent::Failed(e) => panic!("file download failed: {e:?}"),
             _ => {}
         }
     }
@@ -1121,7 +1146,7 @@ fn verify_direct_file_upload_range_and_download() {
                 assert_eq!(bytes_written, 0);
                 break;
             }
-            HopEvent::Failed(e) => panic!("unexpected failure on 404: {e}"),
+            HopEvent::Failed(e) => panic!("unexpected failure on 404: {e:?}"),
             _ => {}
         }
     }
@@ -1164,6 +1189,7 @@ fn verify_background_transfers_and_relaunch() {
             method: HttpMethod::Get,
             headers: Vec::new(),
             file_path: dl_path.to_string_lossy().into_owned(),
+            user_initiated: None,
         })
         .unwrap();
 

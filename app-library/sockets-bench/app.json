@@ -1,13 +1,13 @@
 {
-  "name": "Sockets Bench",
+  "name": "AppCode Check",
   "app": {
-    "id": "dev.exact.socketsbench",
-    "name": "Sockets Bench"
+    "id": "dev.exact.appcode",
+    "name": "AppCode Check"
   },
   "host": {
     "ios": {
       "minimumOS": "18.0",
-      "localNetworking": "Connect to a local benchmark server for HTTP and WebSocket measurements."
+      "localNetworking": "Connect to the local Exact phone-check test server."
     },
     "macos": {
       "minimumOS": "15.0",
@@ -16,8 +16,8 @@
     "android": { "minSdkVersion": 29 }
   },
   "grants": [
-    "net.fetch http://127.0.0.1:18440",
-    "net.websocket ws://127.0.0.1:18440",
+    "net.fetch http://127.0.0.1:18441",
+    "net.websocket ws://127.0.0.1:18441",
     "net.fetch local-network",
     "net.websocket local-network",
     "net.fetch https:",

@@ -451,20 +451,36 @@ export function createOpfsStore() {
     async openReadBlob(rel, start = 0, length = null) {
       const parts = splitPrivatePath(rel);
       if (parts.length === 0) throw Object.assign(new Error('empty path'), { code: 'E_INVALID' });
+      const checkRange = (total) => {
+        if (start < 0 || start > total) {
+          throw Object.assign(
+            new Error(`upload start ${start} exceeds file length ${total}`),
+            { code: 'E_INVALID' },
+          );
+        }
+        const avail = total - start;
+        if (length != null && (length < 0 || length > avail)) {
+          throw Object.assign(
+            new Error(`upload length ${length} exceeds remaining bytes ${avail}`),
+            { code: 'E_INVALID' },
+          );
+        }
+        return length == null ? total : start + length;
+      };
       if (!hasOpfs) {
         const key = parts.join('/');
         if (!memFallback.has(key)) {
           throw Object.assign(new Error(`file not found: ${rel}`), { code: 'E_NOT_FOUND' });
         }
         const bytes = memFallback.get(key);
-        const end = length == null ? bytes.byteLength : Math.min(bytes.byteLength, start + length);
-        return bytes.subarray(Math.min(start, bytes.byteLength), end);
+        const end = checkRange(bytes.byteLength);
+        return bytes.subarray(start, end);
       }
       const dir = await walkDir(parts.slice(0, -1), false);
       const fh = await dir.getFileHandle(parts[parts.length - 1], { create: false });
       const file = await fh.getFile();
-      const end = length == null ? file.size : Math.min(file.size, start + length);
-      return file.slice(Math.min(start, file.size), end);
+      const end = checkRange(file.size);
+      return file.slice(start, end);
     },
 
     async openWritable(rel) {

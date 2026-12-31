@@ -85,12 +85,12 @@ static void on_event(void *raw, exact_runtime *rt, int kind, exact_val_r *r, uin
                 emit_http_read(rt, req);
             }
         }
-    } else if (kind == EXACT_HTTP_FAILED && fields == 3u) {
-        double req = 0; exact_str why = {0};
-        if (!exact_val_r_f64(r, &req) || !exact_val_r_str(r, &why)) return;
+    } else if (kind == EXACT_HTTP_FAILED && fields == 4u) {
+        uint64_t req = 0; exact_http_error err = {0};
+        if (!exact_http_read_failed_event(r, &req, &err)) return;
         exact_call *call = st->wait_call ? exact_call_by_id(rt, st->wait_call) : NULL;
         st->wait_call = 0u;
-        if (call) exact_fail_str(call, exact_str_lit("E_NETWORK"), why);
+        if (call) exact_fail_str(call, exact_str_lit("E_NETWORK"), err.message);
     }
 }
 
@@ -120,7 +120,7 @@ static void streamOp(App *app, exact_call *call, exact_str op) {
         app->stream_req = (double)exact_next_req_id(rt);
         app->head_status = 0u; app->mode_len = 0u;
         exact_buf b; exact_buf_init(&b);
-        exact_val_w_list(&b, 9u);
+        exact_val_w_list(&b, 10u);
         exact_val_w_f64(&b, (double)EXACT_HTTP_OPEN);
         exact_val_w_f64(&b, (double)EXACT_SESSION);
         exact_val_w_f64(&b, app->stream_req);
@@ -130,6 +130,7 @@ static void streamOp(App *app, exact_call *call, exact_str op) {
         exact_val_w_list(&b, 1u); exact_val_w_f64(&b, (double)EXACT_HTTP_BODY_NONE);
         exact_val_w_list(&b, 1u); exact_val_w_f64(&b, (double)EXACT_HTTP_RESPONSE_STREAM);
         exact_val_w_none(&b);
+        exact_val_w_bool(&b, false);
         exact_work_raw(rt, EXACT_SESSION, &b, NULL, 0u, false, NULL);
         exact_buf_free(&b);
     } else if (exact_str_eq_cstr(op, "next")) {

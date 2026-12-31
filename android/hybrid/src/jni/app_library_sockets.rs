@@ -10,7 +10,8 @@ use super::{
 };
 use crate::Session;
 use exact_service_sockets::{
-    AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsEvent, WsFrame, WsMessageKind, WsOpened,
+    AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsErrorKind, WsEvent, WsFailure, WsFrame,
+    WsMessageKind, WsOpened,
 };
 use std::collections::BTreeMap;
 use std::ptr;
@@ -72,6 +73,9 @@ unsafe fn get_method(env: JNIEnv, obj: JObject, name: &[u8], sig: &[u8]) -> Opti
         std::mem::transmute(env_fn(env, FN_GET_METHOD_ID));
     let cls = get_class(env, obj);
     if cls.is_null() {
+        if exception_pending(env) {
+            clear_exception(env);
+        }
         return None;
     }
     let id = get_method(env, cls, name.as_ptr().cast(), sig.as_ptr().cast());
@@ -81,6 +85,20 @@ unsafe fn get_method(env: JNIEnv, obj: JObject, name: &[u8], sig: &[u8]) -> Opti
         return None;
     }
     (!id.is_null()).then_some(id)
+}
+
+unsafe fn call_close_on_local(env: JNIEnv, obj: JObject, close_method: Option<JMethodId>) -> bool {
+    let Some(mid) = close_method else {
+        return false;
+    };
+    let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) =
+        std::mem::transmute(env_fn(env, FN_CALL_VOID_METHOD_A));
+    call(env, obj, mid, ptr::null());
+    if exception_pending(env) {
+        clear_exception(env);
+        return false;
+    }
+    true
 }
 
 impl JniSocketsFactory {
@@ -126,7 +144,9 @@ impl JniSocketsFactory {
             let drop_socket_method = get_method(env, local_pool, b"dropSocket\0", b"(J)V\0");
             let close_method = get_method(env, local_pool, b"close\0", b"()V\0");
             let global_pool = new_global_ref(env, local_pool);
-            delete_local_ref(env, local_pool);
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             let (
                 Some(connect_method),
                 Some(send_method),
@@ -143,16 +163,25 @@ impl JniSocketsFactory {
                 close_method,
             )
             else {
+                let closed = call_close_on_local(env, local_pool, close_method);
+                delete_local_ref(env, local_pool);
                 if !global_pool.is_null() {
                     delete_global_ref(env, global_pool);
                 }
-                drop(Arc::from_raw(ctx_ptr));
+                if !closed {
+                    drop(Arc::from_raw(ctx_ptr));
+                }
                 return Err("Android LibrarySocketsPool is missing required methods".into());
             };
             if global_pool.is_null() {
-                drop(Arc::from_raw(ctx_ptr));
+                let closed = call_close_on_local(env, local_pool, Some(close_method));
+                delete_local_ref(env, local_pool);
+                if !closed {
+                    drop(Arc::from_raw(ctx_ptr));
+                }
                 return Err("could not retain Android LibrarySocketsPool".into());
             }
+            delete_local_ref(env, local_pool);
             Ok(Arc::new(JniSocketsClient {
                 vm: self.vm,
                 pool_ref: global_pool,
@@ -169,8 +198,9 @@ impl JniSocketsFactory {
 }
 
 fn push_str(out: &mut Vec<u8>, s: &str) {
-    out.extend_from_slice(&(s.len() as u32).to_le_bytes());
-    out.extend_from_slice(s.as_bytes());
+    let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&s.as_bytes()[..len as usize]);
 }
 
 fn encode_connect_spec(url: &str, headers: &[(String, String)], protocols: &[String]) -> Vec<u8> {
@@ -207,7 +237,9 @@ fn decode_ws_headers(bytes: &[u8]) -> Vec<(String, String)> {
     let Some(count) = read_u32(&mut at) else {
         return Vec::new();
     };
-    let mut out = Vec::with_capacity(count.min(256));
+    let max_possible = (bytes.len().saturating_sub(at)) / 8;
+    let count = count.min(max_possible).min(1024);
+    let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         let (Some(k), Some(v)) = (read_str(&mut at), read_str(&mut at)) else {
             break;
@@ -233,9 +265,10 @@ impl AsyncWebSocketClient for JniSocketsClient {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id)
             {
-                sink(WsEvent::Failed(
-                    "could not attach JVM thread for WebSocket connect".into(),
-                ));
+                sink(WsEvent::Failed(WsFailure::new(
+                    WsErrorKind::Other,
+                    "could not attach JVM thread for WebSocket connect",
+                )));
             }
             return;
         };
@@ -246,7 +279,10 @@ impl AsyncWebSocketClient for JniSocketsClient {
             let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) =
                 std::mem::transmute(env_fn(env, FN_CALL_VOID_METHOD_A));
             let buf = lend(env, spec.as_ptr(), spec.len() as JLong);
-            let mut failed = buf.is_null();
+            let mut failed = exception_pending(env) || buf.is_null();
+            if exception_pending(env) {
+                clear_exception(env);
+            }
             if !failed {
                 let args = [JValue { j: id as i64 }, JValue { l: buf }];
                 call(env, self.pool_ref, self.connect_method, args.as_ptr());
@@ -264,9 +300,10 @@ impl AsyncWebSocketClient for JniSocketsClient {
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&id)
                 {
-                    sink(WsEvent::Failed(
-                        "Android WebSocket connect failed to start".into(),
-                    ));
+                    sink(WsEvent::Failed(WsFailure::new(
+                        WsErrorKind::Other,
+                        "Android WebSocket connect failed to start",
+                    )));
                 }
             }
         }
@@ -279,7 +316,24 @@ impl AsyncWebSocketClient for JniSocketsClient {
             WsMessageKind::Ping => WS_PING,
             WsMessageKind::Pong => WS_PONG,
         };
+        let emit_send_fail = |why: &str| {
+            let sink = self
+                .state
+                .sockets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&id)
+                .cloned();
+            if let Some(sink) = sink {
+                sink(WsEvent::Sent {
+                    seq,
+                    ok: false,
+                    reason: why.to_owned(),
+                });
+            }
+        };
         let Some(guard) = (unsafe { ScopedEnv::attach(self.vm) }) else {
+            emit_send_fail("could not attach JVM thread for WebSocket send");
             return;
         };
         let env = guard.raw();
@@ -295,7 +349,11 @@ impl AsyncWebSocketClient for JniSocketsClient {
                 frame.payload.as_ptr()
             };
             let buf = lend(env, ptr, frame.payload.len() as JLong);
-            if !buf.is_null() {
+            let mut failed = exception_pending(env) || buf.is_null();
+            if exception_pending(env) {
+                clear_exception(env);
+            }
+            if !failed {
                 let args = [
                     JValue { j: id as i64 },
                     JValue { j: seq as i64 },
@@ -305,8 +363,12 @@ impl AsyncWebSocketClient for JniSocketsClient {
                 call(env, self.pool_ref, self.send_method, args.as_ptr());
                 if exception_pending(env) {
                     clear_exception(env);
+                    failed = true;
                 }
-                delete_local_ref(env, buf);
+            }
+            delete_local_ref(env, buf);
+            if failed {
+                emit_send_fail("Android WebSocket send failed");
             }
         }
     }
@@ -333,13 +395,33 @@ impl AsyncWebSocketClient for JniSocketsClient {
     }
 
     fn close(&self, id: u64, code: u16, reason: String) {
+        let emit_unclean_close = |why: &str| {
+            let sink = self
+                .state
+                .sockets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
+            if let Some(sink) = sink {
+                sink(WsEvent::Closed {
+                    code: 1006,
+                    reason: why.to_owned(),
+                    clean: false,
+                });
+            }
+        };
         let Some(guard) = (unsafe { ScopedEnv::attach(self.vm) }) else {
+            emit_unclean_close("could not attach JVM thread for WebSocket close");
             return;
         };
         let env = guard.raw();
         unsafe {
             let jreason = new_jstring(env, &reason);
-            if !jreason.is_null() {
+            let mut failed = exception_pending(env) || jreason.is_null();
+            if exception_pending(env) {
+                clear_exception(env);
+            }
+            if !failed {
                 let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) =
                     std::mem::transmute(env_fn(env, FN_CALL_VOID_METHOD_A));
                 let args = [
@@ -350,8 +432,12 @@ impl AsyncWebSocketClient for JniSocketsClient {
                 call(env, self.pool_ref, self.close_socket_method, args.as_ptr());
                 if exception_pending(env) {
                     clear_exception(env);
+                    failed = true;
                 }
-                delete_local_ref(env, jreason);
+            }
+            delete_local_ref(env, jreason);
+            if failed {
+                emit_unclean_close("Android WebSocket close failed");
             }
         }
     }
@@ -422,6 +508,12 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
     };
     let factory_ref = new_global_ref(env, factory);
     if factory_ref.is_null() || exception_pending(env) {
+        if exception_pending(env) {
+            clear_exception(env);
+        }
+        if !factory_ref.is_null() {
+            delete_global_ref(env, factory_ref);
+        }
         return throw_refusal(env, "could not retain LibrarySocketsFactory");
     }
     let factory = Arc::new(JniSocketsFactory {
@@ -447,7 +539,6 @@ pub unsafe extern "C" fn Java_exact_android_LibrarySocketsNative_onEvent(
     if pool_ctx == 0 {
         return;
     }
-    // SAFETY: `pool_ctx` stays valid until `LibrarySocketsNative.release` runs after pool teardown.
     let state = &*(pool_ctx as usize as *const WsPoolState);
     let terminal = matches!(kind, EV_CLOSED | EV_FAILED);
     let sink = {
@@ -462,12 +553,20 @@ pub unsafe extern "C" fn Java_exact_android_LibrarySocketsNative_onEvent(
     let b1 = if data1.is_null() {
         Vec::new()
     } else {
-        read_byte_array(env, data1).unwrap_or_default()
+        let v = read_byte_array(env, data1).unwrap_or_default();
+        if exception_pending(env) {
+            clear_exception(env);
+        }
+        v
     };
     let b2 = if data2.is_null() {
         Vec::new()
     } else {
-        read_byte_array(env, data2).unwrap_or_default()
+        let v = read_byte_array(env, data2).unwrap_or_default();
+        if exception_pending(env) {
+            clear_exception(env);
+        }
+        v
     };
     match kind {
         EV_OPENED => {
@@ -498,7 +597,17 @@ pub unsafe extern "C" fn Java_exact_android_LibrarySocketsNative_onEvent(
             reason: String::from_utf8_lossy(&b1).into_owned(),
             clean: arg_long != 0,
         }),
-        EV_FAILED => sink(WsEvent::Failed(String::from_utf8_lossy(&b1).into_owned())),
+        EV_FAILED => {
+            let err_kind = WsErrorKind::from_u8(arg_long as u8);
+            let message = String::from_utf8_lossy(&b1).into_owned();
+            let failure = if arg_int > 0 {
+                let headers = decode_ws_headers(&b2);
+                WsFailure::http_status(arg_int.clamp(0, u16::MAX as i32) as u16, headers, message)
+            } else {
+                WsFailure::new(err_kind, message)
+            };
+            sink(WsEvent::Failed(failure));
+        }
         _ => {}
     }
 }
@@ -510,7 +619,6 @@ pub unsafe extern "C" fn Java_exact_android_LibrarySocketsNative_release(
     pool_ctx: JLong,
 ) {
     if pool_ctx != 0 {
-        // SAFETY: Matches `Arc::into_raw` in `JniSocketsFactory::open_client`.
         drop(Arc::from_raw(pool_ctx as usize as *const WsPoolState));
     }
 }

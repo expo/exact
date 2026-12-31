@@ -719,6 +719,7 @@ pub(super) fn link(
             app_code_loaded: app_code && simulator && development,
             app_services: own.config.app_services.any(),
             app_library_sockets: own.config.app_services.sockets,
+            app_library_transfers: own.config.app_services.transfers,
             app_group: manifest
                 .json
                 .pointer("/host/ios/appGroups/0")

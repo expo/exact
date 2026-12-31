@@ -232,7 +232,13 @@ pub fn refuse_unsupported_service(replies: &Replies, op: ServiceOp, reason: &str
             replies.give_service(token, ServiceReply::Bg(Err(err())));
         }
         ServiceOp::HttpOpen { token, .. } => {
-            replies.push_http(token, HttpStreamEvent::Failed(reason.to_owned()));
+            replies.push_http(
+                token,
+                HttpStreamEvent::Failed {
+                    kind: exact_library_abi::net_error_kind::OTHER,
+                    reason: reason.to_owned(),
+                },
+            );
         }
         ServiceOp::Transfer { token, .. } => {
             replies.give_service(token, ServiceReply::Transfer(Err(err())));
@@ -240,7 +246,16 @@ pub fn refuse_unsupported_service(replies: &Replies, op: ServiceOp, reason: &str
         ServiceOp::WsConnect {
             opening, socket, ..
         } => {
-            replies.push_ws(opening, socket, WsEventWire::Failed(reason.to_owned()));
+            replies.push_ws(
+                opening,
+                socket,
+                WsEventWire::Failed {
+                    kind: exact_library_abi::net_error_kind::OTHER,
+                    reason: reason.to_owned(),
+                    status: None,
+                    headers: Vec::new(),
+                },
+            );
         }
         ServiceOp::WsSend {
             opening,
