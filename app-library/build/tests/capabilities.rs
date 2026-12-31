@@ -146,7 +146,14 @@ fn every_named_host_test_exists_and_works_cells_are_covered() {
                     && cell.host.suite_runner().is_some()
                     && matches!(
                         cell.language,
-                        "ts" | "rust" | "c" | "cpp" | "zig" | "laser" | "blood"
+                        "ts" | "rust"
+                            | "c"
+                            | "cpp"
+                            | "zig"
+                            | "laser"
+                            | "blood"
+                            | "swift"
+                            | "kotlin"
                     );
                 if !covered_by_suite && cell.tests.is_empty() {
                     missing.push(format!(
@@ -198,10 +205,7 @@ fn table_drives_host_and_direct_refusals() {
         .check_host(Host::Web)
         .unwrap_err()
         .contains("The web cannot build app.swift"));
-    assert!(Language::Kotlin
-        .check_host(Host::Hostless)
-        .unwrap_err()
-        .contains("exact test cannot run app.kt"));
+    assert!(Language::Kotlin.check_host(Host::Hostless).is_ok());
     assert!(Language::Rust.check_host(Host::Hostless).is_ok());
     assert!(Language::C.check_host(Host::Hostless).is_ok());
     assert!(Language::Blood.check_host(Host::Hostless).is_ok());
@@ -224,22 +228,22 @@ fn table_drives_host_and_direct_refusals() {
         .unwrap_err()
         .contains("Windows cannot build app.kt"));
 
-    for lang in ["swift", "kotlin"] {
-        let err = capabilities::check_capability("direct", lang, Host::Macos).unwrap_err();
-        assert!(
-            err.contains("cannot export direct functions"),
-            "{lang}: {err}"
-        );
-    }
+    let err = capabilities::check_capability("direct", "kotlin", Host::Macos).unwrap_err();
+    assert!(err.contains("macOS cannot build app.kt"), "kotlin: {err}");
+    assert!(capabilities::check_capability("direct", "kotlin", Host::Hostless).is_ok());
+    assert!(capabilities::check_capability("direct", "kotlin", Host::Android).is_ok());
+    assert!(capabilities::check_capability("direct", "kotlin", Host::Web).is_ok());
     assert!(capabilities::check_capability("direct", "rust", Host::Macos).is_ok());
     assert!(capabilities::check_capability("direct", "c", Host::Macos).is_ok());
+    assert!(capabilities::check_capability("direct", "swift", Host::Macos).is_ok());
+    assert!(capabilities::check_capability("direct", "swift", Host::Ios).is_ok());
     assert!(capabilities::minimum_os("swift", Host::Macos)
         .unwrap()
         .refusal
-        .contains("macOS 15.0"));
+        .contains("macOS 14.0"));
     assert!(capabilities::minimum_os("swift", Host::Ios)
         .unwrap()
         .refusal
-        .contains("iOS 18.0"));
+        .contains("iOS 16.0"));
     assert!(capabilities::host_refusal("web_local_network").contains("net.fetch local-network"));
 }
