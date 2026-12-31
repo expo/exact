@@ -101,8 +101,8 @@ pub(super) fn check_report(
         let compiled = session.check_target(&path, request.host, &mut report.files);
         let mut account = false;
         let (plan, map, is_origin) = match compiled {
-            Ok(Ordinary(plan, map)) if host == "ios" => {
-                match exact_apple_tool::build::admit_ordinary(&plan) {
+            Ok(Ordinary(mut plan, map)) if host == "ios" => {
+                match exact_apple_tool::build::admit_ordinary(&mut plan, &map) {
                     Ok(()) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
@@ -287,7 +287,6 @@ pub(super) fn check_report(
     if let Some((host, mut plan, ref map, is_origin, account)) = admission_plan {
         if !is_origin {
             match host {
-                "ios" => ios::select_scroll_views(&mut plan, map),
                 "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
                 "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
                 "linux" => linux::select_scroll_views(map, &mut plan),

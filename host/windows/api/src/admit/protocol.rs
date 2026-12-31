@@ -12,7 +12,7 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
         format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}{fields}");
     #[cfg(feature = "video")]
     let lists = if _runner == Runner::Video {
-        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
+        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}movie files by path")
     } else {
         lists
     };

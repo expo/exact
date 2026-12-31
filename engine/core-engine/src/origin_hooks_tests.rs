@@ -490,3 +490,51 @@ component Tools(id: string, bump: action(), check: action()):
     }
     assert_eq!(engine.slot_by_name("seen"), Some(&Value::Number(70.)));
 }
+
+#[test]
+fn the_names_for_tests_are_read_again_only_when_one_changes() {
+    use crate::failure_tests::{Host, Op};
+    let source = r#"routes nav
+  home "/"
+component App
+  state step = 0
+  action next
+    step = step + 1
+  view
+    column
+      if step > 1
+        text "Plain"
+      button "Next" press=next testId="next"
+      if step == 3 || step == 4
+        text "Late" testId="late"
+      text `Step ${step}` testId=(step > 3 ? "after" : "before")
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.engine.open("/").unwrap();
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    let mut since = None;
+    let mut names = |h: &Host| {
+        let mut all = vec![];
+        let state = h
+            .engine
+            .test_identifiers(since, |_, _, name| all.push(name.to_owned()));
+        since = state.or(since);
+        all.sort();
+        state.map(|_| all)
+    };
+    assert_eq!(names(&h), Some(vec!["before".into(), "next".into()]));
+    // A text changes, one without a name comes, one with a name does, a name changes, and that one goes.
+    for expected in [
+        None,
+        None,
+        Some(vec!["before", "late", "next"]),
+        Some(vec!["after", "late", "next"]),
+        Some(vec!["after", "next"]),
+        None,
+    ] {
+        assert_eq!(h.apply(&Op::Press("next")), "(Queued, Accepted)");
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        let expected = expected.map(|all| all.into_iter().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(names(&h), expected);
+    }
+}

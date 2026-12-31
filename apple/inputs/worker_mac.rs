@@ -1140,7 +1140,7 @@ impl WorkerCore {
         let _old_reveals = meta.appkit.stage_reveals(ack, wire);
         let _old_frame = meta.appkit.pending.replace(next);
         drop(meta);
-        #[cfg(any(test, feature = "uniform"))]
+        #[cfg(all(exact_host_appkit, any(test, feature = "uniform")))]
         self.show_ahead(revision);
     }
 

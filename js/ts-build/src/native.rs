@@ -101,7 +101,7 @@ pub(super) fn product(
             return Err(BuildError::new(
                 "contract-ts-admission",
                 format!(
-                    "{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path."
+                    "{who} needs valid `net.fetch` grants for `exact:http`. Use `export const grants = \"net.fetch https://api.example.test\"` in app.ts with your server’s origin and no path, `net.fetch https://*.example.test` for a whole domain or `net.fetch https:` for every public HTTPS server."
                 ),
             ));
         }

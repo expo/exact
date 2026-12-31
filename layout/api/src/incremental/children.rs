@@ -1298,9 +1298,9 @@ impl LayoutJob {
         slot.is_some_and(|held| held == layout || live || same_question(held))
     }
 
-    /// Before an edit hides `node` or moves it to another parent: each containing block that
-    /// may have laid out `node`, or a positioned box inside it, can lose that box. A box that
-    /// is still shown needs no mark when its containing block changes: the new one asks it.
+    /// Before an edit hides `node`, moves it to another parent or takes it out: each containing
+    /// block that may have laid out `node`, or a positioned box inside it, can lose that box. A box
+    /// that is still shown needs no mark when its containing block changes: the new one asks it.
     pub(super) fn leaves_containing_blocks(&mut self, node: NodeKey) {
         let mut at = Some(node);
         while let Some(key) = at {
