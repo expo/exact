@@ -57,6 +57,8 @@ mod frame_counts;
 mod kept_secrets;
 #[path = "jvm/library_http.rs"]
 mod library_http;
+#[path = "jvm/library_services.rs"]
+mod library_services;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;
@@ -66,7 +68,7 @@ mod pan;
 mod quiet;
 #[path = "jvm/steps.rs"]
 mod steps;
-use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
+use steps::{TempDir, collect_files, native_event_tags, repo_root, run_checked};
 #[cfg(exact_window_requests)]
 #[path = "jvm/window_requests.rs"]
 mod window_requests;
@@ -252,9 +254,11 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
     let surface_classes = stage.0.join("surface-classes");
-    assert!(!full_classes
-        .join("exact/android/QueryFolders.class")
-        .exists());
+    assert!(
+        !full_classes
+            .join("exact/android/QueryFolders.class")
+            .exists()
+    );
     let mut surfaces = full_kt
         .iter()
         .filter(|file| {
@@ -653,9 +657,11 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let controller =
         fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
-    assert!(!controller
-        .windows(b"motionTracks".len())
-        .any(|w| w == b"motionTracks"));
+    assert!(
+        !controller
+            .windows(b"motionTracks".len())
+            .any(|w| w == b"motionTracks")
+    );
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));
@@ -1208,7 +1214,10 @@ object PlainStubParityTest {
     ])
     .unwrap();
     let stub_video_stdout = run_checked(
-        jdk.command("java").arg("-cp").arg(&stub_video_run_cp).arg("exact.android.VideoCanvasTest"),
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&stub_video_run_cp)
+            .arg("exact.android.VideoCanvasTest"),
         "java VideoCanvasTest (plain-video stub variant with ExactNativeViewHostStubKt.class deleted)",
     );
     assert!(

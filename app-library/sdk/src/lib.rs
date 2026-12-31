@@ -2,26 +2,39 @@
 //!
 //! Each call is a future on the library's one thread. A turn runs the futures that can go on, and
 //! ends when none can.
+pub mod background;
+mod blocking;
+pub mod files;
 pub mod http;
 #[doc(hidden)]
 pub mod join;
 pub mod json;
+pub mod life;
+mod random;
 mod runtime;
+pub mod secrets;
 pub mod slab;
 mod spawn;
 mod state;
 mod table;
+mod time;
 mod timeout;
 mod value;
 
+pub use blocking::blocking;
 pub use exact_library_abi as abi;
 pub use join::join_all;
+pub use life::life;
+pub use random::{random_array, random_bytes};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::thread;
 pub use slab::{Row, Rows};
 pub use spawn::spawn;
 pub use state::State;
 pub use table::{Table, TableBuilder, TableEditor};
+pub use time::{
+    Elapsed, Instant, Interval, Sleep, interval, now, now_duration, now_ms, sleep, timeout,
+};
 
 use std::fmt;
 
@@ -151,10 +164,10 @@ macro_rules! export {
 pub mod __private {
     #[cfg(target_arch = "wasm32")]
     pub use crate::runtime::wasm;
-    pub use crate::runtime::{library, Function};
+    pub use crate::runtime::{Function, library};
     pub use crate::table::{AnswerTable, RawKept, RawTable};
     pub use crate::value::{ContractValue, Value};
-    use crate::{abi, Error};
+    use crate::{Error, abi};
     use std::{future::Future, pin::Pin, rc::Rc};
 
     pub enum Answer {
@@ -172,7 +185,7 @@ pub mod __private {
 
     pub trait App: Default + 'static {
         fn call(self: Rc<Self>, source: &str, args: Vec<Value>, tables: Vec<RawTable>)
-            -> Answering;
+        -> Answering;
     }
 
     #[derive(Default)]

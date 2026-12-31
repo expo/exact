@@ -145,7 +145,7 @@ impl Files {
             }
             Ok(Some(batch)) => {
                 // A change handler can send the bytes in this very turn.
-                #[cfg(feature = "script-http")]
+                #[cfg(any(feature = "script-http", feature = "provider-images"))]
                 for (path, span) in &batch.entries {
                     host.register_file(path, &batch.copy, span.clone());
                 }

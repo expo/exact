@@ -276,12 +276,54 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
+    let (source, flags) = parity_source("checkEditorLines()");
+    let run = |source: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let (main, bin) = (tmp.path().join("main.swift"), tmp.path().join("main"));
+        std::fs::write(&main, source).unwrap();
+        let mut compile = std::process::Command::new("xcrun");
+        compile.arg("swiftc").arg(&main).arg("-o").arg(&bin);
+        assert!(compile.args(&flags).status().unwrap().success());
+        let output = std::process::Command::new(&bin).output().unwrap();
+        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), errors)
+    };
+    let (passed, errors) = run(&source);
+    assert!(passed, "{errors}");
+    for (find, replace) in [
+        (
+            "guard box != own else { continue }",
+            "guard box != own, row.length == text.length else { continue }",
+        ),
+        (
+            "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
+            "text.length : text.length",
+        ),
+    ] {
+        assert_eq!(source.matches(find).count(), 1, "{find}");
+        let (passed, errors) = run(&source.replace(find, replace));
+        assert!(
+            !passed && errors.contains("wrapped editor of"),
+            "{find}: {errors}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn appkit_refreshes_a_named_surface_on_contrast_change() {
     layer_parity("checkContrastChange()");
 }
 
 #[cfg(target_os = "macos")]
 fn layer_parity(check: &str) {
+    let (source, flags) = parity_source(check);
+    run_swift_flags(&source, None, &flags);
+}
+
+#[cfg(target_os = "macos")]
+fn parity_source(check: &str) -> (String, Vec<String>) {
     let plan = contract::compile(
         r#"component App:
   view:
@@ -344,7 +386,7 @@ fn layer_parity(check: &str) {
     .join("\n");
     let mut flags = exact_macos::build::swift_defines(&selected);
     flags.push(concat!(env!("CARGO_MANIFEST_DIR"), "/swift/InlineRuns.swift").into());
-    run_swift_flags(&source, None, &flags);
+    (source, flags)
 }
 
 #[cfg(target_os = "macos")]
@@ -746,6 +788,7 @@ fn image_extension_links_only_for_authored_edges() {
         " -exact-safe-area-extend=\"top start\"",
         " -exact-symbol-variable-value-mode=\"draw\"",
         " -exact-symbol-color-rendering-mode=\"gradient\"",
+        " -exact-symbol-color-rendering-mode=\"preferred\"",
         " -exact-symbol-scale=\"small\"",
     ] {
         let plan = contract::compile(&format!(
@@ -762,6 +805,10 @@ fn image_extension_links_only_for_authored_edges() {
         assert_eq!(
             swift.contains("SymbolConfig(variableValueMode:"),
             attribute.contains("-mode")
+        );
+        assert_eq!(
+            swift.contains("NSTintConfiguration(preferredColor:"),
+            attribute.contains("preferred")
         );
         assert_eq!(
             swift.contains("func scaledSymbol("),

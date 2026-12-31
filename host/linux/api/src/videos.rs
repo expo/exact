@@ -217,10 +217,11 @@ pub struct Room {
     pub cover: bool,
 }
 
-/// The longest master playlist that the host reads. A longer one keeps the ordinary start.
+/// The longest master playlist that a host reads. A longer one keeps the ordinary start.
 pub const LIMIT: usize = 128 << 10;
 
-/// The `BANDWIDTH` of the largest rendition that fits, or of the smallest if none does.
+/// The `BANDWIDTH` of the largest rendition that fits, or of the smallest if none does. Windows
+/// knows a rendition by it.
 pub fn best(master: &str, room: Room) -> Option<u32> {
     let (width, height) = room.size;
     if width == 0 || height == 0 {
@@ -244,7 +245,7 @@ pub fn best(master: &str, room: Room) -> Option<u32> {
 }
 
 /// A value of an attribute list. A quoted value can hold commas.
-fn attribute<'a>(list: &'a str, name: &str) -> Option<&'a str> {
+pub fn attribute<'a>(list: &'a str, name: &str) -> Option<&'a str> {
     let mut quoted = false;
     let mut fields = list.split(move |c| {
         quoted ^= c == '"';

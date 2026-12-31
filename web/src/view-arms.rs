@@ -401,7 +401,7 @@ pub(super) fn emit(
             };
             let parent_key = choose(
                 joined && plan.facts.parent_keys.borrow().contains(&row),
-                "items.parentKey=parentKey;",
+                "items.parent=parentKey;",
                 "",
             );
             let arm = arm.as_deref().unwrap_or("[]");

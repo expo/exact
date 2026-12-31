@@ -365,6 +365,12 @@ fn on_desktop(host: AdmissionHost, links: &crate::Links) -> bool {
             || host == AdmissionHost::Portable && links.windows_display())
 }
 
+/// Whether a list can keep the rows that it names mounted outside its window.
+fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
+    cfg!(exact_list_pins)
+        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || on_desktop(host, links))
+}
+
 /// Whether this build can window a horizontal list.
 pub const ACROSS: bool = exact_list_index::GAPS;
 
@@ -995,7 +1001,7 @@ pub(super) fn inspect<const SELECT: u32>(
     let list = n.node_type == NodeType::List as u8;
     let virtualized = list && enabled(p, id);
     if virtualized
-        && (!cfg!(exact_list_pins) || !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && !has_pins(host, &links)
         && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted))
     {
         count("list.keep-mounted".into(), AdmissionSite::Node(id));

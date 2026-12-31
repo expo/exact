@@ -196,6 +196,113 @@ fn a_terminal_key_says_where_the_focus_is_what_came_before_and_which_locks_are_o
     );
 }
 
+#[cfg(exact_lazy_keys)]
+#[test]
+fn key_delivery_matches_a_fresh_scan_after_edits() {
+    use exact_engine_api::{Answered, Question};
+
+    fn find(engine: &mut CoreEngine, id: &str) -> u32 {
+        match engine.sync(Question::Find { test_id: id.into() }) {
+            Ok(Answered::Node(Some(n))) => n,
+            other => panic!("{id}: {other:?}"),
+        }
+    }
+
+    let mut plain = open_terminal("component App:\n  view:\n    text \"Hello\"\n");
+    assert_eq!(plain.dispatch_terminal_key(None, None, "a"), Ok(false));
+    assert!(plain.view.sites.key_rules.get().is_none());
+
+    for depth in 0..4 {
+        let mut source = String::from(
+            r#"component App:
+  state log = ""
+  state rows: string[4] = ["a", "b"]
+  state divisor = 0
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = log + at
+    if k == at:
+      stopPropagation()
+  action leaf(at: string, k: string, detail: KeyboardEvent):
+    log = log + at
+    if k == "insert":
+      rows = ["a", "c", "b"]
+    if k == "move":
+      rows = ["b", "a", "c"]
+    if k == "remove":
+      rows = ["b", "a"]
+    if k == "open":
+      showModal("ask")
+    if k == "refuse":
+      rows = ["b"]
+      divisor = 1 / divisor
+  view:
+    column keydown=hear("P") keycapture=hear("C"):
+      text log
+      dialog id="ask" testId="ask" aria-label="Ask" keydown=hear("D"):
+        button "Yes" testId="yes" keydown=leaf("Y")
+"#,
+        );
+        let mut indent = "      ".to_string();
+        for i in 0..depth {
+            source.push_str(&format!(
+                "{indent}column keycapture=hear(\"in{i}\") keydown=hear(\"out{i}\"):\n"
+            ));
+            indent.push_str("  ");
+        }
+        source.push_str(&format!(
+            "{indent}for row in rows key=row:\n{indent}  button row testId=row keydown=leaf(row)\n"
+        ));
+        if depth % 2 == 1 {
+            source = source.replace(r#"["a", "c", "b"]"#, r#"["c", "a", "b"]"#);
+        }
+        let mut cached = open_terminal(&source);
+        assert!(cached.view.sites.key_rules.get().is_none());
+        let mut scan = open_terminal(&source);
+        for (id, key, modal) in [
+            ("a", "insert", false),
+            ("c", "move", false),
+            ("b", "in0", false),
+            ("a", "out0", false),
+            ("c", "remove", false),
+            ("b", "refuse", false),
+            ("a", "open", false),
+            ("a", "behind", true),
+            ("yes", "inside", true),
+            ("yes", "reload", true),
+        ] {
+            if key == "reload" {
+                let plan =
+                    contract::compile(&source.replace(", detail: KeyboardEvent", "")).unwrap();
+                for engine in [&mut cached, &mut scan] {
+                    let (next, _, report) = engine
+                        .reload_terminal_plan(plan.clone(), 2, &[], Default::default())
+                        .unwrap();
+                    assert!(report.carried_slots.iter().any(|s| s == "log"));
+                    *engine = next;
+                }
+            }
+            // The reference classifies every declaration again, even on a retained row.
+            scan.view.sites.key_rules = Box::new(exact_core_plan::bubbling_keys(&scan.plan)).into();
+            for engine in [&mut cached, &mut scan] {
+                let node = find(engine, id);
+                let dialog = modal.then(|| find(engine, "ask"));
+                let heard = engine.dispatch_terminal_key(Some(node), dialog, key);
+                if key == "refuse" {
+                    heard.unwrap_err();
+                } else {
+                    assert_eq!(heard, Ok(true), "{depth} {id} {key}");
+                }
+            }
+            assert_eq!(
+                cached.slot_by_name("log"),
+                scan.slot_by_name("log"),
+                "{depth} {id} {key}"
+            );
+            assert!(cached.view.sites.key_rules.get().is_some());
+        }
+    }
+}
+
 /// The rule of `bubbling_keys`: an action that reads the event lets the key go on, and one that
 /// takes only its name keeps it.
 #[test]

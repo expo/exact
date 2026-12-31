@@ -37,8 +37,8 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, check_vulkan, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
-    PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
+    check_cleartext, check_vulkan, component_tree, library_background_tree, rtl_locale, rtl_tree,
+    television_tree, xml_file, PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 pub(crate) use options::{app_config, app_manifest, resolve_expectations, HybridExpectation};
 pub use options::{minimum_sdk, parse_verify_hybrid_args, HybridVerifyOptions};
@@ -383,7 +383,7 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
             .transpose()?;
         let mut cmd = crate::build::cargo(workspace, self.sdk);
         world.verify_command(&mut cmd, &path, assets.as_deref());
-        run(&mut cmd, "verify Vulkan shader bundle and SPIR-V modules").map(drop)
+        run(&mut cmd, "verify the game shader bundle").map(drop)
     }
 }
 
@@ -608,6 +608,13 @@ fn verify_folder(
         (Some(manifest), Some(app)) => manifest.assets(app, "android")?,
         _ => Default::default(),
     };
+    let allow_app_code_assets = match (&expected.manifest, &options.app_dir) {
+        (Some(manifest), Some(app)) => {
+            crate::app_code::present(app)
+                && exact_library_build::services_need(app, &manifest.json).files
+        }
+        _ => false,
+    };
     let mut entries = HashMap::with_capacity(dir.count);
     let mut contents = HashMap::new();
     let mut core_entries = 0usize;
@@ -625,6 +632,11 @@ fn verify_folder(
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
     let mut library_assets = BTreeMap::new();
+    let fallback = expected
+        .world
+        .as_ref()
+        .is_some_and(|w| w.spec.gles_fallback);
+    let mut gles_entry = None;
     let mut shader_entry = None;
     let mut asset_entry = None;
     // Keep real paths in the signed content index. The host checks use one set of keys per ABI.
@@ -799,7 +811,9 @@ fn verify_folder(
             name if name.starts_with("assets/")
                 && (name.ends_with(".shaders") || name.ends_with(".assets")) =>
             {
-                let (kind, ext, slot) = if name.ends_with(".shaders") {
+                let (kind, ext, slot) = if fallback && name.ends_with(".gles.shaders") {
+                    ("OpenGL ES shader", "gles.shaders", &mut gles_entry)
+                } else if name.ends_with(".shaders") {
                     ("shader", "shaders", &mut shader_entry)
                 } else {
                     ("asset", "assets", &mut asset_entry)
@@ -816,6 +830,13 @@ fn verify_folder(
             }
             name if name.starts_with("assets/") && !assets::is_host_asset(name) => {
                 library_assets.insert(name, item);
+                sizes.resources += len;
+                continue;
+            }
+            name if allow_app_code_assets
+                && name.starts_with(BUNDLED_ASSET_PREFIX)
+                && !name.contains("..") =>
+            {
                 sizes.resources += len;
                 continue;
             }
@@ -929,9 +950,10 @@ fn verify_folder(
         reject_if!(recorded.is_empty() || !ids.eq(recorded) || release.target != Target::Android =>
             "{MODULES} disagrees with the linked Android providers");
         if let Some(app) = options.app_dir.as_deref() {
-            let expected = native_views::push::record(app, &decoded_plan)?;
-            reject_if!(expected.as_deref() != Some(bytes) =>
-                "{MODULES} disagrees with current Android provider inputs");
+            let now = native_views::push::record(app, &decoded_plan)?;
+            reject_if!(now.as_deref() != Some(bytes) =>
+                "{} changed while the app was built. Build again, and edit its files after the build has ended",
+                native_views::push::changed(&release, now.as_deref()));
         }
         routes = release.protocol_routes;
     } else {
@@ -1260,6 +1282,14 @@ fn verify_folder(
         tools
             .verify_shader_bundle(source, shader_name, shader_bytes, asset_entry)
             .map_err(|e| format!("{package}: {e}"))?;
+        if fallback {
+            let (name, bytes) = gles_entry
+                .ok_or_else(|| format!("{package} is missing assets/{world}.gles.shaders"))?;
+            game::shader_bundle(name, bytes).map_err(|e| format!("{package}: {e}"))?;
+            tools
+                .verify_shader_bundle(source, name, bytes, asset_entry)
+                .map_err(|e| format!("{package} OpenGL ES: {e}"))?;
+        }
     } else if let Some(leaked) = [WORLD_SURFACE_CLASS, WORLD_GLYPHS_CLASS]
         .into_iter()
         .find(|class| !surfaces && defined(class))
@@ -1293,7 +1323,10 @@ fn verify_folder(
     check_cleartext(&tree, expected.allow_cleartext)?;
     if draws {
         // An app whose library draws only shaders runs without Vulkan too.
-        check_vulkan(&tree, expected.world.is_some() || expected.surfaces)?;
+        check_vulkan(
+            &tree,
+            (expected.world.is_some() && !fallback) || expected.surfaces,
+        )?;
     }
     manifest::check_languages(
         &decoded_plan,
@@ -1374,6 +1407,18 @@ fn verify_folder(
         "PlaybackService in DEX disagrees with the background playback of the plan. Rebuild the APK.");
     let tree = if playback {
         playback_tree(&tree)?
+    } else {
+        tree
+    };
+    let lib_bg = dex_classes.contains("exact.android.LibraryBackgroundService");
+    if let (Some(manifest), Some(app)) = (&expected.manifest, &options.app_dir) {
+        let expected_bg = crate::app_code::present(app)
+            && exact_library_build::services_need(app, &manifest.json).background;
+        reject_if!(lib_bg != expected_bg =>
+            "LibraryBackgroundService in DEX disagrees with compiled app-code background tasks. Rebuild the APK.");
+    }
+    let tree = if lib_bg {
+        library_background_tree(&tree)?
     } else {
         tree
     };

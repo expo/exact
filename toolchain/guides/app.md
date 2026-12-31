@@ -212,6 +212,11 @@ exact keys config.json --out ../private/notes
 cp ../private/notes/delivery.json ../my-app/delivery.json
 ```
 
+For a static origin without a daily signing job, add `--signed-head` to
+`exact keys` when creating the root. This lets the origin serve the same
+signed release for up to 30 days. Creating new keys does not change the
+root trusted by installed apps.
+
 Only `delivery.json` goes into the app. It contains the signed public
 root, valid for 90 days. Keep `root.pk8` offline. Transfer the
 `release` directory privately to one signing machine and preserve its
@@ -234,10 +239,15 @@ exact sign next/manifest.json --keys ../private/notes/release \
   --sequence 2 --commit "$revision"
 ```
 
-The signer checks the exact manifest bytes, signs targets and a timestamp
-valid for up to 24 hours, verifies the result against the build and
-writes `next/update.json` beside the manifest. It refuses to overwrite a
-file. If writing fails after reserving a sequence, use a higher one.
+Both `exact sign` and `exact push macos` follow the bundled root. By default,
+the signer signs targets and a timestamp for up to 24 hours. With a
+`--signed-head` root, it signs only targets for up to 30 days. The release
+expires no later than the root.
+
+The signer checks the manifest bytes, verifies the signed result against
+the build and writes `next/update.json` beside the manifest. It refuses
+to overwrite a file. If writing fails after reserving a sequence, use a
+higher one.
 Keep the private keys and sequence file together on the signing machine.
 Stage the update to check its blobs and compatibility before publishing.
 
