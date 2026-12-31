@@ -95,10 +95,12 @@ fn native_video_checks_every_unsupported_binding() {
 }
 
 #[test]
-fn a_video_can_float_on_home_only_on_mobile() {
+fn a_video_can_float_by_itself_everywhere_but_on_macos() {
     let home = "canStartPictureInPictureAutomaticallyFromInline=true";
-    let android = check("android", &[home]);
-    assert_eq!(android.exit_code, 0, "{:?}", android.findings);
+    for host in ["android", "web"] {
+        let out = check(host, &[home]);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
     for (host, reason) in [("ios", "backgroundModes"), ("macos", "no automatic entry")] {
         let out = check(host, &[home]);
         assert_eq!(out.exit_code, 1, "{:?}", out.findings);
@@ -534,7 +536,9 @@ fn a_linux_window_that_plays_no_video_names_what_is_left() {
 
 #[test]
 fn web_video_checks_player_options_and_keeps_browser_attributes() {
-    refused("web", PLAYER);
+    let mut player = PLAYER.to_vec();
+    player.retain(|option| !option.starts_with("canStartPicture"));
+    refused("web", &player);
     let out = check("web", BROWSER);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }

@@ -747,7 +747,7 @@ than the beta still needs that reason answered.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
   The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android and Linux apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
-  The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
+  The owner released automatic picture in picture for inline video on the web, in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

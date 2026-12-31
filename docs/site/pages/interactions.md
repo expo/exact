@@ -3213,7 +3213,7 @@ component App:
         text `${sent}`
 ```
 
-The second button does the opposite. It fills its row, so the empty space between its two texts takes the press too. For a capsule, set `border-radius` to half the shorter side. Linux refuses `box-shadow`, and so does Windows without the [uniform renderer](platforms/windows.md#before-you-ship). Leave it out there.
+The second button does the opposite. It fills its row, so the empty space between its two texts takes the press too. For a capsule, set `border-radius` to half the shorter side. Linux and Windows refuse `box-shadow` unless the app uses the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Without that renderer, leave the shadow out on those two hosts.
 
 ### Track one hold
 

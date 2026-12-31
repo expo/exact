@@ -1057,4 +1057,6 @@ mod tests {
     }
 }
 
+#[cfg(apple_locale)]
+pub(crate) mod locale;
 exact_plan::link_ibex_url! { pub(crate) mod url; }
