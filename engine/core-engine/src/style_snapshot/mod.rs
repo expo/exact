@@ -555,10 +555,15 @@ impl Scope for DevScope<'_> {
             return index.steps(code).ok();
         }
         if std::ptr::eq(self.plan, index.plan.as_ref()) {
-            return index.derive_steps(id as usize);
+            return match id & exact_core_eval::FUNCTION {
+                0 => index.derive_steps(id as usize),
+                _ => index
+                    .steps(exact_core_eval::executable_code(self.plan, id)?)
+                    .ok(),
+            };
         }
         // A selection program can extend the mounted plan's bytecode pool.
-        let body = self.plan.derives.get(id as usize)?.body;
+        let body = exact_core_eval::executable_code(self.plan, id)?;
         exact_core_eval::lower(&self.plan.code_at(body))
             .ok()
             .map(Into::into)

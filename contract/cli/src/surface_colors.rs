@@ -20,8 +20,11 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
                 continue;
             };
             let name = plan.str(plan.surface_arg(arg).name);
-            let message = if !matches!(target, "web" | "android" | "ios" | "macos" | "linux") {
-                format!("`{name}=color(…)` passes a colour to a surface, which {target} does not do yet. The web, Android, iOS, macOS and Linux do. For {target}, keep the colours in the surface and pass a number or a boolean that says which to draw")
+            let message = if !matches!(
+                target,
+                "web" | "android" | "ios" | "macos" | "linux" | "windows"
+            ) {
+                format!("`{name}=color(…)` passes a colour to a surface, which {target} does not do yet. The web, Android, iOS, macOS, Linux and Windows do. For {target}, keep the colours in the surface and pass a number or a boolean that says which to draw")
             } else if target != "web" && reads_the_host(plan, text) {
                 format!("`{name}=color(\"{text}\")` names a token with a `-exact-platform-color()`, which only a surface on the web gets. For {target}, name a token whose colours the design writes, or a colour role")
             } else {

@@ -163,15 +163,21 @@ unsafe fn present(
         Request::Files(FileDialog { dialog, sender }) => {
             if IsIconic(hwnd) == 0 && GetForegroundWindow() == hwnd {
                 let window = targets.clone();
-                dialog.show(
-                    |title, filters, multiple| {
-                        crate::choose::select(title, filters, multiple, |picker| {
-                            picker.Show(Some(windows::Win32::Foundation::HWND(hwnd)))
-                        })
-                        .map_err(std::io::Error::other)
-                    },
-                    move || engine::tick(&window, &sender),
+                let choose = |title: &str, filters: &[(&str, &str)], multiple| {
+                    crate::choose::select(title, filters, multiple, |picker| {
+                        picker.Show(Some(windows::Win32::Foundation::HWND(hwnd)))
+                    })
+                    .map_err(std::io::Error::other)
+                };
+                let wake = move || engine::tick(&window, &sender);
+                #[cfg(feature = "copy-text")]
+                dialog.show_with_press(
+                    choose,
+                    || in_foreground(hwnd).then(|| targets.copies.lock().unwrap().interval()),
+                    wake,
                 );
+                #[cfg(not(feature = "copy-text"))]
+                dialog.show(choose, wake);
             }
             return None;
         }

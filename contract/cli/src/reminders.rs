@@ -158,7 +158,7 @@ fn is_time(text: &str) -> bool {
 pub(super) fn written<'a>(options: &'a [Expr], option: &str) -> Option<&'a Expr> {
     options.iter().find_map(|arg| match arg {
         Expr::NamedArg(name, value, _) if name == option => match &**value {
-            Expr::Some(value, _) => Some(&**value),
+            Expr::Call(name, args, _) if name == contract_types::BUILTIN_SOME => args.first(),
             _ => None,
         },
         _ => None,

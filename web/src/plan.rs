@@ -342,6 +342,7 @@ pub(crate) struct Facts {
     pub(crate) inline_finite_conditions_seed: Cell<bool>,
     pub(crate) shapes: OnceCell<crate::shapes::Shapes>,
     pub(crate) live_rows: RefCell<crate::projection::nodes::LiveRows>,
+    pub(crate) shares_list_budget: OnceCell<bool>,
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
@@ -351,6 +352,7 @@ pub(crate) struct Facts {
     /// Lists whose lowered keys or rows read a position.
     pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
+    pub(crate) kept_site: Cell<bool>,
     /// Fields read from each enclosing row. A whole-row read records None.
     pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
     pub(crate) route_inputs: BTreeSet<usize>,
@@ -710,7 +712,7 @@ view_worker_delta! {
         visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
         transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
         range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
-        cache_journal, command_key, scalar_decoder, array_decoder;
+        cache_journal, command_key, scalar_decoder, array_decoder, kept_site;
     maps:
         compared_rows: BTreeMap<usize, Vec<usize>>,
         display_rows: BTreeSet<usize>,
