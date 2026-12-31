@@ -100,7 +100,11 @@ mod tests {
     #[test]
     fn fragment_offsets_count_utf8_bytes() {
         let fragment = "<b>Thé 🍵</b>";
-        let data = html_format(fragment);
+        let data = html_format(fragment, fragment.len()).unwrap();
+        assert_eq!(
+            html_format(fragment, fragment.len() - 1),
+            Err("PAYLOAD_TOO_LARGE")
+        );
         let offset = |key: &str| -> usize {
             data.lines()
                 .find_map(|line| line.strip_prefix(key))
@@ -118,6 +122,21 @@ mod tests {
     }
 
     #[test]
+    fn capped_read_distinguishes_an_extra_pair_from_a_lone_surrogate() {
+        const N: usize = 8;
+        for prefix in ["\r\n".repeat(N - 1) + "a", "\r\n".repeat(N)] {
+            let units = (prefix + "🍵\0").encode_utf16().collect::<Vec<_>>();
+            assert_eq!(
+                decode(&units[..units.len().min(read_units(N))], true, N),
+                Err("PAYLOAD_TOO_LARGE")
+            );
+        }
+        let mut units = "\r\n".repeat(N).encode_utf16().collect::<Vec<_>>();
+        units.extend([0xd800, 0]);
+        assert_eq!(decode(&units, true, N), Err("INVALID_TEXT"));
+    }
+
+    #[test]
     fn paste_requires_terminated_utf16_and_counts_utf8_bytes() {
         assert_eq!(decode(&[], true, 4), Err("UNAVAILABLE"));
         assert_eq!(decode(&[0xd800, 0], true, 4), Err("INVALID_TEXT"));
@@ -130,12 +149,20 @@ mod tests {
     }
 }
 
+#[cfg(any(feature = "clipboard-read-text", test))]
+pub(crate) fn read_units(limit: usize) -> usize {
+    // Each LF can take two units. Keep the next surrogate pair whole.
+    2 * limit + 2
+}
+
 #[cfg(any(feature = "clipboard-paste", test))]
 pub(crate) fn decode(data: &[u16], multiline: bool, limit: usize) -> Result<String, &'static str> {
     if data.is_empty() {
         return Err("UNAVAILABLE");
     }
-    let mut text = String::new();
+    let content = &data[..data.iter().position(|&u| u == 0).unwrap_or(data.len())];
+    let wide = content.iter().filter(|&&u| u >= 128).count();
+    let mut text = String::with_capacity(limit.min(content.len() + 2 * wide));
     let mut cr = false;
     for ch in char::decode_utf16(data.iter().copied()) {
         let ch = ch.map_err(|_| "INVALID_TEXT")?;
@@ -157,7 +184,10 @@ pub(crate) fn decode(data: &[u16], multiline: bool, limit: usize) -> Result<Stri
 }
 
 #[cfg(any(feature = "clipboard-rich", test))]
-pub(crate) fn html_format(fragment: &str) -> String {
+pub(crate) fn html_format(fragment: &str, limit: usize) -> Result<String, &'static str> {
+    if fragment.len() > limit {
+        return Err("PAYLOAD_TOO_LARGE");
+    }
     const BEFORE: &str = "<html><body><!--StartFragment-->";
     const AFTER: &str = "<!--EndFragment--></body></html>";
     let header = |start: usize| {
@@ -167,7 +197,7 @@ pub(crate) fn html_format(fragment: &str) -> String {
         format!("Version:1.0\r\nStartHTML:{start:010}\r\nEndHTML:{end:010}\r\nStartFragment:{first:010}\r\nEndFragment:{last:010}\r\n")
     };
     let header = header(header(0).len());
-    format!("{header}{BEFORE}{fragment}{AFTER}\0")
+    Ok(format!("{header}{BEFORE}{fragment}{AFTER}\0"))
 }
 
 #[cfg(any(

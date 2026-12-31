@@ -551,7 +551,7 @@ impl ClipboardService {
                     return Ok(None);
                 }
                 let block = HGLOBAL(GetClipboardData(TEXT).map_err(|_| UNAVAILABLE)?.0);
-                let size = (GlobalSize(block) / 2).min(MAX_READ_BYTES * 2 + 1);
+                let size = (GlobalSize(block) / 2).min(data::read_units(MAX_READ_BYTES));
                 locked(block, |data| {
                     let units = std::slice::from_raw_parts(data, size);
                     Ok(data::decode(units, true, MAX_READ_BYTES))
@@ -584,21 +584,24 @@ impl ClipboardService {
         }
         let field = |name| args.get(name).and_then(Json::as_str);
         let link = operation == exact_core_plan::clipboard_identity::WRITE_URL;
-        let (html, text, reply) = if link {
+        let (html, text) = if link {
             let url = field("url").unwrap_or_default();
             (
                 exact_pkg_clipboard::link_html(url, field("title"))?,
                 url.to_owned(),
-                Json::Null,
             )
         } else {
             let (html, text) =
                 exact_pkg_clipboard::rich_html(field("html").unwrap_or_default(), field("text"))
                     .map_err(|e| e.code())?;
-            (Some(html.clone()), text, html.into())
+            (Some(html), text)
         };
         let chunks = std::iter::once(text.as_str());
         let size = data::unicode_size(chunks.clone())?;
+        let formatted = html
+            .as_deref()
+            .map(|fragment| data::html_format(fragment, exact_pkg_clipboard::MAX_CLIPBOARD_BYTES))
+            .transpose()?;
         let register = |name| {
             let format = unsafe { RegisterClipboardFormatW(name) };
             if format == 0 {
@@ -615,8 +618,7 @@ impl ClipboardService {
                     unicode_block(chunks.clone(), size)?,
                 ));
             }
-            if let Some(html) = html {
-                let bytes = data::html_format(&html);
+            if let Some(bytes) = formatted {
                 let block = unsafe {
                     let block = Owned::new(GlobalAlloc(GMEM_MOVEABLE, bytes.len())?);
                     locked(*block, |data| {
@@ -634,25 +636,32 @@ impl ClipboardService {
                     && sequence == unsafe { GetClipboardSequenceNumber() }
             })
         };
-        copy().map_err(|e| e.to_string())?;
-        Ok(reply)
+        copy().map_err(|e| {
+            if e.code() == ERROR_CANCELLED.to_hresult() {
+                format!("{operation} cancelled because the active window or clipboard changed")
+            } else {
+                e.to_string()
+            }
+        })?;
+        Ok(if link { Json::Null } else { html.into() })
     }
 }
+
+#[cfg(feature = "clipboard-kinds")]
+#[path = "clipboard_listener.rs"]
+mod listener;
 
 #[cfg(feature = "clipboard-kinds")]
 pub mod kinds {
     use crate::modules::{Json, Sender};
     use windows::core::w;
     use windows::Win32::{
-        Foundation::*,
         System::{
             DataExchange::*,
             Ole::{CF_BITMAP, CF_DIB, CF_DIBV5, CF_HDROP},
         },
         UI::WindowsAndMessaging::*,
     };
-
-    const TITLE: windows::core::PCWSTR = w!("ExactClipboardKinds");
 
     pub fn snapshot() -> Json {
         let has = |format| format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok();
@@ -678,18 +687,7 @@ pub mod kinds {
         })
     }
 
-    // Wake each subscription in this process after a background copy.
-    pub(crate) unsafe fn activated() {
-        let mut previous = None;
-        while let Ok(hwnd) = FindWindowExW(Some(HWND_MESSAGE), previous, w!("STATIC"), TITLE) {
-            let mut pid = 0;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == std::process::id() {
-                let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            }
-            previous = Some(hwnd);
-        }
-    }
+    pub(crate) use super::listener::activated;
 
     pub(super) fn follow(sender: Sender<Json>) -> Result<Json, String> {
         std::thread::Builder::new()
@@ -703,42 +701,15 @@ pub mod kinds {
     }
 
     unsafe fn listen(sender: &Sender<Json>) -> windows::core::Result<()> {
-        let hwnd = CreateWindowExW(
-            Default::default(),
-            w!("STATIC"),
-            TITLE,
-            Default::default(),
-            0,
-            0,
-            0,
-            0,
-            Some(HWND_MESSAGE),
-            None,
-            None,
-            None,
-        )?;
-        AddClipboardFormatListener(hwnd)?;
-        let address = hwnd.0 as usize;
-        sender.on_close(move || {
-            let _ = PostMessageW(Some(HWND(address as _)), WM_NULL, WPARAM(0), LPARAM(0));
-        });
         let mut last = None;
-        let mut msg = MSG::default();
-        while !sender.closed() {
-            if matches!(msg.message, WM_NULL | WM_CLIPBOARDUPDATE) {
+        super::listener::listen(
+            |wake| sender.on_close(wake),
+            || sender.closed(),
+            |_| {
                 let active = crate::app_window().is_some_and(|app| GetForegroundWindow().0 == app);
-                if let Some(value) = super::data::changed(&mut last, active, snapshot) {
-                    if sender.send(value.clone()).is_err() {
-                        break;
-                    }
-                }
-            }
-            if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {
-                break;
-            }
-            DispatchMessageW(&msg);
-        }
-        RemoveClipboardFormatListener(hwnd)?;
-        DestroyWindow(hwnd)
+                super::data::changed(&mut last, active, snapshot)
+                    .is_none_or(|value| sender.send(value.clone()).is_ok())
+            },
+        )
     }
 }

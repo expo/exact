@@ -264,6 +264,8 @@ unsafe fn text_formats(window: HWND, service: &mut ClipboardService) -> Result<(
     use exact_windows_editor::{tsf::Store, AfterReplacement, Document, Field};
     clipboard::write(window, std::iter::once(""))?;
     assert!(service.read_text(window, || true).unwrap()["text"].is_null());
+    #[cfg(feature = "clipboard-kinds")]
+    assert_eq!(clipboard::kinds::snapshot()["text"], true);
     for active in [false, true] {
         let focus = Cell::new(active);
         let error = service
@@ -299,6 +301,12 @@ unsafe fn text_formats(window: HWND, service: &mut ClipboardService) -> Result<(
         ("text".into(), "Tea".into()),
     ]
     .into();
+    let live = Cell::new(true);
+    let error = service
+        .rich(window, "writeHtml", &fields, || live.replace(false))
+        .unwrap_err();
+    assert!(error.contains("active window"), "{error}");
+    assert_eq!(GetClipboardSequenceNumber(), before);
     assert_eq!(
         service.rich(window, "writeHtml", &fields, || true).unwrap(),
         html
@@ -365,5 +373,73 @@ unsafe fn text_formats(window: HWND, service: &mut ClipboardService) -> Result<(
     let _ = GlobalUnlock(block);
     CloseClipboard()?;
     assert_eq!(service.read_text(window, || true).unwrap()["text"], url);
+    let titled = [
+        ("url".into(), url.into()),
+        ("title".into(), "Thé & tea".into()),
+    ]
+    .into();
+    service.rich(window, "writeUrl", &titled, || true).unwrap();
+    assert_eq!(service.read_text(window, || true).unwrap()["text"], url);
+    OpenClipboard(Some(window))?;
+    let block = HGLOBAL(GetClipboardData(RegisterClipboardFormatW(w!("HTML Format")))?.0);
+    let data = std::ffi::CStr::from_ptr(GlobalLock(block).cast())
+        .to_str()
+        .unwrap();
+    assert!(
+        data.contains(&format!(r#"<a href="{url}">Thé &amp; tea</a>"#)),
+        "{data}"
+    );
+    let _ = GlobalUnlock(block);
+    CloseClipboard()?;
+    #[cfg(feature = "clipboard-kinds")]
+    notifications(window)?;
+    Ok(())
+}
+
+#[cfg(feature = "clipboard-kinds")]
+#[path = "../src/clipboard_listener.rs"]
+mod listener;
+
+#[cfg(feature = "clipboard-kinds")]
+unsafe fn notifications(window: HWND) -> Result<()> {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    };
+    use std::time::Duration;
+    let desktop = isolated::follow()?;
+    let (events, rx) = mpsc::channel();
+    let (ready, hook) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let closed = stop.clone();
+    let (done, finished) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        desktop()?;
+        let result = listener::listen(
+            |wake| ready.send(wake).unwrap(),
+            || closed.load(Ordering::Acquire),
+            |message| events.send(message).is_ok(),
+        );
+        done.send(()).unwrap();
+        result
+    });
+    let wait = Duration::from_secs(5);
+    let wake = hook.recv_timeout(wait).unwrap();
+    assert_eq!(rx.recv_timeout(wait).unwrap(), WM_NULL);
+    clipboard::write(window, std::iter::once("Tea"))?;
+    assert_eq!(rx.recv_timeout(wait).unwrap(), WM_CLIPBOARDUPDATE);
+    listener::activated();
+    assert_eq!(rx.recv_timeout(wait).unwrap(), WM_NULL);
+    stop.store(true, Ordering::Release);
+    wake();
+    finished.recv_timeout(wait).unwrap();
+    thread.join().unwrap()?;
+    assert!(FindWindowExW(
+        Some(HWND_MESSAGE),
+        None,
+        w!("STATIC"),
+        w!("ExactClipboardKinds")
+    )
+    .is_err());
     Ok(())
 }

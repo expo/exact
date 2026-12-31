@@ -454,10 +454,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         // iOS and macOS answer every call.
         _ => return None,
     };
-    let copy = match target {
-        "windows" => "copy the text with `copyText`",
-        _ => "copy the text with `writeText`",
-    };
+    let copy = "copy the text with `writeText`";
     let (hosts, instead) = match (operation, target) {
         (WRITE_URL, "linux" | "web" | "windows") | (CHANGES, "linux" | "windows") => return None,
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
