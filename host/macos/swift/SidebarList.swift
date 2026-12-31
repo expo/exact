@@ -52,8 +52,11 @@ import AppKit
     lists.removeAll()
   }
 
-  private func isCount(_ scene: Snapshot, _ id: UInt32) -> Bool {
-    guard let site: ExactSceneSite = scene.row(id, .site) else { return false }
+  private func filledCount(_ scene: Snapshot, _ id: UInt32, _ paint: ExactScenePaint?) -> Bool {
+    // A system colour stores its role above a zero alpha byte.
+    guard let paint, paint.background_light | paint.background_dark != 0,
+      let site: ExactSceneSite = scene.row(id, .site)
+    else { return false }
     return site.grouped_edges & (1 << 11) != 0 && site.grouped_edges & 256 == 0
   }
 
@@ -62,10 +65,7 @@ import AppKit
     guard let scene = host.snapshot else { return }
     for list in lists {
       let badges = scene.subtree([list]).filter { id in
-        guard isCount(scene, id), let paint: ExactScenePaint = scene.row(id, .paint) else {
-          return false
-        }
-        return paint.background_light & 255 != 0
+        filledCount(scene, id, scene.row(id, .paint))
       }
       if !badges.isEmpty { host.refreshAppearances(in: badges) }
     }
@@ -75,9 +75,7 @@ import AppKit
     _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ ink: inout (UInt32, UInt32)?,
     _ paint: inout ExactScenePaint?
   ) {
-    guard !host.isWindowKey, let fill = paint, fill.background_light & 255 != 0,
-      isCount(scene, id)
-    else { return }
+    guard !host.isWindowKey, filledCount(scene, id, paint) else { return }
     var parent = UInt32(exactly: scene.parent(id))
     while let node = parent {
       if let site: ExactSceneSite = scene.row(node, .site), site.grouped_edges & (1 << 13) != 0 {

@@ -124,15 +124,21 @@ extension ExactMacAppDelegate {
         check(name == "Deck \(i) 42", "count in \(String(describing: name))")
         let id = scene.children(link.nodeId).first { scene.text($0) == "42" }!
         let digits = host.views[id]!
+        digits.displayIfNeeded()
+        digits.layer?.displayIfNeeded()
         let bitmap = digits.bitmapImageRepForCachingDisplay(in: digits.bounds)!
         digits.cacheDisplay(in: digits.bounds, to: bitmap)
-        let pixel = bitmap.colorAt(x: 1, y: bitmap.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
-        check((pixel.alphaComponent > 0) == (i == 2), "count backing for row \(i) at \(pixel)")
-        if i == 2 {
-          check(
-            (pixel.redComponent > pixel.greenComponent + 0.3) == host.isWindowKey,
-            "badge colour \(pixel) for key window \(host.isWindowKey)")
+        // A glyph can reach either edge. Only the fill spans the whole middle of the pill.
+        let middle = (1..<(bitmap.pixelsWide - 1)).map {
+          bitmap.colorAt(x: $0, y: bitmap.pixelsHigh / 2)!.usingColorSpace(.sRGB)!
         }
+        let filled = middle.allSatisfy { $0.alphaComponent > 0 }
+        let red = middle.contains { $0.redComponent > $0.greenComponent + 0.3 }
+        let site: ExactSceneSite? = scene.row(id, .site)
+        let context =
+          "row \(i), key \(host.isWindowKey), edges \(site?.grouped_edges ?? 0), pixel \(middle[0])"
+        check(filled == (i == 2), "count backing for \(context)")
+        check(red == (i == 2 && host.isWindowKey), "count colour for \(context)")
       }
     }
     checkCounts()
