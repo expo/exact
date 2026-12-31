@@ -1390,3 +1390,49 @@ fn zoom_uses_the_ideal_content_size() {
         false,
     );
 }
+
+#[test]
+#[ignore = "zooms pages below and behind a sidebar toolbar in offscreen AppKit windows"]
+fn zoom_accounts_for_the_sidebar_toolbar() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"routes nav:
+  library "/" split Library minWidth=600 default=all:
+    all "/all" Document
+
+component App:
+  state cover = false
+  action toggle:
+    cover = !cover
+  view:
+    main viewport-fit=(cover ? "cover" : "auto") width="100%" height="100%":
+      outlet
+      button "Cover" testId="cover" press=toggle
+
+component Library:
+  view:
+    link "Draft" href="/all" target="draft"
+
+component Document:
+  view:
+    link "New" href="/all" target="_blank"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"SidebarZoom","id":"org.example.sidebarzoom"},
+        "host":{"macos":{"workerEngine":false,"window":{
+            "width":800,"height":500,"idealWidth":900,"idealHeight":700
+        }}}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-sidebar-zoom"),
+        "SidebarZoom",
+        include_str!("SidebarZoom.swift"),
+        false,
+    );
+}

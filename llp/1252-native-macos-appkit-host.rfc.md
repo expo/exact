@@ -3084,16 +3084,28 @@ minimum.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
 
-Set `idealWidth` and `idealHeight` together for Window → Zoom. After
-inheritance, both must meet the minimum. Link the command and
+Set `idealWidth` and `idealHeight` together for Window → Zoom. Named
+windows inherit each dimension from the main window. Both dimensions
+must meet the resulting minimum. Settings disables Zoom, so it inherits
+neither dimension and refuses an explicit ideal size. Unnamed windows
+keep the system standard frame.
+
+Link the command and
 [`windowWillUseStandardFrame`](https://developer.apple.com/documentation/appkit/nswindowdelegate/windowwillusestandardframe%28_%3Adefaultframe%3A%29)
-only for apps with an ideal size and the shared development host.
+only for the shared development host and apps that can open a window
+with an ideal size. Check the address and target on the same link.
+A computed target can open any named window. Omit unused ideal sizes
+from the bundle so the shared host offers the same menu as a release.
 On each Zoom, convert content to a frame with the window’s current toolbar.
+For a page beside a sidebar, add the same title bar allowance as for the
+minimum. A page in cover mode needs none.
 Keep the top left corner where possible and fit the frame inside the
 rectangle AppKit supplies for the current display. Return that rectangle
 unchanged for a window without an ideal size. AppKit keeps the user’s frame
 for the next Zoom. `menus::zoom_uses_the_ideal_content_size` checks both
 directions before and after resizing beyond the ideal width.
+`menus::zoom_accounts_for_the_sidebar_toolbar` measures the page below
+and behind the toolbar and checks named and unnamed windows.
 
 For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
 true. The main and named windows open with a hidden title and an empty unified

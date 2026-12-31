@@ -26,6 +26,7 @@ pub fn render_info_plist_with_fonts(
     config: &MacosAppConfig,
     has_bundled_fonts: bool,
 ) -> Result<String, String> {
+    config.validate()?;
     let mut titles = String::new();
     menu_titles(&mut titles, "ExactMenuTitles", &config.lang, config);
     render(config, has_bundled_fonts, &titles, &[])
@@ -37,7 +38,7 @@ fn menu_titles(xml: &mut String, key: &str, lang: &str, config: &MacosAppConfig)
     if !titles.is_empty() {
         writeln!(xml, "  <key>{}</key>\n  <dict>", xml_escape(key)).unwrap();
         for (name, title) in titles {
-            if *name != "Zoom" || config.has_ideal_size() {
+            if *name != "Zoom" || config.has_ideal_size(None) {
                 string_entry(xml, name, title);
             }
         }
@@ -126,12 +127,20 @@ pub(crate) fn render_plan_plist(
             string_entry(&mut menus, key, value);
         }
     }
-    match crate::menu_titles::languages(plan, &config.lang).as_slice() {
-        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang, config),
-        tables => localized_menu_titles(&mut menus, plan, tables, config),
-    }
     let mut config = config.clone();
     packages.list_service_types(&mut config.info_keys);
+    config.validate()?;
+    // A shared development host decides whether to offer Zoom from the bundle.
+    for (name, window) in &mut config.named_windows {
+        if !window.named_zoom(name, Some(plan)) {
+            window.ideal_width = None;
+            window.ideal_height = None;
+        }
+    }
+    match crate::menu_titles::languages(plan, &config.lang).as_slice() {
+        [lang] => menu_titles(&mut menus, "ExactMenuTitles", lang, &config),
+        tables => localized_menu_titles(&mut menus, plan, tables, &config),
+    }
     render(&config, has_bundled_fonts, &menus, languages)
 }
 
@@ -141,7 +150,6 @@ fn render(
     menus: &str,
     languages: &[String],
 ) -> Result<String, String> {
-    config.validate()?;
     let mut xml = String::from(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -409,5 +417,40 @@ fn menu_titles_keep_the_whole_table_name_for_language_matching() {
             xml.contains(&format!("<string>{title}</string>")),
             "{title}"
         );
+    }
+}
+
+#[test]
+fn only_an_app_that_can_open_the_named_window_offers_zoom() {
+    let config = MacosAppConfig::parse_json(
+        r#"{"lang":"ja","host":{"macos":{"window":{"named":{
+            "draft":{"idealWidth":720,"idealHeight":540}
+        }}}}}"#,
+        "sample",
+    )
+    .unwrap();
+    for (link, zoom) in [
+        (r#"text "Hello""#, false),
+        (r#"link "Other" href="/" target="other""#, false),
+        (
+            r#"link "Other" href="https://example.org" target="draft""#,
+            false,
+        ),
+        (r#"link "Draft" href="/" target="draft""#, true),
+        (
+            r#"link "New" href="/" target=(top(nav).name == "home" ? "draft" : "_blank")"#,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\"\n\ncomponent App:\n  view:\n    {link}\n"
+        ))
+        .unwrap();
+        let selected = crate::select::select_for_plan(&plan, &config, true);
+        let xml = render_plan_plist(&config, false, &plan, &Default::default(), None, false, &[])
+            .unwrap();
+        assert_eq!(selected.ideal_window_size, zoom, "{link}");
+        assert_eq!(xml.contains("<key>Zoom</key>"), zoom, "{link}");
+        assert_eq!(xml.contains("<key>idealWidth</key>"), zoom, "{link}");
     }
 }

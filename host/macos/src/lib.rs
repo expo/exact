@@ -105,6 +105,13 @@ fn window_background(value: &serde_json::Value) -> Result<[u32; 2], String> {
 }
 
 impl WindowConfig {
+    // Validation pairs the dimensions before the build writes them to the bundle.
+    fn named_zoom(&self, name: &str, plan: Option<&exact_plan::Plan>) -> bool {
+        self.ideal_width.is_some()
+            && plan
+                .is_none_or(|plan| exact_core_plan::native_tables::plan_links_to_window(plan, name))
+    }
+
     fn dimensions(&self) -> impl Iterator<Item = (&'static str, f64)> {
         [
             ("width", Some(self.width)),
@@ -273,9 +280,12 @@ fn enabled() -> bool {
 }
 
 impl MacosAppConfig {
-    fn has_ideal_size(&self) -> bool {
+    fn has_ideal_size(&self, plan: Option<&exact_plan::Plan>) -> bool {
         self.window.ideal_width.is_some()
-            || self.named_windows.values().any(|w| w.ideal_width.is_some())
+            || self
+                .named_windows
+                .iter()
+                .any(|(name, w)| w.named_zoom(name, plan))
     }
 
     fn uses_uniform(value: &serde_json::Value) -> bool {
@@ -471,6 +481,10 @@ impl MacosAppConfig {
                     reject_if!(!exact_core_plan::native_tables::appkit_window_name(name) || name.chars().any(char::is_control) =>
                         "{path} needs a valid named link target");
                     let mut sizes = *w;
+                    if name == "settings" {
+                        sizes.ideal_width = None;
+                        sizes.ideal_height = None;
+                    }
                     sizes.read_dimensions(entry, &path)?;
                     config.named_windows.insert(name.clone(), sizes);
                 }
@@ -589,6 +603,8 @@ impl MacosAppConfig {
                 "Declare host.macos.document extension {:?} only once.", document.extension);
         }
         for (name, sizes) in &self.named_windows {
+            reject_if!(name == "settings" && (sizes.ideal_width.is_some() || sizes.ideal_height.is_some()) =>
+                "Settings disables Zoom. Remove idealWidth and idealHeight from host.macos.window.named.settings.");
             sizes.validate_at(&format!("host.macos.window.named.{name}"))?;
         }
         self.window.validate()

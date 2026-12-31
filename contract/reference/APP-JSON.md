@@ -1566,7 +1566,7 @@ The dimensions in `host.macos.window` measure the content area in points. A stan
 
 - `width` and `height` set the main window's opening size. They default to 900 by 640.
 - `minWidth` and `minHeight` set the minimum size for the main window. They default to 320 by 240. A window opened by name, including Settings, uses the same values unless its entry in `named` sets its own `minWidth` or `minHeight`.
-- `idealWidth` and `idealHeight` set the size for **Window → Zoom**. Omit both to keep the system default. Zoom fits the window inside the current display’s visible area. Choose Zoom again to return to the previous size and position.
+- `idealWidth` and `idealHeight` set the size for **Window → Zoom** on the main window and named windows. Omit both to keep the system default. Unnamed windows always use the system default. Zoom fits the window inside the current display’s visible area. Choose Zoom again to return to the previous size and position.
 
 Each dimension must be positive. The minimum must fit both the opening size and any ideal size.
 
@@ -1592,7 +1592,9 @@ To give Settings its own content size, add this object under `host.macos.window`
 }
 ```
 
-Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. After inheritance, a named window must have both ideal dimensions or neither. Settings still disables Zoom. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+Set the main window's dimensions directly on `host.macos.window`. Exact refuses `named.main`. A named window inherits the main window's minimum and ideal sizes. Each entry in `named` also inherits any opening dimensions you omit. After inheritance, a named window must have both ideal dimensions or neither. Settings disables Zoom, so it neither inherits nor accepts ideal dimensions.
+
+Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
 When you reopen a [named window](../../docs/site/pages/windows.md#window-size-and-relaunch), including Settings, Exact restores its position and size from when the window closed or the app quit. The minimum dimensions still apply. Exact skips saving a window in full screen, a window in a tab group or one that closes before its first page appears. It ignores a saved frame that lies entirely outside the visible area of every connected display.
 

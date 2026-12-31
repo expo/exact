@@ -216,6 +216,10 @@ fn ideal_window_size_is_optional_and_inherits_by_dimension() {
         (json!({"idealWidth":"900","idealHeight":700}), "idealWidth"),
         (json!({"idealWidth":900,"idealHeight":null}), "idealHeight"),
         (json!({"idealWidth":319,"idealHeight":700}), "idealWidth"),
+        (
+            json!({"named":{"settings":{"idealWidth":640,"idealHeight":580}}}),
+            "named.settings",
+        ),
         (json!({"idealWidth":900,"idealHeight":0}), "idealHeight"),
         (
             json!({"idealWidth":900,"idealHeight":500,"named":{"draft":{"minHeight":501}}}),
@@ -241,8 +245,11 @@ fn ideal_window_size_is_optional_and_inherits_by_dimension() {
     assert_eq!(draft.ideal_width, Some(720.0));
     assert_eq!(draft.ideal_height, Some(700.0));
     assert!(links(&custom).contains("windowWillUseStandardFrame"));
-    let named = parse(json!({"named":{"draft":{"idealWidth":720,"idealHeight":540}}})).unwrap();
-    assert!(links(&named).contains("windowWillUseStandardFrame"));
+    let settings = parse(json!({
+        "idealWidth":600,"idealHeight":500,"named":{"settings":{"minHeight":520}}
+    }))
+    .unwrap();
+    assert_eq!(settings.named_windows["settings"].ideal_height, None);
     let shared = exact_macos::select::dynamic_dev_selection(exact_macos::DEFAULT_MIN_OS);
     assert!(emit_links(&shared).1.contains("windowWillUseStandardFrame"));
 }
