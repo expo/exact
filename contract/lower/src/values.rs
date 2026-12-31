@@ -679,17 +679,7 @@ fn style_value(
             // @ref LLP 1095 D3 — a plan's platform colours are its literals:
             // never built from a template, a concatenation or a call. A
             // metric's name is the compiler's alone (LLP 1115.002 D6).
-            Expr::Str(text, _) => {
-                crate::metrics::refuse_authored(a, value, span)?;
-                if rows
-                    .iter()
-                    .any(|row| crate::theme::scan::colour_codec(*row))
-                {
-                    if let Some(message) = crate::theme::apple_colours::refusal(text) {
-                        return err("lower-attr-value", message, span);
-                    }
-                }
-            }
+            Expr::Str(..) => crate::metrics::refuse_authored(a, value, span)?,
             other if builds_platform_color(other) => {
                 return err(
                     "lower-platform-color-literal",
@@ -1017,6 +1007,17 @@ fn style_value(
                 );
             }
             _ => {}
+        }
+        // A malformed call gets the row's own diagnostic before spelling suggestions.
+        if let Expr::Str(text, _) = value {
+            if rows
+                .iter()
+                .any(|row| crate::theme::scan::colour_codec(*row))
+            {
+                if let Some(message) = exact_forma::platform_colour_refusal(text) {
+                    return err("lower-attr-value", message, span);
+                }
+            }
         }
         for font in fonts {
             if rows.contains(&StyleId::FontStyle) {

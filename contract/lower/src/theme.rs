@@ -11,7 +11,6 @@
 //! outside its views (a data or a native module) every token, or its
 //! design's `exports`.
 
-pub(crate) mod apple_colours;
 mod bind;
 pub(crate) mod dials;
 mod inherit;
@@ -361,17 +360,6 @@ impl Lowerer<'_> {
             self.push(LowerError { span, ..e });
         }
         crate::params::add_to(&mut design, &kinded, &identities);
-        for token in &design.tokens {
-            for value in std::iter::once(&token.value).chain(token.whens.iter().map(|w| &w.value)) {
-                if let Some(message) = apple_colours::refusal(&value.value) {
-                    self.push(LowerError {
-                        id: "forma-syntax",
-                        message,
-                        span: self.token_span(&origin, value.line, value.col),
-                    });
-                }
-            }
-        }
         let declared = std::sync::Arc::new(rows::Declared::new(
             self.declared_fonts.clone(),
             self.font_files.clone(),
@@ -467,7 +455,7 @@ impl Lowerer<'_> {
                 &mut self.cx,
                 design.icons.iter().map(|t| t.name.value.clone()),
             );
-            return exact_kernel_style::style::theme::declarations([]);
+            return declared_colours(file.theme.as_ref());
         };
         if self.package_references(&folding, file) {
             return exact_kernel_style::style::theme::declarations([]);
@@ -843,6 +831,18 @@ pub(crate) fn lint_scope(
     lint_scope_folded(cx, file, lint_folding(file).as_ref())
 }
 
+/// Keep a refused theme's names in scope so a use doesn't get a second error.
+fn declared_colours(
+    theme: Option<&contract_syntax::ThemeDecl>,
+) -> exact_kernel_style::style::theme::ThemeScope {
+    exact_kernel_style::style::theme::declarations(
+        theme
+            .into_iter()
+            .flat_map(|t| &t.entries)
+            .map(|e| (e.name.as_str(), "transparent", false)),
+    )
+}
+
 /// [`lint_scope`] of a design already folded by [`lint_folding`].
 pub(crate) fn lint_scope_folded(
     cx: &mut LowerCx,
@@ -856,18 +856,7 @@ pub(crate) fn lint_scope_folded(
         // No design: no measures or scale either.
         cx.measures.clear();
         crate::scale::declare(cx, Vec::new());
-        let theme = theme_decl(file);
-        let entries: Vec<String> = theme
-            .iter()
-            .flat_map(|t| &t.entries)
-            .map(|e| e.name.clone())
-            .collect();
-        return (
-            exact_kernel_style::style::theme::declarations(
-                entries.iter().map(|n| (n.as_str(), "transparent", false)),
-            ),
-            Vec::new(),
-        );
+        return (declared_colours(theme_decl(file).as_ref()), Vec::new());
     };
     crate::scale::declare(cx, folding.tokens.iter().map(|t| t.name.clone()).collect());
     cx.measures = folding

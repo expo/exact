@@ -107,47 +107,48 @@ const MACOS: &[&str] = &[
     "windowFrameTextColor",
 ];
 
-/// Check the names before the fallback, including calls inside a gradient.
-/// The row or token parser diagnoses malformed calls and asset names.
-pub(crate) fn refusal(text: &str) -> Option<String> {
-    for rest in text.split("-exact-platform-color(").skip(1) {
-        let mut args = exact_motion::word::split_top_level(rest, ',').peekable();
-        while let Some(part) = args.next() {
-            if args.peek().is_none() {
-                break;
-            }
-            let Some((host, name)) = part.trim().split_once(char::is_whitespace) else {
-                break;
-            };
-            let (class, extra, other, other_host) = match host {
-                "ios" => ("UIColor", IOS, MACOS, "macos"),
-                "macos" => ("NSColor", MACOS, IOS, "ios"),
-                "web" => continue,
-                _ => break,
-            };
-            let name = name.trim();
-            if name.starts_with("named:") || COMMON.contains(&name) || extra.contains(&name) {
-                continue;
-            }
-            if other.contains(&name) {
-                return Some(format!(
-                    "Unknown {class} colour `{name}`. Did you mean `{other_host} {name}`?"
-                ));
-            }
-            if name.len() > 128 {
-                return Some(format!(
-                    "Unknown {class} colour. Use a class colour such as `systemTealColor`."
-                ));
-            }
-            let choices = COMMON.iter().chain(extra);
-            let closest =
-                choices.min_by_key(|candidate| contract_syntax::edit_distance(name, candidate))?;
-            return Some(format!(
-                "Unknown {class} colour `{name}`. Did you mean `{closest}`?"
-            ));
+/// Check a syntactically valid platform name. Asset catalogues belong to the app.
+pub(crate) fn refusal(host: &str, name: &str) -> Option<String> {
+    let (class, extra, other, other_host) = match host {
+        "ios" => ("UIColor", IOS, MACOS, "macos"),
+        "macos" => ("NSColor", MACOS, IOS, "ios"),
+        _ => return None,
+    };
+    if name.starts_with("named:") || COMMON.contains(&name) || extra.contains(&name) {
+        return None;
+    }
+    if other.contains(&name) {
+        return Some(format!(
+            "Unknown {class} colour `{name}`. Did you mean `{other_host} {name}`?"
+        ));
+    }
+    if name.len() > 128 {
+        return Some(format!(
+            "Unknown {class} colour. Use a class colour such as `systemTealColor`."
+        ));
+    }
+    let closest = COMMON
+        .iter()
+        .chain(extra)
+        .min_by_key(|candidate| distance(name, candidate))?;
+    Some(format!(
+        "Unknown {class} colour `{name}`. Did you mean `{closest}`?"
+    ))
+}
+
+/// Class names are ASCII. Keep one row of edit costs per candidate.
+fn distance(name: &str, candidate: &str) -> usize {
+    let mut costs: Vec<_> = (0..=candidate.len()).collect();
+    for (i, a) in name.bytes().enumerate() {
+        let mut previous = i;
+        costs[0] = i + 1;
+        for (j, b) in candidate.bytes().enumerate() {
+            let next = (previous + usize::from(a != b)).min(1 + costs[j].min(costs[j + 1]));
+            previous = costs[j + 1];
+            costs[j + 1] = next;
         }
     }
-    None
+    costs[candidate.len()]
 }
 
 #[cfg(all(test, target_os = "macos"))]

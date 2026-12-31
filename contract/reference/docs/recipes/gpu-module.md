@@ -462,8 +462,9 @@ theme
 ```
 
 Use the Objective-C class property name from `UIColor` for `ios` and `NSColor` for `macos`.
-`exact check` checks each name against its platform's list. For example, if you write
-`ios systemTelColor`, it suggests `systemTealColor`. It leaves `named:` asset names to the app.
+Forma checks each name against its platform's list, including names in a `when` clause.
+For example, if you write `ios systemTelColor`, `exact check` suggests `systemTealColor`.
+Your app supplies the assets you name with `named:`.
 
 `color("board.line")` gives a surface on the web `CanvasText`. On every native host the surface and a
 box take the last argument, here `light-dark(#30b0c7, #40c8e0)`. That includes iOS and macOS, also

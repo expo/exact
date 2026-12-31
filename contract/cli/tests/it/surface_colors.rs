@@ -277,3 +277,50 @@ fn apple_colour_names_are_checked_on_the_platform_that_declares_them() {
         assert!(why.contains(wrong) && why.contains(right), "{why}");
     }
 }
+
+#[test]
+fn a_bad_apple_colour_in_a_mode_points_to_the_variant() {
+    let design = "forma t
+
+axes
+  density = cozy | compact
+
+theme
+  board.dot = #336699
+    when density=compact: -exact-platform-color(ios systemTelColor, #123456)
+";
+    let source =
+        "component App:\n  view:\n    canvas surface=board(dot=color(\"board.dot\")) height=8\n";
+    let app = App::new(design, source);
+    let errors = contract::compile_path_all_warned(&app.entry(), false)
+        .0
+        .err()
+        .expect("bad mode colour");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].span.line, 8);
+    assert!(errors[0].message.contains("systemTealColor"), "{errors:?}");
+}
+
+#[test]
+fn a_platform_colour_in_a_gradient_ends_before_the_next_stop() {
+    let refusal = |stop: &str| {
+        let source = format!("component App:\n  view:\n    view background-image=\"linear-gradient({stop}, rgb(1, 2, 3))\"\n");
+        App::new(DESIGN, &source).refusal()
+    };
+    for stop in [
+        "-exact-platform-color(ios systemTelColor)",
+        "-exact-platform-color(ios systemTelColor, )",
+        "-exact-platform-color(ios bogus, #000)",
+    ] {
+        let why = refusal(stop);
+        assert!(
+            why.contains("background-image") && !why.contains("Unknown UIColor"),
+            "{why}"
+        );
+    }
+    let why = refusal("-exact-platform-color(ios labelColor, #000), -exact-platform-color(ios systemTelColor, #fff)");
+    assert!(
+        why.contains("systemTelColor") && why.contains("systemTealColor"),
+        "{why}"
+    );
+}
