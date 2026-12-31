@@ -504,6 +504,17 @@ impl Body {
                 let first = test(&values[0]);
                 first.filter(|_| values.iter().all(|value| test(value) == first))
             }
+            // A plain read cannot refuse. If either answer gives the same
+            // boolean, as in flag && false, the page need not read the flag.
+            Entry::Live(Some(0))
+                if i.op == Opcode::JumpIfFalse
+                    && matches!(&self.ops[at + 1..end], [yes, jump, no]
+                        if jump.op == Opcode::Jump && yes.op == Opcode::Bool && no.op == Opcode::Bool
+                            && yes.args[0] == no.args[0]) =>
+            {
+                self.items.fill_with(|| Item::Gone);
+                Some(true)
+            }
             Entry::Live(_) => None,
         };
         if let Some(taken) = taken {

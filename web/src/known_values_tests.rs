@@ -658,3 +658,36 @@ fn nested_choices_can_drop_a_local_on_each_side() {
         .collect();
     assert_eq!(numbers, [1., 7., 7.]);
 }
+
+#[test]
+fn a_live_choice_with_one_boolean_result_drops_only_plain_reads() {
+    let source = r#"component App:
+  state visible = true
+  state n = 1
+  action flip:
+    visible = !visible
+    n = 1 - n
+  view:
+    column:
+      button "Flip" press=flip
+      if visible && false:
+        text "omitted"
+      if visible || true:
+        text "always"
+      if visible && true:
+        text "sometimes"
+      if 1 / n > 0 && false:
+        text "checked"
+      if (1 / n > 0) == (visible && false):
+        text "prior operand"
+"#;
+    let (before, after) = settled(source);
+    assert!(decides(&before));
+    let answers: Vec<_> = after
+        .regions
+        .iter()
+        .filter(|r| r.kind == RegionKind::When)
+        .map(|r| crate::baked_arms::branch(&after, r.subject))
+        .collect();
+    assert_eq!(answers, [Some(1), Some(0), None, None, None]);
+}
