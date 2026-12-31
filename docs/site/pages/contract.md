@@ -892,7 +892,7 @@ For a long feed, put the keyed loop in the component. The feeds share one body, 
 - `height=88` is the same for every feed.
 - `height=height` reads a prop. A string such as `"40vh"` can come from the call as a literal, or as a choice between literals. A string that is itself held in a state gives every feed a copy of its own.
 
-An `if` at the root can choose between them, and then the body is shared from the fourth use on. Every use gets a copy of its own when the list has `max-height="none"`, which lets it scroll with the page on the web, or when a prop sets the `height` of a list that scrolls sideways.
+An `if` at the root can choose between them, and then the body is shared from the fourth use on. Every use gets a copy of its own when the list has `max-height="none"` and no `height`, which lets it scroll with the page on the web, or when a prop sets the `height` of a list that scrolls sideways.
 
 ```contract
 component App:
