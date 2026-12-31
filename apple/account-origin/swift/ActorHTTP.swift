@@ -45,6 +45,12 @@ final class ActorReply: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     tasks.urlSession(session, task: task, didCompleteWithError: error)
   }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
+  ) {
+    tasks.urlSession(session, task: task, didFinishCollecting: metrics)
+  }
 }
 
 // Each pinned HTTPS hop gets its own proxy and connection pool.

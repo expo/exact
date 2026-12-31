@@ -1048,7 +1048,9 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut allowed_sites: Option<SiteFilter> = None;
     let mut initial = None;
     let mut unfiltered = None;
+    let mut pass = 0;
     loop {
+        pass += 1;
         if keep.is_empty() {
             return None;
         }
@@ -1084,6 +1086,10 @@ pub(crate) fn prepare_with_expanded_tier(
             None => {
                 #[cfg(test)]
                 EXPANSIONS.set(EXPANSIONS.get() + 1);
+                contract_syntax::progress::phase(
+                    "select",
+                    &[("pass", pass), ("retained", keep.len())],
+                );
                 let (ex, mut called, errors) =
                     contract_syntax::inline::expand_selective_sites_with_guards(
                         file,

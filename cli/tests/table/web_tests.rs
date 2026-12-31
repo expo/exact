@@ -212,6 +212,25 @@ test "blocks"
 }
 
 #[test]
+fn convex_socket_answers_run_in_the_engine_and_browser() {
+    let suite = br#"test "send":
+  answer socket "wss://a/" with convex {"mutations":{"todos:add":{}}}
+"#;
+    let files: super::Files = &[("app.test.contract", suite)];
+    for host in ["ios", "windows", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
+        if host == "web" {
+            assert!(out.findings.is_empty(), "{out:?}");
+        } else {
+            let refusal = &out.findings[0];
+            assert!(refusal.message.contains("with convex"), "{refusal:?}");
+            assert!(refusal.message.contains("exact test"), "{refusal:?}");
+            assert_eq!(refusal.range.as_ref().unwrap().line, 2);
+        }
+    }
+}
+
+#[test]
 fn burst_needs_the_hostless_reply_schedule() {
     let suite = br#"test "edit"
   burst

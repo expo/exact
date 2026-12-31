@@ -185,3 +185,34 @@ fn compact_strings_leaves_a_plan_with_an_invalid_reference_unchanged() {
         plan.structure().len()
     );
 }
+
+#[test]
+fn native_lookup_refuses_a_damaged_table_only_when_needed() {
+    let mut b = PlanBuilder::new(1, 1);
+    let ty = b.primitive(TypeKind::String);
+    let init = b.constant(&exact_plan::Value::str("en"));
+    let slot = b.slot("locale", ty, init);
+    b.set_locale(slot);
+    b.locale("en", false, "", &[("a", "Hello"), ("b", "Base")]);
+    b.locale("de", false, "", &[("a", "Hallo"), ("b", "Welt")]);
+    let mut plan = b.finish().unwrap();
+    plan.texts.swap(2, 3);
+    let unordered = plan.encode();
+    plan.texts.swap(2, 3);
+    plan.strings.set(plan.texts[3].text.0 as usize, "{");
+    for bytes in [unordered, plan.encode()] {
+        assert!(Plan::decode(&bytes).is_err());
+        let bytes = bytes.leak();
+        for input in [
+            PlanInput::decode_mapped::<ALL_MASK>(bytes),
+            PlanInput::decode::<ALL_MASK>(bytes),
+        ] {
+            let input = input.unwrap();
+            let p = input.plan();
+            assert_eq!(p.localized("en", "a"), Some("Hello"));
+            assert_eq!(p.localized("de", "a"), None);
+            assert_eq!(p.checked_localized("de", "a"), Err("de"));
+            assert!(p.validate().is_err());
+        }
+    }
+}

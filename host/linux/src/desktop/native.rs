@@ -277,13 +277,18 @@ pub(super) fn spoken(widget: &Widget) -> Widget {
 
 /// The part of a widget that holds the focus: the text in a field, the button of a `select`, the
 /// label of a paragraph, or the first link in a text that the uniform renderer draws.
-pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+pub(super) fn keeper(widget: &Widget) -> Widget {
     let line = || Some(widget.downcast_ref::<Entry>()?.delegate()?.upcast());
     let holds = widget.is::<gtk4::DropDown>();
     #[cfg(feature = "uniform")]
     let holds = holds || widget.is::<uniform::Words>();
     let inner = || widget.first_child().filter(|_| holds);
-    let part = line().or_else(inner).unwrap_or_else(|| spoken(widget));
+    line().or_else(inner).unwrap_or_else(|| spoken(widget))
+}
+
+/// The part that holds the focus, if it can take it now.
+pub(super) fn stop(widget: &Widget) -> Option<Widget> {
+    let part = keeper(widget);
     (part.is_focusable() && part.is_sensitive() && !concealed(&part)).then_some(part)
 }
 
@@ -374,6 +379,7 @@ struct GroupData {
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
+    mark: active::Mark,
 }
 
 #[glib::object_subclass]
@@ -381,8 +387,10 @@ impl ObjectSubclass for GroupData {
     const NAME: &'static str = "ExactDesktopGroup";
     type Type = Group;
     type ParentType = Fixed;
+    type Interfaces = (gtk4::Accessible,);
 }
 
+active::marked!(GroupData);
 impl ObjectImpl for GroupData {}
 impl FixedImpl for GroupData {}
 // SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
@@ -598,7 +606,7 @@ pub(super) use fields::named;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
-pub(super) use pressable::{plain_caption, solid};
+pub(super) use pressable::{marker, plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
 #[cfg(feature = "wayland-desktop")]
@@ -877,7 +885,7 @@ impl Native {
                     let new = || mounts.button(c.row.is_some());
                     revealed.map_or_else(new, |w| w.downcast::<Button>().unwrap())
                 } else {
-                    Button::builder().has_frame(c.kind == Kind::Button).build()
+                    pressable::framed(c.kind == Kind::Button)
                 };
                 if c.group {
                     let child = container();

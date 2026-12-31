@@ -577,6 +577,12 @@ impl Watch<'_> {
         if product.app_code && product.app_http {
             args.push(
                 root()
+                    .join("apple/transport/RequestProof.swift")
+                    .display()
+                    .to_string(),
+            );
+            args.push(
+                root()
                     .join("apple/native-views/LibraryHttp.swift")
                     .display()
                     .to_string(),

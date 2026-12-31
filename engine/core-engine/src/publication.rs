@@ -1198,6 +1198,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
+        #[cfg(exact_mac_combobox)]
+        carried::publish_combo_reference(sides, node, kind, role, &row.properties)
+            .map_err(fault)?;
         #[cfg(exact_mac_meter)]
         let mut fields = fields;
         #[cfg(exact_mac_meter)]
