@@ -330,6 +330,9 @@ pub const NATIVE_SLOTS: &str = "// native slots\n";
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
 
+/// Fixed products only divide words when a text has `hyphens="auto"`.
+pub const HYPHENS: &str = "// divided words\n";
+
 /// Fixed products only choose among the children of a box when one has `-exact-view-that-fits`.
 pub const VIEW_THAT_FITS: &str = "// first child that fits\n";
 

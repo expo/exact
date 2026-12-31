@@ -297,7 +297,7 @@ test.each(['its own origin', 'another origin'])('apps embedded from versioned fo
   const lazy = `import {moduleURL} from 'exact:modules';
     export const name = async () => (await import('./title.mjs')).title + ' ' + await (await fetch(moduleURL('edition.txt'))).text();`;
   const folders = {
-    '/apps/dots/v1/': publish('version-1', {'app.contract': single}, '--embed'),
+    '/apps/dots/v1/': publish('version-1', {}, '--embed'),
     '/apps/dots/v2/': publish('version-2', {'app.contract': single, 'modules/dots/web/index.mjs': lazy,
       'modules/dots/web/title.mjs': `export const title = 'More dots';`, 'modules/web/edition.txt': 'two'}, '--embed'),
   };
@@ -326,6 +326,8 @@ test.each(['its own origin', 'another origin'])('apps embedded from versioned fo
       await app.getByText(label, {exact: true}).waitFor();
       await app.getByTestId('log').filter({hasText: '2x1'}).waitFor();
     }
+    const packaged = page.locator('main').first().getByTestId('packaged');
+    await until(() => packaged.evaluate(image => image.complete && image.naturalWidth === 40), 'packaged picture');
     // An app that ends frees the addresses of its pictures and workers.
     expect(await page.evaluate(() => addresses.size)).toBeGreaterThan(0);
     await page.evaluate(() => apps.forEach(app => app.destroy()));

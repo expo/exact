@@ -126,7 +126,8 @@ verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
 # +186 covers the commands that read and act in the app `dev ios` opened (LLP 1172.025 A2a).
 # +63 lists the remaining installable providers and host coverage on `module`.
 # +706 covers Swift source selection and its SDK input (LLP 1172.025 A4).
-help_bytes = 52841
+# +33 covers `--release` on `dev` (LLP 1177.022.000 D6).
+help_bytes = 52874
 
 [[flag]]
 name = "json"
@@ -2346,6 +2347,7 @@ flags = [
   { name = "once", help = "Build only." },
   { name = "agent-input", help = "Allow Apple input." },
   { name = "lan", help = "Share web on trusted LAN." },
+  { name = "release", help = "Serve the web release build." },
 ]
 args = [
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },

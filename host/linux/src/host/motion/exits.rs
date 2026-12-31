@@ -6,9 +6,9 @@ use exact_core_engine::TerminalCompanion;
 use exact_scene::Snapshot;
 use std::sync::Arc;
 
-pub(crate) struct Picture {
+pub struct Picture {
     pub scene: Snapshot,
-    pub navigation: Navigation,
+    pub(crate) navigation: Navigation,
     pub companion: TerminalCompanion,
     pub effects: HashMap<u32, Effect>,
     pub pictures: HashMap<String, crate::Picture>,
@@ -16,7 +16,8 @@ pub(crate) struct Picture {
     pub drawings: crate::host::artwork::Drawings,
 }
 
-pub(crate) struct Leaving {
+#[derive(Clone)]
+pub struct Leaving {
     pub picture: Arc<Picture>,
     pub id: u32,
     pub parent: u32,
@@ -102,6 +103,12 @@ impl Exits {
 }
 
 impl Picture {
+    /// As [`crate::Host::apart`].
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn apart(&self) -> Vec<u32> {
+        crate::host::apart(&self.companion, &self.navigation, None)
+    }
+
     // The decoder and the drawing tables forget a source when its last node goes.
     // Keep only artwork inside a box that can leave.
     fn capture(&mut self, view: &crate::paint::View<'_>, ready: &[(u64, Ready)]) {

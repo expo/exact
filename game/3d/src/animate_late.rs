@@ -9,6 +9,29 @@ use exact_game_core::data::Hasher;
 use exact_game_render_core::Renderer;
 
 impl<L: Layer> AnimationState<L> {
+    /// Clip names and lengths in ticks, in record order. A ready static model
+    /// has an empty list. An absent or still loading model has none.
+    pub fn clips(&self, place: Model) -> Option<Vec<(String, u32)>> {
+        if !self.assets().ready(place) {
+            return None;
+        }
+        let palettes = self.0.borrow();
+        let i = palettes
+            .models
+            .binary_search_by_key(&place.0, |m| m.handle)
+            .ok()?;
+        let Some(record) = &palettes.models[i].record else {
+            return Some(Vec::new());
+        };
+        let model = record.view();
+        (0..model.clip_count())
+            .map(|i| {
+                let clip = model.clip(i)?;
+                Some((clip.name.to_owned(), clip.length))
+            })
+            .collect()
+    }
+
     /// [`ModelAssets::load`] for this producer. The model may be rigid or have a
     /// skin and animations, and morph targets where the producer draws them. A
     /// model with more nodes and joints than the producer's `rows` is refused.

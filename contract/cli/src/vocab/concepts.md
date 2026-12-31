@@ -82,8 +82,8 @@ component App
   In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
   `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
   `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
-  `exact check` refuses it for Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
+  and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
   `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
 
@@ -1853,8 +1853,9 @@ Indent `color` beneath it to set the hint colour and alpha. On the field, the co
 can follow state. The field's own block takes precedence over its shared style.
 Without a colour, the platform chooses one.
 
-On the web, add a literal size such as `font-size=16` or `font-size="0.9rem"`
-to size the hint independently. Omit it on other hosts to use the field's size.
+On the web, size the hint independently with `font-size=16`, a length token
+with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
+Omit the size on other hosts to use the field's font.
 
 ```contract
 style Field

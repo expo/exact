@@ -72,6 +72,11 @@ extension UniformPages {
 
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { !host.retired && host.layer != nil }
 
+/// Whether the person asks for less motion.
+@MainActor var uniformIsStill: Bool {
+  NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+}
+
 @MainActor func uniformDrawings(_ host: SessionView) -> Data { macUniformDrawings() }
 
 /// The engine's font for a face and a size that its lines of glyphs name.
@@ -136,6 +141,9 @@ private final class UniformFace: NSView {
   backdrop.addSubview(face)
   return face
 }
+
+/// The layer of all that is in the view's window.
+@MainActor func uniformScreen(_ view: NSView) -> CALayer? { view.window?.contentView?.layer }
 
 /// How much farther than the scene says a scroller's view goes, or nil for any other view.
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: NSView)

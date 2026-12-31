@@ -514,7 +514,7 @@ fn app_sources_bundle_app_ts_without_unused_exports() {
     fs::write(&entry, &source).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["TEST_COUNT_LETTER","TEST_API_BASE"]}"#,
+        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["TEST_COUNT_LETTER","TEST_API_BASE","SHARE_BASE"]}"#,
     )
     .unwrap();
     fs::write(
@@ -543,6 +543,10 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         "export const letter = () => import.meta.env.TEST_COUNT_LETTER ?? 'LAZY_CHUNK_MARKER'",
     )
     .unwrap();
+    fs::write(app.join("share.ts"), "export * from './shared'").unwrap();
+    let reader = app.join("shared.ts");
+    let read = "export const base = import.meta.env.SHARE_BASE";
+    fs::write(&reader, read).unwrap();
     let options = |name: &str| Build {
         app: app.clone(),
         out: temp.path().join(name),
@@ -612,6 +616,26 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
     fs::write(app.join(".env.local"), "TEST_COUNT_LETTER=b").unwrap();
     let (_, configured) = rebuild("configured", 3);
     assert_ne!(configured, changed, "the lazy chunk must change");
+
+    // A change outside the browser bundle can leave a public setting unused.
+    fs::write(&reader, "export const base = ''").unwrap();
+    let (result, watched) = session.build_observed(&options("unused"));
+    assert_ne!(result.exit_code, 0);
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("Remove unused SHARE_BASE")),
+        "{:?}",
+        result.findings
+    );
+    for input in ["share.ts", "shared.ts"] {
+        assert!(
+            paths.contains(&root.join(input)) && watched.contains(&root.join(input)),
+            "{input}"
+        );
+    }
+    fs::write(reader, read).unwrap();
 
     fs::write(&entry, replace_one(&source, "shape number", "shape string")).unwrap();
     let (result, _) = session.build_observed(&options("invalid"));
