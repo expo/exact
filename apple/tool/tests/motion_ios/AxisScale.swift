@@ -178,7 +178,8 @@ func motionRenderer() -> CARenderer {
 }
 
 @MainActor
-func motionSampler() -> (CALayer, Double) -> CALayer {
+/// Every track starts at zero, or at its own delay.
+func motionSampler(delays: Bool = false) -> (CALayer, Double) -> CALayer {
   let renderer = motionRenderer()
   return { layer, seconds in
     let root = CALayer()
@@ -192,7 +193,8 @@ func motionSampler() -> (CALayer, Double) -> CALayer {
     renderer.layer = root
     for key in layer.animationKeys() ?? [] {
       let track = layer.animation(forKey: key)!.copy() as! CAAnimation
-      track.beginTime = 1
+      let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+      track.beginTime = 1 + (delays && track.beginTime != 0 ? track.beginTime - now : 0)
       sample.add(track, forKey: key)
     }
     CATransaction.flush()

@@ -28,14 +28,41 @@ pub(super) fn wires() -> Vec<String> {
         stop.opacity = None;
         stop.background = Some([color; 2]);
     }
+    let slower = anim_op("slower", 600., 0., 1., 0, 3, false, 0., 1.);
+    let later = anim_op("later", 300., 400., 1., 0, 0, false, 0., 1.);
+    let mut arrive = anim_op("arrive", 300., 100., 1., 0, 0, false, 0., 1.);
+    arrive.stops[0].translate = Some([24., 0., 0., 0.]);
+    arrive.stops[1].translate = Some([0.; 4]);
+
+    let mut collapse = fade.clone();
+    collapse.stops[0].opacity = None;
+    collapse.stops[0].rotate = Some(30.);
+    let mut flat = collapse.clone();
+    collapse.stops[0].scale = Some([0.; 2]);
+    collapse.stops.insert(0, op_stop(0.4, 0.));
+    collapse.stops[0].opacity = None;
+    collapse.stops[0].scale = Some([0.; 2]);
+    flat.stops[0].rotate = None;
+    flat.stops[0].scale = Some([0.5; 2]);
+
+    let mut held = anim_op("held", 2000., 400., 1., 0, 3, false, 0.5, 0.);
+    held.stops[1].translate = Some([100., 0., 0., 0.]);
+
+    let fades = &[fade.clone()];
     let together = &[slide];
     vec![
         row(1, &[], together),
         row(2, &[], together),
-        row(2, &[appear], together),
+        row(2, std::slice::from_ref(&appear), together),
         row(1, &[delayed], together),
         row(1, &[duplicate], together),
         row(1, &[], &[tint]),
-        row(1, &[], &[fade, movement]),
+        row(1, &[], &[fade.clone(), movement]),
+        row(1, &[appear.clone(), slower], fades),
+        row(1, &[appear, later], fades),
+        row(1, &[arrive], fades),
+        row(1, &[], &[collapse]),
+        row(1, &[], &[flat]),
+        row(1, &[], &[held]),
     ]
 }

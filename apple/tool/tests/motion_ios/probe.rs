@@ -78,6 +78,20 @@ fn anim_op(
     }
 }
 
+/// The choice of a paint layer that `style` makes in a build with COLOUR_SCOPES.
+fn scoped_paint() -> String {
+    let style = include_str!("../../../swift/Style.swift");
+    let (_, choice) = style
+        .split_once("#if COLOUR_SCOPES\n      let layer =")
+        .unwrap();
+    let (choice, _) = choice.split_once("let owner").unwrap();
+    format!(
+        "\nfinal class ScopedPaintLayer: CALayer {{}}\n\
+         func scopedPaint(_ current: CALayer?, _ takePooledLayer: () -> CALayer?) -> CALayer {{\n\
+         let layer ={choice}\nreturn layer\n}}\n"
+    )
+}
+
 pub(crate) fn run_ios_simulator_motion_host_probe() {
     let timeline_checks = scroll_timeline::checks();
     let gesture_input = gesture::swift();
@@ -1324,7 +1338,7 @@ MainActor.assumeIsolated {{ runProbe() }}
     let main_swift = tmp.path().join("main.swift");
     let wire_swift = tmp.path().join("MotionWire.swift");
     let bin = tmp.path().join("motion_probe");
-    fs::write(&main_swift, harness).expect("write main.swift");
+    fs::write(&main_swift, harness + &scoped_paint()).expect("write main.swift");
     fs::write(&wire_swift, exact_scene::VIEW_LIST_MOTION_SWIFT).expect("write MotionWire.swift");
 
     let motion_host = repo_root().join("apple/motion/MotionHost.swift");
