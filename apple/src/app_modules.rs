@@ -71,7 +71,7 @@ pub type Receive = unsafe extern "C" fn(
 );
 pub type Cancel = unsafe extern "C" fn(*mut c_void, u64);
 
-pub(crate) fn wire(
+pub fn wire(
     plan: &Plan,
     row: &exact_plan::ModulesRow,
     args: &[u8],
@@ -101,10 +101,7 @@ fn named_element(target: &str, args: &[u8]) -> Option<String> {
     Some(args.get("element")?.as_str()?.to_owned())
 }
 
-pub(crate) fn decode_value(
-    shape: &Shape,
-    body: &[u8],
-) -> Result<Vec<u8>, (CallFailureKind, String)> {
+pub fn decode_value(shape: &Shape, body: &[u8]) -> Result<Vec<u8>, (CallFailureKind, String)> {
     std::str::from_utf8(body)
         .map_err(|e| (CallFailureKind::BadArguments, e.to_string()))
         .and_then(|text| {

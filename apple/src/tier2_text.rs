@@ -105,7 +105,13 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
         let bundled = exact_uniform_text::BundledShaper::with_platform(shaper.clone());
         Rc::new(RefCell::new(bundled))
     };
-    let label_breaks = cfg!(target_os = "ios").then_some(exact_schema::Hyphens::Auto as u16);
+    let label_breaks = cfg!(target_os = "ios").then_some(exact_core_layout::LabelBreaks {
+        value: exact_schema::Hyphens::Auto as u16,
+        divide: match exact_core_layout::DIVIDES_WORDS && cfg!(feature = "uniform-text") {
+            true => Some(exact_text_coretext::hyphens),
+            false => None,
+        },
+    });
     let state = Tier2HostState {
         shaper,
         env_revision: core::cell::Cell::new(0),

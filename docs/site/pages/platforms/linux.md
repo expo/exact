@@ -329,7 +329,7 @@ At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts w
 
 An app without an icon opens its window at login.
 
-An app with a collection can use the package too. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
 
 - With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
 - With a collection that belongs to an account, the clipboard without `readImage`. The app can send only the `GET` request that reads the profile of the signed-in person, and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).

@@ -43,6 +43,21 @@ impl<F, M> Pending<F, M> {
         Some(request)
     }
 
+    /// Whether the window can take what a press opened. `away` is a hidden or minimized window.
+    /// `returns` keeps the picker for a window that the same turn asked to come back.
+    pub fn follow<C: crate::Sources>(
+        &mut self,
+        host: &mut crate::Host<C>,
+        away: bool,
+        returns: &mut bool,
+    ) -> bool {
+        *returns &= away;
+        if away && !*returns {
+            self.hide(host);
+        }
+        !away
+    }
+
     pub fn hide<C: crate::Sources>(&mut self, host: &mut crate::Host<C>) {
         host.take_opened();
         if matches!(self, Self::Queued(_)) {
@@ -134,4 +149,32 @@ fn a_dropped_dialog_leaves_the_next_press_free() {
     assert!(pending.begin(1).is_none());
     host.press(node).unwrap();
     assert!(files.take(host).unwrap().is_ok());
+}
+
+#[test]
+fn a_picker_waits_for_the_window_that_it_brings_back() {
+    use crate::{Display, Input};
+    let plan = contract::compile(
+        "component App:\n  view:\n    input type=\"file\" aria-label=\"Open\" testId=\"pick\"\n",
+    )
+    .unwrap();
+    let mut display = Display::with_calls(plan, (), (320, 200), 96, || {}).unwrap();
+    display
+        .dispatch(Input::Expose, |frame, _| Ok(frame))
+        .unwrap();
+    let host = &mut display.host;
+    let node = host.find("pick").unwrap();
+    let mut pending = Pending::<(), ()>::default();
+    let mut returns = true;
+    host.press(node).unwrap();
+    for _ in 0..2 {
+        assert!(!pending.follow(host, true, &mut returns));
+    }
+    assert!(pending.follow(host, false, &mut returns));
+    assert!(host.take_file().is_some());
+    // The window has returned once. Minimized again, it drops a press.
+    host.press(node).unwrap();
+    assert!(!pending.follow(host, true, &mut returns));
+    assert!(pending.follow(host, false, &mut returns));
+    assert!(host.take_file().is_none());
 }

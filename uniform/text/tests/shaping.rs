@@ -370,6 +370,11 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
         ..style.clone()
     };
     assert_eq!(parts("slanted", &mono), row(&[("slanted", theirs)]));
+    let capitals = FontStyle {
+        features: FeatureSetId::SMALL_CAPS,
+        ..style.clone()
+    };
+    assert_eq!(parts("Small", &capitals), row(&[("Small", theirs)]));
     // The platform has the only other italic, and a word is in one font there too.
     let italic = FontStyle {
         font: FontId::generic(0, true),
