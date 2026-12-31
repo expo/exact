@@ -308,6 +308,53 @@ A `for` placed directly in a `list virtualized=true` reads the collection, in th
 
 That loop is the only way to read a collection. Reading it anywhere else, such as `books.length`, a `derive` over it or a second loop, is refused with `type-collection-window`, and an `if` around a row is refused with `lower-collection-template`. A collection has no lookup by key, filter or count.
 
+The list can be on the screen of a route, also behind a [guard](sign-in.md#show-screens-only-to-signed-in-people) that waits for an answer. Only one screen can hold it. In this app for macOS and Android, `Checking` shows until the server answers, and then the books or the sign-in screen:
+
+```contract
+type Session = {
+  signedIn: bool,
+}
+
+type Book = {
+  id: string,
+  title: string,
+}
+
+source getSession() -> Session:
+  url "https://books.example/session"
+
+collection books: Book key id origin:
+  order (title)
+
+routes nav pending=Checking:
+  shelf "/" Shelf:
+    when session.signedIn else redirect login
+  login "/login" Login
+
+component App:
+  resource session = getSession() as shape Session else empty()
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+
+component Checking:
+  view:
+    text "Checking your sign-in…"
+
+component Login:
+  view:
+    text "Sign in to see your books."
+
+component Shelf:
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for b in books:
+        row height=48:
+          text b.title
+```
+
+Linux and local iOS collections refuse the HTTP source. A guard that reads only the state of the app works there too.
+
 The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
 
 `pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open. A write is refused until the store has answered its first read: a named one reports `collection-opening` through `failure`, and one without a name adds nothing. Linux and Android show the app after that answer. For the other hosts, show the controls that write under `if !pending(books)`.

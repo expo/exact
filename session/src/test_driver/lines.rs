@@ -139,6 +139,8 @@ pub(super) fn run_lines(
                     let mut table = faults.lock();
                     table.failed_call = None;
                     table.picked.clear();
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    table.servers.reset();
                 }
                 result.watch.reload(faults.lock().hits.len());
                 held_events.reload();

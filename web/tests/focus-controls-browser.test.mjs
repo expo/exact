@@ -1,7 +1,9 @@
+import {publishedPages} from './support/published-pages.mjs';
 import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
@@ -1223,4 +1225,285 @@ for (const mode of modes) {
       });
     }
   });
+}
+
+const choices = `component App:
+  state selected = "Bold"
+  state opened = false
+  resource items = formats(selected) as shape string[]
+  action pick(name: string):
+    selected = name
+  action toggle:
+    opened = !opened
+  view:
+    column:
+      input aria-label="Before"
+      column role="listbox" aria-label="Formatting":
+        for name in items key=name:
+          text name role="option" aria-selected=(selected == name) aria-disabled=(name == "Italic") press=pick(name)
+      column role="tree" aria-label="Files":
+        text "Folder" role="treeitem" aria-expanded=opened press=toggle
+        if opened:
+          column role="group":
+            text "Notes" role="treeitem"
+        text "Readme" role="treeitem"
+      text selected testId="selection"
+`;
+const formats = `export function formats(selected: string) {
+  return selected === "Code" ? ["Bold", "Italic", "Color", "Underline"] : ["Bold", "Italic", "Code", "Color"];
+}`;
+const {published, publish: publishPage} = publishedPages();
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} listbox and tree keys`, 'choices-' + engine, choices, '/', async page => {
+    const move = async (key, label) => {
+      await page.keyboard.press(key);
+      if (key === 'Enter') await page.getByText('Underline', {exact: true}).waitFor();
+      expect(await page.locator(':focus').textContent(), key).toBe(label);
+    };
+    await page.locator('[role=option]').first().waitFor();
+    await page.locator('input').focus();
+    await move('Tab', 'Bold');
+    await move('ArrowDown', 'Code');
+    await move('End', 'Color');
+    await move('Home', 'Bold');
+    await move('c', 'Code');
+    await move('o', 'Code');
+    await move('l', 'Color');
+    await move('Space', 'Color');
+    expect(await page.locator('[data-testid=selection]').textContent()).toBe('Color');
+    await move('ArrowUp', 'Code');
+    await move('Enter', 'Color');
+    expect(await page.locator('[data-testid=selection]').textContent()).toBe('Code');
+    await move('ArrowDown', 'Underline');
+    await page.locator('[role=listbox]').evaluate(n => {
+      n.setAttribute('aria-orientation', 'horizontal');
+      n.dir = 'rtl';
+    });
+    await move('ArrowRight', 'Color');
+    await move('ArrowLeft', 'Underline');
+    await move('Tab', 'Folder');
+    await move('ArrowRight', 'Folder');
+    await move('ArrowRight', 'Notes');
+    await move('ArrowLeft', 'Folder');
+    await page.locator('[role=tree]').evaluate(n => n.dir = 'rtl');
+    await move('ArrowRight', 'Folder');
+    expect(await page.locator('[role=treeitem]').count()).toBe(2);
+    await move('ArrowLeft', 'Folder');
+    await move('ArrowLeft', 'Notes');
+    await move('r', 'Readme');
+    await move('Home', 'Folder');
+  }, [], {'app.ts': formats}, engine);
+}
+
+const heldChoices = `component App:
+  state heard = 0
+  state opened = false
+  state locked = "none"
+  state fields = ["Fruit"]
+  action hear(key: string):
+    heard = heard + 1
+  action lock(name: string):
+    locked = name
+  action toggle:
+    opened = !opened
+  view:
+    column:
+      input aria-label="Before"
+      column keydown=hear:
+        column role="listbox" aria-label="Formatting":
+          for name in ["Bold", "Italic", "Code", "Color"] key=name:
+            text name role="option" aria-disabled=(locked == name) press=lock(name)
+        column role="tree" aria-label="Files":
+          row role="treeitem" aria-label="Folder" aria-expanded=opened press=toggle:
+            button "More" popovertarget="files-menu"
+          text "Readme" role="treeitem" aria-disabled=(locked == "Readme") press=lock("Readme")
+          text "Zebra" role="treeitem"
+      column role="listbox" aria-label="Own keys" keydown=hear:
+        button "Opener" role="option" tabindex=0 popovertarget="own-menu"
+      column id="files-menu" popover="auto" role="menu":
+        button "Rename"
+      column id="own-menu" popover="auto" role="menu":
+        button "Copy"
+      for name in fields key=name:
+        Combo(name=name, choose=lock)
+      input aria-label="After"
+component Combo(name: string, choose: action(string)):
+  view:
+    column:
+      input aria-label=name aria-controls=\`options-\${name}\`
+      column id=\`options-\${name}\` role="listbox" aria-label=\`Kinds of \${name}\`:
+        text "Apple" role="option" press=choose("Apple")
+`;
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} listbox and tree keys beside other handlers`, 'held-' + engine, heldChoices, '/', async page => {
+    const focused = label => page.waitForFunction(label =>
+      (document.activeElement.ariaLabel || document.activeElement.textContent) === label, label);
+    await page.getByLabel('Before').focus();
+    // An enclosing action hears each key, and each key still moves once.
+    for (const [key, label] of [['Tab', 'Bold'], ['ArrowDown', 'Italic'], ['c', 'Code'], ['o', 'Code'], ['l', 'Color'],
+      ['Home', 'Bold'], ['Tab', 'Folder'], ['ArrowRight', 'Folder'], ['ArrowDown', 'Readme']]) {
+      await page.keyboard.press(key);
+      await focused(label);
+    }
+    expect(await page.locator('[aria-expanded=true]').count()).toBe(1);
+    // An item that its own press disables hands the focus to the next one.
+    await page.keyboard.press('Enter');
+    await focused('Zebra');
+    // Down still opens a menu from a button in a tree item, and from an option of a group with its own keys.
+    for (const [name, item] of [['More', 'Rename'], ['Opener', 'Copy']]) {
+      await page.locator('button', {hasText: name}).focus();
+      await page.keyboard.press('ArrowDown');
+      await focused(item);
+      await page.keyboard.press('Escape');
+    }
+    // A field keeps the keys and the only Tab stop of a popup that it names with a computed id.
+    await page.getByLabel('Fruit', {exact: true}).focus();
+    await page.keyboard.press('Tab');
+    await focused('After');
+  }, [], {}, engine);
+}
+
+const changingChoices = `routes nav:
+  home "/"
+  second "/second"
+component App:
+  state open = false
+  state fields = ["Fruit"]
+  action follow(url: string):
+    nav = go(nav, url)
+  action flip:
+    open = !open
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      input aria-label="Before"
+      fieldset disabled=true:
+        column role="listbox" aria-label="Fixed":
+          text "Square" role="option"
+          text "Round" role="option"
+      column role="tree" aria-label="Files":
+        text "Work" role="treeitem" aria-expanded=true
+        text "In this folder" role="separator"
+        column role="group":
+          text "Notes" role="treeitem"
+        row:
+          text "Home" role="treeitem" aria-expanded=true
+        column role="group":
+          text "Bills" role="treeitem"
+        text "Readme" role="treeitem"
+      button "Flip" press=flip
+      for name in fields key=name:
+        Popup(name=name, open=open)
+      link "Second" href="/second"
+      if top(nav).name == "home":
+        input aria-label="Color" aria-controls="colors"
+        column id="colors" role="listbox":
+          text "Red" role="option"
+      if top(nav).name == "second":
+        input aria-label="Style"
+        column id="colors" role="listbox":
+          text "Dark" role="option"
+          text "Light" role="option"
+component Popup(name: string, open: bool):
+  view:
+    column:
+      input aria-label=name aria-controls=(open ? \`options-\${name}\` : "")
+      column id=\`options-\${name}\` role="listbox" aria-label="Kinds":
+        text "Apple" role="option"
+        text "Pear" role="option"
+`;
+const mountedReferences = readFileSync(new URL('../../apps/hello/app.json', import.meta.url), 'utf8')
+  .replace('{', '{"web_mounted_references": true,');
+const pageList = `component App:
+  view:
+    column role="listbox":
+      text "Bird" role="option"
+      text "Cat" role="option"
+      text "Xylophone" role="option"
+`;
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} listbox and tree keys where the page changes`, 'changing-' + engine, changingChoices, '/', async page => {
+    const focused = label => page.waitForFunction(label =>
+      (document.activeElement.ariaLabel || document.activeElement.textContent) === label, label);
+    await page.getByLabel('Before').focus();
+    // A disabled fieldset disables no text. A divider or a wrapper can stand between a branch and its group.
+    for (const [key, label] of [['Tab', 'Square'], ['ArrowDown', 'Round'], ['Tab', 'Work'], ['ArrowRight', 'Notes'],
+      ['ArrowLeft', 'Work'], ['h', 'Home'], ['ArrowRight', 'Bills'], ['ArrowLeft', 'Home']]) {
+      await page.keyboard.press(key);
+      await focused(label);
+    }
+    // A field takes the list as its popup, and gives it back.
+    for (const stops of [1, 0, 1]) {
+      await page.waitForFunction(stops =>
+        document.querySelectorAll('[aria-label=Kinds] [tabindex="0"]').length === stops, stops);
+      await page.getByRole('button', {name: 'Flip'}).click();
+    }
+    // The field that names a list of the same id is on the other route.
+    expect(await page.locator('#colors [tabindex]').count()).toBe(0);
+    await page.getByRole('link').click();
+    await page.getByLabel('Style').focus();
+    for (const [key, label] of [['Tab', 'Dark'], ['ArrowDown', 'Light']]) {
+      await page.keyboard.press(key);
+      await focused(label);
+    }
+  }, [], {'app.json': mountedReferences}, engine);
+
+  published(`${engine} a listbox in a fragment on another page types once`, 'host-' + engine, pageList, null, async (page, mode, html) => {
+    const {site} = publishPage('part-' + engine, pageList, '--fragment', 'part', ...(mode === 'development' ? ['--dev'] : []));
+    const part = `<div id="part">${readFileSync(join(site, 'index.html'), 'utf8')}</div>`;
+    await page.route('https://app.test/', route => route.fulfill({contentType: 'text/html', body: html + part}));
+    await page.goto('https://app.test/');
+    await page.locator('#part [role=option]').first().focus();
+    await page.keyboard.press('c');
+    // No label starts with "cx". The page around the fragment must not search for "x".
+    await page.keyboard.press('x');
+    expect(await page.locator(':focus').textContent()).toBe('Cat');
+  }, [], {}, engine);
+}
+
+const windowedChoices = (row, list = 'height=96 ') => `component App:
+  state picked = 1
+  action pick(i: number):
+    picked = i
+  view:
+    column:
+      input aria-label="Before"
+      list virtualized=true role="listbox" aria-label="Options" ${list}estimated-item-height=24:
+        for i in range(200) key=i:
+          ${row}
+      input aria-label="After"
+`;
+const windowedLabel = '(i == 150 ? "Zoom" : i.toString())';
+const windowedCases = {
+  fixed: [windowedChoices(`text ${windowedLabel} height=24 role="option" aria-selected=(i == picked) aria-disabled=(i == 198) press=pick(i)`),
+    [['Tab', '1'], ['End', '199'], ['ArrowUp', '197'], ['Home', '0'], ['z', 'Zoom'], ['ArrowDown', '151']]],
+  // The heights are unknown until a row is mounted, and an empty label leaves the text as the name.
+  measured: [windowedChoices(`text ${windowedLabel} padding-block=\`\${(i % 5) * 8}px\` role="option" aria-label="" press=pick(i)`),
+    [['Tab', '0'], ['z', 'Zoom'], ['End', '199'], ['ArrowUp', '198'], ['5', '5'], ['Home', '0']]],
+  'on the page': [windowedChoices(`text ${windowedLabel} padding-block=\`\${(i % 5) * 8}px\` role="option" press=pick(i)`, 'display="block" max-height="none" '),
+    [['Tab', '0'], ['z', 'Zoom'], ['Home', '0'], ['End', '199']]],
+  // No enabled option starts with z, so the list stays where it is.
+  buttons: [windowedChoices(`button ${windowedLabel} height=24 role="option" disabled=(i == 150 || i == 199) press=pick(i)`),
+    [['Tab', '0'], ['z', '0'], ['End', '198']]],
+};
+for (const engine of ['chromium', 'firefox', 'webkit']) for (const [name, [source, steps]] of Object.entries(windowedCases)) {
+  published(`${engine} virtual listbox keys, ${name}`, `windowed-${name}-${engine}`.replaceAll(' ', '-'), source, '/', async page => {
+    // Two frames let the new rows be measured. The list then shows the option and has a row under its middle.
+    const shown = () => page.evaluate(async () => {
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      const list = document.querySelector('[role=listbox]').getBoundingClientRect();
+      const item = document.activeElement.getBoundingClientRect();
+      const top = Math.max(list.top, 0), bottom = Math.min(list.bottom, innerHeight);
+      return [document.querySelector('[role=option]:focus')?.textContent,
+        item.top >= top - 1 && item.bottom <= bottom + 1,
+        !!document.elementFromPoint(list.left + 4, (top + bottom) / 2)?.closest('[role=option]')];
+    });
+    await page.locator('input').first().focus();
+    for (const [key, value] of steps) {
+      await page.keyboard.press(key);
+      expect(await shown(), key).toEqual([value, true, true]);
+    }
+    expect(await page.locator('[role=option]').count()).toBeLessThan(100);
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
+  }, [], {}, engine);
 }

@@ -1025,6 +1025,10 @@ pub(super) fn project<const MOTION: bool>(
             graphic,
             photo,
             hidden,
+            // The widget stays when the buttons that it names come and go.
+            acts: acts
+                && matches!(kind, Kind::Button | Kind::Pressable)
+                && companion.names_actions(host.engine, node),
             multiline,
             state: authored.state,
             value: authored.value,

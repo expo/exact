@@ -89,7 +89,7 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
 
 fn session_readers(
     [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles,
-     route_results, shared_answers, send_keys, skipped_lists]: [bool; 12],
+     route_results, shared_answers, send_keys, skipped_lists, code_shapes]: [bool; 13],
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
@@ -105,6 +105,7 @@ fn session_readers(
         (!shared_answers, "exact_no_shared_answers"),
         (!send_keys, "exact_no_send_keys"),
         (!skipped_lists, "exact_no_skipped_lists"),
+        (!code_shapes, "exact_no_code_shapes"),
     ])
     .collect()
 }
@@ -133,7 +134,7 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers([false; 12]));
+            push_rustflags(&mut args, &session_readers([false; 13]));
             push_rustflags(&mut args, release_size_flags(target, false));
             push_own_std(&mut args, target, false);
             recipes.push(args);

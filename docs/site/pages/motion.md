@@ -25,7 +25,7 @@ component Card:
 - **Properties:** `translate`, `scale`, `rotate`, `transform`, `opacity`, [`visibility`](#hide-a-panel-after-it-has-closed), `color`, `background-color`, `border-color` and each side, `-exact-tint-color`, `box-shadow`, a numeric `height`, and the SVG properties `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and `d`. Layout properties such as `width`, `margin` and `gap` are refused with `lower-attr-value`: use `-exact-layout-transition` for them.
 - **Easings:** `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `cubic-bezier()`, `steps()`, `linear()` and `-exact-spring()`.
 - A node takes at most 8 transitions, each with its own duration, easing and delay. Interrupting and reversing one follow the CSS Transitions rules.
-- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off.
+- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off. The keyword `none` is case-insensitive.
 - Duration and easing tokens from `app.forma` can stand in for durations and easings here and in `animation` (see [Design tokens with Forma](forma.md)).
 
 | Transition | Web | iOS | macOS | Android | Linux | Windows |
@@ -149,7 +149,7 @@ component Drawer:
           button "Settings" press=toggle
 ```
 
-On iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. It leaves the screen and the accessibility tree after 600 ms. With Reduce Motion it starts hidden.
+On Android, iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. At 600 ms it leaves the screen and the accessibility tree. With animations disabled it starts hidden.
 
 ```contract
 keyframes fadeAway:
@@ -162,7 +162,7 @@ component Repro:
       text "x" animation="fadeAway 600ms both"
 ```
 
-To combine opacity and visibility on iOS and macOS, use just two stops and play one forward fade from visible to hidden with `both` fill. For a panel that can open again, use the transition above.
+To combine opacity and visibility on Android, iOS and macOS, use just two stops and play one forward fade from visible to hidden with `both` fill. With `animation="fadeAway 600ms 100ms both"`, a button takes presses through 699 ms and hides at 700 ms. For a panel that can open again, use the transition above.
 
 With visibility alone you can delay a reveal, hide a label partway through and play the sequence backwards. This label stays hidden for the 250 ms delay and the first quarter of the animation. It appears just after 500 ms. The second play runs backwards.
 
@@ -197,7 +197,7 @@ component Drawer:
         button "Settings" press=toggle
 ```
 
-Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses `visibility` in keyframes.
+Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Once the panel hides, Tab can reach Menu even if it is the only button left.
 
 Keyframes can hold a popover back after it opens. This menu shows 300 ms after the press, on the web and on Linux:
 
@@ -421,7 +421,7 @@ component App:
 - On Android, `rotate` and `scale` keyframes share the list's `transform-origin` when the box has a list at rest or in every choice of `animation`. You can also animate `translate` on that box. A choice of `"none"` supplies no list, and neither does a `transform` that Exact splits into individual properties. Without a list to carry the origin, use `transform-origin` for `scale` alone. Put `rotate` or `translate` keyframes and `translate` transitions on a surrounding box.
 - On iOS, `animation="spinStep 900ms steps(9) infinite"` with `from rotate=0` and `to rotate=360` holds each angle for 100 ms. It starts at 0°, jumps to 40° at 100 ms and starts over at 900 ms. The default is `jump-end` (`end`). Use `jump-start` (`start`) for a jump at the beginning, `jump-both` for both ends or `jump-none` for neither. Native keyframes take 1 to 1,024 steps, with at least 2 for `jump-none`.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host. On iOS, Android and the web, give each row [a start time](#start-with-a-sound) instead.
-- Android plays `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
+- Android plays `opacity`, `visibility`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. Use [visibility stops](#hide-a-panel-after-it-has-closed) on a box around an SVG drawing to hide the whole drawing. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
 - iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed) in one fade from visible to hidden with `both` fill. Those keyframes cannot set any other property.
 - macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.

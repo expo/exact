@@ -526,8 +526,8 @@ object JsonCodecs {
             }
         }
 
-    fun <T : Any, Ref> table(
-        schema: RowSchema<T, Ref>,
+    fun <T : Any> table(
+        schema: RowSchema<T>,
         rowCodec: ExactJsonCodec<T>,
     ): ExactJsonCodec<Table<T>> = object : ExactJsonCodec<Table<T>> {
         override fun encodeJson(value: Table<T>, writer: JsonWriter) {

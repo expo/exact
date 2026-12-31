@@ -178,6 +178,17 @@ pub trait Http {
         answer.give(self.fetch(&work.method, &work.url, &work.body));
     }
 
+    /// Fetch the picture that the declared `source` answers.
+    #[cfg(feature = "picture-cache")]
+    fn submit_picture(
+        &mut self,
+        work: &exact_engine_api::Work<Capability>,
+        answer: HttpAnswer,
+        _source: &str,
+    ) {
+        self.submit(work, answer);
+    }
+
     fn fetch(&mut self, _: &str, url: &str, _: &[u8]) -> Reply {
         Reply::Failed {
             kind: FailureKind::Refused,
@@ -942,11 +953,16 @@ impl<
                     item.headers.truncate(item.headers.len() - 2);
                 }
                 let limit = self.engine.request_limit(&item.capability);
+                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "picture-cache")]
-                if self.submit_cached_picture(&item, limit) {
+                if item.capability.picture.is_some() {
+                    if let Some(exact_core_engine::HttpOwner::Resource(source)) =
+                        self.engine.http_owner(&item.capability)
+                    {
+                        self.http.submit_picture(&item, answer, source);
+                    }
                     continue;
                 }
-                let answer = HttpAnswer::to(item.capability.clone(), limit, &self.mailbox);
                 #[cfg(feature = "loopback")]
                 if let Some(local) = &mut self.loopback {
                     let owner = single

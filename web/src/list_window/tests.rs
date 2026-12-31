@@ -737,6 +737,39 @@ fn seeded_kept_height_selection_refuses_missing_and_extra_holders() {
 }
 
 #[test]
+fn only_a_listbox_with_supplied_keys_carries_the_search_of_its_options() {
+    for (list, carries) in [
+        ("id=\"other\"", true),
+        ("id=\"other\" keydown=hear", false),
+        ("id=\"popup\"", false),
+        ("id=\"other\" aria-activedescendant=\"field\"", false),
+    ] {
+        let controls = if list == "id=\"popup\"" {
+            "aria-controls=\"popup\""
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  view:
+    column:
+      input id="field" aria-label=last {controls}
+      list virtualized=true role="listbox" height=96 estimated-item-height=24 {list}:
+        for i in range(200) key=i:
+          text i.toString() height=24 user-select="none" role="option"
+"#
+        );
+        let html = crate::expr_tests::build(&source).unwrap();
+        for code in ["_options=", "selectionchange"] {
+            assert_eq!(html.contains(code), carries, "{list} {code}");
+        }
+    }
+}
+
+#[test]
 fn plain_windows_keep_their_markup_and_widget_positions_respect_the_author() {
     let source = r#"component App:
   state count = 200
