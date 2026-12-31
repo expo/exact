@@ -102,7 +102,7 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         "    /// Record field literals.\n    pub const DEFAULT_MASK: u128 = {default_mask:#034x};"
     );
     let _ = writeln!(w, "    /// HTTP refusal field selection.\n    pub const REFUSAL_MASK: u128 = {refusal_mask:#034x};");
-    let _ = writeln!(w, "    /// Shared arithmetic function bodies.\n    pub const FUNCTION_MASK: u128 = {function_mask:#034x};");
+    let _ = writeln!(w, "    /// Shared function bodies.\n    pub const FUNCTION_MASK: u128 = {function_mask:#034x};");
     let _ = writeln!(
         w,
         "    /// Sources declared `live`.\n    pub const LIVE_MASK: u128 = {live_mask:#034x};"

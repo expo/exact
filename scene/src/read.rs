@@ -3,19 +3,12 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::*;
+use crate::{walk::input_read, *};
 use alloc::borrow::Cow;
 use exact_sort::SmallSort;
 
 /// Each scroller's live offset, which the platform owns while it scrolls.
 pub type Offset<'a> = &'a dyn Fn(u32) -> (f32, f32);
-
-pub(crate) fn input_read<T>(facts: Option<&Facts>, read: impl FnOnce() -> T) -> T {
-    if let Some(facts) = facts {
-        facts.count_input();
-    }
-    read()
-}
 
 // A modal ends authored inheritance after its own flag.
 pub(crate) fn inert_at(blocked: bool, modal: impl FnOnce() -> bool) -> Option<bool> {
