@@ -93,6 +93,11 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.app_module.enabled() && plan.facts.app_module.has_source(plan.str(row.source))
 }
 
+/// The same import selects both the module adapter and its resource reader.
+pub(crate) fn script_streams(plan: &Plan) -> bool {
+    plan.facts.app_module.local_imports && plan.facts.modules.script_streams
+}
+
 /// True when this plan needs the ESM dispatcher.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.facts.app_module.enabled()
@@ -174,6 +179,7 @@ pub(crate) fn prepare_with_direct(
     required_exports: &[String],
     client: Option<Client>,
     plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
     direct: Option<DirectLink<'_>>,
@@ -362,7 +368,8 @@ pub(crate) fn prepare_with_direct(
     }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
-        let contract_dts = contract::typescript(plan)?;
+        let mut contract_dts = contract::typescript(plan)?;
+        map.declare_stream_reads(plan, &mut contract_dts);
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,
@@ -1129,11 +1136,15 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned || module.client.is_some() {
-        let stream =
-            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
+    let scripts = script_streams(plan);
+    let iterators = scripts || module.client.is_some();
+    let (stream, retire_stream, start) = if owned || iterators {
+        use crate::routes::select_template;
+        let stream = select_template(include_str!("source-stream.js"), "owned", owned);
+        let stream = select_template(&stream, "client", module.client.is_some());
+        let stream = select_template(&stream, "script", scripts);
         (
-            crate::routes::select_template(&stream, "client", module.client.is_some()),
+            select_template(&stream, "iterator", iterators),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
@@ -1186,11 +1197,26 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                }}));\
              }}"
         );
+        // The first yield clears pending. Its iterator still owns the module calls.
+        let active = choose(
+            scripts,
+            "(resources[i].pending||$readers.get(i)?.seq===seq)",
+            "resources[i].pending",
+        );
+        let sweep = "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}";
+        let (loader, retire) = if scripts {
+            (
+                format!("{loader}function $retireScopes(){{{sweep}}}"),
+                "$retireScopes();",
+            )
+        } else {
+            (loader, sweep)
+        };
         (
             "false",
             loader,
-            "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}",
-            format!(",()=>{current}resources[i]?.seq===seq&&resources[i].pending"),
+            retire,
+            format!(",()=>{current}resources[i]?.seq===seq&&{active}"),
         )
     } else {
         (
