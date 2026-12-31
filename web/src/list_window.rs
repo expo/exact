@@ -28,6 +28,8 @@ pub(crate) enum Widget {
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
     pub widget: Option<Widget>,
+    /// The keys of a listbox reach options outside the window.
+    options: bool,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
     /// Set where a section label chooses the margin next to it.
@@ -149,7 +151,7 @@ impl Window {
         if self.hold != 0 {
             fields.push_str(&format!(",windowHold:{}", self.hold));
         }
-        let mixed = |fact: fn(&Window) -> bool| row_windows(plan).any(|w| !fact(w));
+        let mixed = |fact: fn(&Window) -> bool| row_windows(plan).any(|w| !fact(&w));
         for (selected, property) in [
             (self.padded, ",windowPadded:true"),
             (self.across, ",windowAcross:true"),
@@ -579,8 +581,10 @@ fn admit(
         Some("listbox" | "menu" | "tree" | "tablist" | "radiogroup" | "feed") => Some(Widget::Set),
         _ => None,
     };
+    let options = role.as_deref() == Some("listbox");
     Some(Window {
         widget,
+        options,
         pitch,
         section_spacing,
         section_gap,
@@ -1002,7 +1006,8 @@ pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
 }
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
-    windows(plan).get(&(id.0 as usize)).copied()
+    let window = *windows(plan).get(&(id.0 as usize))?;
+    Some(window.keyed(plan, id))
 }
 
 /// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
@@ -1279,6 +1284,7 @@ macro_rules! window_flags {
 window_flags! {
     window,
     widgets => window.widget.is_some(),
+    options => window.options,
     sections => window.section_spacing.is_some(),
     pub section_gaps => window.section_gap.is_some(),
     section_headers => window.section_gap.is_some_and(|gap|gap.following.is_some()),
@@ -1331,7 +1337,7 @@ window_flags! {
 impl Selection {
     // A split template paints with the opening document's patcher on every route.
     pub(crate) fn include_siblings(&mut self, opening: &Plan, session: &Plan) {
-        for ((list, arm), &window) in holders(session) {
+        for ((list, arm), window) in holders(session) {
             let parent = list.and_then(|id| session.node(id).parent);
             if crate::regions::included(opening, parent, arm)
                 || !crate::regions::included(session, parent, arm)

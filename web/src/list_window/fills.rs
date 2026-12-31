@@ -44,6 +44,14 @@ impl Window {
         }
     }
 
+    /// The window of the list `id` once the groups with supplied keys are known. [`all_windows`]
+    /// can be read earlier.
+    pub(super) fn keyed(mut self, plan: &Plan, id: NodesId) -> Self {
+        self.options &= plan.facts.tab_keys.supplies(id.0);
+        self.pins |= self.options;
+        self
+    }
+
     /// The height of every row, where the plan gives it.
     fn height(&self) -> Option<f64> {
         (!self.measured).then_some(self.pitch)
@@ -141,21 +149,21 @@ fn admit_fills(
 /// What can hold the loop of a window: a list, or the children of a call that a shared list shows.
 pub(super) fn holders<'a>(
     plan: &'a Plan,
-) -> impl Iterator<Item = ((Option<NodesId>, Option<ArmsId>), &'a Window)> {
+) -> impl Iterator<Item = ((Option<NodesId>, Option<ArmsId>), Window)> + 'a {
     let Windows { lists, fills } = all_windows(plan);
     let lists = lists.iter().map(|(&site, window)| {
         let list = NodesId(site as u32);
-        ((Some(list), plan.node(list).arm), window)
+        ((Some(list), plan.node(list).arm), window.keyed(plan, list))
     });
     lists.chain(
         fills
             .iter()
-            .map(|(&fill, (_, window))| ((None, Some(fill)), window)),
+            .map(|(&fill, (list, window))| ((None, Some(fill)), window.keyed(plan, *list))),
     )
 }
 
 /// Each window with a row element of its own: that of a list, or of a call for a shared list.
-pub(super) fn row_windows<'a>(plan: &'a Plan) -> impl Iterator<Item = &'a Window> {
+pub(super) fn row_windows<'a>(plan: &'a Plan) -> impl Iterator<Item = Window> + 'a {
     holders(plan).map(|(_, window)| window)
 }
 
@@ -172,7 +180,8 @@ pub(crate) fn loops<'a>(plan: &'a Plan, list: NodesId) -> Vec<&'a RegionsRow> {
 
 /// The windowed list that shows `arm`, the children of a call, and its window over their rows.
 pub(crate) fn filled(plan: &Plan, arm: Option<ArmsId>) -> Option<(NodesId, Window)> {
-    all_windows(plan).fills.get(&arm?).copied()
+    let (list, window) = *all_windows(plan).fills.get(&arm?)?;
+    Some((list, window.keyed(plan, list)))
 }
 
 /// The window of the list at `view`, with the height and the rows that its call gives it.
@@ -271,6 +280,20 @@ component Feed:
         let source = FEEDS.replacen("component Feed:", &format!("{list}component Feed:"), 1);
         for page in pages(&source) {
             assert!(page.contains("windowEstimate:true"));
+        }
+    }
+
+    /// The arrow keys of a listbox reach the options that a call supplies outside its window.
+    #[test]
+    fn a_shared_listbox_has_the_search_of_its_options() {
+        let source = FEEDS
+            .replace("list height=120", "list role=\"listbox\" height=120")
+            .replace("text `Fixed ${i}`", "text `Fixed ${i}` role=\"option\"")
+            .replace("text `Free ${i}`", "text `Free ${i}` role=\"option\"");
+        for page in pages(&source) {
+            for code in ["_options=", "selectionchange"] {
+                assert!(page.contains(code), "{code}");
+            }
         }
     }
 
