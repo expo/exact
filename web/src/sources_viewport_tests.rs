@@ -19,7 +19,7 @@ component App:
     for seed in ["", "keep", "index", "page"] {
         let mut plan = contract::compile(source).unwrap();
         if seed != "keep" {
-            omit_unread_viewport(&mut plan);
+            omit_unread_viewport(&mut plan, &mut Default::default());
         }
         if seed == "index" {
             plan.mutation_refreshes[0].resource.0 += 1;
@@ -52,7 +52,7 @@ component App:
 "#;
     let mut plan = contract::compile(source).unwrap();
     crate::viewport_pointer::Sheet::default().lower_media_styles(&mut plan, false);
-    omit_unread_viewport(&mut plan);
+    omit_unread_viewport(&mut plan, &mut Default::default());
     assert_eq!(plan.resources.len(), 1);
     let plan = Plan::new(&plan);
     let fields = crate::wall_time::reads(&plan).iter().collect::<Vec<_>>();
@@ -76,7 +76,7 @@ component App:
 "#;
     let mut plan = contract::compile(source).unwrap();
     assert_eq!(plan.route_guard_resources(&plan.route_guards[0]), [1]);
-    omit_unread_viewport(&mut plan);
+    omit_unread_viewport(&mut plan, &mut Default::default());
     assert_eq!(plan.resources.len(), 1);
     assert_eq!(plan.route_guard_resources(&plan.route_guards[0]), [0]);
 }
@@ -98,7 +98,7 @@ component Home:
 "#;
     let mut plan = contract::compile(source).unwrap();
     assert_eq!(plan.visit_inputs[0].resource.0, 1);
-    omit_unread_viewport(&mut plan);
+    omit_unread_viewport(&mut plan, &mut Default::default());
     assert_eq!(plan.resources.len(), 1);
     assert_eq!(plan.visit_inputs[0].resource.0, 0);
     plan.redecode().unwrap();

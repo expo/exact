@@ -74,7 +74,10 @@ fn collect_resources(
 
 /// Native and browser names share the runner's field inventory. An unavailable
 /// browser fact is refused before publication rather than guessed.
-pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
+pub(crate) fn omit_unread_viewport(
+    plan: &mut exact_plan::Plan,
+    expansions: &mut std::borrow::Cow<'_, contract_lower::Expansions>,
+) {
     // Lowered comparisons remain in the bytecode pool after their bindings
     // become literals. Only a reachable read needs a viewport subscription.
     let viewport = exact_plan_analysis::viewport::SOURCE;
@@ -118,10 +121,37 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
             }
         })
         .collect::<Vec<_>>();
-    // A resource index is the only operand of these instructions.
-    for i in steps {
+    let mut changed = steps;
+    changed.retain(|i| map[i.args[0] as usize] != Some(i.args[0] as u32));
+    // The lowerer keys call sites by the caller's bytes. Take all the old keys
+    // before a renumbered caller can take the place of another.
+    let mut moved = Vec::new();
+    if !changed.is_empty() && !expansions.is_empty() {
+        let notes = expansions.to_mut();
+        changed.sort_unstable_by_key(|i| i.pc);
+        plan.each_code(&mut |code| {
+            let start = code.offset as usize;
+            let next = changed.partition_point(|i| i.pc < start);
+            if changed
+                .get(next)
+                .is_some_and(|i| i.pc < start + code.len as usize)
+            {
+                moved.push((code, notes.remove(plan.code(code))));
+            }
+        });
+    }
+    for i in changed {
         let mapped = map[i.args[0] as usize].unwrap();
         plan.code_mut()[i.pc + 1..i.pc + 5].copy_from_slice(&mapped.to_le_bytes());
+    }
+    // Even a caller without notes can inherit a stale key from an unused body.
+    for &(code, _) in &moved {
+        expansions.to_mut().remove(plan.code(code));
+    }
+    for (code, calls) in moved {
+        if let Some(calls) = calls {
+            expansions.to_mut().insert(plan.code(code).to_vec(), calls);
+        }
     }
     for row in &mut plan.resources {
         if let Some(id) = &mut row.placeholder {
