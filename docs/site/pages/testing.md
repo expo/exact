@@ -542,6 +542,17 @@ End with `close at 101` for a clean close or `error at 101` for a broken connect
 
 Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. An event `at 0` that opens its own stream again would repeat forever, so the test fails after 1,000 starts at one time. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local module or standard package stream named `samples`, use `expect sent samples times == 1`.
 
+If `app.ts` [reads the stream itself](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs) with `for await`, name the stream instead of a resource, and write `bytes` in Base64. Each loop starts the list again when it opens the stream. The function takes the next event only after the page has the last value it yielded.
+
+```contract-test
+test "Two packets":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}]
+  expect text "size" == "3 bytes"
+  clock +100
+  expect text "size" == "4 bytes"
+  expect sent packets times == 1
+```
+
 A chat app could send earlier messages with a new prompt and still make just one call. In a hostless test, check the prompt against a synthetic value as well as counting subscriptions.
 
 ```contract-test

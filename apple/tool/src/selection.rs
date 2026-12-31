@@ -990,14 +990,14 @@ pub(crate) fn style_refusals_for_product(
     let leaf = exact_core_plan::leaf_test(plan);
     let passive = mounts.hidden_content(&leaf);
     let projected = mounts.apple_visibility(true);
-    let hidden = |id| passive(id) || projected(id);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     let gaps_lines = &exact_core_plan::gaps_lines(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
             let site = NodesId(i as u32);
-            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &hidden, &anchored);
+            let mut style =
+                classify::uikit_node_style(site, &opt_outs, &leaf, &passive, &projected, &anchored);
             let reorder_handle = has_prop(plan, &n, PropId::ReorderFor);
             let (parents, promoted) = (&parents, &promoted);
             let promoted_here = std::cell::LazyCell::new(move || {
@@ -1213,6 +1213,11 @@ pub fn symbol_value(plan: &Plan) -> bool {
     plan.bindings
         .iter()
         .any(|b| b.is_style(StyleId::SymbolValue))
+}
+
+pub fn animation_start(plan: &Plan) -> bool {
+    selects_style(plan, |style| style == StyleId::AnimationStartTime)
+        && exact_core_link::plan_uses_entry_keyframes(plan)
 }
 
 pub fn symbol_modes(plan: &Plan) -> bool {

@@ -39,7 +39,7 @@ pub(crate) fn inputs(
     product: Product,
     app_dir: &Path,
 ) -> Result<Option<Delivery>> {
-    let path = app_dir.join("delivery.json");
+    let path = contract::delivery_file(app_dir);
     if matches!(product, Product::Reference) || !path.is_file() {
         return Ok(None);
     }
@@ -59,12 +59,13 @@ pub(crate) fn read(path: &Path) -> Result<DeliveryBootstrap> {
             path.display()
         )
     })?;
-    let (bootstrap, _) = DeliveryBootstrap::parse_and_validate(&raw).map_err(|error| {
-        format!(
-            "invalid {}: {error}; fix the signed root or delivery.json fields",
-            path.display()
-        )
-    })?;
+    let bootstrap = contract::delivery_bootstrap(path.parent().unwrap_or(Path::new(".")), &raw)
+        .map_err(|error| {
+            format!(
+                "invalid {}: {error}; fix the signed root or delivery.json fields",
+                path.display()
+            )
+        })?;
     Ok(bootstrap)
 }
 
@@ -126,7 +127,7 @@ pub fn stage_assets(app: &Path, stage: &Path) -> Result<()> {
 /// `stage` holds the APK's `assets`, `lib` and `dex`. `facts` has the build's `name=value`
 /// answers, one per line, and `modules` the sources it generated for the app's modules.
 pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) -> Result<()> {
-    let source = app.join("delivery.json");
+    let source = contract::delivery_file(app);
     let assets = &stage.join("assets");
     let facts = io(fs::read_to_string(facts), "read the build's facts")?;
     let mut facts: BTreeMap<&str, &str> = facts.lines().filter_map(|l| l.split_once('=')).collect();

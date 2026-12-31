@@ -55,8 +55,8 @@ pub mod paint;
 mod paint_field;
 pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
-    bind_selected_style, bind_style, colour_text, display_forms, flex_columns, forms, guard_calls,
-    guarded_forms, inherits_family, literal_value, math_px, may_return_unit, needs_guard_calls,
+    bind_selected_style, bind_style, colour_text, display_forms, family_keyword, flex_columns,
+    forms, guard_calls, guarded_forms, literal_value, math_px, may_return_unit, needs_guard_calls,
     open_line_height, open_style_supported, parse_scalar_open, parse_scalar_open_with,
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
     LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
@@ -287,6 +287,10 @@ pub fn input_record(
     data: Option<&str>,
     composing: bool,
 ) -> Value {
+    let (direction, affinity) = match direction {
+        "upstream" | "downstream" => ("none", direction),
+        _ => (direction, "automatic"),
+    };
     Value::record(vec![
         value.clone(),
         Value::Bool(checked),
@@ -297,6 +301,7 @@ pub fn input_record(
         data.map_or(Value::NONE, |s| Value::some(Value::str(s))),
         Value::Bool(false),
         Value::Bool(composing),
+        Value::str(affinity),
     ])
 }
 
@@ -449,6 +454,15 @@ impl Decoder {
     pub const fn with_kinds(mut self, own: &'static str) -> Self {
         self.kinds = Some(own);
         self
+    }
+
+    /// A drawing keeps its general decoder but has only the app's native controls.
+    pub const fn with_kinds_from(self, _product: Self) -> Self {
+        Self {
+            #[cfg(exact_update_kinds)]
+            kinds: _product.kinds,
+            ..self
+        }
     }
 
     #[inline]

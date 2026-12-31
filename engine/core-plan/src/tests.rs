@@ -819,6 +819,9 @@ component App:
         assert!(offset || expected.remove("style.text_underline_offset"));
         assert_eq!(lookup("style.max_text_size").is_some(), apple);
         assert!(apple || expected.remove("style.max_text_size"));
+        let start = "style.animation_start_time";
+        assert_eq!(lookup(start).is_some(), host == AdmissionHost::UIKit);
+        assert!(host == AdmissionHost::UIKit || expected.remove(start));
         for key in [
             "style.content_transition",
             "style.font_variant_caps",
@@ -1477,4 +1480,22 @@ component Editor:
     let session = boot(&plan, 1, Constraints::new(20480, 40960)).unwrap();
     let (routes, _) = session.route().unwrap();
     assert!(session.split_panes(routes).requests.is_none());
+}
+
+#[test]
+fn input_keeps_caret_affinity_separate_from_selection_direction() {
+    for (wire, direction, affinity) in [
+        ("upstream", "none", "upstream"),
+        ("downstream", "none", "downstream"),
+        ("none", "none", "automatic"),
+        ("backward", "backward", "automatic"),
+    ] {
+        let Value::Record(fields) =
+            input_record(&Value::str("a"), false, [1, 1], wire, "", None, false)
+        else {
+            panic!()
+        };
+        assert_eq!(fields[4].as_str(), Some(direction));
+        assert_eq!(fields[9].as_str(), Some(affinity));
+    }
 }

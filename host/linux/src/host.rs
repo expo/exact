@@ -626,6 +626,18 @@ impl<
         self.enabled(node) && !self.inert(node)
     }
 
+    /// Those of `nodes` that name buttons with `aria-actions`, with the mounted buttons.
+    #[cfg(feature = "places")]
+    pub fn access_actions(&self, nodes: impl Iterator<Item = u32>) -> Vec<(u32, Vec<u32>)> {
+        self.companion.access_actions(&self.engine, nodes)
+    }
+
+    /// Whether an element of the app has `aria-actions`.
+    #[cfg(feature = "places")]
+    pub fn has_access_actions(&self) -> bool {
+        exact_core_plan::access_actions(self.engine.plan())
+    }
+
     /// The node an author named with `id` or `testId`, in the applied revision.
     pub fn find(&self, name: &str) -> Option<u32> {
         self.companion.nodes.iter().find_map(|(&id, m)| {
@@ -741,6 +753,15 @@ impl<
                 }
             }
             let called = !calls.is_empty();
+            // No display of this host has a motion sensor.
+            #[cfg(feature = "motion-answer")]
+            let called = {
+                let asked = self.engine.motion_target().is_some();
+                while self.engine.motion_target().is_some() {
+                    self.engine.answer_motion(Some(false));
+                }
+                asked || called
+            };
             #[cfg(feature = "event-streams")]
             let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
@@ -812,8 +833,12 @@ impl<
                     }
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
+                    #[cfg(all(feature = "services", feature = "script-worker"))]
+                    Mail::Read(call, read) => self.show_read(call, read),
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
+                    #[cfg(all(test, not(feature = "services"), feature = "script-worker"))]
+                    Mail::Read(..) => {}
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
                     #[cfg(any(feature = "queries", feature = "linked-queries"))]
                     Mail::Reread => {

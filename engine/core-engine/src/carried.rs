@@ -839,11 +839,14 @@ pub(super) fn keyframe_anim_row(
     };
     let enter_wire = map_entries(enter);
     let exit_wire = map_entries(exit);
+    let start = paint.animation_start.filter(|_| !enter_wire.is_empty());
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
-        | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT;
+        | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT
+        | u32::from(start.is_some()) * anim_flag::HAS_START;
     let wire = encode_base64_motion(&enter_wire, &exit_wire, timeline.as_ref())
         .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
-    Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
+    let row = exact_scene::KeyframeAnim::new(node, flags, start.unwrap_or_default());
+    Ok(Some((row, wire)))
 }
 
 #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
