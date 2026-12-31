@@ -80,6 +80,16 @@ component Detail(visitId: string):
       row:
         text "Soft"
         image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" alt="" width=40 height=20 filter="blur(1px)"
+      row backgroundMaterial="thin":
+        text "Frosted"
+        box width=40 height=20 background-color="#004080"
+      row backgroundMaterial="glass" border-radius=8:
+        text "Glass"
+        box width=40 height=20 background-color="#408000"
+      row glassGroup=8:
+        row backgroundMaterial="glass" border-radius=8:
+          text "Grouped"
+          box width=40 height=20 background-color="#800040"
       button "Back" id="back" press=goBack testId="back"
 
 component Titled(visitId: string):

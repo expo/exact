@@ -131,6 +131,14 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
 
 @MainActor func uniformLayer(_ view: UIView) -> CALayer? { view.layer }
 
+private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
+
+/// The view for a drawing over the material of another view.
+@MainActor func uniformMaterial(_ host: SessionView, _ view: UIView) -> UIView? {
+  let content = materialMountTargetHook(host, view)
+  return content === view ? nil : content
+}
+
 /// How much farther than the scene says a scroller's view goes, or nil for any other view.
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: UIView)
   -> UIEdgeInsets?

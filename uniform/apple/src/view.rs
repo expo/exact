@@ -8,8 +8,8 @@ use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, KeyframeAnim, ParagraphLinks, PressFeedback, Revision, Site, Snapshot, Transform, exgl,
-    motion::press_flag,
+    Effect, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site, Snapshot,
+    Transform, exgl, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
@@ -44,6 +44,9 @@ fn wanted_soon() {
 /// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
+
+/// How many of the views that the platform moves or animates have a drawing of their own.
+const MOVING: usize = 32;
 
 /// The number of the part that is the whole page, but for the parts beside it.
 pub const PAGE: u32 = 0;
@@ -331,12 +334,18 @@ impl View {
         }
     }
 
-    /// The nodes that the platform moves or animates.
-    pub fn moving(&self) -> Vec<u32> {
+    /// The nodes to be drawn in their own views: those that the platform moves or animates, up to
+    /// [`MOVING`], and those with a `backgroundMaterial`, which their view has.
+    pub fn apart(&self) -> Vec<u32> {
         let moved = self.scene.rows::<Transform>().values();
         let animated = self.scene.rows::<KeyframeAnim>().values();
         let animated = animated.map(|(row, _)| row.node);
         let mut nodes: Vec<u32> = moved.map(|(row, _)| row.node).chain(animated).collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes.truncate(MOVING);
+        let materials = self.scene.rows::<Material>().values();
+        nodes.extend(materials.map(|(row, _)| row.node));
         nodes.sort_unstable();
         nodes.dedup();
         nodes
@@ -610,10 +619,20 @@ impl View {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
             let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
             varied.dedup();
+            let inner = self.surfaces.iter().filter(|(_, it)| it.layers.moves);
+            let inner = inner.map(|(top, _)| *top);
+            let inner = inner.chain(surface.layers.moves.then_some(top));
+            let stays = |node: &u32| {
+                self.scene.row::<Material>(*node).is_some()
+                    && self.scene.row::<Transform>(*node).is_none()
+                    && self.scene.row::<KeyframeAnim>(*node).is_none()
+            };
+            let materials: Vec<u32> = inner.filter(stays).collect();
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
                 varied: &varied,
+                materials: Some(&materials),
                 ..Part::default()
             };
             match self.texts.read(&self.scene, part) {

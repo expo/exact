@@ -28,8 +28,8 @@ typealias UniformFont =
   }
   /// How many refreshes after a change look for a page or a sheet that the platform has yet to put up.
   private static let patience = 30
-  /// The most views that move with a drawing of their own, and the points that each goes beyond its box.
-  private static let mostMoving = 32
+  /// The most views inside a page with a drawing of their own, and the points that each goes beyond its box.
+  private static let mostApart = 256
   private static let overflow: CGFloat = 48
   /// How long after a state the host may still scale the view back.
   private static let landing: CFTimeInterval = 1
@@ -194,34 +194,34 @@ typealias UniformFont =
     guard let host, host.snapshot != nil else { return }
     var shown = uniformParts(host)
     shown[0] = host
-    // Core Animation moves the layer of a view, and with it what is drawn there. A scroll view
-    // would scroll it too.
-    let nodes = [UInt32](unsafeUninitializedCapacity: Self.mostMoving) {
-      $1 = exact_uniform_moving(self.view, $0.baseAddress, $0.count)
+    // Core Animation moves the layer of a view, and with it what is drawn there. A material in a view
+    // shows what is behind that. A scroll view would scroll the drawing too.
+    let nodes = [UInt32](unsafeUninitializedCapacity: Self.mostApart) {
+      $1 = exact_uniform_apart(self.view, $0.baseAddress, $0.count)
     }
-    var moving: Set<UInt32> = []
+    var inner: Set<UInt32> = []
     let now = CACurrentMediaTime()
     lifted = lifted.compactMapValues { $0.contains { $1 > now } ? $0 : nil }
       .filter { host.views[$0.key] != nil }
     for node in nodes + lifted.keys.sorted() where shown[node] == nil {
       guard let view = host.views[node], uniformMoved(view) == nil else { continue }
       shown[node] = view
-      moving.insert(node)
+      inner.insert(node)
     }
     for (top, part) in parts
-    where shown[top] !== part.view || moving.contains(top) != (part.beyond > 0) {
+    where shown[top] !== part.view || inner.contains(top) != (part.beyond > 0) {
       part.root.removeFromSuperlayer()
       exact_uniform_part(view, top, nil, nil, false)
       parts[top] = nil
     }
     for (top, view) in shown {
       if parts[top] == nil {
-        let moves = moving.contains(top)
-        let part = Part(view, beyond: moves ? Self.overflow : 0)
+        let isInner = inner.contains(top)
+        let part = Part(view, beyond: isInner ? Self.overflow : 0)
         parts[top] = part
         exact_uniform_part(
           self.view, top, Unmanaged.passUnretained(part.root).toOpaque(),
-          uniformLayer(view).map { Unmanaged.passUnretained($0).toOpaque() }, moves)
+          uniformLayer(view).map { Unmanaged.passUnretained($0).toOpaque() }, isInner)
       }
       guard let part = parts[top] else { continue }
       let (home, corner) =
@@ -229,7 +229,10 @@ typealias UniformFont =
         ? (view, CGPoint(x: part.beyond, y: part.beyond)) : uniformHome(host, top, view)
       if part.home !== home { part.look = nil }
       part.home = home
-      if let layer = uniformLayer(home), part.root.superlayer !== layer {
+      // A material would hide what is under it.
+      if let layer = uniformLayer(uniformMaterial(host, home) ?? home),
+        part.root.superlayer !== layer
+      {
         layer.insertSublayer(part.root, at: 0)
       }
       if let corner { exact_uniform_place(self.view, top, Float(corner.x), Float(corner.y)) }
@@ -312,7 +315,7 @@ typealias UniformFont =
       if part.root.bounds.size != size { part.root.frame = area }
       let look = uniformLook(host, part.home ?? view, part.look)
       part.look = look
-      // What moves has no one colour behind it.
+      // What moves or has a material has no one colour behind it.
       let ground = part.beyond > 0 ? 0 : look.ground
       let again = exact_uniform_refresh(
         self.view, top, UInt32((size.width * look.scale).rounded()),

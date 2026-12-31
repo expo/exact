@@ -34,6 +34,10 @@ component Drawn:
       scroll position="absolute" top=60 left=160 width=30 height=60:
         box height=100 background-color="#00ff00"
       box position="absolute" top=110 left=160 width=70 height=10 background-color="#0000ff"
+      box position="absolute" top=125 left=160 width=60 height=50 background-color="#ff0000"
+      row position="absolute" top=125 left=160 width=60 height=50 backgroundMaterial="thin":
+        box width=30 height=50 background-color="#00ff00"
+      box position="absolute" top=125 left=205 width=15 height=50 background-color="#0000ff"
       button testId="open" command="show-modal" commandfor="more":
         text "Open"
       dialog id="more" aria-label="More" testId="more" width=200 height=100:

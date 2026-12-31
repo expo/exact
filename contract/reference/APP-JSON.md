@@ -175,9 +175,8 @@ In an app with this setting, `exact check ios`, `exact check macos` and the Andr
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, and an `image` with `-exact-safe-area-extend`.
+- **On iOS, macOS and Android:** an `image` with `-exact-safe-area-extend`.
 - **On Android 10 and 11:** text in a font that the app brings.
-- **On Linux:** a box with a `backgroundMaterial`.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
@@ -186,7 +185,8 @@ The app's log names each of these after `The uniform renderer leaves this out:`.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that they set.
 - **On Android:** a checkbox, a switch, a slider, a progress bar or spinner, a `select`, and `date`, `time` and `datetime-local` inputs.
-- **On Linux:** an `image`'s `placeholder` stand-in.
+- **On Linux:** an `image`'s `placeholder` stand-in, and the blur of a `backgroundMaterial`. The box has a translucent colour instead, except with `"progressive-blur"`, which shows nothing.
+- **On Android:** the blur of a `backgroundMaterial` other than `"progressive-blur"`. The box has the translucent colour that the default renderer gives it on most devices.
 
 ## System integration
 

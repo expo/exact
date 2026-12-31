@@ -182,15 +182,15 @@ pub unsafe extern "C" fn exact_uniform_part(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_moving(
+pub unsafe extern "C" fn exact_uniform_apart(
     view: *mut c_void,
     nodes: *mut u32,
     most: usize,
 ) -> usize {
-    let moving = unsafe { held(view) }.moving();
-    let count = moving.len().min(most);
+    let apart = unsafe { held(view) }.apart();
+    let count = apart.len().min(most);
     // SAFETY: the header says that `most` numbers fit there.
-    unsafe { moving.as_ptr().copy_to(nodes, count) };
+    unsafe { apart.as_ptr().copy_to(nodes, count) };
     count
 }
 

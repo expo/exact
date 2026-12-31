@@ -44,9 +44,10 @@ void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void
 // also turns or scales the layer. `whole` is the layer of the view that the node has. Null ends it.
 void exact_uniform_part(void *view, uint32_t top, void *layer, void *whole, bool moves);
 
-// Gives the nodes that the platform moves or animates, the first `most` of them, and returns how many it
-// gave. Each is to be a part in the layer of its own view, or it is left out.
-size_t exact_uniform_moving(void *view, uint32_t *nodes, size_t most);
+// Gives the nodes that the platform moves or animates and those with a `backgroundMaterial`, `most` of them
+// at most, and returns how many it gave. Each is to be a part in the layer of its own view. Otherwise one that
+// moves is left out, and a material is a translucent colour.
+size_t exact_uniform_apart(void *view, uint32_t *nodes, size_t most);
 
 // Says where the top left corner of a part's node is in its layer, in points. Until then it is
 // where the scene has it.
