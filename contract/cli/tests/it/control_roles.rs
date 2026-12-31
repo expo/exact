@@ -1070,16 +1070,27 @@ fn shortcut_only_needs_an_ios_button_with_a_binding() {
     for host in ["android", "linux", "macos", "web", "windows"] {
         refused(host, "requires iOS");
     }
-    for (attr, fix) in [
-        (r#"aria-keyshortcuts="Meta+z""#, "aria-keyshortcuts"),
-        ("press=undo", "press="),
-        ("disabled=(!changed)", "display"),
+    for (attr, replacement, fix) in [
+        (r#"aria-keyshortcuts="Meta+z""#, "", "aria-keyshortcuts"),
+        ("Meta+z", "", "aria-keyshortcuts"),
+        ("Meta+z", "   ", "aria-keyshortcuts"),
+        ("press=undo", "", "press="),
+        ("disabled=(!changed)", r#"display="none""#, "display"),
+        (
+            "disabled=(!changed)",
+            r#"popovertarget="tip""#,
+            "popovertarget",
+        ),
+        ("disabled=(!changed)", r#"command="close""#, "command"),
+        ("disabled=(!changed)", r#"commandfor="tip""#, "commandfor"),
+        (
+            "disabled=(!changed)",
+            r#"toolbarPlacement="bottom""#,
+            "toolbarPlacement",
+        ),
+        ("shortcut only", " shortcut only ", "shortcut only"),
+        ("shortcut only", "unknown", "shortcut only"),
     ] {
-        let replacement = if fix == "display" {
-            r#"display="none""#
-        } else {
-            ""
-        };
         std::fs::write(&path, source.replace(attr, replacement)).unwrap();
         refused("ios", fix);
     }

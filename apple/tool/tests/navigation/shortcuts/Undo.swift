@@ -156,6 +156,7 @@ final class Observe: XCTestCase {
     app.buttons["Toggle"].tap()
     XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
     location.tap()
+    expect("Score 2")
     app.typeKey("z", modifierFlags: .command)
     expect("Score 1")
     app.buttons["Toggle"].tap()

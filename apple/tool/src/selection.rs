@@ -378,7 +378,6 @@ pub fn native_hints(plan: &Plan) -> bool {
         || !plan.result_actions().is_empty()
 }
 
-// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
 pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         // A computed placement is that of a selection action.

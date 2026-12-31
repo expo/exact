@@ -323,6 +323,34 @@ fn grouped_labels_respect_checkbox_roles_and_accept_time_inputs() {
 }
 
 #[test]
+fn only_page_shortcuts_and_reloadable_hosts_link_the_placement_reader() {
+    for (placement, page) in [("", false), (r#"-exact-menu="shortcut only""#, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 0
+  action act:
+    n = 1
+  view:
+    button "Act" {placement} aria-keyshortcuts="Meta+S" press=act
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::native_hints(&plan), page);
+        for reloadable in [false, true] {
+            let mut hooks = SwiftHooks::default();
+            hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+            let mut source = String::new();
+            hooks.emit(&mut source);
+            assert_eq!(source.contains("func isShortcutOnly("), page || reloadable);
+            assert_eq!(hooks.menu_commands, reloadable);
+            if page && !reloadable {
+                assert!(source.contains("Bool { scene.isShortcutOnly(id) }"));
+            }
+        }
+    }
+}
+
+#[test]
 fn a_selection_action_selects_no_other_menu() {
     for (menu, action, command) in [
         ("none", false, false),
