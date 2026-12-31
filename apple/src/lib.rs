@@ -371,7 +371,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     /// Borrow the loaded engine without mutating it.
-    #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) fn engine_ref(&self) -> Option<&SessionLoader<E>> {
         self.engine.as_ref()
     }
@@ -1432,7 +1432,7 @@ mod library_sockets;
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]
 mod share_handler;
-#[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub mod tier2_text;
 #[cfg(exact_update_script)]
 pub mod update_script;
