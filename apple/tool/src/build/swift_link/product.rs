@@ -285,6 +285,7 @@ pub(super) fn link_and_finalize(
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
         hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
         hooks.app_http && (hooks.ibex_carrier || !hooks.app_code) && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
+        hooks.app_code && hooks.app_services, "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];
@@ -350,6 +351,19 @@ pub(super) fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
+    if ctx.own.config.app_services.secrets {
+        if let Some(desc) = ctx
+            .manifest
+            .json
+            .pointer("/apple/permissions/NSFaceIDUsageDescription")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            opts.usage_descriptions
+                .entry("NSFaceIDUsageDescription".into())
+                .or_insert_with(|| desc.to_owned());
+        }
+    }
     widgets::package(ctx, &mut opts, &entitlements)?;
     widgets::shortcuts(
         &ctx.own.packages,

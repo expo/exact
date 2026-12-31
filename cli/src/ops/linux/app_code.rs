@@ -10,6 +10,31 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) fn collection_inputs(
+    root: &Path,
+    map: &contract::SourceMap,
+    plan: &Plan,
+    code: &exact_library_build::DesktopAppCode,
+    script: bool,
+    release: bool,
+) -> Result<(api::app_code::AppCode, Option<Vec<u8>>), String> {
+    let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+    let module = if script {
+        let direct = crate::ops::stage::direct_surface(root, code.uses_direct)?;
+        Some(super::compile_script_with_direct(
+            exact_js_ts_build::calls::compile_with_direct,
+            map,
+            plan,
+            &code.owned,
+            direct.as_ref(),
+            release,
+        )?)
+    } else {
+        None
+    };
+    Ok((meta, module))
+}
+
 pub(super) fn link_app_code_host(
     root: &Path,
     app: &api::App,

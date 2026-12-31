@@ -256,6 +256,7 @@ impl SwiftHooks {
         );
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            sources.swift(!self.transform, "transform/PanDirections");
             sources.swift(
                 reloadable || exact_core_plan::lists::uses_tile_reorder(plan),
                 "motion/ReorderTiles",
@@ -309,6 +310,7 @@ impl SwiftHooks {
         let ibex_http =
             !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
+        let library_services = self.app_code && self.app_services;
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
@@ -317,6 +319,8 @@ impl SwiftHooks {
             super::super::app_code::ACCOUNT_HTTP_HEADER,
         );
         sources.swift(library_http, "native-views/LibraryHttp");
+        header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
+        sources.swift(library_services, "native-views/LibraryServices");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");
         header.when(self.app_download, super::super::APP_DOWNLOAD_HEADER);

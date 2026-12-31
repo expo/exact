@@ -217,6 +217,7 @@ pub(super) fn emit_hooks(
     app_code_loaded: bool,
     has_ibex_carrier: bool,
     has_delivery: bool,
+    library_services: bool,
 ) {
     return_if!(tasks.is_empty() && presses.is_empty());
     let has_compiled = !compiled_handlers.is_empty();
@@ -225,6 +226,90 @@ pub(super) fn emit_hooks(
         .any(|t| !compiled_handlers.contains(&t.handler))
         || presses.iter().any(|(_, p)| !compiled_handlers.contains(p));
     let task_entries = format_task_entries(tasks);
+    let bg_op_bridge = if library_services && !tasks.is_empty() && !has_ibex_carrier {
+        "func exactLibraryBackgroundOp(\n\
+         \x20 _ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String,\n\
+         \x20 _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool\n\
+         ) -> String? {\n\
+         \x20 let coordinator: ExactBackgroundCoordinator? = (host as? ExactLibraryServicesHost)?.runOnMainAbortable {\n\
+         \x20   ExactBackgroundCoordinator.serving(UIApplication.shared.delegate)\n\
+         \x20 } ?? nil\n\
+         \x20 guard let coordinator else { return \"background coordinator is not started\" }\n\
+         \x20 do {\n\
+         \x20   switch action {\n\
+         \x20   case 1:\n\
+         \x20     let net: ExactBackgroundNetworkConstraint = reqNet ? .connected : .any\n\
+         \x20     let interval = max(ExactBackgroundCoordinator.minSyncIntervalMs, earliestMs > 0 ? earliestMs : 900_000)\n\
+         \x20     try coordinator.registerSync(ExactBackgroundSyncRequest(\n\
+         \x20       taskId: taskId, accountId: \"default\", minIntervalMs: interval,\n\
+         \x20       constraints: ExactBackgroundConstraints(network: net, charging: reqPower, requiresProcessing: kind == \"processing\")\n\
+         \x20     ))\n\
+         \x20   case 2:\n\
+         \x20     let delay = max(Int64(0), earliestMs)\n\
+         \x20     try coordinator.requestSync(ExactBackgroundOneShotRequest(taskId: taskId, accountId: \"default\", minDelayMs: delay))\n\
+         \x20   case 3:\n\
+         \x20     _ = try coordinator.unregisterSync(taskId: taskId)\n\
+         \x20   default:\n\
+         \x20     return \"unknown background action\"\n\
+         \x20   }\n\
+         \x20   return nil\n\
+         \x20 } catch {\n\
+         \x20   return error.localizedDescription\n\
+         \x20 }\n\
+         }\n"
+    } else {
+        ""
+    };
+    if library_services && !has_script && presses.is_empty() && !has_delivery {
+        let mut table = String::new();
+        let mut start = String::new();
+        if !task_entries.is_empty() {
+            table = format!(
+                "let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n"
+            );
+            start = String::from(
+                "    _ = exactStartBackgroundHost(\n      self,\n      tasks: exactDeclaredBackgroundTasks,\n      invokeHandler: { name, context in exactInvokeCompiledBackgroundHandler(name, context) }\n    )\n",
+            );
+        }
+        let http_bind = if library_http {
+            "  var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n  let rc = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n    withUnsafePointer(to: &httpHooks) { httpPtr in\n      handlerName.withCString { exact_library_background_run(libs, $0, 25_000, cancel.pointer, folders, nil, 0, httpPtr) }\n    }\n  }\n"
+        } else {
+            "  let rc = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n    handlerName.withCString { exact_library_background_run(libs, $0, 25_000, cancel.pointer, folders, nil, 0, nil) }\n  }\n"
+        };
+        let _ = write!(
+            out,
+            "import BackgroundTasks\n\
+             import ExactBackgroundAdapter\n\
+             {table}\
+             private func exactInvokeCompiledBackgroundHandler(\n\
+             \x20 _ handlerName: String,\n\
+             \x20 _ context: ExactBackgroundWakeContext\n\
+             ) -> ExactBackgroundHandlerOutcome {{\n\
+             \x20 guard context.isAuthorized, let libs = loadAppCodeLibraries() else {{ return .retry }}\n\
+             \x20 let cancel = ExactBgCancel()\n\
+             \x20 defer {{ cancel.close() }}\n\
+             \x20 context.onExpire {{ cancel.trigger() }}\n\
+             {http_bind}\
+             \x20 return rc == 0 ? .done : .retry\n\
+             }}\n\
+             {bg_op_bridge}"
+        );
+        if !start.is_empty() {
+            let _ = write!(
+                out,
+                "extension AppDelegate {{\n\
+                 \x20 func application(\n\
+                 \x20   _ application: UIApplication,\n\
+                 \x20   didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil\n\
+                 \x20 ) -> Bool {{\n\
+                 {start}\
+                 \x20   return true\n\
+                 \x20 }}\n\
+                 }}\n"
+            );
+        }
+        return;
+    }
     let params =
         "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext,\n  _ args: Data = Data([6, 0, 0, 0, 0]),\n  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil\n";
     // For app.ts, only a task sends HTTP; a Live Activity press passes no script transport.
@@ -258,15 +343,6 @@ pub(super) fn emit_hooks(
         let _ = writeln!(
             start,
             "    exactServeModuleTasks(self, [{own}]) {{ {invoke_args} }}"
-        );
-    }
-    if !has_ibex_carrier && !has_script {
-        // BackgroundHost.swift references the carrier C symbols inside `exactRunBundledCarrier`.
-        // Stub them out when every background handler runs compiled app code so no JS VM links (P9).
-        out.push_str(
-            "@inline(__always) func exact_ibex_carrier_create(_: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int) -> UnsafeMutableRawPointer? { nil }\n\
-             @inline(__always) func exact_ibex_carrier_free(_: UnsafeMutableRawPointer?) {}\n\
-             @inline(__always) func exact_ibex_carrier_error(_: UnsafeMutableRawPointer?, _: UnsafeMutablePointer<Int>?) -> UnsafePointer<UInt8>? { nil }\n",
         );
     }
     let compiled_dispatch = if has_compiled {
@@ -330,7 +406,8 @@ pub(super) fn emit_hooks(
          {load_plan}\
          {compiled_dispatch}\
          {script_tail}\
-         }}\n"
+         }}\n\
+         {bg_op_bridge}"
     );
     if !start.is_empty() {
         let _ = write!(

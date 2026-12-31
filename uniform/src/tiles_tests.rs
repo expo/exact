@@ -355,11 +355,9 @@ fn a_row_a_hair_wider_than_the_screen_is_in_one_column_of_tiles() {
     window.done();
     window.rest(-10);
     let tiles = &window.layers[0].tiles;
-    assert!(
-        tiles
-            .iter()
-            .all(|tile| (tile.edges[0], tile.edges[2]) == (0, 256))
-    );
+    assert!(tiles
+        .iter()
+        .all(|tile| (tile.edges[0], tile.edges[2]) == (0, 256)));
 }
 
 #[test]
@@ -770,11 +768,9 @@ fn a_window_over_another_place_of_a_page_draws_what_is_there() {
     window.tiles.look_at([2900, -20]);
     window.rest(0);
     assert_eq!(window.layers[0].clip, [2900, -20, 3156, 620]);
-    assert!(
-        edges(&window)
-            .iter()
-            .any(|edges| edges[1] == -20 && edges[2] == 3101)
-    );
+    assert!(edges(&window)
+        .iter()
+        .any(|edges| edges[1] == -20 && edges[2] == 3101));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
-use super::{elf, game, native_views};
+use super::{delivery, elf, game, native_views, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
 use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -69,14 +69,14 @@ pub(super) fn check_stage(
 ) -> Result<()> {
     let lib_root = stage.join("lib");
     let error = |e: std::io::Error| format!("Cannot read lib/: {e}");
-    let own_names = [
-        "libexact_android.so",
-        "libexact_surface.so",
-        "libexact_delivery.so",
-        "libexact_uniform.so",
-        "libexact_sounds.so",
-        "libexact_widget.so",
-        "libexact_app_code.so",
+    let own_libs = [
+        HYBRID_LIB,
+        SURFACE_LIB,
+        delivery::LIB,
+        uniform::LIB,
+        sounds::LIB,
+        widgets::LIB,
+        crate::app_code::LIB,
     ];
     let mut files = BTreeMap::new();
     for abi_entry in std::fs::read_dir(&lib_root).map_err(error)? {
@@ -88,9 +88,10 @@ pub(super) fn check_stage(
         for entry in std::fs::read_dir(abi_entry.path()).map_err(error)? {
             let entry = entry.map_err(error)?;
             let name = entry.file_name().to_string_lossy().into_owned();
+            let canonical = format!("{DIR}{name}");
             let path = format!("lib/{abi}/{name}");
-            let own = own_names.contains(&name.as_str());
-            if !own && !library::is_library(&path) && !name.starts_with("libexact_module_") {
+            let own = own_libs.contains(&canonical.as_str());
+            if !own && !library::is_library(&canonical) {
                 if abi == "arm64-v8a" {
                     files.insert(name, std::fs::read(entry.path()).map_err(error)?);
                 } else {

@@ -1,7 +1,7 @@
 use super::*;
-use crate::{Page, Pictures, lower};
+use crate::{lower, Page, Pictures};
 use exact_painted::{Figure, Vector};
-use exact_vector::record::{Cap, Geometry, Join, Node, Row, Seg, try_encode};
+use exact_vector::record::{try_encode, Cap, Geometry, Join, Node, Row, Seg};
 
 fn shape(fill: Paint) -> exact_vector::record::Shape {
     exact_vector::record::Shape {

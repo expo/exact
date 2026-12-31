@@ -389,10 +389,8 @@ pub enum Gesture {
 }
 
 mod refusal;
-use refusal::{
-    desktop_cursor, plain_border, BORDER_REPAIR, CURSOR_REPAIR, SPLIT_PANE_REPAIR, SPLIT_REPAIR,
-};
-pub use refusal::{Refusal, Refusals};
+use refusal::{desktop_cursor, plain_border, BORDER_REPAIR, CURSOR_REPAIR};
+pub use refusal::{navigation_split, Refusal, Refusals};
 
 mod gestures;
 use gestures::gesture_kind;
@@ -797,6 +795,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if has(PropId::NavigationKey) && !has(PropId::NavigationBack) {
             panes.extend(n.bindings.iter().map(|id| id.0));
         }
+        if exact_core_plan::lists::follows_unwindowed_end(p, exact_plan::NodesId(site as u32)) {
+            return Err("Linux follows the end of a virtualized list only. Put the rows in a `list virtualized=true`, or remove `scrollFollowEnd` from the Linux entry.".into());
+        }
         for id in n.bindings.iter() {
             let prop = p.binding(id);
             if prop.kind != BindingKind::Prop {
@@ -1200,15 +1201,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     return Ok(());
                 }
                 if prop == NavigationSplit {
-                    let value = exact_core_plan::literal_value(p, &b);
-                    let word = value.as_ref().and_then(|v| v.as_str());
-                    return match (p.route_splits.is_empty(), word) {
-                        // Without a split route there is one pane, which `none` asks for.
-                        (true, Some("none")) | (false, Some("placeholder")) => Ok(()),
-                        (false, _) if panes.contains(&(index as u32)) => Ok(()),
-                        (true, _) => Err(SPLIT_REPAIR.into()),
-                        (false, _) => Err(SPLIT_PANE_REPAIR.into()),
-                    };
+                    return navigation_split(p, &b, panes.contains(&(index as u32)))
+                        .map_err(Into::into);
                 }
                 if linked && matches!(prop, NativeViewModuleName | NativeViewProps) {
                     return Ok(());
@@ -1253,6 +1247,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ContextPopover
                         | AccessibilityHasPopup
                         | AccessibilityDescribedBy
+                        | AccessibilityActions
                         | AccessibilityDetails
                         | Interestfor
                         | AccessibilityHeadingLevel
@@ -1319,6 +1314,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | ScrollDocument
                         | EstimatedItemHeight
                         | EstimatedItemWidth
+                        | ScrollStart
+                        | ScrollFollowEnd
                         | Virtualized
                         | ListRows
                         | ListItemKey

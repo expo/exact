@@ -97,6 +97,16 @@ pub(super) fn compile_for_build(
         _ => compiler.compile_path_ported_for_target(source, "ios"),
     }
     .map_err(&compiler_error)?;
+    admit_compiled(compiled, source, target, qualify, compiler_error)
+}
+
+pub(super) fn admit_compiled(
+    compiled: PortCompiled,
+    source: &Path,
+    target: Target<'_>,
+    qualify: bool,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
+) -> Result<((Plan, SourceMap), Option<Origin>)> {
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),

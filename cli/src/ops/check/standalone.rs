@@ -38,7 +38,8 @@ pub(super) fn check_standalone(
     let store_input = arg("store-input").is_some();
     let signed = arg("sign-identity").is_some();
     let direct_source_ios = standalone && direct;
-    let source_ios = standalone && matches!(profile, "direct" | "app-drop" | "app-store") || store_input;
+    let source_ios =
+        standalone && matches!(profile, "direct" | "app-drop" | "app-store") || store_input;
     let device_build = flag("unsigned") || signed;
     let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Omit host packs and build from source. {STANDALONE_BUILD}")

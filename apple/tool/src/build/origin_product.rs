@@ -493,6 +493,7 @@ pub(super) fn command(
             "-app-http",
             "exact_app_http",
         ),
+        (selected.list_primary, "-list-primary", "exact_list_primary"),
     ] {
         if needed {
             directory.as_mut_os_string().push(suffix);

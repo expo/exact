@@ -1,7 +1,7 @@
 //! An Android window whose buffers do not have the size that its view reported yet. An
 //! image reader's window stands in for the view's.
 use super::*;
-use crate::{PacedVulkanDevice, present::Attachment, tests};
+use crate::{present::Attachment, tests, PacedVulkanDevice};
 use exact_gpu_device::{
     Capabilities, Command, Device, Handle, PresentTarget, Reply, ReplyBody, SubmissionId,
 };

@@ -29,8 +29,7 @@ pub(crate) fn equality() -> &'static str {
 fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
     use exact_plan::TypeKind::{List, Record};
     let ty = plan.type_(d.ty);
-    d.owner.is_none()
-        && ty.kind == List
+    ty.kind == List
         && ty.elem.is_some_and(|id| {
             let record = plan.type_(id);
             record.kind == Record
@@ -223,14 +222,17 @@ impl InputBody {
         #[cfg(test)]
         crate::census::record_visit(&plan.facts.publication_work.input_body_decodes);
         let ops: Vec<_> = instructions(plan.code(code)).map(Result::unwrap).collect();
-        // A call following a callback consumes the map or filter result.
-        let direct = !ops
-            .iter()
-            .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
+        let mut ends = Vec::new();
         let mut conditional = false;
         let mut reads = vec![];
         for (at, i) in ops.iter().enumerate() {
             use Opcode::*;
+            while ends.last().is_some_and(|&end| i.pc >= end) {
+                ends.pop();
+            }
+            if matches!(i.op, Map | Filter) {
+                ends.push(i.args[0] as usize);
+            }
             conditional |= matches!(i.op, JumpIfFalse | JumpIfNone);
             let collection = matches!(i.op, LoadSlot | LoadDerive | LoadItem | LoadBound);
             if !collection && i.op != LoadIndex && !crate::active::reads_request_state(i.op) {
@@ -241,7 +243,8 @@ impl InputBody {
                 plan,
                 &ops[at + 1..],
                 if nav { "nav".into() } else { String::new() },
-                direct && collection,
+                collection,
+                ends.last().copied().unwrap_or(usize::MAX),
             );
             reads.push((i.op, i.args[0], projection));
         }
@@ -351,13 +354,13 @@ pub(crate) fn binding_inputs(
         inputs.extend(scope.values(plan));
     }
     let mut values: Vec<_> = inputs.into_iter().collect();
-    // A record already compares every field. Keep development reads for
+    // A whole value covers its fields and length. Keep development reads for
     // list step accounting.
     if !plan.facts.development {
         values.dedup_by(|field, record| {
-            field
-                .strip_prefix(record.as_str())
-                .is_some_and(|suffix| suffix.starts_with("?.["))
+            field.strip_prefix(record.as_str()).is_some_and(|suffix| {
+                suffix.starts_with("?.[") || matches!(suffix, "?.length" | "?.length>0")
+            })
         });
     }
     // Shorten paths after sorting and removing covered fields so each
@@ -495,12 +498,27 @@ pub(crate) fn count_field(presence: bool) -> &'static str {
     }
 }
 
+fn none_test(ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>) -> bool {
+    ops.next_if(|i| i.op == Opcode::None).is_some()
+        && ops
+            .next_if(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
+            .is_some()
+}
+
 // A direct projection carries exactly the value read. A row index is a nonnegative
 // integer. A root slot can hold a negative or fractional index, so use the
 // same lookup as the expression. The slot remains an input in its own right.
-fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bool) -> Projection {
+fn projected(
+    plan: &Plan,
+    ops: &[Instruction],
+    mut value: String,
+    collection: bool,
+    end: usize,
+) -> Projection {
     let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
-    let mut reads = ops.iter().copied().peekable();
+    // The next call or index at the boundary consumes the mapped list,
+    // not the final read inside its callback.
+    let mut reads = ops.iter().take_while(|i| i.pc < end).copied().peekable();
     if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
         value = "routeTop()".into();
     }
@@ -515,7 +533,9 @@ fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bo
         return view;
     }
     let stack = view.suffix == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
-    let field = if let Some(presence) = count_input(&mut reads) {
+    let field = if none_test(&mut reads.clone()) {
+        "===null"
+    } else if let Some(presence) = count_input(&mut reads) {
         count_field(presence)
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
@@ -629,23 +649,22 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
         // After dropping one row, all its siblings read the same inputs.
         // Use the enclosing key so removal retires the right cache entry.
         if scope.shift() == 0
-            && owner.shift() == 1
+            && offset != 0
             && scope.qualified_keys
             && scope.uses_route_frames(plan)
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && matches!(
-                plan.type_(d.ty).kind,
-                exact_plan::TypeKind::List | exact_plan::TypeKind::Record
-            )
+            && (matches!(plan.type_(d.ty).kind, TypeKind::List | TypeKind::Record)
+                || instructions(plan.code(d.body))
+                    .any(|op| matches!(op.unwrap().op, Opcode::Map | Opcode::Filter)))
             && !effects(plan, d.body).instance
         {
-            if let Some(row) = scope
-                .frame_region(0)
+            if let Some(row) = owner
+                .shifted_item()
                 .filter(|&r| plan.region(r).kind == exact_plan::RegionKind::Each)
             {
                 plan.facts.parent_keys.borrow_mut().insert(row);
-                key = "items.parentKey??k";
+                key = "items.parent??k";
             }
         }
         if owner.shift() != 0 && plan.facts.flat_view.get() {
@@ -656,14 +675,20 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else {
         owner.values(plan).join(",")
     };
-    // The plan interns bytecode. Two component labels that read only shared
-    // state can use one reader, even when their components have different keys.
+    // A direct field reader takes the current row from its caller and has
+    // no cache entry. Other shared readers must be independent of the row.
+    let kind = plan.type_(d.ty).kind;
+    let label = matches!(kind, TypeKind::Bool | TypeKind::String);
+    let shared =
+        !local && (label || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record));
     if d.owner.is_some()
-        && !local
-        && matches!(
-            plan.type_(d.ty).kind,
-            exact_plan::TypeKind::Bool | exact_plan::TypeKind::String
-        )
+        && (shared
+            || label
+                && !plan.facts.development
+                && !plan.facts.test_hooks
+                && crate::routes::joined(plan)
+                && matches!(crate::plan::pair(plan, d.body), Some([item, field])
+                    if item.op == Opcode::LoadItem && item.args[0] == 0 && field.op == Opcode::Field))
     {
         id = *plan
             .facts
@@ -779,29 +804,44 @@ fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     })
 }
 
-// The record already checks its inputs. Read it once, in the body,
-// so a field or its comparison to a short literal needs no second cache.
+// A single source checks its own inputs. A projection or comparison
+// with a bounded literal can read that source without a second cache.
 fn row_field(plan: &Plan, body: Code) -> bool {
-    use Opcode::{Eq, Field, LoadDerive, Ne, Return, Str};
+    use Opcode::{Eq, Field, Ge, Gt, Le, LoadDerive, Lt, Ne, Number, Return, Str};
     let mut ops = instructions(plan.code(body)).map(Result::unwrap);
-    if !plan.facts.derive_cache.get()
-        || !ops.next().is_some_and(|i| i.op == LoadDerive)
-        || !ops.next().is_some_and(|i| i.op == Field)
-    {
+    if !plan.facts.derive_cache.get() || !ops.next().is_some_and(|i| i.op == LoadDerive) {
         return false;
     }
-    let Some(tail) = ops.find(|i| i.op != Field) else {
-        return false;
-    };
-    let direct = match tail.op {
-        Return => true,
-        Str if plan.str(exact_plan::StrId(tail.args[0] as u32)).len() <= 32 => {
-            ops.next().is_some_and(|i| matches!(i.op, Eq | Ne))
-                && ops.next().is_some_and(|i| i.op == Return)
+    let mut tail = ops.peekable();
+    let field = tail.next_if(|i| i.op == Field).is_some();
+    while tail.next_if(|i| i.op == Field).is_some() {}
+    if let Some(literal) = tail.next_if(|i| matches!(i.op, Str | Number | Opcode::None)) {
+        if literal.op == Str
+            && (!field || plan.str(exact_plan::StrId(literal.args[0] as u32)).len() > 32)
+        {
+            return false;
         }
-        _ => false,
-    };
-    direct && ops.next().is_none() && !effects(plan, body).instance
+        if !tail.next().is_some_and(|i| {
+            matches!(i.op, Eq | Ne) || literal.op == Number && matches!(i.op, Lt | Le | Gt | Ge)
+        }) {
+            return false;
+        }
+    } else if !field {
+        return false;
+    }
+    // Neither arm introduces a second read.
+    if tail.next_if(|i| i.op == Opcode::JumpIfFalse).is_some() {
+        let literal = |i: Instruction| matches!(i.op, Str | Opcode::Bool | Number);
+        if !tail.next().is_some_and(literal)
+            || !tail.next().is_some_and(|i| i.op == Opcode::Jump)
+            || !tail.next().is_some_and(literal)
+        {
+            return false;
+        }
+    }
+    tail.next().is_some_and(|i| i.op == Return)
+        && tail.next().is_none()
+        && !effects(plan, body).instance
 }
 
 // A body needs only the names of its callees. Queue them in read order so
@@ -899,10 +939,20 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 && plan.facts.derive_cache.get()
                 && crate::plan::decode(plan, d.body)
                     .is_ok_and(|ops| crate::binding_elide::literal_choice(&ops));
+        // Testing a root slot costs less than caching the same Boolean.
+        let presence = settled_root(plan, id as usize) && {
+            let mut ops = instructions(plan.code(d.body))
+                .map(Result::unwrap)
+                .peekable();
+            ops.next().is_some_and(|i| {
+                i.op == Opcode::LoadSlot && plan.slots[i.args[0] as usize].owner.is_none()
+            }) && none_test(&mut ops)
+                && ops.map(|i| i.op).eq([Opcode::Return])
+        };
         let checked = !uncached
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && (root_field || direct_row);
+            && (root_field || direct_row || presence);
         // A scalar still owns its slots even when it needs no cache entry.
         // A direct projection reads them through its source.
         // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).
@@ -1192,6 +1242,17 @@ pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
     active_on_route(plan, id)
 }
 
+// A row may check a selection before entering its branch. A projection of
+// settled roots inherits their checks. Leave calls and list work at the read.
+pub(crate) fn selection_input(plan: &Plan, id: u32) -> bool {
+    let i = id as usize;
+    validates(plan, id)
+        || settled_root(plan, i)
+            && !may_need_root_guard(plan, i)
+            && !instructions(plan.code(plan.derives[i].body))
+                .any(|op| matches!(op.unwrap().op, Opcode::Call | Opcode::Map | Opcode::Filter))
+}
+
 fn active_on_route(plan: &Plan, id: u32) -> bool {
     if plan.facts.route_arms.is_none() {
         return true;
@@ -1287,8 +1348,9 @@ fn summarize(plan: &Plan, code: Code) -> Effects {
         e.nonliteral = true;
         match i.op {
             _ if arithmetic(&i) => e.arithmetic = true,
+            // LoadParam in a request reads the request item, never the view row.
             Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
-            Opcode::LoadParam | Opcode::NativeProps => {
+            Opcode::NativeProps => {
                 e.frames = true;
                 e.instance = true;
             }

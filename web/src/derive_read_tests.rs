@@ -281,3 +281,59 @@ if (read().join()!=="1,2,3,") throw Error("replacement");
 "#
     ));
 }
+
+#[test]
+fn a_computed_index_already_tracks_the_entire_list() {
+    let compiled = contract::compile(
+        r#"component App:
+  state values = [2, 3]
+  state index = 1
+  derive sum = (values.at(index + 1) ?? 0) + values.length + (values.at(0) ?? 0)
+  derive head = values.at(0) ?? 0
+  derive selected = values.at(index) ?? 0
+  view:
+    text sum.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let deps = |id: usize| inputs(&plan, plan.derives[id].body, &Scope::default()).unwrap();
+    assert_eq!(deps(0), ["s0", "s1"]);
+    assert_eq!(deps(1), ["s0?.[0]"]);
+    assert_eq!(deps(2), ["s0?.at(s1)", "s1"]);
+}
+
+#[test]
+fn each_shelf_keeps_its_own_unchanged_cards() {
+    let compiled = contract::compile(
+        r#"type Group = { cards: number[], stamp: number }
+component App:
+  state stamp = 0
+  action tick:
+    stamp = stamp + 1
+  view:
+    column:
+      for shelf in [1, 2] key=shelf:
+        let groups = range(2).map(g => Group(cards=[shelf, g * stamp], stamp=stamp))
+        button `${groups.length}` press=tick
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let scope = Scope::at_arm(&plan, plan.derives[0].owner);
+    let expr = call(&plan, 0, &scope).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0=0;
+const read=(k,items)=>{expr}, first=read('a',[1]), second=read('b',[2]);
+s0++;
+const next=read('a',[1]);
+if(next[0][0]!==first[0][0]||read('b',[2])[0][0]!==second[0][0])throw Error('lost cards');
+if(first[0][1]!==0||next[0][1]!==1||next[1][0][1]!==1)throw Error('stale group');
+"#,
+        for_page(&plan, false, false, false),
+        prelude(&plan),
+    ));
+}

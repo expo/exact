@@ -7,8 +7,9 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    capabilities, check_all_sources, delivery_digest, detect_all, detect_all_for, direct,
-    drawing_only_module, file, sends, sources, Host, Language,
+    capabilities, check_all_sources, check_service_grants, delivery_digest, detect_all,
+    detect_all_for, direct, drawing_only_module, file, sends, services_need, sources, Host,
+    Language,
 };
 use std::{process::Command, result::Result};
 
@@ -71,8 +72,7 @@ pub fn file_name_in(app: &Path) -> &'static str {
         .map_or("app.rs", |(lang, _)| lang.file_name())
 }
 
-pub const HEADER: &str =
-    "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
+pub const HEADER: &str = "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
 pub const ACCOUNT_HEADER: &str =
     "bool exact_account_origin_install_app_libraries(void *, const void *);\nconst void *exact_app_libraries(void);\n";
@@ -147,8 +147,9 @@ void *, void (*)(void *, const uint8_t *, size_t));\n";
 
 /// A statically linked build calls the entry that is linked into it.
 pub const LINKED: &str = r#"let hasAppCode = true
+func loadAppCodeLibraries() -> UnsafeRawPointer? { exact_app_libraries() }
 func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
-  exact_app_libraries_install(worker, exact_app_libraries())
+  exact_app_libraries_install(worker, loadAppCodeLibraries())
 }
 "#;
 
@@ -156,19 +157,24 @@ func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
 /// without compiled app code has no such file.
 pub const LOADED: &str = r#"private let appCode = Bundle.main.privateFrameworksPath.map { $0 + "/AppCode.dylib" }
 let hasAppCode = appCode.map(FileManager.default.fileExists(atPath:)) ?? false
-func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
-  guard hasAppCode, let appCode else { return true }
+func loadAppCodeLibraries() -> UnsafeRawPointer? {
+  guard hasAppCode, let appCode else { return nil }
   typealias Entry = @convention(c) () -> UnsafeRawPointer?
   guard let library = dlopen(appCode, RTLD_NOW), let entry = dlsym(library, "exact_app_libraries")
   else {
     fputs("exact: \(dlerror().map { String(cString: $0) } ?? "AppCode.dylib has no entry")\n", stderr)
-    return false
+    return nil
   }
-  return exact_app_libraries_install(worker, unsafeBitCast(entry, to: Entry.self)())
+  return unsafeBitCast(entry, to: Entry.self)()
+}
+func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
+  guard hasAppCode else { return true }
+  guard let libs = loadAppCodeLibraries() else { return false }
+  return exact_app_libraries_install(worker, libs)
 }
 "#;
 
-pub const NONE: &str = "let hasAppCode = false\n@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
+pub const NONE: &str = "let hasAppCode = false\n@inline(__always) func loadAppCodeLibraries() -> UnsafeRawPointer? { nil }\n@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
 
 /// Checks compiled app code on iOS (host support, minimum OS, grants, source ownership, and
 /// `dataActor` disjointness) and returns its exported source names.
@@ -191,6 +197,7 @@ pub fn check_ios(
         }
     }
     grants(&manifest.json)?;
+    check_service_grants(app, &manifest.json, Some(Host::Ios))?;
     let by_lang = check_all_sources(app, &exact_core_plan::app_sources(plan))?;
     for name in manifest.data_actor() {
         if let Some((lang, _)) = by_lang

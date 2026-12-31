@@ -6,10 +6,10 @@ use exact_apple_delivery::{
     exact_delivery_mark_abnormal_exit, exact_delivery_mark_clean_exit,
     exact_delivery_mark_first_pixel, exact_delivery_mark_healthy, exact_delivery_open,
     exact_delivery_open_asset, exact_delivery_open_bootstrap, exact_delivery_open_with_prior,
-    exact_delivery_read_active_asset, exact_delivery_reject_launch, exact_delivery_report_unhealthy,
-    exact_delivery_resume,
-    exact_delivery_stage_blob_file, exact_delivery_stage_metadata, exact_delivery_status,
-    exact_delivery_suspend, BootstrapTrust, HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
+    exact_delivery_read_active_asset, exact_delivery_reject_launch,
+    exact_delivery_report_unhealthy, exact_delivery_resume, exact_delivery_stage_blob_file,
+    exact_delivery_stage_metadata, exact_delivery_status, exact_delivery_suspend, BootstrapTrust,
+    HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
 };
 use exact_delivery::{encode_hex, BinaryEnvelope, Blob, BundleManifest, DeliveryBootstrap, Schema};
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -182,6 +182,7 @@ fn build_release(
         blobs.insert(encode_hex(sha256), bytes.to_vec());
     };
     add("app.plan", plan_bytes);
+    add("plan.bin", plan_bytes);
     if let Some(bytes) = bytecode {
         add("app.ibc", bytes);
     }
@@ -474,6 +475,47 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
             &mut p,
             &mut n
         ));
+        assert!(last_error_string(h).contains("null pointer"));
+
+        #[cfg(target_os = "macos")]
+        {
+            use exact_apple_delivery::exact_delivery_check_mac_plan;
+            extern "C" fn accept(_: *const u8, _: usize) -> bool {
+                true
+            }
+            let failed = exact_delivery_open(std::ptr::null(), 0);
+            let reason = last_error_string(failed);
+            let digest = [b'0'; 64];
+            for handle in [std::ptr::null_mut(), failed] {
+                assert!(!exact_delivery_check_mac_plan(
+                    handle,
+                    1,
+                    digest.as_ptr(),
+                    64,
+                    accept
+                ));
+            }
+            assert_eq!(last_error_string(failed), reason);
+            exact_delivery_close(failed);
+            assert!(!exact_delivery_check_mac_plan(
+                h,
+                1,
+                digest.as_ptr(),
+                63,
+                accept
+            ));
+            assert!(last_error_string(h).contains("invalid manifest_sha256 hex"));
+        }
+
+        assert!(!exact_apple_delivery::exact_delivery_stage_bundle(
+            h,
+            std::ptr::null(),
+            4,
+            base_now,
+            &mut p,
+            &mut n
+        ));
+        assert!(p.is_null() && n == 0);
         assert!(last_error_string(h).contains("null pointer"));
 
         // Zero host clock must be loudly refused.
@@ -1128,7 +1170,10 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         };
         ok.then_some(out)
     };
-    assert_eq!(read_active(b"hello.plan").as_deref(), Some(&b"unified-plan-v1"[..]));
+    assert_eq!(
+        read_active(b"hello.plan").as_deref(),
+        Some(&b"unified-plan-v1"[..])
+    );
 
     // Install and activate a signed update with a different hello.plan.
     let v2_bytes = b"unified-plan-v2-updated";

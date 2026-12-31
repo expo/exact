@@ -1,10 +1,10 @@
 //! One GPU of this machine, and a page drawn on it into bytes.
 use exact_gpu_device::*;
 use exact_uniform::{
-    Again, Copier, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles, Whole, again,
+    again, Again, Copier, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles, Whole,
 };
 #[cfg(not(target_os = "android"))]
-use exact_uniform::{COPY_WGSL, PAGE_WGSL, vertex_layout};
+use exact_uniform::{vertex_layout, COPY_WGSL, PAGE_WGSL};
 
 #[path = "../../../../gpu/measurements/readback.rs"]
 mod readback;
@@ -24,7 +24,7 @@ pub fn open() -> (exact_gpu_metal::MetalDevice, [ShaderKey; 2]) {
 
 #[cfg(target_os = "windows")]
 fn open() -> (exact_gpu_d3d11::D3d11Device, [ShaderKey; 2]) {
-    use exact_gpu_d3d11::{D3d11Device, compile};
+    use exact_gpu_d3d11::{compile, D3d11Device};
     let bake = |wgsl, layout| exact_gpu_bake::bake_dxbc(wgsl, &[layout], compile).unwrap();
     let shaders = [bake(PAGE_WGSL, &[vertex_layout()]), bake(COPY_WGSL, &[])];
     let keys = shaders.each_ref().map(|shader| shader.reflection.key);

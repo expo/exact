@@ -336,6 +336,11 @@ impl SourceMap {
         self.sources.hostless
     }
 
+    /// Whether TypeScript imports a stream from an app-owned module.
+    pub fn imports_module_stream(&self) -> bool {
+        self.sources.imports_module_stream
+    }
+
     /// The platform that this program runs as without its host.
     pub fn tested(&self) -> Option<&str> {
         self.sources.tested.as_deref()

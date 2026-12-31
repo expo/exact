@@ -689,7 +689,12 @@ component App:
             development: false,
             fragment: None,
         });
-        assert_eq!(built.verdict, Verdict::Pass, "{} build: {built:?}", lang.file_name());
+        assert_eq!(
+            built.verdict,
+            Verdict::Pass,
+            "{} build: {built:?}",
+            lang.file_name()
+        );
         assert!(out.join("delivery.json").is_file(), "{}", lang.file_name());
         let html = fs::read_to_string(out.join("index.html")).unwrap();
         assert!(
@@ -748,10 +753,16 @@ component App:
     .unwrap();
     fs::write(app.join("app.rs"), "exact_app::export!(RsApp: fromRs);\n").unwrap();
     fs::write(app.join("app.cpp"), "EXACT_EXPORT(CppApp, fromCpp);\n").unwrap();
-    fs::write(app.join("app.ts"), "export function fromTs(): string { return 'ok'; }\n").unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "export function fromTs(): string { return 'ok'; }\n",
+    )
+    .unwrap();
     let diags = check_diagnostics(&app);
     assert!(
-        diags.iter().any(|d| d.message.contains("app.cpp") && d.message.contains("fromCpp")),
+        diags
+            .iter()
+            .any(|d| d.message.contains("app.cpp") && d.message.contains("fromCpp")),
         "expected app.cpp in dataActor overlap diagnostic: {diags:?}"
     );
 }

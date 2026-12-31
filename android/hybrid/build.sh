@@ -325,6 +325,11 @@ app_code_ts=0
 app_code_http=0
 app_code_dev=0
 app_code_kotlin=0
+app_code_timers=0
+app_code_life=0
+app_code_secrets=0
+app_code_files=0
+app_code_background=0
 if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
     if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
@@ -338,6 +343,11 @@ if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp
     app_code_ts=$(awk -F= '$1=="needs_ts"{print $2}' "$stage/app-code.meta")
     app_code_http=$(awk -F= '$1=="sends_http"{print $2}' "$stage/app-code.meta")
     app_code_kotlin=$(awk -F= '$1=="is_kotlin"{print $2}' "$stage/app-code.meta")
+    app_code_timers=$(awk -F= '$1=="uses_timers"{print $2}' "$stage/app-code.meta")
+    app_code_life=$(awk -F= '$1=="uses_life"{print $2}' "$stage/app-code.meta")
+    app_code_secrets=$(awk -F= '$1=="keeps_secrets"{print $2}' "$stage/app-code.meta")
+    app_code_files=$(awk -F= '$1=="uses_files"{print $2}' "$stage/app-code.meta")
+    app_code_background=$(awk -F= '$1=="has_background"{print $2}' "$stage/app-code.meta")
 fi
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
@@ -506,6 +516,7 @@ if [ "$has_text_decoration" = 1 ]; then
 fi
 # Scene rows that the app and its link tool are both built with.
 scene_cfg=""
+if [ "$has_key_routes" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_key_routes"; fi
 if [ "$has_hover_look" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_hover_look"; fi
 if [ "$has_text_language" = 1 ]; then
     has_font_typography=1
@@ -613,7 +624,6 @@ for option in \
     "$has_interest:--cfg exact_interest" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_focus_groups:--cfg exact_focus_groups" \
-    "$has_key_routes:--cfg exact_key_routes" \
     "$has_reminder_clicks:--cfg exact_reminder_clicks" \
     "$has_key_shortcuts:--cfg exact_android_shortcuts" \
     "$has_access_actions:--cfg exact_access_actions" \
@@ -745,6 +755,11 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] && [ "$dev_host" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
     { [ "$has_ibc$has_app_direct" != 11 ] && [ "$dev_host" = 0 ]; } || rustflags="--cfg exact_app_direct $rustflags"
+    [ "${app_code_timers:-0}" = 0 ] || rustflags="--cfg exact_app_timers $rustflags"
+    [ "${app_code_life:-0}" = 0 ] || rustflags="--cfg exact_app_life $rustflags"
+    [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
+    [ "${app_code_files:-0}" = 0 ] || rustflags="--cfg exact_app_files $rustflags"
+    [ "${app_code_background:-0}" = 0 ] || rustflags="--cfg exact_app_background $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
@@ -818,6 +833,10 @@ has_ibex_http=0
 [ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
 has_library_http=0
 [ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
+has_library_services=0
+if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}" != 00000 ]; then
+    has_library_services=1
+fi
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
@@ -839,6 +858,7 @@ for option in \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
+    "$has_library_services:library-services:Java_exact_android_LibraryServicesNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
@@ -929,6 +949,7 @@ if [ "$has_colour_roles" != "1" ]; then
 fi
 link_cfg="$link_cfg$scene_cfg"
 selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_text_line_ink}-${has_hover_look}-${has_placement}"
+if [ "$has_key_routes" = 1 ]; then selection="$selection-keys"; fi
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
     selection="$selection-url"

@@ -79,6 +79,7 @@ pub fn check_desktop(
     let file = language.file_name();
 
     grants(manifest)?;
+    crate::check_service_grants(app, manifest, Some(host))?;
     let store_sources: Vec<String> = if host == Host::Linux {
         manifest
             .pointer("/host/linux/store/sources")

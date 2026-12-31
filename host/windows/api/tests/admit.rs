@@ -411,6 +411,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "Remove `-exact-symbol-scale`",
         ),
         (
+            "box -exact-animation-start-time=500",
+            "Remove `-exact-animation-start-time`",
+        ),
+        (
             r#"image "symbol:star" -exact-symbol-variable-value-mode="draw""#,
             "Remove `-exact-symbol-variable-value-mode`",
         ),
@@ -766,6 +770,21 @@ fn seeded_an_app_name_is_always_a_safe_file_name() {
 }
 
 #[test]
+fn split_width_belongs_to_the_keyed_pane_of_a_split_route() {
+    let source = include_str!("../../../linux/tests/split-live.contract");
+    assert_eq!(refused(&plan(source)), "");
+    let fixed = source.replace("navigationSplit=pane", "navigationSplit=280");
+    assert_eq!(refused(&plan(&fixed)), "");
+    let single = fixed.replace(" split width=320 minWidth=600", "");
+    assert!(refused(&plan(&single)).contains("Without a split route"));
+    let misplaced = fixed.replace(
+        "main navigationKey",
+        "main navigationSplit=280 navigationKey",
+    );
+    assert!(refused(&plan(&misplaced)).contains("keyed pane"));
+}
+
+#[test]
 fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
     let using = |call: &str| {
         refused(&plan(&format!(
@@ -779,6 +798,7 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         admit(&plan(&page), &App::default()).unwrap()
     };
     for call in [
+        "haptic(\"success\")",
         "focus(\"a\")",
         "scrollBy(0, 40)",
         "scrollBy(\"a\", 0, 40)",
@@ -1398,6 +1418,20 @@ fn cursor_needs_a_window_target() {
 }
 
 #[test]
+fn only_the_pointer_form_of_hover_needs_the_standard_program() {
+    for (arg, runner) in [
+        ("", Runner::Plain),
+        (", e: HoverEvent", Runner::Plain),
+        (", e: PointerEvent", Runner::Standard),
+    ] {
+        let page = plan(&format!(
+            "component App:\n  state on = false\n  action over(inside: bool{arg}):\n    on = inside\n  view:\n    box width=80 height=80 hover=over\n"
+        ));
+        assert_eq!(admit(&page, &App::default()).unwrap(), runner);
+    }
+}
+
+#[test]
 fn seeded_cursor_rejects_an_unknown_literal_or_choice_in_a_package() {
     for value in [r#""move""#, r#"(edge ? "move" : "text")"#] {
         let mut p = plan(&format!(
@@ -1408,4 +1442,23 @@ fn seeded_cursor_rejects_an_unknown_literal_or_choice_in_a_package() {
         p.strings.set(index, "bad");
         assert!(refused(&p).contains("cursor"), "{value}");
     }
+}
+
+#[test]
+fn seeded_only_a_virtualized_list_follows_its_end() {
+    let refused = |element: &str| {
+        refused(&view(&format!(
+            "{element} width=300 height=200:\n        for i in range(9) key=i:\n          text `Row ${{i}}` width=200"
+        )))
+    };
+    for element in [
+        r#"list virtualized=true estimated-item-height=20 scroll-start="end" scrollFollowEnd=true"#,
+        r#"list virtualized=true estimated-item-height=20 scrollFollowEnd=false"#,
+        r#"scroll overflow-x="scroll" overflow-y="hidden" scroll-start="end""#,
+        "scroll scrollFollowEnd=false",
+    ] {
+        assert_eq!(refused(element), "", "{element}");
+    }
+    let message = refused("scroll scrollFollowEnd=true");
+    assert!(message.contains("list virtualized=true"), "{message}");
 }

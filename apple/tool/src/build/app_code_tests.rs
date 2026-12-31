@@ -310,7 +310,7 @@ fn check_ios_allows_combined_features_and_checks_source_ownership() {
             dir.path(),
             &plan,
             &with_manifest(serde_json::json!({
-                "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "sync"}]
+                "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "notes"}]
             })),
             false,
             false
@@ -951,7 +951,10 @@ fn multi_language_compiled_apps_combine_and_name_owning_file_on_overlap() {
         ("app.cpp", "EXACT_EXPORT(App, fromOther);\n"),
         ("app.zig", "pub const exact_sources = .{\"fromOther\"};\n"),
         ("app.lsr", "const EXACT_SOURCES = \"fromOther\"\n"),
-        ("app.blood", "pub const EXACT_SOURCES: str = \"fromOther\"\n"),
+        (
+            "app.blood",
+            "pub const EXACT_SOURCES: str = \"fromOther\"\n",
+        ),
     ];
     for (file, code) in cases {
         let dir = tempfile::tempdir().unwrap();

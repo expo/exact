@@ -1,10 +1,10 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
-    Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, Scheme, Texts,
-    Vectors, lower_rest, mark_links,
+    lower_rest, mark_links, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture,
+    Pictures, Scheme, Texts, Vectors,
 };
-use exact_painted::{APART, Part};
-use exact_scene::{Snapshot, exgl::ExglDocument};
+use exact_painted::{Part, APART};
+use exact_scene::{exgl::ExglDocument, Snapshot};
 use exact_vector::record::Seg;
 use std::{collections::HashSet, ops::Range, sync::Arc};
 

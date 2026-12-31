@@ -95,7 +95,13 @@ pub fn delivery_digest(
                         {
                             if let Some(dep_root) = path.parent() {
                                 let prefix = display_rel(&app_canon, dep_root);
-                                collect_dir_ext(&prefix, dep_root, dep_root, "rs", &mut cargo_files)?;
+                                collect_dir_ext(
+                                    &prefix,
+                                    dep_root,
+                                    dep_root,
+                                    "rs",
+                                    &mut cargo_files,
+                                )?;
                             }
                         }
                     }

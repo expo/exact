@@ -32,6 +32,10 @@ pub(super) fn check(
             "app directory has compiled app code but APK is missing {LIB}; rebuild the APK");
         reject_if!(dex.contains(NATIVE_CLASS) =>
             "APK without compiled app code leaked {NATIVE_CLASS} in DEX (violates P9)");
+        reject_if!(dex.contains("exact.android.LibraryServicesNative") =>
+            "APK without compiled app code leaked exact.android.LibraryServicesNative in DEX (violates P9)");
+        reject_if!(dex.contains("exact.android.LibraryServicesStubKt") =>
+            "DEX leaked compile-only exact.android.LibraryServicesStubKt");
         reject_if!(dex.contains("exact.app.JniBridge") =>
             "APK without app.kt leaked exact.app.JniBridge in DEX (violates P9)");
         reject_if!(dex.contains(KOTLIN_DEV_CLASS) =>
@@ -39,10 +43,10 @@ pub(super) fn check(
         reject_if!(dex.contains(STUB_CLASS) =>
             "DEX leaked compile-only {STUB_CLASS}");
         if !options.host_dev {
-            if let Some(leaked) = android_exports
-                .iter()
-                .find(|&&sym| sym.starts_with(JNI_EXPORT_PREFIX))
-            {
+            if let Some(leaked) = android_exports.iter().find(|&&sym| {
+                sym.starts_with(JNI_EXPORT_PREFIX)
+                    || sym.starts_with("Java_exact_android_LibraryServicesNative_")
+            }) {
                 bail!("APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
             }
         }

@@ -129,7 +129,7 @@ impl Targets {
             #[cfg(all(windows, feature = "tray"))]
             popover: None,
             #[cfg(all(windows, feature = "authored-tests"))]
-            hold: None,
+            request: None,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
             #[cfg(feature = "motion")]

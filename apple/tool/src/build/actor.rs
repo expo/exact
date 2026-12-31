@@ -135,16 +135,12 @@ pub fn link(
         if profile == "app-drop" {
             exact_apple_stamp::ipa::write_dir(&dsym, &symbols_zip)
                 .map_err(|e| Failure::check(e.message))?;
-            let stem = bundle
-                .file_stem()
-                .and_then(|n| n.to_str())
-                .unwrap_or("App");
+            let stem = bundle.file_stem().and_then(|n| n.to_str()).unwrap_or("App");
             let ipa = out.join(format!("{stem}.ipa"));
             if ipa.exists() {
                 let _ = std::fs::remove_file(&ipa);
             }
-            exact_apple_stamp::ipa::write(&bundle, &ipa)
-                .map_err(|e| Failure::check(e.message))?;
+            exact_apple_stamp::ipa::write(&bundle, &ipa).map_err(|e| Failure::check(e.message))?;
             outcome.result["bundle"] = json!(bundle);
             outcome.result["ipa"] = json!(ipa);
             outcome.result["dsym"] = json!(dsym);
@@ -226,7 +222,10 @@ fn write_xcarchive(
         plist::Value::String(bundle_version),
     );
     let mut root = plist::Dictionary::new();
-    root.insert("ApplicationProperties".into(), plist::Value::Dictionary(props));
+    root.insert(
+        "ApplicationProperties".into(),
+        plist::Value::Dictionary(props),
+    );
     root.insert("ArchiveVersion".into(), plist::Value::Integer(2.into()));
     root.insert("Name".into(), plist::Value::String(display_name.clone()));
     root.insert("SchemeName".into(), plist::Value::String(display_name));
@@ -246,6 +245,7 @@ pub(super) fn entitlements(
     // Kept secrets live in the app's private Keychain group, as account records do.
     let account = origin.is_some_and(|origin| origin.account.is_some())
         || own.config.app_secrets
+        || own.config.app_services.secrets
         || own
             .config
             .queries

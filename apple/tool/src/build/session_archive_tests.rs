@@ -242,6 +242,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             send_keys: mask & 262144 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
+            app_services: Default::default(),
             app_direct: false,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,

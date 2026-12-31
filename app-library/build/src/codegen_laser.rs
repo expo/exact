@@ -390,7 +390,11 @@ fn lsr_owns_list_inner<'a>(ty: &'a TypeRef, ir: &'a AppIr, seen: &mut BTreeSet<&
             ir.records
                 .iter()
                 .find(|r| r.name == *name)
-                .is_some_and(|r| r.fields.iter().any(|f| lsr_owns_list_inner(&f.ty, ir, seen)))
+                .is_some_and(|r| {
+                    r.fields
+                        .iter()
+                        .any(|f| lsr_owns_list_inner(&f.ty, ir, seen))
+                })
         }
         TypeRef::TaggedEnum(name) => {
             if !seen.insert(name.as_str()) {

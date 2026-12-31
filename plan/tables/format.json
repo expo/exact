@@ -1446,6 +1446,16 @@
         {"name": "route", "codec": "idx:routes"},
         {"name": "enabled", "codec": "bool"}
       ]
+    },
+    {
+      "name": "route_inspector_widths", "format_extension": true, "component_extension": true,
+      "_comment": "LLP 1263.001 D1. Attached column widths in route order. Equal bounds fix the width.",
+      "fields": [
+        {"name": "route", "codec": "idx:routes"},
+        {"name": "width", "codec": "u32"},
+        {"name": "min_pane", "codec": "u32"},
+        {"name": "max_pane", "codec": "u32"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",

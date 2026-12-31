@@ -2,7 +2,7 @@
 //!
 //! Curves and arcs become straight parts no farther than [`NEAR`] from them, by arithmetic and
 //! square roots alone, because sines differ between machines.
-use exact_uniform_text::{GlyphKey, Line, Mask, Point, Rule, fill};
+use exact_uniform_text::{fill, GlyphKey, Line, Mask, Point, Rule};
 use exact_vector::record::{Cap, Geometry, Join, Seg, Shape};
 use std::{
     hash::{Hash, Hasher},
@@ -101,7 +101,7 @@ impl Outline {
             out.extend(parts.iter().map(|part| u64::from(part.to_bits())));
         };
         match &self.drawn {
-            Drawn::Fill(rule) => push(*rule as u64, &[]),
+            Drawn::Fill(rule) => push(u64::from(*rule == Rule::EvenOdd), &[]),
             Drawn::Stroke(pen) => {
                 push(2 + pen.cap as u64 * 3 + pen.join as u64, &[pen.width]);
                 push(pen.dashes.len() as u64, &pen.dashes);
@@ -458,7 +458,7 @@ fn join(
 /// Points on a circle about the origin, from the first of these to the last, near enough to
 /// each other that straight lines between them are near the circle. Each is less than half a
 /// circle from the next.
-fn arc(points: &[Point], radius: f64, scale: f64) -> Vec<Point> {
+pub(crate) fn arc(points: &[Point], radius: f64, scale: f64) -> Vec<Point> {
     let mut points = points.to_vec();
     loop {
         // The middles between neighbours, where a straight line would be too far.

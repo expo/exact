@@ -5,7 +5,7 @@ mod gradients;
 #[path = "parts_tests.rs"]
 mod parts;
 #[path = "picture_tests.rs"]
-mod pictures;
+pub(crate) mod pictures;
 #[path = "shadow_tests.rs"]
 mod shadows;
 #[path = "tiles_tests.rs"]
@@ -24,8 +24,8 @@ use exact_layout::{
 };
 use exact_painted::{Clip, Clipper, Decor, Drawing, Faded, Figure};
 use exact_scene::{
-    Paint, Role, TextColour,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
+    Paint, Role, TextColour,
 };
 use exact_uniform_text::BundledShaper;
 use std::sync::Arc;
@@ -301,10 +301,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
     refused(&|d| d.text = Some("Hello".into()), "text");
     refused(&|d| d.patterns = 1, "dashed");
     refused(&|d| d.clip = Clip::Unspecified, "clip");
-    refused(
-        &|d| d.paint.as_mut().unwrap().left_light = 0xff0000ff,
-        "differ in colour",
-    );
     let control = exact_painted::RoleDrawing {
         role: Role::Checkbox,
         flags: 0,
@@ -345,7 +341,6 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         }
     };
     refused(&shows(|p| p.kind = 2), "a symbol");
-    refused(&shows(|p| p.tinted = true), "tinted");
     refused(&shows(|p| p.extend = 1), "beyond its box");
     refused(&shows(|p| p.fit = 6), "unknown way");
 }

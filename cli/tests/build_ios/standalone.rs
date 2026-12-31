@@ -938,14 +938,17 @@ fn a_build_from_a_checkout_links_an_app_that_no_prebuilt_host_holds() {
     );
     let drop = run(&["--profile", "app-drop", "--unsigned"]);
     assert!(
-        drop["message"]
-            .as_str()
-            .unwrap()
-            .contains("--sdk iphoneos"),
+        drop["message"].as_str().unwrap().contains("--sdk iphoneos"),
         "app-drop: {drop}"
     );
     for args in [
-        &["--profile", "app-drop", "--unsigned", "--host-pack", "missing"][..],
+        &[
+            "--profile",
+            "app-drop",
+            "--unsigned",
+            "--host-pack",
+            "missing",
+        ][..],
         &["--sdk", "simulator", "--host-pack", "missing"],
     ] {
         let finding = run(args);

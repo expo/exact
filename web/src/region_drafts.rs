@@ -1,9 +1,9 @@
 //! Build the route templates and install their cold documents.
 use super::press::{press_rows, PressRows};
 use super::{
-    chunk, codes_for, cold, cold_timers, continuation, included, literal, loader, navigation,
-    needs_router, quote_rows, refusable, route_name, scalar, selection, stack_views,
-    template_selection, writes_router, Document, Files, Handoff, GUARD,
+    chunk, codes_for, cold, cold_timers, continuation, included, literal, loader,
+    native_navigation, needs_router, quote_rows, refusable, route_name, scalar, selection,
+    stack_views, template_selection, writes_router, Document, Files, Handoff, GUARD,
 };
 use crate::control_emission::optional;
 use crate::events::Template;
@@ -117,7 +117,7 @@ pub(super) fn split_drafts(
         selections.insert(name, selected);
     }
     let mut hints = BTreeSet::new();
-    let redirects = navigation(plan, &mut hints);
+    let redirects = !native_navigation(plan, &mut hints);
     let hints = if hints.is_empty() {
         BTreeSet::new()
     } else {

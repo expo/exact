@@ -128,6 +128,7 @@ fn only_the_tasks_of_an_app_with_http_get_a_transport() {
                 false,
                 true,
                 false,
+                false,
             );
             out
         };
@@ -175,6 +176,7 @@ fn a_wake_installs_its_transport_and_expiry_cancels_it() {
         false,
         false,
         true,
+        false,
         false,
     );
 
@@ -283,7 +285,11 @@ func loadBundledPlan() throws -> Data { Data([1]) }
     let read = |path: &str| adapted(&fs::read_to_string(root().join(path)).unwrap());
     let hook = adapted(&hook);
     let transport = read("apple/background/WakeHTTP.swift");
-    let host = read("apple/background/BackgroundHost.swift");
+    let host = format!(
+        "{}\n{}",
+        read("apple/background/BackgroundHost.swift"),
+        read("apple/background/BackgroundIbex.swift")
+    );
     let store = read("modules/packages/background/swift/ExactBackgroundStore.swift");
     let run = |hook: &str, transport: &str| -> std::result::Result<(), String> {
         let dir = tempfile::tempdir().unwrap();
@@ -419,14 +425,8 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
             "app.rs",
             "exact_app::export!(Dash: refreshVehicle, answer);\n",
         ),
-        (
-            "app.c",
-            "EXACT_EXPORT(Dash, refreshVehicle, answer);\n",
-        ),
-        (
-            "app.cpp",
-            "EXACT_EXPORT(Dash, refreshVehicle, answer);\n",
-        ),
+        ("app.c", "EXACT_EXPORT(Dash, refreshVehicle, answer);\n"),
+        ("app.cpp", "EXACT_EXPORT(Dash, refreshVehicle, answer);\n"),
         (
             "app.zig",
             "pub const exact_sources = .{\"refreshVehicle\", \"answer\"};\n",
@@ -447,9 +447,15 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
     for &(file, source) in single_langs {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(file), source).unwrap();
-        let (tasks, compiled) =
-            prepare_for_app(Some(dir.path()), "com.example.dash", &manifest, &plan, None, true)
-                .unwrap_or_else(|e| panic!("{file} with delivery.json failed: {e}"));
+        let (tasks, compiled) = prepare_for_app(
+            Some(dir.path()),
+            "com.example.dash",
+            &manifest,
+            &plan,
+            None,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("{file} with delivery.json failed: {e}"));
         assert_eq!(tasks.len(), 1, "{file}");
         assert!(
             compiled.contains("refreshVehicle") && compiled.contains("answer"),
@@ -509,18 +515,12 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
     let presses = [("fast".to_owned(), "answer".to_owned())];
     let mut hook = String::new();
     emit_hooks(
-        &mut hook,
-        &tasks,
-        &presses,
-        &compiled,
-        false,
-        false,
-        true,
-        false,
-        false,
-        true,
+        &mut hook, &tasks, &presses, &compiled, false, false, true, false, false, true, false,
     );
-    assert!(!hook.contains("allowHTTP"), "allowHTTP must be removed: {hook}");
+    assert!(
+        !hook.contains("allowHTTP"),
+        "allowHTTP must be removed: {hook}"
+    );
     assert!(
         hook.contains("exact_library_background_call_http("),
         "compiled task & press must use HTTP call when grants exist: {hook}"
@@ -539,6 +539,7 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         false,
         false,
         true,
+        false,
         false,
         false,
         false,
@@ -638,7 +639,10 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         "hello.plan",
     )
     .unwrap();
-    assert_eq!(before, plan_v1, "before OTA update, handler must receive bundled v1 plan");
+    assert_eq!(
+        before, plan_v1,
+        "before OTA update, handler must receive bundled v1 plan"
+    );
 
     // Stage and activate a signed update carrying Contract v2.
     let mut session = HostSession::launch_bootstrap_assets_json(
@@ -716,7 +720,10 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
         "hello.plan",
     )
     .unwrap();
-    assert_eq!(after, plan_v2, "after signed OTA update, handler must receive v2 plan");
+    assert_eq!(
+        after, plan_v2,
+        "after signed OTA update, handler must receive v2 plan"
+    );
     let decoded_v2 = exact_plan::Plan::decode(&after).unwrap();
     let has_v2_text = (0..decoded_v2.strings.len() as u32)
         .any(|i| decoded_v2.str(exact_plan::StrId(i)) == "updated-contract-v2");
@@ -732,7 +739,10 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
             "hello.plan",
         )
         .unwrap();
-        assert_eq!(again, plan_v2, "headless wakes must never demote active update");
+        assert_eq!(
+            again, plan_v2,
+            "headless wakes must never demote active update"
+        );
     }
 
     // Run a live Swift probe of the emitted hook verifying BOTH:
@@ -763,8 +773,15 @@ fn multi_language_compiled_background_tasks_and_live_activity_press_allow_http_a
                 text.replace(&format!("import {module}\n"), "")
             })
         };
-        let host = adapted(&fs::read_to_string(root().join("apple/background/BackgroundHost.swift")).unwrap());
-        let store = adapted(&fs::read_to_string(root().join("modules/packages/background/swift/ExactBackgroundStore.swift")).unwrap());
+        let host = adapted(
+            &fs::read_to_string(root().join("apple/background/BackgroundHost.swift")).unwrap(),
+        );
+        let store = adapted(
+            &fs::read_to_string(
+                root().join("modules/packages/background/swift/ExactBackgroundStore.swift"),
+            )
+            .unwrap(),
+        );
         let hook_src = adapted(&format!("import Foundation\n{hook}"));
         let probe = r#"
 import Foundation
@@ -835,7 +852,9 @@ func exact_library_background_call_http(
 "#;
         let dir = tempfile::tempdir().unwrap();
         let mut compile = std::process::Command::new("swiftc");
-        compile.args(["-swift-version", "5", "-o"]).arg(dir.path().join("probe"));
+        compile
+            .args(["-swift-version", "5", "-o"])
+            .arg(dir.path().join("probe"));
         for (name, text) in [
             ("System", &*system),
             ("Store", &*store),
@@ -848,8 +867,18 @@ func exact_library_background_call_http(
             compile.arg(path);
         }
         let built = compile.output().unwrap();
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        let out = std::process::Command::new(dir.path().join("probe")).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let out = std::process::Command::new(dir.path().join("probe"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

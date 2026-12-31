@@ -1,5 +1,5 @@
 //! Publication-time app sources (LLP 1177.023 §5.4 and §6).
-use crate::{diagnostic, lowering, plan::Plan, provenance};
+use crate::{diagnostic, lowering, plan::Plan, provenance, resource::sources::resource_steps};
 use exact_data_seam::{DataError, DataSource};
 use exact_diag::Diagnostic;
 use exact_plan::{asm::Asm, builder::PlanBuilder, DerivesId, Opcode, TypeKind, TypesId, Value};
@@ -614,6 +614,17 @@ fn specialize_app_code(
         }));
     }
 
+    // Runtime compiled sources and direct functions require their declared web service grants.
+    exact_library_build::check_service_grants(app, manifest, Some(code::Host::Web)).map_err(
+        |why| {
+            refuse(
+                diagnostic::INPUT,
+                why,
+                "Check grants and settings in app.json",
+            )
+        },
+    )?;
+
     // Compile each language that owns at least one web source or a direct function used by app.ts.
     let mut compiled_by_lang: Vec<(code::Language, code::CompiledCode)> = Vec::new();
     for (lang, used, _) in &lang_sources {
@@ -899,15 +910,6 @@ fn reads_page(plan: &Plan, step: &exact_plan::bytecode::Instruction) -> bool {
         && plan
             .pagination(exact_plan::ResourcesId(step.args[0] as u32))
             .is_some()
-}
-
-fn resource_steps(
-    plan: &exact_plan::Plan,
-) -> Result<Vec<exact_plan::bytecode::Instruction>, String> {
-    let mut steps = crate::resource::sources::steps_in_use(plan)
-        .map_err(|error| format!("cannot read plan code ({error:?})"))?;
-    steps.retain(|step| crate::active::uses_resource(step.op));
-    Ok(steps)
 }
 
 fn fold(

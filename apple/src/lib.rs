@@ -860,6 +860,8 @@ macro_rules! session_entries {
             /// width for infinity. NaN before the session shows content.
             #[cfg(not(exact_apple_canvas))]
             exact_session_measure(width: f32) -> f32 => "measure", measure(width);
+            /// The reading of the lent clock where the session reads zero.
+            exact_session_clock_origin() -> f64 => "clock_origin", uptime_at_zero();
             /// The posted turn is separate from the control's action.
             exact_session_run() -> bool => "run", run();
             /// Call before the first development drive.
@@ -1383,7 +1385,10 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 ))]
 #[path = "mac_calls/sockets.rs"]
 pub mod actor_sockets;
-#[cfg(all(target_vendor = "apple", any(exact_app_secrets, exact_live_queries)))]
+#[cfg(all(
+    target_vendor = "apple",
+    any(exact_app_secrets, exact_live_queries, exact_app_library_secrets)
+))]
 pub mod app_bundle;
 #[cfg(feature = "gestures")]
 pub mod gestures;
@@ -1401,6 +1406,20 @@ pub mod library_background;
 #[cfg(all(exact_app_library, exact_app_http))]
 #[doc(hidden)]
 pub mod library_http;
+#[cfg(any(
+    test,
+    all(
+        exact_app_library,
+        any(
+            exact_app_timers,
+            exact_app_life,
+            exact_app_library_secrets,
+            exact_app_files,
+            exact_app_background
+        )
+    )
+))]
+pub mod library_services;
 #[cfg(any(
     exact_mac_store,
     exact_live_queries,

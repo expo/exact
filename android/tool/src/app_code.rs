@@ -69,10 +69,14 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
             "Android cannot use {file} with a prebuilt host pack yet; build from an Exact checkout or an installed toolchain with android-builder without --host-pack."
         ));
     }
-    if app.join("app.json").is_file() {
+    let manifest_json = if app.join("app.json").is_file() {
         let manifest = contract::Manifest::read(app)?;
         exact_library_build::grants(&manifest.json)?;
-    }
+        manifest.json
+    } else {
+        serde_json::Value::Null
+    };
+    exact_library_build::check_service_grants(app, &manifest_json, Some(Host::Android))?;
     let contract_sources = exact_core_plan::app_sources(plan);
     let exported: Vec<String> = exact_library_build::check_all_sources(app, &contract_sources)?
         .into_iter()
@@ -101,6 +105,7 @@ pub struct Info {
     pub needs_ts: bool,
     pub sends_http: bool,
     pub plain_http: bool,
+    pub services: exact_library_build::ServicesNeed,
 }
 
 pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
@@ -112,6 +117,7 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
             needs_ts: exact_core_plan::has_app_sources(plan),
             sends_http: false,
             plain_http: false,
+            services: exact_library_build::ServicesNeed::default(),
         });
     }
     check_android(app, plan, has_collection, has_pack)?;
@@ -124,12 +130,18 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     let needs_ts =
         has_remaining && (app.join("app.ts").is_file() || !has_rust_module_queries(app)?);
+    let services = if has_app_code {
+        exact_library_build::services_need(app, &config)
+    } else {
+        exact_library_build::ServicesNeed::default()
+    };
     Ok(Info {
         has_app_code,
         is_kotlin: has_app_code && langs.iter().any(|(l, _)| *l == Language::Kotlin),
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
         plain_http: has_app_code && exact_library_build::plain_http(&config)? != PlainHttp::NONE,
+        services,
     })
 }
 
@@ -424,7 +436,11 @@ pub fn build_with_root_unstripped(
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        let src = if page_size.is_some() { &unstripped } else { out_so };
+        let src = if page_size.is_some() {
+            &unstripped
+        } else {
+            out_so
+        };
         fs::copy(src, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     }
     if let Some(strip) = strip {
@@ -949,6 +965,9 @@ pub const App = struct {
         )
         .unwrap();
         let err = check_android(dir.path(), &p, true, false).unwrap_err();
-        assert!(err.contains("Blood 0.0.28") && err.contains("Android"), "{err}");
+        assert!(
+            err.contains("Blood 0.0.28") && err.contains("Android"),
+            "{err}"
+        );
     }
 }

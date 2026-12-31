@@ -428,7 +428,11 @@ fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations
         // Signed updates (`delivery.json`) in the app directory do not block desktop `check`.
         write("delivery.json", r#"{"version":1}"#);
         let del = run(&["check", host]);
-        assert_eq!(del.result["ok"], true, "{host} delivery.json: {:?}", del.findings);
+        assert_eq!(
+            del.result["ok"], true,
+            "{host} delivery.json: {:?}",
+            del.findings
+        );
         std::fs::remove_file(root.join("delivery.json")).unwrap();
 
         // Collections: allowed on Linux, refused on Windows.
@@ -438,7 +442,11 @@ fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations
         );
         let coll = run(&["check", host]);
         if host == "linux" {
-            assert_eq!(coll.result["ok"], true, "linux collection: {:?}", coll.findings);
+            assert_eq!(
+                coll.result["ok"], true,
+                "linux collection: {:?}",
+                coll.findings
+            );
         } else {
             assert_eq!(coll.result["ok"], false, "{host} collection");
             assert!(

@@ -66,32 +66,23 @@ pub fn standalone_plan(
     let device_build = request.flag("unsigned") || request.string("sign-identity").is_some();
     let sdk = match profile {
         "direct" => standalone_sdk(request.string("sdk"), device_build)?,
-        "app-drop" => {
-            let sdk = SdkTarget::parse(request.string("sdk").unwrap_or("device"))
-                .map_err(|e| e.message)?;
-            if sdk != SdkTarget::Device {
-                return Err("An iOS app-drop build requires `--sdk device`.".into());
-            }
-            if !planning && !device_build {
-                return Err(format!(
-                    "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for `--profile app-drop`. {STANDALONE_BUILD}"
-                ));
-            }
-            sdk
-        }
-        "app-store" => {
-            if !release {
+        "app-drop" | "app-store" => {
+            if profile == "app-store" && !release {
                 return Err("Use `--release` with `--profile app-store`.".into());
             }
             let sdk = SdkTarget::parse(request.string("sdk").unwrap_or("device"))
                 .map_err(|e| e.message)?;
             if sdk != SdkTarget::Device {
-                return Err("An iOS App Store release requires `--sdk device`.".into());
+                return Err(format!("An iOS {profile} build requires `--sdk device`."));
             }
             if !planning && !device_build {
-                return Err(format!(
-                    "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for a source `--profile app-store` archive, or pass `--store-input` and `--expect`."
-                ));
+                return Err(if profile == "app-drop" {
+                    format!(
+                        "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for `--profile app-drop`. {STANDALONE_BUILD}"
+                    )
+                } else {
+                    "Use `--unsigned` or `--sign-identity` with `--provisioning-profile` for a source `--profile app-store` archive, or pass `--store-input` and `--expect`.".into()
+                });
             }
             sdk
         }
@@ -134,9 +125,9 @@ pub fn standalone_plan(
             "Link a standalone device release archive (.xcarchive) with symbols locally with Xcode."
                 .into()
         }
-        "app-drop" => format!(
-            "Link a standalone device {flavor} IPA with symbols locally with Xcode."
-        ),
+        "app-drop" => {
+            format!("Link a standalone device {flavor} IPA with symbols locally with Xcode.")
+        }
         _ => format!(
             "Link a standalone {} {flavor} bundle locally with Xcode.",
             sdk.as_str()
@@ -1252,6 +1243,7 @@ fn classify_plan(
             unlinked_split_reader(plan).filter(|_| !template.split_presenter),
         ),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),
+        ("inspector_width_unlinked", unlinked_inspector_width(plan)),
         ("sidebar_unlinked", unlinked_sidebar(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),

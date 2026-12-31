@@ -179,23 +179,11 @@ fn collection(
     }
     if !account {
         if let Some(code) = used_code {
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
-            let module = if script {
-                if !contract::kept_secret_names(root).is_empty() {
-                    return Err("Use app.ts without secrets in a Linux device collection.".into());
-                }
-                let direct = stage::direct_surface(root, code.uses_direct)?;
-                Some(compile_script_with_direct(
-                    calls::compile_with_direct,
-                    map,
-                    plan.plan(),
-                    &code.owned,
-                    direct.as_ref(),
-                    release,
-                )?)
-            } else {
-                None
-            };
+            if script && !contract::kept_secret_names(root).is_empty() {
+                return Err("Use app.ts without secrets in a Linux device collection.".into());
+            }
+            let (meta, module) =
+                app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
             return api::origin::describe_app_code(root, bytes, dev, meta, module);
         }
         if !script {
@@ -239,20 +227,8 @@ fn collection(
         .then(|| providers::input(root, plan.plan()))
         .transpose()?;
     if let Some(code) = used_code {
-        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
-        let module = if script {
-            let direct = stage::direct_surface(root, code.uses_direct)?;
-            Some(compile_script_with_direct(
-                calls::compile_with_direct,
-                map,
-                plan.plan(),
-                &code.owned,
-                direct.as_ref(),
-                release,
-            )?)
-        } else {
-            None
-        };
+        let (meta, module) =
+            app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
         return api::account::prepare_with_app_code(
             root, bytes, config, dev, module, linked, &streams, meta,
         );

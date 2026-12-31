@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 
 extension SessionView: AppWorkerOwner {
+  var servicesPresenter: AnyObject? { self }
+
   func workerDidWake(_ wake: AppWorker.Wake, refused: Bool) {
     guard let calls = callsStorage as? MacCalls, calls.wake === wake else { return }
     if refused && isPrimaryWindow { macDeliveryRefused() }

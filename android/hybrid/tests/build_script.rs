@@ -116,7 +116,18 @@ fn only_an_app_that_can_do_without_vulkan_installs_without_it() {
         let status = std::process::Command::new("python3")
             .args(["-c", edit, source])
             .arg(&out)
-            .args(["org.example", "Fog", drawn, "", "29", "", "", optional])
+            .args([
+                "org.example",
+                "Fog",
+                drawn,
+                "",
+                "29",
+                "",
+                "",
+                optional,
+                "0",
+                "0",
+            ])
             .status();
         assert!(status.unwrap().success());
         std::fs::read_to_string(&out).unwrap()
@@ -269,6 +280,7 @@ echo "app$rustflags""#
         "text_line_ink",
         "scroll_clip",
         "hover_look",
+        "key_routes",
     ] {
         let [plain, with] = [0, 1].map(|value| run(name, value));
         let flag = format!("--cfg exact_{name}");
@@ -1045,6 +1057,7 @@ has_text_language=0
 has_text_line_ink=0
 has_scroll_clip=0
 has_hover_look=0
+has_key_routes=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0

@@ -3,9 +3,9 @@ use super::device::open;
 use exact_gpu_device::*;
 use exact_uniform::{Page, Picture, Tiles};
 use exact_uniform_apple::{
-    Lease,
-    display::{DISPLAY_WGSL, srgb},
+    display::{srgb, DISPLAY_WGSL},
     layers::{Gpu, Layers as Shown},
+    Lease,
 };
 use objc2::{
     rc::Retained,
@@ -16,8 +16,8 @@ use objc2_core_graphics::{CGColor, CGColorSpace};
 use objc2_foundation::{NSDictionary, NSString};
 use objc2_metal::*;
 use objc2_quartz_core::{
-    CACurrentMediaTime, CALayer, CARenderer, CATransaction, CATransform3D, kCARendererColorSpace,
-    kCARendererMetalCommandQueue,
+    kCARendererColorSpace, kCARendererMetalCommandQueue, CACurrentMediaTime, CALayer, CARenderer,
+    CATransaction, CATransform3D,
 };
 use std::{ptr::NonNull, time::Duration};
 
@@ -130,7 +130,8 @@ impl Layers {
                 done &= !plan.busy && plan.wanted.is_empty();
                 for key in plan.wanted {
                     let picture = &pictures[key.picture as usize];
-                    if !self.lends {
+                    // An app's view copies the mask of a tinted picture.
+                    if !self.lends || key.is_mask() {
                         tiles.give(key, key.resample(picture));
                         continue;
                     }

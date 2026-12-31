@@ -10,7 +10,8 @@
 use crate::tables::{source_layouts, split_call_args};
 use crate::DynamicEntry;
 use exact_library_carrier::{
-    abi, Answer, AnswerValue, Carrier, Failure, Library, Replies, Request, Services, Table, Token,
+    abi, refuse_unsupported_service, Answer, AnswerValue, Carrier, ClockSample, Failure, Library,
+    Replies, Request, ServiceOp, Services, Table, Token,
 };
 use exact_plan::{Plan, Value};
 use exact_slab::{decode_table, RowLayout};
@@ -121,6 +122,39 @@ impl Services for BakeServices {
     fn stop(&mut self, _token: Token) {}
 
     fn close_opening(&mut self, _opening: u64) {}
+
+    fn clock(&mut self) -> Option<ClockSample> {
+        None
+    }
+
+    fn service(&mut self, op: ServiceOp) {
+        let what = match &op {
+            ServiceOp::TimerSet { .. } => Some("timer"),
+            ServiceOp::LifeBeginTask { .. } => Some("app life"),
+            ServiceOp::Secret { .. } => Some("secrets"),
+            ServiceOp::File { .. } => Some("files"),
+            ServiceOp::Bg { .. } => Some("background work"),
+            ServiceOp::TimerClear { .. } | ServiceOp::LifeEndTask { .. } => None,
+        };
+        if let Some(what) = what {
+            let mut slot = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(what.to_owned());
+            }
+        }
+        if let ServiceOp::TimerSet {
+            opening, timer_id, ..
+        } = op
+        {
+            self.replies.fire_timer(opening, timer_id);
+        } else {
+            refuse_unsupported_service(
+                &self.replies,
+                op,
+                "build-time evaluation cannot access host services",
+            );
+        }
+    }
 }
 
 struct LiveOpening {

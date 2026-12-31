@@ -17,15 +17,15 @@ mod support;
 
 use area::Seen;
 use device::{Pages, Screen, Step, Window};
-use exact_painted::{Part, Read, read_part};
+use exact_painted::{read_part, Part, Read};
 use exact_scene::{ClipRect, Placed, ScrollExtent, Snapshot};
 use exact_uniform::{
-    Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors, lower,
+    lower, Again, Corners, Glyph, Item, Page, Picture, Pictures, Pull, Scheme, Texts, Vectors,
 };
 use exact_uniform_text::BundledShaper;
-use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
+use exact_vector::{lower::lower_catalogue, shapes::Drawing, Catalogue};
 #[cfg(target_os = "macos")]
-use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
+use objc2_core_graphics::{kCGColorSpaceDisplayP3, CGColorSpace};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -43,7 +43,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 17] = [
+const OWN: [Own; 19] = [
     Own {
         name: "text",
         page: "text",
@@ -73,12 +73,24 @@ const OWN: [Own; 17] = [
     scroll("scroll-end", &[[0, -103], [-60, -53]]),
     picture("picture", &[]),
     picture("picture-end", &[[0, -91]]),
+    Own {
+        name: "tint",
+        page: "tint",
+        size: [200, 116],
+        moved: &[],
+    },
     cut("cut", &[]),
     cut("cut-end", &[[0; 2], [0; 2], [0; 2], [0; 2], [0, -48]]),
     gradient("gradient", &[]),
     gradient("gradient-end", &[[0, -46]]),
     shadow("shadow", &[]),
     shadow("shadow-end", &[[0, -52]]),
+    Own {
+        name: "sides",
+        page: "sides",
+        size: [200, 150],
+        moved: &[],
+    },
     fade("fade", &[]),
     fade("fade-end", &[[0; 2], [0, -41]]),
 ];
@@ -442,9 +454,20 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     page.quads[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);
                 }
-                Item::Image(_) | Item::Gradient(_) => frames.push(vec![item]),
+                Item::Image(index) => {
+                    if let Some(tint) = &mut page.images[*index as usize].tint {
+                        *tint = [255; 4];
+                    }
+                    frames.push(vec![item]);
+                }
+                Item::Gradient(_) => frames.push(vec![item]),
                 Item::Shadow(index) => {
                     page.shadows[*index as usize].colour = [255; 4];
+                    frames.push(vec![item]);
+                }
+                // Two of its sides, for with four alike it is one box.
+                Item::Border(index) => {
+                    page.borders[*index as usize].colours = [[255; 4], [0; 4], [255; 4], [0; 4]];
                     frames.push(vec![item]);
                 }
                 Item::Outlined(outlined) => {
@@ -468,6 +491,7 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     images: page.images.clone(),
                     gradients: page.gradients.clone(),
                     shadows: page.shadows.clone(),
+                    borders: page.borders.clone(),
                     groups: page.groups.clone(),
                     ..Page::default()
                 },

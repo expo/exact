@@ -247,7 +247,10 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
             Some(capture_reply),
         )
     };
-    assert!(ok, "granted HTTP request in compiled Live Activity press must succeed");
+    assert!(
+        ok,
+        "granted HTTP request in compiled Live Activity press must succeed"
+    );
     assert_eq!(
         exact_plan::Value::from_bytes(&reply).unwrap(),
         exact_plan::Value::from("act-1:done:ok-from-press")
@@ -278,5 +281,8 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
             Some(capture_reply),
         )
     };
-    assert!(!ok, "ungranted HTTP origin in compiled Live Activity press must be refused");
+    assert!(
+        !ok,
+        "ungranted HTTP origin in compiled Live Activity press must be refused"
+    );
 }

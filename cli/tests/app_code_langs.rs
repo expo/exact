@@ -989,6 +989,9 @@ component App:
         )
         .unwrap();
         let out = exact(&["test"], dir.path());
-        assert_all_tests_passed(&out, &format!("hostless dataActor beside {}", lang.file_name()));
+        assert_all_tests_passed(
+            &out,
+            &format!("hostless dataActor beside {}", lang.file_name()),
+        );
     }
 }
