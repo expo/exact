@@ -70,6 +70,17 @@ pub(crate) fn check_params(
     }
 }
 
+/// Whether `error` refuses what a route declares, not an argument of `path()`.
+pub(crate) fn mistypes_route(file: &File, error: &TypeError) -> bool {
+    let at = error.span;
+    error.id == MISTYPED
+        && file.routes.iter().flat_map(|r| &r.rows).any(|row| {
+            row.span == at
+                || row.path_params.iter().any(|p| p.span == at)
+                || row.query_params.iter().any(|q| q.span == at)
+        })
+}
+
 /// The outlet decodes even a query parameter at the row's span. A type
 /// error there can follow from a mismatch reported at the query's span.
 pub(crate) fn mistyped_rows(file: &File, errors: &[TypeError]) -> Vec<Span> {

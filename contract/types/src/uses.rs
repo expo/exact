@@ -710,8 +710,10 @@ pub(crate) fn prefer_call_sites(
     // What a route passes is a call site too. Substituting a mistyped value also
     // refuses the reads of it, at the child's lines or at the route's own.
     let routed = super::routes::mistyped_rows(file, &errors);
-    for e in errors.iter().filter(|e| e.id == super::routes::MISTYPED) {
-        sites.push(e.clone());
+    for e in &errors {
+        if super::routes::mistypes_route(file, e) {
+            sites.push(e.clone());
+        }
     }
     let call_site_fault = !sites.errors.is_empty();
     for id in [

@@ -21,7 +21,7 @@ pub use guards::{external_conflict, external_link, host_serves, under_prefix};
 #[path = "routes_params.rs"]
 mod params;
 pub use params::expand_absolute_path;
-pub(super) use params::{check_params, check_path, mistyped_rows, MISTYPED};
+pub(super) use params::{check_params, check_path, mistyped_rows, mistypes_route, MISTYPED};
 #[path = "routes_pages.rs"]
 mod pages;
 pub(super) use pages::pages_source;

@@ -627,6 +627,26 @@ fn a_path_refuses_what_its_parameters_enum_does_not_hold() {
     assert_eq!(refusals(&dynamic), []);
 }
 
+#[test]
+fn a_constant_variant_in_a_path_compiles_to_its_text() {
+    let plan = |arg: &str| {
+        let source = localized("", &format!("text path(\"help\", {arg})"));
+        contract::compile(&source).unwrap()
+    };
+    assert_eq!(plan("Locale.Ja").code, plan("\"Ja\"").code);
+}
+
+/// What a route passes causes refusals in its component. An argument of `path()` causes none.
+#[test]
+fn an_unknown_variant_in_a_path_hides_no_refusal_in_another_component() {
+    let source = localized("", "text path(\"help\", \"De\")").replace(
+        "  view:\n    text(`",
+        "  state draft = \"\" persist\n  view:\n    text(`",
+    );
+    let ids: Vec<_> = refusals(&source).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, [ID, "type-persist-child"], "{source}");
+}
+
 /// A component can test a text prop before it builds the address, so a use that passes other
 /// text is no fault of the address.
 #[test]
