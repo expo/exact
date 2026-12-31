@@ -1027,6 +1027,13 @@ pub(super) fn check_report(
             {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             } else {
+                for warning in crate::ops::release::service_probes::app_machine_service_warnings(
+                    app_dir,
+                    &manifest_json,
+                    request.host.as_deref(),
+                ) {
+                    findings.push(Diagnostic::new(ids::CHECK_WARNING, warning));
+                }
                 // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
                 let release = request.flags.get("release") == Some(&true);
                 if let Err(message) = check_rust_app_code(app_dir, None, None, release) {

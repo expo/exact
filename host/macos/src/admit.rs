@@ -985,7 +985,7 @@ fn macos_checker<'a>(
         }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
-            .admit_document(plan, !is_origin)
+            .admit_document(plan, is_origin, false)
             .map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight

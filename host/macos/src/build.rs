@@ -643,7 +643,9 @@ fn build_compiled(
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
     let standalone = !use_pack && origin.is_none();
     let admitted = config.workspace_columns(plan);
-    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan, standalone)) {
+    if let Err(refusal) =
+        admitted.and_then(|_| config.admit_document(plan, origin.is_some(), use_pack))
+    {
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
