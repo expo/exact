@@ -332,7 +332,7 @@ impl AppHttp {
                         carrier.with_direct_libraries(direct)
                     }
                 });
-                let carrier = carrier.map(IbexAppCarrier::with_local_arrays);
+                let carrier = carrier.map(crate::local_calls::configure);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();
@@ -474,14 +474,14 @@ impl Session {
                     if let Some((cap, activation)) = http.issued.get_mut(&ticket) {
                         let activation = std::mem::take(activation);
                         for request in requests {
-                            let module = self.local_calls.issue(
-                                cap.clone(),
-                                &request.package,
-                                &request.operation,
-                                &request.args,
+                            if let Some(module) = self.local_calls.request(
+                                self.engine.plan(),
+                                cap,
+                                &request,
                                 activation,
-                            );
-                            http.modules.insert(module, (ticket, request.id));
+                            ) {
+                                http.modules.insert(module, (ticket, request.id));
+                            }
                         }
                         progressed = true;
                     }

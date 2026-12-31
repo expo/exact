@@ -931,7 +931,9 @@ fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
         assert!(result.status.success(), "{error}");
         let changes = format!("lossless_changes={}", u8::from(task && call == "steps"));
         let flag = format!("shared_streams={}", u8::from(shares));
+        let streams = format!("module_streams={}", u8::from(call != "count"));
         let flags = String::from_utf8(result.stdout).unwrap();
+        assert!(flags.lines().any(|line| line == streams), "{call}: {flags}");
         assert!(flags.lines().any(|line| line == changes), "{call}: {flags}");
         assert!(flags.lines().any(|line| line == flag), "{call}: {flags}");
     }

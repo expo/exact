@@ -705,6 +705,195 @@ component App:
         }
     }
 
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
+    #[test]
+    fn script_reads_one_provider_until_end_or_return() {
+        use super::wire;
+        use exact_plan::Value;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let plan = contract::compile_path_source(
+            &path,
+            r#"use samples from "local/counter"
+component App:
+  resource raw = samples() as shape string
+  resource echo = collect() as shape string
+  view:
+    text `Echo: ${echo}`
+"#,
+        )
+        .unwrap();
+        for finish in ["end", "error", "return"] {
+            let source = r#"
+let done
+function read() { return new Promise(resolve => { done = resolve }) }
+export async function collect() {
+  const id = __exact_turn_host("@stream local/counter#samples", "{}")
+  let text = ""
+  for (;;) {
+    const value = await read()
+    if (value[0] === "!") return text + "!"
+    if (!value.length) return text + " end"
+    text += value[0]
+    if (text === "abc" && FINISH) {
+      __exact_turn_host("@close", id)
+      return text
+    }
+    __exact_turn_host("@next", id)
+  }
+}
+export function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "")
+  if (!reply) return false
+  done(reply[2] === "!" ? ["!"] : JSON.parse(reply.slice(3)))
+  return true
+}"#
+            .replace("FINISH", if finish == "return" { "true" } else { "false" });
+            let ibc = compile_module("app.ts", &source).unwrap();
+            let mut session = Session::boot_with_kept_and_ibc(
+                &plan.encode(),
+                1,
+                viewport(),
+                SafeAreaInsets::default(),
+                FixedMeasure,
+                None,
+                Some(ibc.bytes),
+            )
+            .unwrap();
+            let mut mirror = wire::Mirror::default();
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            let frames = session.take_local_calls();
+            let mut rest = frames.as_slice();
+            let mut reader = None;
+            while !rest.is_empty() {
+                let size = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize + 4;
+                let (id, activation) = wire::local_call(
+                    &rest[..size],
+                    "local/counter",
+                    "samples",
+                    Value::list(vec![]),
+                );
+                if activation == u64::MAX {
+                    reader = Some(id);
+                }
+                rest = &rest[size..];
+            }
+            let id = reader.expect("script must open its own reader");
+            for (i, s) in ["a", "b", "c"].iter().enumerate() {
+                let n = i as u64 + 1;
+                let bytes = Value::from(*s).to_bytes();
+                assert_eq!(
+                    session.publish_local_sample(id, n, &bytes, n),
+                    Some(exact_engine_api::Verdict::Accepted)
+                );
+                assert_eq!(session.publish_local_sample(id, n, &bytes, n), None);
+                let command = session.take_local_calls();
+                let close = finish == "return" && n == 3;
+                assert_eq!(command.len(), if close { 12 } else { 20 });
+                assert_eq!(&command[4..12], &(-(id as i64)).to_le_bytes());
+                if !close {
+                    assert_eq!(&command[12..], &2u64.to_le_bytes());
+                }
+            }
+            if finish != "return" {
+                let result = if finish == "end" {
+                    Ok(vec![])
+                } else {
+                    Err(Some("Broken"))
+                };
+                assert!(session.answer_local_call(id, result, 4));
+            }
+            assert!(!session.complete_local_call(id, None, 5));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            let expected = match finish {
+                "end" => "abc end",
+                "error" => "abc!",
+                _ => "abc",
+            };
+            assert_eq!(
+                mirror.texts_under(mirror.roots[0]),
+                [format!("Echo: {expected}")]
+            );
+        }
+    }
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
+    #[test]
+    fn generator_waits_for_each_turn_and_keeps_the_last_value_on_failure() {
+        use super::wire;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let plan = contract::compile_path_source(
+            &path,
+            r#"use samples from "local/counter"
+component App:
+  resource raw = samples() as shape string
+  resource echo = collect() as shape string
+  view:
+    text `Echo: ${echo} ${failed(echo) ? "failed" : "reading"}`
+"#,
+        )
+        .unwrap();
+        let ibc = compile_module(
+            "app.ts",
+            r#"
+export async function* collect() {
+   yield "one"
+   yield "two"
+   yield "three"
+   throw Error("broken")
+}"#,
+        )
+        .unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        let mut mirror = wire::Mirror::default();
+        for text in [
+            "one reading",
+            "two reading",
+            "three reading",
+            "three failed",
+        ] {
+            mirror.apply(&session.take_and_acknowledge_delta().expect(text));
+            assert_eq!(
+                mirror.texts_under(mirror.roots[0]),
+                [format!("Echo: {text}")]
+            );
+            let frames = session.take_local_calls();
+            if text == "three failed" {
+                assert!(frames.is_empty());
+                break;
+            }
+            let mut rest = frames.as_slice();
+            let mut pull = None;
+            while !rest.is_empty() {
+                let size = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize + 4;
+                if size == 12 {
+                    pull = Some(u64::from_le_bytes(rest[4..12].try_into().unwrap()));
+                }
+                rest = &rest[size..];
+            }
+            assert!(session.take_local_calls().is_empty());
+            assert!(session.complete_local_call(pull.unwrap(), Some(vec![]), 2));
+        }
+    }
     /// Answers the calls that wait and returns how many asked for a photo's address.
     #[cfg(all(
         exact_native,

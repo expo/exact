@@ -22,7 +22,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 class GeneratedLocalCalls : ExactOperationEntry {
-    override fun presentation(packageId: String, operation: String) = if (operation in listOf("now", "ink.undo", "raw", "sys", "off", "own", "nul", "cam")) null else emptySet<String>()
+    override fun presentation(packageId: String, operation: String) = if (operation in listOf("seq", "bar", "now", "ink.undo", "raw", "sys", "off", "own", "nul", "cam")) null else emptySet<String>()
 
     override fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) = slot.allow(emptySet())
 
@@ -33,6 +33,19 @@ class GeneratedLocalCalls : ExactOperationEntry {
         arguments: ByteArray,
         command: ExactCommand,
     ): ByteArray {
+        if (operation == "bar") return byteArrayOf(0)
+        if (operation == "seq") {
+            var sent = 0
+            try {
+                repeat(3) {
+                    sent++
+                    emitSample(context, byteArrayOf(sent.toByte()), false)
+                }
+                return byteArrayOf(3)
+            } finally {
+                finishes.add(sent)
+            }
+        }
         if (operation == "now") return ByteArray(4) {
             if (runCatching { emitSample(context, byteArrayOf(1), false) }.isSuccess) 1 else 0
         }
@@ -58,7 +71,12 @@ class GeneratedLocalCalls : ExactOperationEntry {
 
 private val prompts = CopyOnWriteArrayList<() -> Unit>()
 
+private val finishes = LinkedBlockingQueue<Int>()
+
 fun main() {
+    reader(false)
+    reader(true)
+    yieldWaitsForPage()
     samples()
     commands()
     for (answered in listOf(false, true)) presents(answered)
@@ -270,6 +288,77 @@ private fun samples() {
         check(answer.contentEquals(byteArrayOf(1, 0, 0, 1)))
         check(sequences == listOf(1L, 2L, 2L, 2L)) { "Sample sequences $sequences" }
         check(drains == listOf(1, 3, 4)) { "Drained after attempts $drains" }
+    } finally {
+        calls.closeCalls()
+    }
+}
+
+private fun reader(cancel: Boolean) {
+    val posts = LinkedBlockingQueue<() -> Unit>()
+    val seen = mutableListOf<Int>()
+    var ended = false
+    var frame = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+        .putInt(32).putLong(42).putLong(-1)
+        .putInt(5).put("scale".toByteArray()).putInt(3).put("seq".toByteArray()).array()
+    val calls = object : LocalCalls(Activity()) {
+        override fun take(handle: Long) = frame
+        override fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Int {
+            check(sequence == seen.size + 1L)
+            seen.add(bytes.single().toInt())
+            return 1
+        }
+        override fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean {
+            if (id == 43L) return true
+            check(!cancel && !ended && reply != null)
+            ended = true
+            return true
+        }
+    }
+    fun send() = calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, false) {}
+    fun receive() = checkNotNull(posts.poll(20, TimeUnit.SECONDS)).invoke()
+    try {
+        send()
+        repeat(if (cancel) 1 else 3) { index ->
+            receive()
+            check(seen == (1..index + 1).toList())
+            // A second operation on the same worker fences all earlier resumes.
+            frame = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(32).putLong(43).putLong(0)
+                .putInt(5).put("scale".toByteArray()).putInt(3).put("bar".toByteArray()).array()
+            send()
+            receive()
+            check(!ended && seen.size == index + 1) { "a value arrived before the next read" }
+            frame = if (cancel) ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(8).putLong(-42).array()
+                else ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).putInt(16).putLong(-42).putLong(2).array()
+            send()
+        }
+        receive()
+        check(ended == !cancel)
+        check(finishes.poll(20, TimeUnit.SECONDS) == (if (cancel) 1 else 3))
+        check(finishes.isEmpty())
+    } finally {
+        calls.closeCalls()
+    }
+}
+
+private fun yieldWaitsForPage() {
+    val posts = LinkedBlockingQueue<() -> Unit>()
+    var pulls = 0
+    val calls = object : LocalCalls(Activity()) {
+        override fun take(handle: Long) = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(8).putLong(7).array()
+        override fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean {
+            check(id == 7L && reply!!.isEmpty())
+            pulls++
+            return true
+        }
+    }
+    try {
+        calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, true) {}
+        check(posts.isEmpty() && pulls == 0)
+        calls.publishTargets(emptyMap())
+        posts.remove().invoke()
+        check(pulls == 1 && posts.isEmpty())
     } finally {
         calls.closeCalls()
     }

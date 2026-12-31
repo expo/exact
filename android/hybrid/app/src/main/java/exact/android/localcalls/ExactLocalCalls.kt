@@ -37,6 +37,8 @@ private class PresentationRefused : SecurityException("Presentation needs a fore
 
 /** Implemented by the generated, isolated Kotlin library. */
 interface ExactOperationEntry {
+    class EmptyStream : IllegalStateException("The stream ended without a value")
+
     interface Bearer {
         fun value(): String?
         fun refresh(done: (signedOut: Boolean) -> Unit)
@@ -59,7 +61,7 @@ interface ExactOperationEntry {
     ): ByteArray
 
     suspend fun emitSample(context: ExactModuleContext, bytes: ByteArray, latest: Boolean) {
-        if (latest) context.publishLatest(bytes) else checkNotNull(context.publish)(bytes)
+        if (latest && context.publish !is ScriptReader) context.publishLatest(bytes) else checkNotNull(context.publish)(bytes)
     }
 }
 
@@ -72,6 +74,20 @@ class ExactPromptSlot internal constructor(
     private val lease: ExactModuleContext,
 ) {
     fun allow(names: Set<String>) = calls.permit(id, activation, observed, lease, names)
+}
+
+/** Only the owner touches the held emission. A pull may arrive during the drain that delivered it. */
+private class ScriptReader(
+    private val send: suspend (ByteArray) -> Unit,
+) : suspend (ByteArray) -> Unit {
+    override suspend fun invoke(bytes: ByteArray) = send(bytes)
+    var held: Continuation<Unit>? = null
+
+    fun release(worker: java.util.concurrent.Executor, read: Boolean) {
+        val reply = held ?: return
+        held = null
+        worker.execute { reply.resumeWith(runCatching { check(read) { "Subscription retired" } }) }
+    }
 }
 
 /** The worker can outlive the activity until an SDK resumes. Only the owner can deliver a reply. */
@@ -232,7 +248,8 @@ internal class LocalCalls(context: Activity) {
     }
     fun stopCalls(stopped: Boolean) { moduleContext.stopped = stopped }
     fun closeCalls() {
-        worker.shutdownNow()
+        for (lease in leases.values) (lease.publish as? ScriptReader)?.release(worker, false)
+        worker.shutdown()
         if (provider.isInitialized()) (entry as? AutoCloseable)?.close()
         moduleContext.close()
         for (lease in leases.values) lease.close()
@@ -253,6 +270,7 @@ internal class LocalCalls(context: Activity) {
 
     private fun retire(id: Long, expected: ExactModuleContext? = leases[id]): Boolean {
         if (expected == null || !leases.remove(id, expected)) return false
+        (expected.publish as? ScriptReader)?.release(worker, false)
         expected.retire()
         return true
     }
@@ -286,12 +304,26 @@ internal class LocalCalls(context: Activity) {
                 if (frame.position() == end) {
                     retire(-id)
                 } else {
+                    if (frame.long == 2L) {
+                        (leases[-id]?.publish as? ScriptReader)?.release(worker, true)
+                        continue
+                    }
                     frame.position(end)
                     leases[-id]?.let {
                         it.orphaned = true
                         it.orphan?.invoke()
                     }
                 }
+                continue
+            }
+            // A generator yielded a resource value. Pull on the next owner turn.
+            if (frame.position() == end) {
+                fun pull() {
+                    owner.post {
+                        if (handle() == h && complete(h, id, ByteArray(0), 0, now())) drain()
+                    }
+                }
+                if (pending) deferred.add { pull() } else pull()
                 continue
             }
             val activation = frame.long
@@ -303,29 +335,36 @@ internal class LocalCalls(context: Activity) {
             if (worker.isShutdown) return
             var sequence = 0L
             // Back pressure crosses the owner lane. Resume the adapter only on its worker.
+            val publish: suspend (ByteArray) -> Unit = { bytes ->
+                suspendCoroutine { continuation ->
+                    val posted = owner.post {
+                        val live = handle() == h && leases.containsKey(id)
+                        val result = if (live) sample(h, id, sequence + 1, bytes, now()) else 0
+                        val ok = result > 0
+                        if (ok) sequence++
+                        val reader = leases[id]?.publish as? ScriptReader
+                        if (ok && reader != null) {
+                            reader.held = continuation
+                            drain()
+                            return@post
+                        }
+                        // A negative result refuses the sample but leaves a timer's work to drain.
+                        if (result != 0) drain()
+                        try {
+                            worker.execute {
+                                continuation.resumeWith(runCatching { check(ok) { "Subscription retired" } })
+                            }
+                        } catch (_: RejectedExecutionException) {
+                            // Session teardown already released the observer.
+                        }
+                    }
+                    if (!posted) continuation.resumeWith(Result.failure(IllegalStateException("Session closed")))
+                }
+            }
             val lease = ExactModuleContext(
                 androidContext = runCatching { moduleContext.requireAndroidContext() }.getOrNull() ?: return,
                 session = moduleContext,
-                publish = { bytes ->
-                    suspendCoroutine { continuation ->
-                        val posted = owner.post {
-                            val live = handle() == h && leases.containsKey(id)
-                            val result = if (live) sample(h, id, sequence + 1, bytes, now()) else 0
-                            val ok = result > 0
-                            if (ok) sequence++
-                            // A negative result refuses the sample but leaves a timer's work to drain.
-                            if (result != 0) drain()
-                            try {
-                                worker.execute {
-                                    continuation.resumeWith(runCatching { check(ok) { "Subscription retired" } })
-                                }
-                            } catch (_: RejectedExecutionException) {
-                                // Session teardown already released the observer.
-                            }
-                        }
-                        if (!posted) continuation.resumeWith(Result.failure(IllegalStateException("Session closed")))
-                    }
-                },
+                publish = if (activation == -1L) ScriptReader(publish) else publish,
             )
             leases[id] = lease
             if (worker.isShutdown) {
@@ -340,10 +379,11 @@ internal class LocalCalls(context: Activity) {
                         if (retire(id, lease) && !worker.isShutdown && handle() == h) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
-                            val error = if (gone) null else result.exceptionOrNull()
+                            val empty = lease.publish is ScriptReader && result.exceptionOrNull() is ExactOperationEntry.EmptyStream
+                            val error = if (gone || empty) null else result.exceptionOrNull()
                             if (error is ExactTargetGone || error is PresentationRefused) android.util.Log.w("Exact", "$op: ${error.message}")
                             val answer = when {
-                                gone -> ByteArray(0)
+                                gone || empty -> ByteArray(0)
                                 error is ExactCallFailure -> "${error.code} ${error.reason}".encodeToByteArray()
                                 else -> result.getOrNull()
                             }

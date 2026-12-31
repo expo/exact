@@ -311,6 +311,12 @@ fn command(args: Vec<OsString>) -> Result<()> {
             );
             flag("lossless_changes", exact_core_plan::lossless_changes(&plan));
             flag("shared_streams", shares_streams(&plan));
+            flag(
+                "module_streams",
+                plan.modules
+                    .iter()
+                    .any(|row| row.live && plan.str(row.package).starts_with("local/")),
+            );
             let manifest = host::hybrid_verify::app_manifest(Path::new(app_dir))?;
             flag("has_data_actor", !manifest.data_actor().is_empty());
         }

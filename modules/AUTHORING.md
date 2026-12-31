@@ -4598,9 +4598,9 @@ component App:
 
 ### Read a stream in `app.ts`
 
-On Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
+On Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. This module sends binary messages:
+Contract cannot hold. On Android use an app without `dataActor`. This module sends binary messages:
 
 ```text
 type Packet = { room: string, body: bytes }
@@ -4676,7 +4676,7 @@ On Linux and Windows one array can have at most 48 MiB and must fit in the
 names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
-iOS, macOS and Android refuse a stream import in `app.ts`. If each
+iOS and macOS refuse a stream import in `app.ts`. If each
 notification means “refresh this workspace”, subscribe in Contract and
 pass the revision to `app.ts`. It can ask the same provider for a binary
 snapshot. Use this when a newer snapshot can replace an older one.
@@ -4729,8 +4729,8 @@ test "Read the frame for each revision":
 
 A function that a resource calls can be an
 [async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
-On Linux, Windows and the web, the page shows each value the function yields.
-Use the Rust provider above on Linux and Windows and the JavaScript provider
+On Android, Linux, Windows and the web, the page shows each value the function yields.
+Use the Rust provider above on Android, Linux and Windows and the JavaScript provider
 on the web. This function counts the bytes as the packets arrive.
 
 ```ts
@@ -4764,9 +4764,9 @@ Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
 its `finally` block can wait until that promise settles. In the provider, pass
 `signal` to the operation that waits for the next packet so it can stop too.
 
-On Linux and Windows, cancellation stops the function at its `yield` or `await`
-without running `finally`. Use `sender.on_close` in the Rust provider to
-unsubscribe.
+On Android, Linux and Windows, cancellation asks the iterator to return and
+rejects pending module reads so the generator can run `finally`. Keep cleanup
+synchronous. Use `sender.on_close` in the Rust provider to unsubscribe.
 
 Only a resource without `for` or `pages` can take the values, outside the
 screens of an `outlet`. A function that an action calls with `send` answers once.
