@@ -1,6 +1,14 @@
 component App
   state last = "none"
   state count = 0
+  state refresh = ""
+  state attempt = ""
+  action refreshed(e: FrameNavigation)
+    preventDefault()
+    refresh = `${e.navigationId} ${e.navigationType} ${e.destination}`
+  action tried(e: FrameNavigation)
+    preventDefault()
+    attempt = `${e.navigationId} ${e.navigationType} ${e.destination}`
   action went(e: FrameNavigation)
     last = `${e.navigationType} ${e.destination}`
     count = count + 1
@@ -9,3 +17,7 @@ component App
     column padding-top=80
       text `${count} ${last}` testId="result"
       iframe "/taps.html" sandbox="allow-scripts" navigate=went width="100%" height=240
+      text refresh testId="refresh"
+      text attempt testId="attempt"
+      iframe "data:text/html,<meta http-equiv='refresh' content='0;url=https://example.com/refresh'>Mail" sandbox="" navigate=refreshed -exact-navigation="all" height=40
+      iframe "data:text/html,<script>onload=()=>setTimeout(()=>location='https://example.com/script')</script><form action='https://example.com/form'><button name='q' value='secret'>Reply</button></form><a href='https://example.com/link'>More</a>" sandbox="allow-scripts" navigate=tried -exact-navigation="all" height=120

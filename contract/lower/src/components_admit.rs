@@ -862,7 +862,7 @@ pub(crate) fn prepare_with_expanded_tier(
             // need the caller's expression to enumerate their CSS values.
             if options.web_target
                 && (inputs.computed_template
-                    || !inputs.dimension_props.is_empty()
+                    || inputs.open_dimension
                     || !inputs.optional_paint_props.is_empty())
             {
                 return Err("literal-input");

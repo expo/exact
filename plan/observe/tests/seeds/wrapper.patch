@@ -1,0 +1,11 @@
+--- a/web/src/web_persist.rs
++++ b/web/src/web_persist.rs
+@@ -145,7 +145,7 @@
+             let valid = holds(plan, ty, "v[1]")?;
+             let target = record_reader(plan, ty)?;
+             let mapped = holds(plan, ty, "r")?;
+-            format!("(v=>{{if(!Array.isArray(v)||v.length!==2)return undefined;if(v[0]==={shape})return {valid}?v[1]:undefined;const r=persistRecord(v?.[0],{target},v?.[1]);return {mapped}?r:undefined;}})", shape=quote(shape))
++            format!("(v=>{{if(v[0]==={shape})return {valid}?v[1]:undefined;const r=persistRecord(v?.[0],{target},v?.[1]);return {mapped}?r:undefined;}})", shape=quote(shape))
+         }
+     })
+ }

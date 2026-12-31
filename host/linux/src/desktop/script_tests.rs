@@ -15,6 +15,8 @@ fn seeded_collection_calls_settle_once_even_if_the_worker_stops() {
             replies: Arc::default(),
             pending: HashMap::new(),
             next: 0,
+            #[cfg(feature = "data-actor")]
+            actor: None,
         };
         (calls, receive)
     };

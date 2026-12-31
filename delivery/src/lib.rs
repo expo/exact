@@ -627,6 +627,7 @@ fn validated_blobs(assets: &BTreeMap<String, Blob>) -> Result<Vec<&Blob>> {
 /// A host whose build lists the features it linked. Its updates carry the list too, and the
 /// signer checks that the list describes the plan they bring.
 pub struct FeatureHost {
+    pub target: &'static str,
     /// Marks a list, and begins each feature in it.
     pub name: &'static str,
     /// Begins the entry with the digest of the plan the list describes.
@@ -727,6 +728,7 @@ pub const ANDROID_COLLECTION: HostFile = HostFile {
 };
 pub const FEATURE_HOSTS: [FeatureHost; 2] = [
     FeatureHost {
+        target: "macos-arm64",
         name: MAC_HOST,
         plan: MAC_PLAN,
         asset: "plan.bin",
@@ -738,6 +740,7 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
         starts_embedded: false,
     },
     FeatureHost {
+        target: "android-arm64",
         name: ANDROID_HOST,
         plan: ANDROID_PLAN,
         asset: "app.plan",
@@ -767,6 +770,20 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
         starts_embedded: true,
     },
 ];
+
+/// The plan files this target can open from a release.
+pub fn plan_asset_names(manifest: &BundleManifest) -> impl Iterator<Item = &'static str> + '_ {
+    FEATURE_HOSTS
+        .iter()
+        .filter(|h| h.target == manifest.target)
+        .map(|h| h.asset)
+        .chain(
+            ["hello.plan", "origin.plan"]
+                .into_iter()
+                .filter(|_| manifest.target == "ios-arm64"),
+        )
+        .filter(|name| manifest.assets.contains_key(*name))
+}
 
 #[cfg(all(feature = "refusals", not(target_arch = "wasm32")))]
 pub use store::{Refusal, RefusedReason};

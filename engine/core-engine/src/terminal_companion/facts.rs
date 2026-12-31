@@ -760,11 +760,11 @@ pub(super) fn popover(
         });
     Some(Box::new(terminal_menus::Popover {
         system_menu: menu,
+        anchored: root
+            && columns.is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
         panel: (root && !menu && !row.properties.has_role_token("tooltip")).then(|| {
             terminal_menus::Panel {
                 manual: text(columns, PropId::Popover).as_deref() == Some("manual"),
-                anchored: columns
-                    .is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
                 default_surface: carried_bool(columns, PropId::DefaultSurface),
             }
         }),

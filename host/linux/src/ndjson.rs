@@ -86,15 +86,7 @@ impl Streams {
 
     pub(crate) fn start(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
         let lease = self.released.take().unwrap();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .proxy(None)
-            .timeout_connect(Some(Duration::from_secs(5)))
-            .timeout_per_write(Some(self.settings.idle))
-            .timeout_per_read(Some(self.settings.idle))
-            .build()
-            .into();
+        let agent = agent(self.settings.idle);
         let (resume, ready) = mpsc::channel();
         let ticket = lease.ticket();
         let report = answer.reporter();
@@ -180,6 +172,18 @@ impl Streams {
     }
 }
 
+fn agent(idle: Duration) -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_per_write(Some(idle))
+        .timeout_per_read(Some(idle))
+        .build();
+    crate::http_agent::configured(config)
+}
+
 fn interrupted(error: ureq::Error) -> Reply {
     if matches!(error, ureq::Error::Timeout(_))
         || matches!(&error, ureq::Error::Io(e) if e.kind()==std::io::ErrorKind::TimedOut)
@@ -214,10 +218,13 @@ fn read(
         .and_then(|s| s.split(';').next())
         .unwrap_or_default()
         .trim();
-    if response.status() != 200
-        || !media.eq_ignore_ascii_case("application/x-ndjson")
-        || headers.next().is_some()
-    {
+    if response.status() != 200 {
+        if response.status().is_redirection() {
+            return Err(refused("response stream redirected"));
+        }
+        return crate::reads::response(response).map_err(interrupted);
+    }
+    if !media.eq_ignore_ascii_case("application/x-ndjson") || headers.next().is_some() {
         return Err(refused("expected HTTP 200 and application/x-ndjson"));
     }
     send(0, vec![])?;
@@ -273,7 +280,10 @@ fn read(
         }
     }
     if !line.is_empty() || last.is_empty() {
-        return Err(refused("incomplete response stream"));
+        return Err(Reply::Failed {
+            kind: FailureKind::Network,
+            message: "incomplete response stream".into(),
+        });
     }
     Ok(Reply::Response {
         status: 200,
@@ -285,5 +295,82 @@ fn read(
 impl Drop for Streams {
     fn drop(&mut self) {
         self.finish(refused("response stream closed"));
+    }
+}
+
+#[cfg(all(test, feature = "web-writes"))]
+mod failures {
+    use super::*;
+    use crate::http_tests::{assert_once, closed_port, Server, WAIT};
+
+    #[test]
+    fn a_streaming_mutation_distinguishes_unsent_and_lost_requests() {
+        let server = Server::open();
+        for (url, expected) in [
+            (format!("http://{}/", closed_port()), FailureKind::Unsent),
+            (server.url("/drop"), FailureKind::Network),
+            (server.url("/redirect"), FailureKind::Refused),
+        ] {
+            let reply = read(&agent(WAIT), &url, b"write", |_, _| Ok(())).unwrap_err();
+            assert!(
+                matches!(reply, Reply::Failed { kind, .. } if kind == expected),
+                "{reply:?}"
+            );
+        }
+        assert_once(&server, "POST", b"write");
+    }
+    fn check_statuses(report: fn(Result<Reply, Reply>) -> Result<Reply, Reply>) {
+        let server = Server::open();
+        for status in [201, 204, 400, 401, 500, 502, 504] {
+            let reply = report(read(
+                &agent(WAIT),
+                &server.url(&format!("/status/{status}")),
+                b"write",
+                |_, _| Ok(()),
+            ));
+            assert!(
+                matches!(reply, Ok(Reply::Response { status: got, .. }) if got == status),
+                "{status}: {reply:?}"
+            );
+        }
+    }
+
+    fn check_lost(report: fn(Result<Reply, Reply>) -> Result<Reply, Reply>) {
+        let server = Server::open();
+        for path in ["/ndjson-empty", "/ndjson-partial"] {
+            let reply = report(read(&agent(WAIT), &server.url(path), b"write", |_, _| {
+                Ok(())
+            }));
+            assert!(
+                matches!(
+                    reply,
+                    Err(Reply::Failed {
+                        kind: FailureKind::Network,
+                        ..
+                    })
+                ),
+                "{path}: {reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_streaming_status_keeps_its_http_status() {
+        check_statuses(|reply| reply);
+    }
+
+    #[test]
+    fn a_stream_lost_before_its_first_record_is_unknown() {
+        check_lost(|reply| reply);
+    }
+
+    #[test]
+    fn the_outcome_checks_catch_status_and_eof_refusals() {
+        crate::http_tests::caught_fault("status refused", || {
+            check_statuses(|_| Err(refused("status")))
+        });
+        crate::http_tests::caught_fault("lost first record refused", || {
+            check_lost(|_| Err(refused("eof")))
+        });
     }
 }

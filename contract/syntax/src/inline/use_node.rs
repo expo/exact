@@ -708,7 +708,7 @@ fn prepare_use<'a>(
             routes
                 .rows
                 .iter()
-                .position(|r| r.name == visit.route)
+                .position(|r| r.name == visit.routes[0])
                 .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
@@ -748,7 +748,7 @@ fn prepare_use<'a>(
     if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
         let entry_var = visit.entry.clone();
         let visits_expr =
-            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.route, *span);
+            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.routes, *span);
         // Actual arguments have already passed through every enclosing
         // component. Evaluate them with the resource family's visit as the binder.
         let visit_row = BTreeMap::from([(entry_var.clone(), "@rv".to_owned())]);

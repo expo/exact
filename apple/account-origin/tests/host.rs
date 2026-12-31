@@ -995,7 +995,13 @@ heard!.release!(heard!.context)
     let request = Request {
         id: 1,
         picture: None,
-        peer: Some(peer),
+        peers: Some(
+            [
+                std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, peer.port())),
+                peer,
+            ]
+            .into(),
+        ),
         stream: None,
         method: "GET".into(),
         url: "https://account.invalid/api/me".into(),

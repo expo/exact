@@ -142,9 +142,53 @@ fn slot_decoder(plan: &Plan, ty: TypesId, shape: Option<&str>) -> Option<String>
     Some(match shape {
         None => format!("(v=>{}?v:undefined)", holds(plan, ty, "v")?),
         Some(shape) => {
-            let holds = holds(plan, ty, "v[1]")?;
-            format!("(v=>v?.[0]==={}&&{holds}?v[1]:undefined)", quote(shape))
+            let valid = holds(plan, ty, "v[1]")?;
+            let target = record_reader(plan, ty)?;
+            let mapped = holds(plan, ty, "r")?;
+            format!("(v=>{{if(!Array.isArray(v)||v.length!==2)return undefined;if(v[0]==={shape})return {valid}?v[1]:undefined;const r=persistRecord(v?.[0],{target},v?.[1]);return {mapped}?r:undefined;}})", shape=quote(shape))
         }
+    })
+}
+
+fn record_reader(plan: &Plan, ty: TypesId) -> Option<String> {
+    let row = plan.type_(ty);
+    Some(match row.kind {
+        TypeKind::Record => {
+            let fields = row
+                .fields
+                .iter()
+                .map(|id| {
+                    let field = plan.field(id);
+                    let fallback = plan
+                        .default_for(id)
+                        .and_then(|row| plan.default_value(row))
+                        .or_else(|| match plan.type_(field.ty).kind {
+                            TypeKind::Option => Some(exact_plan::Value::Option(None)),
+                            TypeKind::List => Some(exact_plan::Value::list(Vec::new())),
+                            _ => None,
+                        });
+                    let default = fallback
+                        .map(|v| {
+                            let mut text = String::new();
+                            exact_plan_observe::encode(&v, &mut text);
+                            format!(",{}", crate::sanitize::escape_inline_script(&text))
+                        })
+                        .unwrap_or_default();
+                    Some(format!(
+                        "[{},{}{default}]",
+                        quote(plan.str(field.name)),
+                        record_reader(plan, field.ty)?
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            format!("['{{',[{}]]", fields.join(","))
+        }
+        TypeKind::List => format!("['*',{}]", record_reader(plan, row.elem?)?),
+        TypeKind::Option => format!("['?',{}]", record_reader(plan, row.elem?)?),
+        TypeKind::Number => "['n']".into(),
+        TypeKind::Bool => "['b']".into(),
+        TypeKind::String => "['s']".into(),
+        TypeKind::Unit => return None,
     })
 }
 
@@ -178,3 +222,7 @@ pub(crate) fn wire_commit(has_persisted: bool, template: &str) -> Result<String,
     let save = if has_persisted { "persistSave();" } else { "" };
     crate::active::events::replace_once(template, "/*persist.commit*/", save)
 }
+
+#[cfg(test)]
+#[path = "web_persist_tests.rs"]
+mod tests;
