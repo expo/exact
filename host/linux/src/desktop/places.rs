@@ -125,6 +125,15 @@ fn hidden(widget: &Widget) -> bool {
     native::concealed(widget) || native::hollowed(widget) || label()
 }
 
+/// Leave the window without a focus. When the focused widget stops showing, GTK gives the focus to
+/// another control after it paints, unless a widget that shows takes the focus before.
+fn release(window: &Window) {
+    if let Some(shows) = window.child() {
+        gtk4::prelude::RootExt::set_focus(window, Some(&shows));
+    }
+    GtkWindowExt::set_focus(window, None::<&Widget>);
+}
+
 #[derive(Default)]
 pub(super) struct Places {
     order: RefCell<Rc<Vec<Spot>>>,
@@ -225,7 +234,7 @@ impl Groups {
         } else if focused.is_some() {
             return;
         }
-        let place = opener.map(|(place, _)| place).or(focus).or(start);
+        let left = opener.map(|(place, _)| place).or(focus);
         // An action that calls `blur()` leaves no place.
         let kept = |place: &Place| {
             let order = places.order.borrow();
@@ -233,7 +242,11 @@ impl Groups {
             let own = own.map(|spot| &spot.widget);
             place.vacant() || own.is_none_or(|w| hidden(w) || native::stop(w).is_none())
         };
-        places.start.set(place.filter(kept));
+        let left = left.filter(kept);
+        if left.is_some() {
+            release(window);
+        }
+        places.start.set(left.or(start.filter(kept)));
     }
 
     /// Take the focus from a control that its `visibility` hides. The neighbour in its toolbar or
@@ -246,7 +259,7 @@ impl Groups {
             return;
         }
         let place = self.places.read(window);
-        GtkWindowExt::set_focus(window, None::<&Widget>);
+        release(window);
         self.places.start.set(place);
     }
 
@@ -308,10 +321,10 @@ impl Groups {
                     (0, false) => &order[after..],
                     _ => &order[..],
                 };
-                let current = focus.as_ref().filter(|_| step == 0);
+                let on = focus.as_ref().map(|w| (w, step == 0));
                 return match back {
-                    true => walk(spots.iter().rev(), direction, &passed, current),
-                    false => walk(spots.iter(), direction, &passed, current),
+                    true => walk(spots.iter().rev(), direction, &passed, on),
+                    false => walk(spots.iter(), direction, &passed, on),
                 };
             }
             let Some(area) = areas[at].as_ref().filter(|area| *area != page) else {
@@ -333,23 +346,24 @@ impl Groups {
     }
 }
 
-/// Give the focus to the first of the controls that takes it.
+/// Give the focus to the first of the controls that takes it. `on` has the focus, and whether the
+/// walk leaves it or comes back to it around the window.
 fn walk<'a>(
     spots: impl Iterator<Item = &'a Spot>,
     direction: DirectionType,
     passed: &[Widget],
-    current: Option<&Widget>,
+    on: Option<(&Widget, bool)>,
 ) -> bool {
     let mut entered = Vec::new();
     for Spot { widget, holds, .. } in spots.filter(|spot| spot.stops) {
         if !widget.is_mapped() || passed.contains(widget) || native::concealed(widget) {
             continue;
         }
-        let here = current.is_some_and(|w| w == widget || !holds && w.is_ancestor(widget));
+        let here = on.filter(|(w, _)| *w == widget || !holds && w.is_ancestor(widget));
         let taken = if !holds {
-            widget.child_focus(direction)
-        } else if here {
-            false
+            widget.child_focus(direction) || matches!(here, Some((_, false)))
+        } else if let Some((_, leaves)) = here {
+            !leaves
         } else if widget.is::<gtk4::ScrolledWindow>() && !entered.contains(&widget) {
             // As in GTK, a scroller takes the focus only if nothing in it does.
             entered.push(widget);
@@ -359,7 +373,7 @@ fn walk<'a>(
         };
         if taken {
             // GTK scrolls over several frames, and a row out of view cannot be lifted.
-            if !here {
+            if here.is_none() {
                 scroll::reveal(widget, false);
             }
             return true;

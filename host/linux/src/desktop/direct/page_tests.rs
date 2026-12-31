@@ -1310,7 +1310,9 @@ fn tab_follows_the_page_and_goes_on_from_a_control_that_went_on_wayland() {
           if gone != "Left 1":
             button "Left 1" press=drop("Left 1")
           button "Left 2" press=drop("Left 2") disabled=(gone == "Left 2")
-          button "Left 3" press=drop("Left 3") visibility=(gone == "Left 3" ? "hidden" : "visible")
+          if gone != "Left 3":
+            column padding=4:
+              button "Left 3" press=drop("Left 3")
         column width=100:
           button "Right 1"
           button "Right 2" press=drop("")

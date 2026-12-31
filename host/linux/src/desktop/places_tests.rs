@@ -51,8 +51,10 @@ const COLUMNS: &str = r#"component App:
           button "Right 1"
           button "Right 2" press=ask
       row gap=8:
-        button "Shown last" order=2
-        button "Shown first" order=1
+        column order=2:
+          button "Shown last"
+        column order=1:
+          button "Shown first"
       dialog id="card" aria-label="Card" width=300:
         row gap=8:
           column width=120:
@@ -84,8 +86,9 @@ fn tab_finishes_a_column_before_the_next_on_gtk() {
         around(&hand, &stops).await;
         hand.click("1", "Right 2").await;
         hand.focused("One").await;
-        around(&hand, &["One", "Two", "Three", "Four"]).await;
-        press(&hand, &[("shift+Tab", "Four"), ("space", "Right 2")]).await;
+        around(&hand, &["One", "Two", "Three", "Four", "Back"]).await;
+        hand.click("1", "Four").await;
+        hand.focused("Right 2").await;
         press(&hand, &[("Tab", "Shown last")]).await;
         hand.0.close();
     });
@@ -132,7 +135,7 @@ component Note:
     });
 }
 
-/// A button that hides itself, at once or after a transition, on its own or with its box.
+/// Buttons that hide themselves: at once, with their box after a transition, and in a toolbar.
 const HIDING: &str = r#"component App:
   state off = ""
   state presses = 0
@@ -145,9 +148,8 @@ const HIDING: &str = r#"component App:
       row gap=8:
         column width=140:
           button "At once" visibility=(off == "once" ? "hidden" : "visible") press=hide("once")
-          button "Slowly" visibility=(off == "slowly" ? "hidden" : "visible") transition="visibility 200ms" press=hide("slowly")
-          column visibility=(off == "box" ? "hidden" : "visible"):
-            button "With its box" press=hide("box")
+          column visibility=(off == "slowly" ? "hidden" : "visible") transition="visibility 200ms":
+            button "Slowly" press=hide("slowly")
           button "After"
         column width=140:
           button "Beside 1"
@@ -168,10 +170,9 @@ fn seeded_a_control_that_hides_leaves_its_place_to_tab_on_gtk() {
         let hand = Hand::opened("First").await;
         let steps = [
             ("At once", "Tab", "Slowly"),
-            ("Slowly", "Tab", "With its box"),
+            ("Slowly", "Tab", "After"),
+            ("At once", "shift+Tab", "First"),
             ("Slowly", "shift+Tab", "At once"),
-            ("With its box", "Tab", "After"),
-            ("With its box", "shift+Tab", "Slowly"),
         ];
         for (at, (gone, key, next)) in steps.into_iter().enumerate() {
             hand.click("1", "First").await;

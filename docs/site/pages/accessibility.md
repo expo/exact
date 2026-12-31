@@ -161,7 +161,7 @@ The source is drawn above the title. VoiceOver reads the title, the source and t
 
 - `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
 - Where two of them overlap, the one with the higher `order` is drawn on top and takes the touch. A `z-index` still decides first.
-- On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
+- On the web, macOS and Linux, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
 - On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
 - Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
 
@@ -364,6 +364,28 @@ The hosts move the screen reader themselves when a screen changes:
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
 `exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
+
+On Linux, Tab follows the order in the view. It finishes one column before it enters the next, wherever they are drawn:
+
+```contract
+component App:
+  state sent = false
+  action send:
+    sent = true
+  view:
+    column gap=8:
+      row gap=16:
+        column gap=8:
+          button "Name"
+          button "Address"
+        column gap=8:
+          button "Card"
+          button "Expiry date"
+      button "Send" visibility=(sent ? "hidden" : "visible") press=send
+      button "Help"
+```
+
+Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. In a toolbar or grid, its neighbour gets the focus instead. On a page that shows an `iframe`, controls beside the frame can still follow their position in the window.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. A [toolbar or grid](controls.md#toolbars-and-grids) is one stop, whatever the `tabindex` of its buttons. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
