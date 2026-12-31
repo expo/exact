@@ -6338,6 +6338,7 @@ component App:
 
 ```text
 a `…` on the slot's chain in `…`: …, and the slot's fill would not show
+… and hides the slot fill. Choose a turn away from edge-on.
 ```
 
 ### `lower-anatomy-slot-placement`
@@ -8159,6 +8160,7 @@ component App:
 ### `lower-list-height`
 
 ```text
+Use a positive number for `estimated-item-width` or write `estimated-item-width="fit(3)"` with a whole count from 1 to 65535
 `initial-item-count` is one literal whole number of rows, 1 to 64
 `item-height` was the deleted windowed list's; write `virtualized=true estimated-item-height=N`, which measures every row
 row height hints belong on `list`

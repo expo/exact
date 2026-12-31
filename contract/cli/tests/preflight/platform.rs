@@ -807,7 +807,9 @@ fn notification_permission_reads_need_no_android_prompt_and_refusals_name_the_ca
         ),
     ] {
         app.write("app.contract", &format!("use {name}, NotificationStatus from \"@exact/notifications\"\ncomponent App:\n{body}\n"));
-        let errors = contract::preflight(&app.0, Some("linux")).unwrap_err();
+        contract::preflight(&app.0, Some("linux")).unwrap();
+        contract::preflight(&app.0, Some("windows")).unwrap();
+        let errors = contract::preflight(&app.0, Some("tvos")).unwrap_err();
         assert!(
             errors.iter().any(|error| error.remedy.contains(name)),
             "{errors:?}"

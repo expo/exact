@@ -5,7 +5,6 @@ use crate::{
     build::native_views::calls::WORKER as LOCAL_WORKER_C_HEADER,
     build::swift_hooks::row_raster::IBEX_CARRIER_C_HEADER, root,
 };
-#[cfg(target_os = "macos")]
 use std::fs;
 
 #[path = "background_http_tests.rs"]

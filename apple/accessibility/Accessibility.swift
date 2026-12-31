@@ -967,6 +967,12 @@ private final class ListedElement: UIAccessibilityElement {
   }
 }
 
+// The container can still be the nearest box while accessibleTree builds its lists.
+@MainActor func dragContainer(_ element: UIAccessibilityElement, _ parent: UIView) -> UIView? {
+  guard let item = element as? ListedElement else { return parent }
+  return item.list
+}
+
 @inline(__always) private func taskElements(_: some UIView, _: UInt32) -> [Any]? { nil }
 
 @inline(__always) private func visitNativeSlots<T>(

@@ -154,7 +154,7 @@ pub(super) fn config(work: &crate::snapshot::CheckerWork, files: &[&str]) -> ser
     config
 }
 
-fn is_bun(checker: &Path) -> bool {
+pub(super) fn is_bun(checker: &Path) -> bool {
     checker
         .file_stem()
         .is_some_and(|name| name.eq_ignore_ascii_case("bun"))

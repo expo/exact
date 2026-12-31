@@ -273,7 +273,12 @@ impl Root {
                 };
                 let Some(mut turned) = turned else {
                     // Conditions around a list leave its rows no sites of their own.
-                    if list.at.frames.is_empty() {
+                    if list
+                        .at
+                        .frames
+                        .iter()
+                        .all(|frame| frame.index.is_some() && pages(p, frame.region))
+                    {
                         split.insert(rows.region);
                     }
                     return Ok(None);
