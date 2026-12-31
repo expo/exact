@@ -4,8 +4,16 @@ extension MacToolbarHost.ItemSpec {
   var isCommand: Bool { identifier.hasPrefix("exact.command.") }
 }
 
-final class MacSavedToolbar: NSToolbar {
+final class MacSavedToolbar: MacToolbarDisplay {
   var defaults: [NSToolbarItem.Identifier] = []
+
+  convenience init(identifier: NSToolbar.Identifier, flags: UInt32) {
+    self.init(identifier: identifier)
+    // AppKit restores the saved mode when the toolbar joins its window.
+    if let mode = DisplayMode(rawValue: UInt(flags >> 26 & 3)), mode != .default {
+      displayMode = mode
+    }
+  }
 }
 
 func macCommandDefaults(_ owner: MacToolbarHost, _ bar: NSToolbar, restoring: Bool)

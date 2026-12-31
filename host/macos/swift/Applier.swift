@@ -1190,7 +1190,9 @@ extension SessionView {
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
       let clampInfo = snapshotTextStyleExtra(ts ?? .init())
       let font = fonts.textFont(self, snapshot, id, ts, clampInfo)
-      let ink = snapshot.textInk(id, link: linkText != nil)
+      var ink = snapshot.textInk(id, link: linkText != nil)
+      var paint: ExactScenePaint? = snapshot.row(id, .paint)
+      sidebarLists.countColours(self, snapshot, id, &ink, &paint)
       let rawText = snapshot.text(id)
       let runs =
         linkText != nil && rawText.isEmpty
@@ -1210,7 +1212,7 @@ extension SessionView {
         keepsEnd: macosHasMiddleEllipsis && macTextKeepsEnd(clampInfo.overflow),
         tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
-        paint: snapshot.row(id, .paint), runs: runs, insets: macFieldInsets(snapshot, id),
+        paint: paint, runs: runs, insets: macFieldInsets(snapshot, id),
         smoothing: MacSmoothing(snapshot, id), lineInk: TextLineInk(snapshot, id),
         language: textLanguage(snapshot, id))
       guard let linkText else {

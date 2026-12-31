@@ -126,7 +126,7 @@ pub(super) fn admit(
         let canvas = selected_canvas.is_some()
             || (!gpu && selection::app_drawers_requested(&compiled.0, app_dir, compile_only));
         let app = !shared_host && !canvas;
-        let standalone = app && origin.is_none() && standalone_drawing(&manifest.json, gpu);
+        let standalone = app && origin.is_none() && standalone_drawing(&manifest.json);
         // Only the scene of an account origin opens the inbox.
         let shares =
             standalone || (app && !gpu && origin.as_ref().is_some_and(|o| o.account.is_some()));
@@ -159,14 +159,8 @@ pub(super) fn admit(
             compiled.0.encode()
         };
         if !shared_host {
-            app_code::check_ios(
-                app_dir,
-                &compiled.0,
-                manifest,
-                origin.is_some(),
-                canvas || gpu,
-            )
-            .map_err(|why| Failure::finding(why, &fix))?;
+            app_code::check_ios(app_dir, &compiled.0, manifest, origin.is_some(), canvas)
+                .map_err(|why| Failure::finding(why, &fix))?;
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
@@ -274,6 +268,7 @@ pub(super) fn admit(
             app_dir,
             has_canvas,
             gpu,
+            own.tools.is_some(),
             session.map(|session| (manifest, session)),
             refusals,
             &check,

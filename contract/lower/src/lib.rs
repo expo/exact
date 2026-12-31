@@ -404,6 +404,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) in_header: bool,
     /// A row that iOS shows as its bottom toolbar does.
     pub(crate) in_bottom_toolbar: bool,
+    /// The parent is a bottom toolbar row on iOS.
+    bottom_toolbar_parent: bool,
     /// The parent is a window toolbar on macOS.
     in_window_toolbar: bool,
     /// The element whose attributes are lowered has element children, which
@@ -471,6 +473,7 @@ struct Inside {
     in_radio_row: bool,
     in_header: bool,
     in_bottom_toolbar: bool,
+    bottom_toolbar_parent: bool,
     in_window_toolbar: bool,
     route_entry_var: Option<String>,
 }
@@ -611,6 +614,7 @@ fn lower_with_sites(
         in_radio_row: false,
         in_header: false,
         in_bottom_toolbar: false,
+        bottom_toolbar_parent: false,
         in_window_toolbar: false,
         element_children: false,
         row_depth: 0,
@@ -1418,6 +1422,7 @@ impl<'a> Lowerer<'a> {
         {
             *known = buttons::known_face(attrs, &step.children);
         }
+        let bottom = button_spinner::toolbar(n, "bottom");
         let inside = Inside {
             svg_depth: self.svg_depth + step.enters as u32,
             positioned: step.positioned,
@@ -1439,7 +1444,10 @@ impl<'a> Lowerer<'a> {
             in_radio_row: step.radio_group && step.horizontal_flex == Some(true),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
-            in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::toolbar(n, "bottom"),
+            in_bottom_toolbar: self.in_bottom_toolbar || bottom,
+            bottom_toolbar_parent: bottom
+                && step.tag == "row"
+                && matches!(n, Node::Element { attrs, .. } if menu_rows::literal(attrs, "role") == Some("toolbar")),
             in_window_toolbar: step.tag == "row" && button_spinner::toolbar(n, "window"),
             route_entry_var: None,
         };
@@ -1468,6 +1476,10 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);
+        swap(
+            &mut self.bottom_toolbar_parent,
+            &mut inside.bottom_toolbar_parent,
+        );
         swap(&mut self.in_window_toolbar, &mut inside.in_window_toolbar);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }
