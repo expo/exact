@@ -150,7 +150,7 @@ static inline bool exact_net_decode_headers_(
 ) {
     uint32_t hcount = 0;
     if (!exact_val_r_list(r, &hcount)) return false;
-    if (hcount > SIZE_MAX / sizeof(exact_header)) return false;
+    if ((size_t)hcount > SIZE_MAX / sizeof(exact_header)) return false;
     exact_header *hdrs = hcount
         ? (exact_header *)exact_arena_alloc(rt, (size_t)hcount * sizeof(exact_header))
         : NULL;

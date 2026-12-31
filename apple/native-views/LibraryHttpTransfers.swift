@@ -75,6 +75,9 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
 
   let identifier: String
   private let lock = NSLock()
+  /// Held while the listener runs and while it is replaced or released, so its context outlives
+  /// every call into it. Taken before `lock`.
+  private let listenerLock = NSLock()
   private let containerRoot: String
   private let storeDirURL: URL
   private let storeURL: URL
@@ -277,6 +280,8 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     onUpdate newUpdate: OnUpdate?,
     release newRelease: Release?
   ) {
+    listenerLock.lock()
+    defer { listenerLock.unlock() }
     lock.lock()
     let oldCtx = self.context
     let oldRelease = self.releaseContext
@@ -297,11 +302,14 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
   }
 
   private func emitUpdate(_ payload: UpdatePayload) {
+    guard let data = try? JSONEncoder().encode(payload) else { return }
+    listenerLock.lock()
+    defer { listenerLock.unlock() }
     lock.lock()
     let cb = onUpdate
     let ctx = context
     lock.unlock()
-    guard let cb, let data = try? JSONEncoder().encode(payload) else { return }
+    guard let cb else { return }
     data.withUnsafeBytes { raw in
       cb(ctx, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
     }
@@ -465,6 +473,8 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
   }
 
   func releaseOwner() {
+    listenerLock.lock()
+    defer { listenerLock.unlock() }
     lock.lock()
     ownerRefs -= 1
     let shouldInvalidate = ownerRefs <= 0
@@ -682,6 +692,8 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
   }
 
   func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+    listenerLock.lock()
+    defer { listenerLock.unlock() }
     lock.lock()
     let shouldRelease = !released
     released = true
