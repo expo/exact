@@ -430,20 +430,25 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push('}');
     js.push_if(plan.facts.development, "if(!globalThis.exactSessionCold){");
-    if plan.facts.development && files(plan) && loads(plan) {
+    if plan.facts.development
+        && files(plan)
+        && loads(plan)
+        && !crate::viewport_list::enabled(plan)
+        && !crate::leaf_updates::enabled(plan)
+        && !plan.facts.covered_regions.get()
+        && !plan.facts.route_blur.get()
+    {
         // A closed clock can publish the ready table before its replacement arrives.
         let mut active = slots(plan).map(|i| format!("s{i}===l")).collect::<Vec<_>>();
-        let repaint = if clock {
+        if clock {
             active.push("$textsReady===l".into());
-            "platformSample(true);".to_owned()
-        } else {
-            let writes: String = slots(plan).map(|i| format!("write({i},l);")).collect();
-            format!("turn(()=>{{{writes}}});")
-        };
+        }
         let active = active.join("||");
         js.push_str(&format!(r#"
 const refreshing=new Map();
-async function refreshTexts({{detail:l}}){{
+async function refreshTexts(event){{
+  event.preventDefault();
+  const l=event.detail;
   if(!Object.hasOwn($texts,l))return;
   refreshing.delete(l);
   if(!({active})){{
@@ -460,10 +465,8 @@ async function refreshTexts({{detail:l}}){{
     if(refreshing.get(l)!==request||hidden||!r.isConnected)return;
     $texts[l]=table;
     if({active}){{
-      if(typeof bindingCache!=='undefined')bindingCache.clear();
-      if(typeof regionCache!=='undefined')regionCache.clear();
-      if(typeof deriveCache!=='undefined')deriveCache.clear();
-      {repaint}
+      if(typeof cacheRefuse!=='undefined')cacheRefuse();
+      turn(()=>{{}});
     }}
   }}catch(error){{
     if(refreshing.get(l)!==request||hidden||!r.isConnected)return;

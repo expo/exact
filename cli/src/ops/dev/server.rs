@@ -1193,8 +1193,7 @@ fn reload_script(revision: &str) -> String {
          const hidden=document.hidden;\
          const r=await fetch(url+'&texts'+(hidden?'&hidden':''),{{cache:'no-store'}});\
          if(r.ok){{const [next,tag]=(await r.text()).split(' '),to='/__exact_dev/version?'+next;\
-         if(to!==url){{if(!tag)return location.reload();url=to;\
-         dispatchEvent(new CustomEvent('exact-texts',{{detail:tag}}));}}}}\
+         if(to!==url){{if(!tag||dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})))return location.reload();url=to;}}}}\
          if(r.ok && !hidden) return void watch()\
          }}catch{{}}setTimeout(watch,400)}})()}})()</script>"
     )

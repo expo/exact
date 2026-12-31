@@ -26,6 +26,24 @@ pub(crate) fn digest(inputs: &Inputs, assets: &assets::Cache) -> Sha256 {
     digest
 }
 
+// The publisher also scans the string pool for features and asset names.
+fn scanned(text: &str) -> bool {
+    use exact_core_plan::presentation::{cancels_presses, swipe_haptic};
+    crate::projection::props::artwork::symbol_name(text).is_some()
+        || crate::tint::mentions_accent(text)
+        || crate::commands::smooth(text)
+        || assets::picture(text).is_some()
+        || cancels_presses(text)
+        || swipe_haptic(text)
+        || text.trim_start().starts_with("light-dark(")
+        || matches!(
+            text,
+            contract_lower::dataset::PAN_KEY | contract_lower::dataset::PAN_START_KEY
+        )
+        || text.contains(['#', ';'])
+        || text.chars().any(char::is_control)
+}
+
 pub(crate) struct Edit {
     root: PathBuf,
     inputs: Inputs,
@@ -113,7 +131,9 @@ impl Edit {
                 return None;
             }
             if let Ok(i) = rows.binary_search_by_key(&key.as_str(), |row| self.plan.str(row.key)) {
-                if self.shared.contains(prev)
+                if scanned(prev)
+                    || scanned(text)
+                    || self.shared.contains(prev)
                     || !used.insert(text)
                     || self.plan.str(rows[i].text) != prev
                 {
@@ -134,7 +154,7 @@ impl Edit {
         let mut provenance: Provenance =
             serde_json::from_slice(&fs::read(old.join("provenance.json")).ok()?).ok()?;
         provenance.inputs_sha256 = format!("{:x}", hash.finalize());
-        let stage = tempfile::tempdir_in(out.parent()?).ok()?;
+        let mut stage = tempfile::tempdir_in(out.parent()?).ok()?;
         link(old, stage.path(), Path::new(""), Path::new(&file)).ok()?;
         fs::write(stage.path().join(file), serde_json::to_vec(&table).ok()?).ok()?;
         fs::write(
@@ -143,6 +163,7 @@ impl Edit {
         )
         .ok()?;
         fs::rename(stage.path(), out).ok()?;
+        stage.disable_cleanup(true);
         Some(tag.into())
     }
 }

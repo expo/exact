@@ -216,8 +216,8 @@ test('a dev edit repaints a derived label and evicts a previously shown table, c
       ${clock ? 'button "Enable" press=open\n      text clock.resolvedLocale testId="clock"' : ''}
       text label
       text formatNumber(1234, "decimal")
-      for tag in ["en", "de"] key=tag:
-        button tag press=choose(tag)
+      button "en" press=choose("en")
+      button "de" press=choose("de")
 `, { en: { add: 'Add' }, de: { add: 'Mehr' } }), 'cached-site' + clock, ['--dev']);
   const page = await context().browser.newPage({ locale: clock ? 'en' : 'de' });
   page.setDefaultTimeout(3000);

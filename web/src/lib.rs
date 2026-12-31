@@ -644,7 +644,14 @@ fn prepare_inner(
         options.fragment.is_some() || snapshot.is_some(),
         resolve,
     )?;
-    modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
+    let strings = app.join("strings");
+    let mut module_reads_strings = false;
+    let observe = &mut |path: &Path| {
+        let resolved = resolve(path)?;
+        module_reads_strings |= path.starts_with(&strings) || resolved.starts_with(&strings);
+        Ok(resolved)
+    };
+    modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, observe)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
             let own = format!("modules/web/{path}");
@@ -760,9 +767,8 @@ fn prepare_inner(
             && snapshot.is_none()
             && delivery_canonical.is_none()
             && app_data_wasm_sha256.is_none()
-            && !compiled_text
-                .keys()
-                .any(|path| path.starts_with(app.join("strings")))
+            && !compiled_text.keys().any(|path| path.starts_with(&strings))
+            && !module_reads_strings
             && module_inputs
                 .iter()
                 .all(|name| !name.starts_with("strings/"))
