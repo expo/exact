@@ -1552,6 +1552,31 @@ For a screen shared with Linux or Windows, omit both attributes and use a button
 
 A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
+Use a stable key for an ordinary list beside a virtualized one. Here, adding day 1 leaves days 2 through 4 with the same keys and labels. The engine can reuse their rows when the app does not read the loop index. Selecting a different day also changes the hour labels, so the list updates the visible hours.
+
+```contract
+component Days:
+  state days = [2, 3, 4]
+  state selected = 2
+  action earlier:
+    days = [1, 2, 3, 4]
+  action choose(day: number):
+    selected = day
+  view:
+    column:
+      button "Show earlier day" press=earlier
+      for day in days key=day:
+        if day == selected:
+          text `Day ${day} (selected)`
+        else:
+          button `Day ${day}` press=choose(day)
+      list virtualized=true height=240:
+        for hour in range(24) key=hour:
+          text `Day ${selected} at ${hour}:00` height=40
+```
+
+To load another page as the reader approaches the end, use `reachend`.
+
 ```contract
 type Item = {
   id: string,
