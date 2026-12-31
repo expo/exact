@@ -491,6 +491,7 @@ fn open_window_observes_signed_updates() {
             .as_secs()
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
     let mut fixture = signed::Fixture::new();
     fixture.root.issued_at = now() - 60;
     fixture.root.expires_at = now() + 3600;
@@ -504,26 +505,33 @@ fn open_window_observes_signed_updates() {
     .unwrap();
     fs::write(app.join("delivery.json"), serde_json::json!({
         "domain": fixture.root.domain, "channel": fixture.root.channel,
-        "origin": format!("http://{}/feed", listener.local_addr().unwrap()),
+        "origin": format!("http://{address}/feed"),
         "root_version": 1, "root_text": String::from_utf8(fixture.bootstrap().root_bytes).unwrap(),
         "target": MAC_TARGET, "runtime_abi": 1, "plan_format": exact_plan::FORMAT_VERSION, "schema_version": 1
     }).to_string()).unwrap();
     fs::write(
         app.join("app.contract"),
-        r#"type Update = { checkStatus: string, staged: bool, seq: number }
+        r#"source pressed() -> string:
+  url "http://ADDRESS/pressed"
+type Update = { checkStatus: string, staged: bool, seq: number }
 component App:
   resource release = exactDelivery() as shape Update
+  state tapped = false
+  resource receipt = pressed() when tapped
   action check:
     deliveryCheck()
+    tapped = true
   view:
     column:
+      text receipt testId=receipt
       button "Check Now" press=check testId="check"
       text release.checkStatus testId=release.checkStatus
       if release.staged:
         text "Restart to update" testId="ready"
       if release.seq == 1:
         text "Running update" testId="running"
-"#,
+"#
+        .replace("ADDRESS", &address.to_string()),
     )
     .unwrap();
     let out = tempfile::tempdir().unwrap();
@@ -569,19 +577,21 @@ component App:
         let report = out.path().join("updates.json");
         probe_texts(&run_probe(&product.executable, &report, Some(steps), &[]))
     };
-    // Hold the first response until the window has shown the in-flight check.
-    let checking = probe("wait-for:checking:5000");
-    assert!(checking.contains(&"checking".into()), "{checking:?}");
-    // The app may have exited before the fetch connected.
-    listener.set_nonblocking(true).unwrap();
-    while let Ok((stream, _)) = listener.accept() {
-        drop(stream);
-    }
-    listener.set_nonblocking(false).unwrap();
     let server = std::thread::spawn(move || {
         let mut replies = [200, 404, 503, 404].into_iter();
+        let mut pending = None;
+        let mut pressed = false;
+        let reply = |mut stream: std::net::TcpStream, status: &str, body: &[u8]| {
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+        };
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
+            let stream = stream.unwrap();
             let mut line = String::new();
             stream
                 .set_read_timeout(Some(Duration::from_secs(10)))
@@ -594,27 +604,39 @@ component App:
                 }
             }
             let path = line.split_whitespace().nth(1).unwrap();
-            let (status, body): (_, &[u8]) = if path == "/feed" {
-                let status = replies.next().unwrap();
-                (status, if status == 200 { &metadata } else { &[] })
-            } else {
-                (200, &blobs[path])
-            };
-            write!(
-                stream,
-                "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            )
-            .unwrap();
-            stream.write_all(body).unwrap();
-            if replies.len() == 0 {
-                break;
+            match path {
+                // Keep the automatic check in flight until the button action runs.
+                "/pressed" => {
+                    pressed = true;
+                    reply(stream, "200 OK", br#""joined""#);
+                    if let Some(feed) = pending.take() {
+                        reply(feed, "200 OK", &metadata);
+                    }
+                }
+                "/feed" => match replies.next().expect("extra metadata fetch") {
+                    200 if !pressed => pending = Some(stream),
+                    200 => reply(stream, "200 OK", &metadata),
+                    404 => reply(stream, "404 Not Found", &[]),
+                    503 => reply(stream, "503 Service Unavailable", &[]),
+                    status => panic!("unexpected status {status}"),
+                },
+                "/done" => break,
+                _ => reply(stream, "200 OK", &blobs[path]),
             }
         }
+        assert_eq!(replies.len(), 0);
     });
-    let failed = probe("wait-for:selected:5000;wait-for:ready:5000;press:check;wait-for:current:5000;press:check;wait-for:failed:5000");
+    let failed = probe(concat!(
+        "wait-for:checking:5000;press:check;wait-for:joined:5000;",
+        "wait-for:selected:5000;wait-for:ready:5000;",
+        "press:check;wait-for:current:5000;press:check;wait-for:failed:5000"
+    ));
     assert!(failed.contains(&"Restart to update".into()), "{failed:?}");
     let running = probe("wait-for:current:5000;wait-for:running:5000");
+    std::net::TcpStream::connect(address)
+        .unwrap()
+        .write_all(b"GET /done HTTP/1.1\r\n\r\n")
+        .unwrap();
     server.join().unwrap();
     assert!(
         !running.contains(&"Restart to update".into()),

@@ -1406,6 +1406,7 @@ fn mac_delivery_observes_staging_and_drains_manual_checks() {
         "checkStatus: string",
         "refusedSeq: number",
         "seq: number",
+        "seq: number, stream: string",
     ] {
         for manual in [false, true] {
             let action = if manual {
@@ -1461,6 +1462,19 @@ fn mac_delivery_requires_a_signed_origin_and_takes_no_url() {
             "{errors:?}"
         );
     };
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"test.app","name":"Updates"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    for (source, feature) in [(manual, "deliveryCheck()"), (status, "checkStatus")] {
+        let plan = contract::compile(source).unwrap();
+        let error = super::embedded_swift(dir.path(), &plan, &dir.path().join("host")).unwrap_err();
+        assert!(
+            error.contains(feature) && error.contains("standalone"),
+            "{error}"
+        );
+    }
     refused(manual, "command.deliveryCheck", "delivery.json");
     refused(status, "resource.exactDelivery", "delivery.json");
     refused(

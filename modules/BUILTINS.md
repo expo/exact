@@ -621,7 +621,7 @@ release reaches the app.
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
 | `checkStatus` | `string` | Progress of automatic and manual checks on iOS and macOS, `"idle"` on Linux. Built Android apps refuse it at launch even though `exact check` accepts it | Web, and iOS or macOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS. Otherwise `false`, including on the web | |
-| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS when the app reads only build fields and `seq` | Web |
+| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS unless the app also reads `staged`, `checkStatus`, `refusedReason` or `refusedSeq`, or calls `deliveryCheck()` | Web |
 | `refusedReason` | `string` | Why the device last refused an update | Web |
 | `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
