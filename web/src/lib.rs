@@ -88,6 +88,7 @@ pub(crate) mod lowering;
 pub(crate) mod markup;
 pub(crate) mod media;
 pub(crate) mod mode;
+pub(crate) mod module_edit;
 pub(crate) mod modules;
 pub(crate) mod motion;
 pub(crate) mod mutation;
@@ -457,6 +458,8 @@ fn prepare_inner(
         .filter(|r| r.app_source_maps)
         .map(|_| BTreeMap::new());
     let mut type_warning = None;
+    // The names of the inputs that only the app's module comes from.
+    let mut module_inputs = std::collections::BTreeSet::new();
     let app_data_wasm_sha256 =
         match resource::sources::preserve_viewport_rows(&mut compiled, |plan| {
             app_data::specialize(
@@ -482,6 +485,7 @@ fn prepare_inner(
                     type_warning =
                         app_data::types::check(app, authored, map, &modules, None, None)?;
                 }
+                module_inputs.extend(modules.keys().cloned());
                 inputs.extend(modules);
                 app_module = module;
                 None
@@ -503,6 +507,7 @@ fn prepare_inner(
                         direct.as_ref(),
                     )?;
                 }
+                module_inputs.extend(ts_inputs.keys().cloned());
                 inputs.extend(ts_inputs);
                 for (name, bytes) in code_files {
                     inputs.insert(name.into(), bytes);
@@ -666,7 +671,11 @@ fn prepare_inner(
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
             let own = format!("modules/web/{path}");
             let listed = path.starts_with("assets/") && !app.join(&own).exists();
-            external_inputs.insert(if listed { path.into() } else { own }, bytes.clone());
+            let name = if listed { path.into() } else { own };
+            if census.modules.bundled_app_ts {
+                module_inputs.insert(name.clone());
+            }
+            external_inputs.insert(name, bytes.clone());
         }
     }
     census.modules.address(&mut assets);
@@ -695,6 +704,10 @@ fn prepare_inner(
     census.worlds = plan.facts.worlds.clone();
     // The pages' policy then lets the canvases' worker start.
     plan.facts.modules.workers.own |= plan.facts.worlds.has_workers();
+    let module = census
+        .dev_site
+        .as_ref()
+        .and_then(|_| module_edit::Module::read(&app_module, &plan.facts.modules, &assets));
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
@@ -770,6 +783,31 @@ fn prepare_inner(
     }
     digest.update(options.fragment.as_deref().unwrap_or("").as_bytes());
     let hash = format!("{:x}", digest.finalize());
+    // Every document follows from these inputs, so a save of app.ts alone needs no projection.
+    let module = module.filter(|_| {
+        standalone
+            && snapshot.is_none()
+            && delivery_canonical.is_none()
+            && type_warning.is_none()
+            && census.refusals.is_empty()
+            && !sdui::publish::plan_uses_sdui(&plan)
+    });
+    let edit = module.and_then(|module| {
+        let others = (inputs.iter()).filter(|(name, _)| !module_inputs.contains(*name));
+        let assets = (&collected.fingerprints, &inputs);
+        module.edit(others, &encoded_plan, cold_entries, assets)
+    });
+    if let (Some(edit), Some(cache)) = (&edit, &mut census.dev_site) {
+        if let Some(site) = cache.reuse(edit, &hash, &plan, manifest, &collected.head_sources) {
+            let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
+            return Ok(Prepared {
+                plan: encoded_plan,
+                assets: collected.fingerprints,
+                lowering_witness: Some(witness),
+                ..site
+            });
+        }
+    }
     finish_edit(
         comparing,
         "plan admission and input digest",
@@ -1241,19 +1279,11 @@ fn prepare_inner(
     let needs_reader_policy = app_worker || reader_wasm;
     if !census.edit_only && census.embed.is_none() {
         files.entry("404.html".into()).or_insert_with(|| {
-            let mut page = projection::Page::default();
-            if manifest
-                .pointer("/host/web/head")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|rows| !rows.is_empty())
-            {
-                page.app_head.clone_from(&collected.head);
-            }
-            page.html.push_str("<h1>Not found</h1>");
-            let lang = census.lang.as_deref().unwrap_or("en");
-            (output::open_document("Not found", (lang, false), &page, ("", "", ""), "", false)
-                + output::DOCUMENT_END)
-                .into_bytes()
+            output::not_found(
+                manifest,
+                census.lang.as_deref().unwrap_or("en"),
+                &collected.head,
+            )
         });
     }
     if uses_sdui {
@@ -1333,17 +1363,8 @@ fn prepare_inner(
         // The continuation takes an app that needs the data split only when that split refuses it.
         let continued = census.split_regions && !regions::guards_need_data_split(&plan);
         let split = continued || tx_split || census.data_regions;
-        let app_rules = [
-            (
-                account && !client_shell,
-                match census.web_auth.as_ref().and_then(|a| a.pkce.as_ref()) {
-                    Some(_) => "Browser sign-in needs its worker on the page's first script",
-                    None => "Cookie sign-in needs every request on the page's first script",
-                },
-            ),
-            (uses_sdui, "The app has server-driven views"),
-            (snapshot.is_some(), "The build publishes web.snapshots"),
-        ];
+        let signs_in = account && !client_shell;
+        let app_rules = route_loading::app_rules(census, signs_in, uses_sdui, snapshot.is_some());
         let loading = if client_shell {
             let (regions, wrote) = (census.regions.as_ref(), map.wrote_notfound());
             route_loading::shell(&plan, &files, regions, wrote, &app_rules)
@@ -1413,7 +1434,7 @@ fn prepare_inner(
     } else {
         None
     };
-    Ok(Prepared {
+    let prepared = Prepared {
         server,
         head_policies,
         permissions_policy: plan.facts.worlds.permissions_policy(),
@@ -1437,7 +1458,11 @@ fn prepare_inner(
         app_data_wasm_sha256,
         app_source_maps,
         lowering_witness,
-    })
+    };
+    if let (Some(edit), Some(cache)) = (edit, &mut census.dev_site) {
+        cache.keep(edit, &prepared);
+    }
+    Ok(prepared)
 }
 
 #[cfg(test)]

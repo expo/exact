@@ -720,6 +720,9 @@ impl Program {
         if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
         }
+        if !cfg!(feature = "shell") && exact_core_plan::snap_changes(&plan) {
+            return Err("This display does not rest on elements. Build exact-windows with --features shell, or remove scrollsnapchange from the scroll.".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;

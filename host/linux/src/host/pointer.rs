@@ -42,7 +42,12 @@ impl Clicks {
 }
 
 impl Held {
-    /// Four held modifiers and the two lock keys.
+    #[cfg(feature = "pointer-events")]
+    pub(crate) fn pointer_bits(self) -> u8 {
+        self.bits() | (self.locks & exact_core_plan::POINTER_SCROLL_LOCK)
+    }
+
+    /// Four held modifiers and the two lock keys of a press.
     pub(crate) fn bits(self) -> u8 {
         self.shift as u8
             | (self.control as u8) << 1

@@ -1144,7 +1144,7 @@ When a keyed row arrives, leaves or changes height above the top edge of a verti
 
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
-A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux and Windows. `scrollIntoView("id")` scrolls an element into view.
+A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux. `scrollIntoView("id")` scrolls an element into view.
 
 ```contract
 component Chapters:
@@ -1165,9 +1165,34 @@ component Chapters:
           text "The end" id="end"
 ```
 
-- Every host except Windows sends `scroll`. Windows refuses both `scroll` and `scrollend`. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+This page hides its bar while the notes move and shows where they stopped. Set the state only when it changes, because `scroll` runs on every step.
+
+```contract
+component Notes:
+  state moving = false
+  state offset = 0
+  state place = 0
+  action moved(x: number, y: number):
+    offset = y
+    if !moving:
+      moving = true
+  action rested:
+    moving = false
+    place = offset
+  view:
+    column width="100%" height=400:
+      scroll flex=1 min-height=0 scroll=moved scrollend=rested aria-label="Notes":
+        for n in range(40) key=n:
+          text `Note ${n + 1}` height=32
+      if !moving:
+        row height=40:
+          text `Stopped at ${round(place)}`
+```
+
+- Every host sends `scroll`. To load more rows near an end, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- On Windows, `scrollend` runs once nothing has moved the element for 120 milliseconds, and not while the person holds its scroll bar. Several turns of the wheel in a row are one movement.
 - On Linux, `scrollend` does not wait until scrolling stops. With a `scroll` action on the same element, it runs on each offset change. Without one it can miss the movement, so bind both. An app that shows a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) gets no `scrollend` there.
-- On iOS, macOS, Android and Linux, a virtualized list reports movement along its list axis. For other scrollers, `scroll` follows the only axis that can scroll. If the content can scroll both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
+- On iOS, macOS, Android, Linux and Windows, a virtualized list reports movement along its list axis. For other scrollers, `scroll` follows the only axis that can scroll. If the content can scroll both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
 - `scroll` runs each time the reported position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
@@ -1323,8 +1348,7 @@ On macOS, `scrolldragend` runs once on release or when a wheel without phases co
 The web, Linux and Windows send neither drag event.
 
 - `exact check web` warns at each drag handler, and fails only with `--strict`. The web build leaves both handlers out of the page, so you can share the view with native apps.
-- `exact check linux` refuses both attributes. Use `scroll` to follow movement.
-- `exact check windows` refuses both attributes, and also `scroll` and `scrollend`. To load more rows, use `reachend` on a virtualized `list`.
+- `exact check linux` and `exact check windows` refuse both attributes. Use `scroll` to follow movement, and on Windows `scrollend` for its end.
 
 In an app that also runs on Linux or Windows, put the list with these handlers under `if page.platform == "ios" || page.platform == "android" || page.platform == "macos":` and a list without them under `else:`. Get `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 
@@ -1477,7 +1501,7 @@ On iOS, VoiceOver can announce the month a calendar scrolls to in place of the p
 
 ### Know which card a scroll rests on
 
-On the web, in standalone iOS apps, on macOS and on Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+On the web, in standalone iOS apps, on macOS, on Android and on Windows, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
 
 ```contract
 component Shelf:
@@ -1499,10 +1523,10 @@ component Shelf:
 - `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
 - The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
 - A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
-- When the element at rest is removed, a browser can report the next one at once. iOS, macOS and Android report it when the next scroll ends.
+- When the element at rest is removed, a browser can report the next one at once. iOS, macOS, Android and Windows report it when the next scroll ends.
 - In a browser without the event, Exact finds the element from the layout at `scrollend`.
 
-Linux and Windows do not send it yet, and `exact check` refuses it there by name.
+Linux does not send it yet, and `exact check` refuses it there by name.
 
 ### Show the shadows of a row of cards
 

@@ -77,6 +77,8 @@ mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "scroll-rests")]
+mod rests;
 pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
@@ -338,6 +340,9 @@ pub struct Host<
     /// What the texts were told, in an app with a `truncationchange` action.
     #[cfg(feature = "text-cuts")]
     cuts: Option<Box<exact_core_engine::Cuts>>,
+    /// The movement of the scrollers, in an app that hears it.
+    #[cfg(feature = "scroll-rests")]
+    rests: Option<Box<rests::Rests>>,
     /// The revision applied and not yet presented.
     unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
@@ -715,7 +720,7 @@ impl<
     /// Settle after a frame is shown. A stream's values wait for the wake that they sent: each
     /// makes another frame due, and a fast sender would never let the display return.
     fn settle_shown(&mut self) -> Result<(), String> {
-        self.settle_with(false, false)
+        self.settle_with(false, false, 0)
     }
 
     fn drain_input(&mut self) {
@@ -727,14 +732,16 @@ impl<
     }
 
     pub(crate) fn settle_from(&mut self, press: bool) -> Result<(), String> {
-        self.settle_with(press, true)
+        self.settle_with(press, true, 0)
     }
 
-    fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
+    fn settle_with(&mut self, press: bool, streams: bool, clicks: usize) -> Result<(), String> {
+        #[cfg(feature = "reminder-clicks")]
+        let mut clicks = clicks;
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
         let mut activated = press;
-        for turn in 0..64 {
+        for turn in 0..64 + clicks {
             let press = std::mem::take(&mut activated);
             self.drain_input();
             #[cfg(feature = "picture-cache")]
@@ -816,7 +823,12 @@ impl<
             // What a function answered at once is here already; the rest arrives later.
             // A stream can send faster than the page settles, so each settling takes its
             // values once.
-            let mail = self.take_mail(streams && turn == 0);
+            let mail = self.take_mail(streams && (turn == 0 || clicks != 0));
+            // A reply can precede a launch click. Only clicks advance the first frame.
+            #[cfg(feature = "reminder-clicks")]
+            if clicks != 0 {
+                clicks = clicks.saturating_sub(Mail::launch_clicks(&mail));
+            }
             self.deliveries += mail.len() as u64;
             let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
             #[cfg(any(feature = "web-reads", feature = "reads"))]
@@ -931,6 +943,9 @@ impl<
             // before taking a revision, without waiting for workers or a new wake.
             #[cfg(any(feature = "web-reads", feature = "reads"))]
             if pictures_only {
+                continue;
+            }
+            if cfg!(feature = "reminder-clicks") && clicks != 0 {
                 continue;
             }
             // `take` leaves later changes in the engine while a frame waits.

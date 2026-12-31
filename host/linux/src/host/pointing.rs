@@ -31,6 +31,14 @@ struct Swipe {
     at: Instant,
 }
 
+#[cfg(feature = "scroll-rests")]
+impl Pointing {
+    /// The scroller whose bar the pointer holds.
+    pub(super) fn held_bar(&self) -> Option<u32> {
+        self.grip.map(|(node, ..)| node)
+    }
+}
+
 struct Hover {
     node: u32,
     generation: u32,

@@ -1,5 +1,7 @@
 //! `transition` between two frames of the window, on a clock of its own (LLP 1271.005 D5).
 #![cfg(feature = "standard")]
+#[path = "transitions/clock.rs"]
+mod clock;
 mod support;
 use exact_motion::{
     engine::TransformTrack, transform::TransformList, Change, Engine, Property, Transitions, Value,
@@ -606,19 +608,6 @@ fn keyframes_of_a_list_play_from_a_choice_with_none() {
         window.wait(500.);
         assert_eq!(window.row(60, |c| c == RED), Some([120, 159]), "{choice}");
     }
-}
-
-#[test]
-fn a_page_whose_boxes_only_rest_has_no_player() {
-    let played = |style: &str| {
-        let window = Window::open(&boxed(style).replace("    motion(\"box\", then=count)\n", ""));
-        // The player holds the clock.
-        Rc::strong_count(&window.now) == 2
-    };
-    assert!(played(r#"scale=2 transition="scale 1s""#));
-    assert!(!played(r#"-exact-exit-animation="none""#));
-    assert!(!played(r#"transform="skewX(5deg)" scale=(on ? 2 : 1)"#));
-    assert!(!played(r#"scale=2 transition="none" animation="none""#));
 }
 
 #[test]

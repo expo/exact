@@ -835,8 +835,9 @@ component App:
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), apple_canvas);
-        assert!(apple_canvas || expected.remove(start));
+        let starts = apple_canvas || host == AdmissionHost::Gtk;
+        assert_eq!(lookup(start).is_some(), starts);
+        assert!(starts || expected.remove(start));
         for key in [
             "style.max_text_size",
             "style.content_transition",

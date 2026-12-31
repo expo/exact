@@ -168,6 +168,7 @@ struct ExactSceneSite {
 
 struct MacTextStyleExtra {
   var clamp: UInt32 = 0
+  var direction: UInt32 = 0
   var overflow: UInt32 = 0
   var decoration: UInt32 = 0
   var numeric: UInt32 = 0
