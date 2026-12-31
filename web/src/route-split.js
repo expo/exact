@@ -198,7 +198,23 @@ function routeSplitKeep(pane){
   routeSplitRetained=pane===routeSplitActive?pane:undefined;
   routeSplitActive=pane;
 }
-/*}else{*//*}split-position*/
+/*split-decl{*/let routeListsLeft;
+const splitOwner=node=>Element.prototype.closest.call(node,'[data-exact-visit],dialog,[popover]');
+function routeSplitCapture(nodes){
+  routeListsLeft=new WeakMap();
+  for(const node of nodes){
+    const pane=splitOwner(node),id=pane?.dataset.exactVisit;
+    if(id&&routeShown(node))routeListsLeft.set(node,[pane,id]);
+  }
+  return nodes;
+}
+function routeSplitLive(node){
+  const prior=routeListsLeft?.get(node);
+  if(!prior)return false;
+  const [pane,id]=prior;
+  return routeSplitPanes.includes(pane)&&pane.dataset.exactVisit===id&&splitOwner(node)===pane;
+}
+/*}else{*//*}split-decl*//*}else{*//*}split-position*/
 /*split-width{*/function routeWidth(value){
   const n=/[box]/i.test(value)?0:Number(value);
   return n>0&&Number.isFinite(n)?n:0;

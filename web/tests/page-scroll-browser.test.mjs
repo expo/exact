@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {press, publishedPages, text} from './support/published-pages.mjs';
 
@@ -604,3 +605,25 @@ component App:
   expect(result.path).toBe('/about');
   expect(await text(page, 'title')).toBe('first');
 });
+
+const shelf = readFileSync(new URL('./routes/split-widths.contract', import.meta.url), 'utf8');
+const positions = (page, ...values) => page.locator('[data-testid$="-scroll"]:visible').evaluateAll((nodes, offsets) =>
+  nodes.map((node, i) => {
+    if (offsets.length) node.scrollTop = offsets[i];
+    return node.scrollTop;
+  }), values);
+
+async function openBook(page, home, shelf) {
+  await page.setViewportSize({width: 1024, height: 760});
+  await frames(page);
+  expect(await positions(page, home, shelf)).toEqual([home, shelf]);
+  await press(page, 'Open');
+  await frames(page);
+}
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`opening a third column keeps both lists in place in ${engine}`, 'split-push', shelf, '/shelf', async page => {
+    await openBook(page, 80, 160);
+    expect(await positions(page)).toEqual([80, 160, 0]);
+  }, [], {}, engine);
+}
