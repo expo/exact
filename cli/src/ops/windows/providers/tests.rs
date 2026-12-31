@@ -1134,31 +1134,41 @@ fn clipboard_text_guide_links_only_the_text_reader() {
 fn clipboard_guide_pastes_at_the_selection_and_copies_both_formats() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
-    for (start, grant, read, rich, kinds) in [
+    let formats_only = r#"use clipboardKinds, ClipboardKinds from "@exact/clipboard"
+component App:
+  resource kinds = clipboardKinds() as shape ClipboardKinds
+  view:
+    column:
+      if kinds.text:
+        text "There is text to paste"
+"#;
+    for (source, grants, read, rich, kinds) in [
         (
-            "use readText, ClipboardText, clipboardKinds",
-            "clipboard.read",
+            guide_block("use readText, ClipboardText, clipboardKinds"),
+            &["clipboard.read"][..],
             true,
             false,
             true,
         ),
         (
-            "use writeHtml, writeUrl from",
-            "clipboard.write",
+            guide_block("use writeHtml, writeUrl from"),
+            &["clipboard.write"],
             false,
             true,
             false,
         ),
-        ("use clipboardKinds, ClipboardKinds", "", false, false, true),
+        (
+            guide_block("use clipboardKinds, ClipboardKinds, writeUrl"),
+            &["clipboard.write", "clipboard.read"],
+            true,
+            true,
+            true,
+        ),
+        (formats_only, &[], false, false, true),
     ] {
-        let grants = if grant.is_empty() {
-            vec![]
-        } else {
-            vec![grant]
-        };
         let manifest = serde_json::json!({"app":{"id":"dev.exact.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":grants});
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        fs::write(root.join("app.contract"), guide_block(start)).unwrap();
+        fs::write(root.join("app.contract"), source).unwrap();
         let package = super::super::compile(root, false).unwrap();
         let (stage, _) = package.modules.unwrap();
         assert_eq!(
