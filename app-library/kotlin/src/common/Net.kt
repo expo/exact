@@ -240,6 +240,7 @@ object Http {
         private val runtime: Runtime,
         private val shared: SharedState,
         private val requestId: Long,
+        private val state: HttpStreamState,
         val status: Int,
         val headers: List<Header>,
     ) : AutoCloseable {
@@ -254,7 +255,7 @@ object Http {
             if (ctx.runtime !== runtime) {
                 throw Error(ErrorKind.INVALID_INPUT, "reply belongs to another library")
             }
-            val next = runtime.net.httpNextChunk(ctx.callId, requestId)
+            val next = runtime.net.httpNextChunk(ctx.callId, requestId, state)
             if (next == null) finished = true
             return next
         }

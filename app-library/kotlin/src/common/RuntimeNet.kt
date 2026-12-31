@@ -79,7 +79,7 @@ internal class NetRuntime(private val rt: Runtime) {
             responseSpec = Value.List(listOf(Value.Number(Abi.HTTP_RESPONSE_STREAM.toDouble()))),
         )
         val head = awaitHttpHead(callId, reqId, st)
-        return Http.StreamReply(rt, rt.shared, reqId, head.status, head.headers)
+        return Http.StreamReply(rt, rt.shared, reqId, st, head.status, head.headers)
     }
 
     suspend fun httpSaveToFile(callId: Long, request: Http.Request, path: String): Http.FileReply {
@@ -126,7 +126,7 @@ internal class NetRuntime(private val rt: Runtime) {
                 listOf(
                     Value.Number(Abi.HTTP_BODY_FILE.toDouble()),
                     Value.Text(src.path),
-                    src.offset?.let { Value.some(Value.Number(it.toDouble())) } ?: Value.none,
+                    Value.Number((src.offset ?: 0L).toDouble()),
                     src.length?.let { Value.some(Value.Number(it.toDouble())) } ?: Value.none,
                 )
             )
@@ -205,17 +205,14 @@ internal class NetRuntime(private val rt: Runtime) {
         }
     }
 
-    suspend fun httpNextChunk(callId: Long, reqId: Long): ByteArray? {
+    suspend fun httpNextChunk(callId: Long, reqId: Long, st: HttpStreamState): ByteArray? {
         rt.ensureTurnThread()
-        val st = httpStreams[reqId]
-        if (st == null) {
-            return null
-        }
         if (st.chunks.isNotEmpty()) {
             return st.chunks.removeFirst()
         }
         st.error?.let { throw it }
         if (st.done) return null
+        if (httpStreams[reqId] !== st) return null
         rt.checkNotCancelled(callId)
         if (!st.readInFlight) {
             st.readInFlight = true
@@ -694,7 +691,7 @@ internal class NetRuntime(private val rt: Runtime) {
         val wIter = sockets.entries.iterator()
         while (wIter.hasNext()) {
             val e = wIter.next()
-            if (e.value.callId == callId) {
+            if (e.value.callId == callId && e.value.opened == null) {
                 val sid = e.key
                 val st = e.value
                 wIter.remove()
