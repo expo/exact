@@ -106,6 +106,9 @@ pub(super) fn post(client: &Client, step: &Step, event: Event, wait: bool) -> Re
                 "picking several files on {target:?} requires multiple=true"
             ))
         }
+        (Step::Capture { id, path, clip, .. }, Answer::Verdict(Verdict::Dropped)) => Err(format!(
+            "No pending captureScreenshot matches {id:?} and {path:?} with clip {clip:?}. Check the element id, path and clip before answering."
+        )),
         (Step::Emit { .. }, Answer::Verdict(verdict)) => Err(emit::refusal(client, verdict)?),
         // Only a refused commit ties a recorded cause to this input.
         (_, Answer::Verdict(Verdict::CommitRefused)) => Err(match refusal_cause(client)? {

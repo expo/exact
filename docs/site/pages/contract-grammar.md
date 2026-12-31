@@ -2446,6 +2446,8 @@ Give the frame a `height`. The document scrolls to each match and stays there wh
 
 #### Save a picture of a canvas
 
+To test how the app handles a successful or failed write without a window, [answer the capture in a test](testing.md#answer-a-source-or-module).
+
 `captureScreenshot` saves a PNG in the app's own files. The `capture` event says when the file is there.
 
 On iOS and macOS, use a standalone app without a `collection`. On these hosts and Windows, name a mounted canvas that a Rust surface draws. For example, if `surfaces` in `app.json` lists `board` and the drawer takes a number called `marks`, use `canvas surface=board(marks=strokes) id="ink" capture=saved width=200 height=100` in place of the canvas and its children below. The PNG holds the surface's pixels after it receives the new value of `strokes`. Clear to `[0.0; 4]` to leave unpainted pixels transparent.
