@@ -165,6 +165,16 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
+On iPhone, iPad and Mac, leave navigation shortcuts automatic. For a command that moves something in a physical direction, start the chord with `Physical+`. Use the same literal in `formatShortcut`.
+
+```text
+column direction=(arabic ? "rtl" : "ltr"):
+  button "Back" aria-keyshortcuts="Mod+[" title=formatShortcut("Mod+[") press=back
+  button "Move Left" aria-keyshortcuts="Physical+Mod+ArrowLeft" title=formatShortcut("Physical+Mod+ArrowLeft") press=moveLeft
+```
+
+When the page turns right to left, Back changes from ⌘[ to ⌘]. Move Left stays ⌘←. The system still adapts the keys to the keyboard layout. Put `Physical+` on each alternative that should stay fixed. Other hosts accept the prefix and ignore it.
+
 On the web, macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus. A chord with Command or Control, such as `Mod+Enter` or `Mod+K`, does. On the web, a field keeps the chords that edit it: Command or Control with A, C, V, X, Y or Z, an arrow, Home, End, Page Up, Page Down, Backspace, Delete or Insert.
 
 On iPhone and iPad, an arrow, Space or Return presses its button before the page scrolls. While a person edits a text field, these keys go to the field.
@@ -1650,18 +1660,22 @@ component Notes:
 
 The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
 
-On iOS and macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list and give its button a `ListActionEvent` handler. In this example, hold B on iOS or right-click B on macOS to see `A,B,C`. Try D to see just `D`.
+On iOS and macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list and give its button a `ListActionEvent` handler. Bind the menu to a separate `string[]` state to read the keys as it opens. Hold B on iOS or right-click B on macOS to see **Archive 3 Items**. Try D to see **Archive** and **Open**. Clear the selection and try C to see **Open** disabled.
 
 ```contract
 component App:
   state cards: string[4] = ["A", "B", "C", "D"]
   state selected: string[] = ["C", "A", "B"]
+  state targets: string[] = []
   state pending: string[4] = []
   state locked = false
   action toggleLock():
     locked = !locked
   action clear:
     selected = []
+  state opened = "-"
+  action openCard(e: ListActionEvent):
+    opened = e.keys.slice(0, 1).join(",")
   state saved = "-"
   action archive(e: ListActionEvent):
     saved = e.keys.slice(0, 4).join(",")
@@ -1673,16 +1687,20 @@ component App:
   view:
     column padding=24:
       text `Archived [${saved}]`
+      text `Opened [${opened}]`
       button "Lock" press=toggleLock
       button "Clear" press=clear
-      column id="actions" role="menu" popover="auto":
-        button id="archive" disabled=locked press=archive -exact-menu="edit" popovertarget="actions" popovertargetaction="hide":
+      column id="actions" role="menu" popover="auto" bind=targets:
+        button id="archive" disabled=locked press=archive popovertarget="actions" popovertargetaction="hide":
           image "symbol:sf/archivebox" alt=""
-          text "Archive"
-        button "Delete" id="delete" destructive=true disabled=locked press=ask popovertarget="actions" popovertargetaction="hide"
+          text (targets.length > 1 ? `Archive ${targets.length} Items` : "Archive")
+        if targets.length == 1:
+          button "Open" disabled=(locked || targets.slice(0, 1).includes("C")) press=openCard popovertarget="actions" popovertargetaction="hide"
+        button "Delete" id="delete" destructive=true disabled=locked press=ask -exact-menu="edit" popovertarget="actions" popovertargetaction="hide"
       list virtualized=true bind=selected contextPopover="actions" height=240 estimated-item-height=56:
         for card in cards key=card:
-          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete"]) swipeTrailing=SwipeActions(ids=["archive"]):
+          scroll width="100%" height=56 swipeContent="body" swipeLeading=SwipeActions(ids=["delete"]) swipeTrailing=SwipeActions(ids=["archiveRow"]):
+            button "Archive" id="archiveRow" disabled=locked press=archive width="5rem" flex-shrink=0
             row id="body" width="100%" height=56 flex-shrink=0 scroll-snap-align="start":
               text card
       dialog id="confirm" role="alertdialog" aria-label=`Delete ${pending.join(",")}?`:
@@ -1692,14 +1710,17 @@ component App:
 ```
 
 - Opening the menu on a selected row captures the selected keys in list order. Opening it on another row captures only that key and leaves the selection intact.
+- A right-click or long press sets `targets` before the host builds the context menu. Give each menu its own `string[]` state without `persist` or `restore`. The keys must fit even when every row is selected, so a fixed bound like `string[4]` is not accepted.
+- Dismissing the context menu leaves the selection intact. Use `e.keys` in the action. It keeps the opening order even if the selection changes and skips rows that left the list. The press is cancelled if no keys remain or a remaining row is disabled.
+- A button that reads `targets` in its label or `disabled` belongs to the context menu alone. The same applies when an enclosing condition uses `targets` to hide or disable it. If the menu reads `targets`, open it only from the list. Give a separate opener its own menu. Name it with a literal id or choose between literal ids so the compiler can check both targets. For a menu bar command, shortcut, swipe or VoiceOver row action, use a button that works before any context menu opens. It can call the same handler.
 - Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows. Write `contextPopover` on the list alone.
 - On iOS, the button names the menu it closes with `popovertarget` and `popovertargetaction="hide"`. A long press opens the menu on a row.
-- On iOS and macOS, swipe B to the left to reveal Archive, then tap it to see `B`. A swipe always acts on one row. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
-- VoiceOver offers each enabled menu button with a `ListActionEvent` handler once on the row. Delete uses the same keys as the context menu, even when you also offer it on a swipe. A separate swipe button keeps its own action. Ordinary commands and submenu openers stay in the menu.
+- On iOS and macOS, swipe B to the left to reveal Archive, then tap it to see `B`. A swipe always acts on one row, so give its Archive button a fixed title. The Delete button has the same title in both places, so the swipe can share it. Set `allowsFullSwipe=true` in `SwipeActions` to run Archive on a full swipe. Lock disables both the menu item and the swipe button.
+- VoiceOver offers Delete once on the row when enabled, even though the swipe also offers it. The row action takes the same keys as the context menu. A separate swipe button keeps its own action. Ordinary commands and submenu openers stay in the menu.
 - Press Clear to empty the selection, then focus B with VoiceOver and choose Delete from the Actions rotor. The alert asks “Delete B?” once. Cancel returns to B. Confirming moves to C, or to the preceding row if you delete the last one. Save `e.keys` when you open the alert so the confirmation acts on the rows it names.
 - Put the `scroll` directly inside the list’s `for`. Each ID in `SwipeActions` names a button beside the content or, if none matches, a direct child of the list’s menu. Give that menu button a literal ID, a title, an optional symbol and a `ListActionEvent` handler. The web, Android, Linux and Windows do not support this bound list.
 - Keep the shared button outside groups and conditions. It can follow a `let` or sit inside `with style`. Use component state or props for its values. The swipe cannot read a local name from a `let`, `match` or `for` inside or around the menu. Keep the menu outside a `fieldset` with `disabled` and put the condition on the button itself. `destructive=true` gives the swipe button the colours of Delete.
-- On macOS, `-exact-menu="edit"` puts Archive in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
+- On macOS, `-exact-menu="edit"` puts Delete in the Edit menu too. It acts on the selection of the focused list and is disabled there while the list has no focus or no selected row.
 
 On macOS and iPad, use `aria-keyshortcuts="Meta+C"` for **Edit > Copy** and `aria-keyshortcuts="Meta+X"` for **Edit > Cut**. Put each shortcut on a button in the list’s `contextPopover` menu and leave off `-exact-menu`. Command-C and Command-X run the same actions as the Edit menu. Each command needs an enabled button and a selection in the focused list. Its `ListActionEvent` handler gets the selected keys in list order. A sheet’s list gets its own keys while the list behind it gets none. A field in a row keeps Copy, Cut and Paste while it has focus.
 

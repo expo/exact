@@ -653,7 +653,11 @@ only what anyone with the address may read.
 
 Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Configure [UserInfo or identity fields](#what-the-token-endpoint-returns) for both sign-in and refresh.
 
-Run `exact check macos` in the app directory. Use plain fields with one `input` handler and a virtualized list. To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures, dialogs and bundled bytecode. Leave out native stores and `delivery.json`. Use `app.ts` only with a single-window development [account actor](#keep-records-per-account).
+Run `exact check macos` in the app directory. Use one `input` handler per text field. Switches, checkboxes, selects, range inputs and list selection can bind to component state. To keep a choice across launches, write it to the account collection.
+
+Try the [settings example](../../@main/host/macos/tests/account/controls.contract) in a copy of `apps/notes/release`. Replace `app.contract` with the example and keep `app.json`. The example shares your existing notes. Sign in, turn on Alerts, choose Date, select Archive and press Save. This adds a note with your choices. Reopen the app to see it alongside your other notes. Signing in with a different account opens that account’s rows.
+
+To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures, dialogs and bundled bytecode. Leave out native stores and `delivery.json`. Use `app.ts` only with a single-window development [account actor](#keep-records-per-account).
 
 Run one copy of the app. A second process launched with `open -n` shares the login and the account directory. Each account has a single writer. If the first copy has the collection open, the second cannot open it. Quit the first copy before reopening the app.
 
