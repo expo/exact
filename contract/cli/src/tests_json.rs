@@ -1,7 +1,7 @@
 //! The tests as JSON for the driver (LLP 1012).
 
 use contract_syntax::{
-    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, Step, TapForm, TestDecl,
+    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, SocketAnswer, Step, TapForm, TestDecl,
 };
 
 /// A JSON string.
@@ -327,6 +327,16 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Close { .. } => s.push_str("{\"op\":\"close\""),
         Step::Back { .. } => s.push_str("{\"op\":\"back\""),
         Step::BeforeData { .. } => s.push_str("{\"op\":\"before-data\""),
+        Step::AnswerSocket {
+            prefix,
+            answer: SocketAnswer::Convex(json),
+            ..
+        } => {
+            s.push_str("{\"op\":\"answer-socket\",\"prefix\":");
+            q(prefix, s);
+            s.push_str(",\"convex\":");
+            s.push_str(json);
+        }
         Step::AnswerEvents {
             resource: name,
             events,
@@ -334,11 +344,15 @@ fn step_json(step: &Step, s: &mut String) {
         }
         | Step::AnswerSocket {
             prefix: name,
-            events,
+            answer: SocketAnswer::Schedule { events, .. },
             ..
         } => {
             use contract_syntax::StreamEvent;
-            if let Step::AnswerSocket { code, .. } = step {
+            if let Step::AnswerSocket {
+                answer: SocketAnswer::Schedule { code, .. },
+                ..
+            } = step
+            {
                 s.push_str(&format!(
                     "{{\"op\":\"answer-socket\",\"code\":{code},\"prefix\":"
                 ));

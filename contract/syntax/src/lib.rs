@@ -90,8 +90,8 @@ pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
 pub use test_steps::{
-    CallFailure, CallFailureKind, FetchFailure, SecretValue, SentFile, SocketCheck, StreamEvent,
-    LAYOUT_MEASURES,
+    CallFailure, CallFailureKind, FetchFailure, SecretValue, SentFile, SocketAnswer, SocketCheck,
+    StreamEvent, LAYOUT_MEASURES,
 };
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 

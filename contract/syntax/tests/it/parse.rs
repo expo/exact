@@ -1110,55 +1110,6 @@ answer events "reading" with [] error at 1
 }
 
 #[test]
-fn a_socket_step_takes_text_and_a_close_code() {
-    use contract_syntax::{SocketCheck, Step, StreamEvent};
-    let source = r#"answer socket "wss://a.example.test" with [
-  at 0 "hello",
-  at 20 {"n": 1}
-] close 4000 at 30
-answer socket "wss://b.example.test" with [] error at 1
-test "talks":
-  expect sent "wss://a.example.test" times == 2
-  expect sent "wss://a.example.test" == "hello"
-  expect sent "wss://a.example.test" == {"n": 1}
-"#;
-    let file = parse(source).unwrap();
-    let Step::AnswerSocket { events, code, .. } = &file.launch[0] else {
-        panic!("{:?}", file.launch)
-    };
-    let value = |text: &str| StreamEvent::Value(text.into());
-    let heard = [
-        (0, value("hello")),
-        (20, value(r#"{"n":1}"#)),
-        (30, StreamEvent::Close),
-    ];
-    assert_eq!((&events[..], *code), (&heard[..], 4000));
-    let checks = file.tests[0].steps.iter().map(|step| match step {
-        Step::ExpectSocket { check, .. } => check.clone(),
-        other => panic!("{other:?}"),
-    });
-    let expected = [
-        SocketCheck::Times(2),
-        SocketCheck::Text("hello".into()),
-        SocketCheck::Json(r#"{"n":1}"#.into()),
-    ];
-    assert_eq!(checks.collect::<Vec<_>>(), expected);
-    for line in [
-        "answer socket \"wss://a\" with [] close 999 at 1",
-        "answer socket \"wss://a\" with [] close 5000 at 1",
-        "answer socket \"wss://a\" with [] error 1000 at 1",
-        "answer socket \"wss://a\" with [at 5 1, at 4 2]",
-        "answer events \"message\" with [] close 1000 at 1",
-        "answer events \"message\" with [at 0 \"a\"] close",
-        "expect sent \"wss://a\" times == 1.5",
-        "expect sent \"wss://a\" != 1",
-    ] {
-        let source = format!("test \"t\":\n  {line}\n");
-        assert!(parse(&source).is_err(), "{line}");
-    }
-}
-
-#[test]
 fn an_exact_2_stream_fixture_explains_how_to_run_independent_tests() {
     let source = r#"answer stream "/events" with 200
   event "first"

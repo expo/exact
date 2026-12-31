@@ -423,7 +423,7 @@ export const sections: NavSection[] = [
         route: 'testing',
         path: '/docs/learn/testing',
         source: 'site/pages/testing.md',
-        description: 'Write Contract tests, run them without a device, and use exact verify to explore screens and requests.',
+        description: 'Test screens and requests without a device, play a Convex deployment in memory and explore the app with exact verify.',
       },
     ],
   },

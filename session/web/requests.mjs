@@ -137,13 +137,27 @@ export function holdRequests(){
       return true;
     },
     // Open or fail a held direct WebSocket (`answer socket`).
-    async openSocket({ticket,events,code,error}){
+    async openSocket({ticket,events,code,error,reactive,replies}){
+      if(replies){
+        for(const [id,text] of replies){
+          const row=rows.find(r=>r.record?.ticket===id);
+          if(!row||row.signal.aborted)continue;
+          if(text===null)row.fail();
+          else row.source.value(text);
+        }
+        await painted();
+        return;
+      }
       const row=rows.find(r=>r.record?.ticket===ticket);
       if(!row||row.signal?.aborted)return;
       if(error){row.fail?.(error);await painted();return;}
       const {signal,at}=row,timers=[];
       signal.addEventListener('abort',()=>timers.forEach(exactClock.clear));
-      const source=row.open();
+      // Keep client frames in the same order as requests. The ticket belongs to the open socket.
+      const forward=(method,body='')=>rows.push({socket:true,method,body,url:row.url,headers:[],record:row.record});
+      if(reactive)signal.addEventListener('abort',()=>forward('CLOSE'));
+      const source=row.open(reactive?forward:undefined);
+      if(reactive)row.source=source;
       for(const [offset,kind,text] of events){
         const run=()=>{
           if(signal.aborted)return;
@@ -304,6 +318,7 @@ export function holdRequests(){
     bufferedAmount=0;
     #url;
     #protocols;
+    #forward;
     #closed=new AbortController();
     #emit(type,ev){
       this['on'+type]?.(ev);
@@ -322,7 +337,8 @@ export function holdRequests(){
       hold({url:this.#url,href:new URL(this.#url,location).href,method:'GET',headers:[],body:'',signal:this.#closed.signal,
         stream:()=>this.eventStream,
         socket:true,
-        open:()=>{
+        open:forward=>{
+          this.#forward=forward;
           this.protocol=this.#protocols[0]??'';
           this.readyState=1;
           this.#emit('open',new Event('open'));
@@ -339,6 +355,7 @@ export function holdRequests(){
     }
     send(data){
       if(this.readyState!==1)return;
+      if(this.#forward)this.#forward('SEND',typeof data==='string'?data:'');
       if(typeof data==='string'){
         socketSent.push({url:this.#url,text:data,bytes:null});
       }else{
