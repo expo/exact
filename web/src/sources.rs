@@ -746,7 +746,7 @@ pub(crate) fn wire(
         let head = "function gates(){";
         let mut gates = include_str!("sources-keyed.js").to_owned();
         if crate::visit_status::enabled(plan) {
-            gates.before("return rows;", include_str!("visit-status.js"))?;
+            gates.before("return rows;", "f.tell?.(rows);\n  ")?;
         }
         // Only another gate can require a second pass over an answer. A scalar
         // platform, world or app read updates its own row outside familyRows.

@@ -389,6 +389,40 @@ fn a_visit_reads_only_the_status_of_its_own_request() {
     }
 }
 
+/// A `with` value repeats a request, and another request of the screen can hold its answer. The
+/// answer is current in both cases while the request is out.
+#[test]
+fn an_answer_stays_current_while_its_request_repeats() {
+    let source = status_screen()
+        .replace("lookup(term: string)", "lookup(term: string, token: string)")
+        .replace("q={term}\"", "q={term}&t={token}\"")
+        .replace("lookup(term) when", "lookup(term) with token when")
+        .replace(
+            "  action again:",
+            "  state token = \"one\"\n  resource ahead = lookup(\"second\") with token as shape string\n  action sign:\n    token = \"two\"\n  action again:",
+        )
+        .replace(
+            "      button \"Again\"",
+            "      text ahead\n      button \"Sign\" press=sign testId=`sign-${visitId}`\n      button \"Again\"",
+        );
+    let mut engine = visit_engine(&source);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let ahead = lookup(&mut engine, "second&t=one");
+    assert_eq!(engine.deliver(&ahead, reply("Second")), Verdict::Accepted);
+    present(&mut engine);
+    post(&mut engine, "input-0", Some("second"));
+    assert_text(&mut engine, "hits-0", "Second");
+    assert_text(&mut engine, "status-0", "loading");
+    assert_text(&mut engine, "current-0", "current");
+    let hits = lookup(&mut engine, "second&t=one");
+    assert_eq!(engine.deliver(&hits, reply("Second")), Verdict::Accepted);
+    present(&mut engine);
+    post(&mut engine, "sign-0", None);
+    assert_text(&mut engine, "status-0", "loading");
+    assert_text(&mut engine, "current-0", "current");
+}
+
 /// In an app every turn moves the clock, and a request then reads the inputs of all visits.
 #[test]
 fn a_guarded_page_asks_again_while_the_clock_moves() {
