@@ -285,6 +285,55 @@ fn seeded_linux_live_updates_require_each_slot_meaning_once() {
 }
 
 #[test]
+fn seeded_linux_apps_with_signed_updates_play_a_video() {
+    let clip = |source: &[u8], place: &str| {
+        let source = String::from_utf8(source.to_vec()).unwrap();
+        source.replacen(
+            place,
+            &format!(
+                "    column:\n      video \"assets/clip.mp4\" id=\"clip\" autoplay=true\n  {place}"
+            ),
+            1,
+        )
+    };
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    let live = clip(LIVE, "    button \"Update\"");
+    let back = live.replacen("deliveryActivate()", "fastSeek(\"clip\", 1)", 1);
+    let slots = json!({"south":"direction.v1","express":"service.v1"});
+    for (source, setting) in [
+        (
+            clip(PLAIN, "    text \"Hello\""),
+            json!({"mode":"nextLaunch"}),
+        ),
+        (live, json!({"mode":"live","slots":slots})),
+        (back, json!({"mode":"live","slots":slots})),
+    ] {
+        let app = manifest(setting);
+        let files: &[(&str, &[u8])] = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+            ("delivery.json", boot.as_bytes()),
+            ("assets/clip.mp4", b"clip"),
+        ];
+        for command in ["exact check linux --strict", PLAN] {
+            let (out, _) = run(command, files);
+            assert_eq!(out.exit_code, 0, "{command} {app}: {:?}", out.findings);
+            if command == PLAN {
+                let packages = out.result["host"]["debian_depends"].as_str().unwrap();
+                assert!(packages.contains("gstreamer1.0-libav"), "{packages}");
+            }
+        }
+        let (out, _) = run("exact check linux", &files[..3]);
+        let mut messages = out.findings.iter().map(|f| &f.message);
+        assert!(
+            messages.any(|m| m.contains("no file `assets/clip.mp4`")),
+            "{:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
 fn seeded_linux_publication_checks_the_packages_and_the_installed_identity() {
     use super::{
         mobile::{Pair, CHECK, STAGE},

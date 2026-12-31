@@ -1,4 +1,5 @@
 //! Which rendition of an HLS stream plays (LLP 1042).
+use exact_linux_api::videos::{attribute, LIMIT};
 use gstreamer::{self as gst, glib, prelude::*};
 use std::{
     collections::VecDeque,
@@ -14,9 +15,6 @@ pub(in crate::desktop) struct Room {
     pub fit: u32,
 }
 
-/// The longest master playlist that the host reads. A longer one keeps the ordinary start and has
-/// no limit.
-const LIMIT: usize = 128 << 10;
 /// How many measurements count, and for how long.
 const SAMPLES: usize = 4;
 const FRESH: Duration = Duration::from_secs(30);
@@ -236,14 +234,4 @@ pub(super) fn most(all: &[Rendition], room: Room) -> Option<u32> {
     let enough = enough.map(Rendition::pixels).min().unwrap_or(u64::MAX);
     let useful = all.iter().filter(|r| r.pixels() <= enough);
     useful.map(|r| r.rate).max()
-}
-
-/// A value of an attribute list. A quoted value can hold commas.
-fn attribute<'a>(list: &'a str, name: &str) -> Option<&'a str> {
-    let mut quoted = false;
-    let mut fields = list.split(move |c| {
-        quoted ^= c == '"';
-        c == ',' && !quoted
-    });
-    fields.find_map(|field| field.trim_start().strip_prefix(name)?.strip_prefix('='))
 }

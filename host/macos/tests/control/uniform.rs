@@ -37,7 +37,8 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         };
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
         // gradient, a picture and a tinted one, the second item of a loop in a drawing, in a colour of
-        // the system's, two letters of the platform's fonts, and where a box moves to and from.
+        // the system's, two letters of the platform's fonts, where a box moves to and from, and a part that
+        // is always dark: its ground, a text and a border in it, and a light part in that.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -53,6 +54,10 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (260, 190),
                 (150, 200),
                 (150, 150),
+                (145, 25),
+                (115, 25),
+                (114, 60),
+                (130, 100),
             ];
             let colours = [
                 card,
@@ -67,10 +72,19 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 green,
                 blue,
                 paper,
+                green,
+                [255; 3],
+                [0, 255, 255],
+                [0; 3],
             ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };
         shows("at launch", &page(ink, red));
+        // A colour of the system's is AppKit's. `windowBackgroundColor` is a dark grey where UIKit's is black.
+        let picture = Picture::read(&out.path().join("page.png"));
+        let scale = picture.width / 320;
+        let own = picture.pixel(130 * scale, 130 * scale);
+        assert!(own.iter().all(|part| (20..45).contains(part)), "{own:?}");
         window.send(r#"{"op":"scroll","testId":"rows","offset":100}"#);
         shows("scrolled", &page(ink, ink));
         window.send(r#"{"op":"press","testId":"card"}"#);

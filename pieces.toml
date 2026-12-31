@@ -4982,6 +4982,7 @@ grow = [
   [115, "Shape and draw the renderer's text in Exact's fonts."],
   [33, "Fill the outline of a letter in less time."],
   [183, "Draw a letter in less than half the time, and keep each bundled Android font once."],
+  [106, "Read most text from a table of pairs of characters instead of shaping it."],
 ]
 
 [[piece]]

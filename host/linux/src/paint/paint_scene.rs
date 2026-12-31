@@ -454,3 +454,16 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     }
     out
 }
+
+/// The picture that a node shows. A video shows its poster, and `image_source` names the movie.
+pub(crate) fn still<'a>(
+    _page: &'a TerminalCompanion,
+    _id: &u32,
+    meta: &'a TerminalNodeMeta,
+) -> Option<&'a str> {
+    #[cfg(feature = "video-feed")]
+    if let Some(video) = _page.videos.get(_id) {
+        return video.poster.as_deref();
+    }
+    meta.image_source.as_deref()
+}

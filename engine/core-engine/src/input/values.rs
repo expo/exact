@@ -90,6 +90,8 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
         Intersect { .. } => EventKind::Intersect,
         #[cfg(feature = "intersections")]
         Resize => EventKind::Resize,
+        #[cfg(feature = "intersections")]
+        Truncation => EventKind::Truncationchange,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,

@@ -2133,6 +2133,7 @@ dependencies = [
  "libc",
  "serde_json",
  "tempfile",
+ "toml",
  "ureq",
  "url",
 ]
@@ -5186,6 +5187,7 @@ dependencies = [
  "exact-windows-editor",
  "exact-windows-password",
  "exact-windows-raster",
+ "flate2",
  "getrandom 0.4.4",
  "image",
  "png",
@@ -5195,6 +5197,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "windows-future",
  "windows-numerics",
  "windows-sys 0.61.2",
 ]
