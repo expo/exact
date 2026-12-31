@@ -137,9 +137,31 @@ extension ExactMacAppDelegate {
       editor.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
       expect(decks, labels.count - 1)
       if toolbar {
+        let list = MacSuggestions.attached(to: field)!
+        list.refresh()
+        precondition(list.rows.map(\.value) == ["tag"], "missing filter suggestion")
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        expect(decks + ",tag", labels.count)
+        list.refresh()
+        precondition(list.rows.isEmpty && editor.string == query)
+        editor.undoManager!.undo()
+        expect(decks, labels.count - 1)
+        list.refresh()
+        precondition(list.rows.map(\.value) == ["tag"])
         precondition(scene.text(find("scope")!) == "all" && scopes()?.selectedSegment == 1)
+        let panel = list.window!
+        panel.contentView!.layoutSubtreeIfNeeded()
+        let rect = list.rect(ofRow: 0)
+        let point = list.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let click = NSEvent.mouseEvent(
+          with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+          windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1
+        )!
+        panel.contentView!.hitTest(point)!.mouseDown(with: click)
+      } else {
+        editor.undoManager!.undo()
       }
-      editor.undoManager!.undo()
       expect(decks + ",tag", labels.count)
       precondition(editor.string == query)
       editor.setMarkedText(

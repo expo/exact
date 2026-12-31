@@ -36,7 +36,7 @@ component App:
           header:
             h2 "Decks"
             if mounted:
-              input id="q" type="search" value=query input=edit aria-label="Search" testId="toolbar"
+              input id="q" list="filters" type="search" value=query input=edit aria-label="Search" testId="toolbar"
               select multiple display=(visible ? "flex" : "none") change=filters aria-controls="q" toolbarPlacement="search":
                 for t in tokens key=t.id:
                   option t.label value=t.id selected=t.active
@@ -48,6 +48,8 @@ component App:
             select multiple display=(visible ? "flex" : "none") change=filters aria-controls="inline" toolbarPlacement="search":
               for t in tokens key=t.id:
                 option t.label value=t.id selected=t.active
+          datalist id="filters":
+            option "Tag" value="tag"
           button "Mount" press=mount testId="mount"
           button "Visibility" press=toggle testId="toggle"
           button "Reset" press=reset testId="reset"

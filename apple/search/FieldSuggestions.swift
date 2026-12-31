@@ -134,6 +134,11 @@ final class FieldSuggestions: UITableView, UITableViewDelegate, UITableViewDataS
       field.tag == Int(node), host.views[node] === field, let scene = host.snapshot,
       scene.node(node)?.generation == generation, scene.choices(for: node, draft: draft) == rows
     else { return }
+    if let token = rows[path.row].token {
+      guard host.textInputPermitsEdit(field) else { return }
+      addSearchToken(field, token.owner, token.generation, token.key)
+      return
+    }
     let value = rows[path.row].value
     let range = NSRange(location: 0, length: draft.utf16.count)
     guard host.textInputPermitsEdit(field, replacing: (range, value)) else { return }
@@ -202,3 +207,5 @@ extension SessionView {
 }
 
 @inline(__always) private func completeSearchSuggestion<T>(_: T) -> Bool { false }
+
+@inline(__always) private func addSearchToken<T>(_: T, _: UInt32, _: UInt32, _: [UInt8]) {}

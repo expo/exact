@@ -207,6 +207,11 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
       let scene = host.snapshot, scene.node(field.nodeId)?.generation == generation,
       scene.choices(for: field.nodeId, draft: draft).contains(rows[index])
     else { return false }
+    if let token = rows[index].token {
+      hideList()
+      addMacSearchToken(field, token.owner, token.generation, token.key)
+      return true
+    }
     let value = rows[index].value
     dismissed = value
     hideList()
@@ -261,3 +266,5 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     return cell
   }
 }
+
+@inline(__always) private func addMacSearchToken<T>(_: T, _: UInt32, _: UInt32, _: [UInt8]) {}

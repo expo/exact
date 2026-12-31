@@ -99,6 +99,7 @@ extension SessionView {
 }
 enum Placement { case keyboard }
 struct FieldSuggestion: Equatable {
+  var token: (owner: UInt32, generation: UInt32, key: [UInt8])? { nil }
   let label, subtitle, value: String
 }
 func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { scene.list }

@@ -66,6 +66,15 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
   tokens.apply()
 }
 
+@MainActor func addSearchToken(
+  _ field: UITextField, _ id: UInt32, _ generation: UInt32, _ key: [UInt8]
+) {
+  guard let tokens = objc_getAssociatedObject(field, SearchTokens.key) as? SearchTokens,
+    tokens.binding == (id, generation)
+  else { return }
+  tokens.insert(key)
+}
+
 @MainActor private final class SearchTokens: NSObject {
   static let key = unsafeBitCast(SearchTokens.self, to: UnsafeRawPointer.self)
   weak var host: SessionView?
@@ -133,6 +142,15 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
     }
   }
 
+  func insert(_ key: [UInt8]) {
+    guard pending == 0, let scene, let host,
+      scene.acceptsTarget(binding.0, generation: binding.1)
+    else { return }
+    let options = scene.searchFilters(binding.0)
+    guard options.contains(where: { $0.key == key && !$0.selected }) else { return }
+    propose(options.filter { $0.selected || $0.key == key }, host)
+  }
+
   @objc private func changed() {
     guard let field, let host, let scene else { return }
     let values = keys(field)
@@ -149,6 +167,10 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
       next = options.filter { changed.contains($0.key) ? selected.contains($0.key) : $0.selected }
     }
     shown = visible
+    propose(next, host)
+  }
+
+  private func propose(_ next: [SearchFilter], _ host: SessionView) {
     pending += 1
     let finish = { [weak self] (_: Bool) in
       guard let self else { return }
