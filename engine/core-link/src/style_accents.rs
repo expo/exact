@@ -116,7 +116,7 @@ pub(crate) fn own_colour(css: &str) -> bool {
     exact_kernel_style::Color::parse(css).is_some()
         || matches!(
             ColorValue::parse_light_dark(css),
-            Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
+            Some(ColorValue::LightDark(..) | ColorValue::Wide(_) | ColorValue::Platform(_))
         )
         || roles::role(css).is_some_and(|role| !roles::tint(role))
 }
@@ -129,7 +129,9 @@ pub(super) fn fixed_or_pair<T>(
     match colour {
         ColorValue::Fixed(c) => Some(fixed(c.0)),
         ColorValue::LightDark(l, d) => Some(pair([l.0, d.0])),
-        ColorValue::Wide(_) => fixed_or_pair(colour.fallback(), fixed, pair),
+        ColorValue::Wide(_) | ColorValue::Platform(_) => {
+            fixed_or_pair(colour.fallback(), fixed, pair)
+        }
         _ => None,
     }
 }

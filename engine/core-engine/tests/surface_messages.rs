@@ -650,6 +650,9 @@ theme
     when palette=vivid: Canvas
   Canvas = light-dark(#fefefe, #010203)
   AccentColor = light-dark(oklch(0.5 0.1 hue), #66aaff)
+  host = -exact-platform-color(ios systemTealColor, web var(--ink), light-dark(#30b0c7, #40c8e0))
+  hosts = #c8102e
+    when palette=vivid: -exact-platform-color(macos systemRedColor, #ff383c80)
 ";
     let source = r##"component App:
   action more:
@@ -678,7 +681,9 @@ component Pairs:
       box background-color="board" width=20 height=20
       box background-color="ink" width=20 height=20
       box background-color="AccentColor" width=20 height=20
-      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor")) width=20 height=20
+      box background-color="host" width=20 height=20
+      box background-color="hosts" width=20 height=20
+      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor"), d=color("host"), e=color("hosts")) width=20 height=20
 "##;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.contract");

@@ -664,9 +664,6 @@ pub(super) fn parse(
         F::Tint => PaintOp::tint(match patch.tint_color {
             None => Tint::Current,
             Some(ColorValue::Role(id)) if allow_roles.keeps(p, id) => Tint::Role(id + 1),
-            Some(ColorValue::Platform(pid)) if allow_roles != Roles::Scene => {
-                Tint::Pair(literal_pair(roles::platform(pid)?.fallback)?)
-            }
             Some(c) => Tint::Pair(pair(c)?),
         }),
         F::Fill | F::Stroke => {
@@ -795,12 +792,6 @@ fn parse_row(
         (F::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
         (field, RowValue::ColorValue(colour)) => {
             let supports_roles = matches!(field, F::Background | F::Border(_));
-            let colour = match colour {
-                ColorValue::Platform(pid) if allow_roles != Roles::Scene || !supports_roles => {
-                    roles::platform(pid)?.fallback
-                }
-                other => other,
-            };
             let pair = match colour {
                 ColorValue::Role(role)
                     if field == F::Background

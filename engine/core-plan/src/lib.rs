@@ -358,7 +358,7 @@ pub use regions::{
     DescriptionMargins, RegionLinks, RegionTree,
 };
 pub use theme::{
-    colour_with as theme_colour_with, css_colours as theme_css_colours,
+    colour_with as theme_colour_with, css_colours as theme_css_colours, designs_accent,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,

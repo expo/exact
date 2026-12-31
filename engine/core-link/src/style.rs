@@ -467,12 +467,6 @@ fn set(
         }
         return Some(Declaration::Palette(colors.into()));
     }
-    let platform_fallback = |colour| match colour {
-        ColorValue::Platform(id) if allow_roles != Roles::Scene => {
-            Some(roles::platform(id)?.fallback)
-        }
-        c => Some(c),
-    };
     if matches!(
         id,
         K::BackgroundImage | K::BoxShadow | K::TextShadow | K::Filter
@@ -501,11 +495,7 @@ fn set(
             Some(ColorValue::Role(id)) if allow_roles != Roles::Scene => {
                 Some(ShadowColour::Pair(resolve_role_pair(plan, id)?))
             }
-            Some(c) => fixed_or_pair(
-                platform_fallback(c)?,
-                ShadowColour::Fixed,
-                ShadowColour::Pair,
-            ),
+            Some(c) => fixed_or_pair(c, ShadowColour::Fixed, ShadowColour::Pair),
         };
         let alpha = |x, y, blur, ink| {
             Some(ShadowLayer {
@@ -762,7 +752,7 @@ fn set(
         K::TextDecorationColor => match patch.text_decoration_color {
             None => return Some(Declaration::Clear),
             Some(ColorValue::Role(role)) => StyleValue::ColorPair(resolve_role_pair(plan, role)?),
-            Some(c) => StyleValue::ColorPair(literal_pair(platform_fallback(c)?)?),
+            Some(c) => StyleValue::ColorPair(literal_pair(c)?),
         },
         K::TextColor => match patch.text_color {
             ColorValue::Role(id)
@@ -786,11 +776,7 @@ fn set(
                 StyleValue::ColorRole(id + 1)
             }
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
-            c => fixed_or_pair(
-                platform_fallback(c)?,
-                StyleValue::Color,
-                StyleValue::ColorPair,
-            )?,
+            c => fixed_or_pair(c, StyleValue::Color, StyleValue::ColorPair)?,
         },
         K::PointerEvents => match patch.get(id) {
             RowValue::Enum(word @ ("auto" | "none")) => {

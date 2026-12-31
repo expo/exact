@@ -566,7 +566,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     edit = 0;
                 }
             }
-            let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
+            let engine = host.surface().engine;
+            let mut palette = appearance::resolve(engine.app_scheme(), seen.system);
+            palette.follows_system = !exact_core_plan::designs_accent(engine.plan());
             let due = |at| !cache.loads() || clock() >= at;
             if can_stage && pictures.0.is_some_and(due) {
                 changed = true;
