@@ -1153,33 +1153,47 @@ component App:
 "#,
     );
     request.development = false;
-    fs::write(
-        request.app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.test","name":"Test"},"modules":["app-sources"],"web_routes":{"client_shell":true}}"#,
-    )
-    .unwrap();
     let dir = request.app.join("modules/web");
     fs::create_dir_all(&dir).unwrap();
-    let versions = ["One", "Two"].map(|value| {
-        let entry =
-            format!("export function implementation(){{return {{loadTitle:()=>'{value}'}}}}");
-        fs::write(dir.join("index.mjs"), entry).unwrap();
-        let site = crate::prepare(&request).unwrap();
-        let path = |prefix: &str| {
-            site.files
-                .keys()
-                .find(|p| p.starts_with(prefix))
-                .unwrap()
-                .clone()
-        };
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let script = path("assets/session.");
-        let module = path("exact-app-modules/");
-        assert!(html.contains(&script));
-        assert!(html.contains(&format!(r#" data-exact-module="/{module}""#)));
-        (script, module)
-    });
-    let [(before, old), (after, new)] = versions;
-    assert_ne!(old, new);
-    assert_eq!(before, after);
+    // Threads project the documents of a site with many entries.
+    for entries in [0, 20] {
+        let urls: Vec<_> = (0..entries).map(|i| format!("/items/{i}")).collect();
+        let manifest = serde_json::json!({
+            "app": {"id": "dev.exact.test", "name": "Test"},
+            "modules": ["app-sources"],
+            "web_routes": {"client_shell": true},
+            "web_entries": urls,
+        });
+        fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+        let versions = ["One", "Two"].map(|value| {
+            let entry =
+                format!("export function implementation(){{return {{loadTitle:()=>'{value}'}}}}");
+            fs::write(dir.join("index.mjs"), entry).unwrap();
+            let site = crate::prepare(&request).unwrap();
+            let path = |prefix: &str| {
+                let mut paths = site.files.keys().filter(|p| p.starts_with(prefix));
+                let path = paths.next().unwrap().clone();
+                assert!(paths.next().is_none());
+                path
+            };
+            let script = path("assets/session.");
+            let module = path("exact-app-modules/");
+            let pages = site
+                .files
+                .iter()
+                .filter(|(path, _)| path.ends_with(".html") && path.as_str() != "404.html");
+            let mut count = 0;
+            for (_, html) in pages {
+                let html = std::str::from_utf8(html).unwrap();
+                assert!(html.contains(&script));
+                assert!(html.contains(&format!(r#" data-exact-module="/{module}""#)));
+                count += 1;
+            }
+            assert_eq!(count, entries + 1);
+            (script, module)
+        });
+        let [(before, old), (after, new)] = versions;
+        assert_ne!(old, new);
+        assert_eq!(before, after, "{entries} entries");
+    }
 }

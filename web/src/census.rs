@@ -307,6 +307,7 @@ impl Census {
             tx_split,
             sdui_document,
             data_regions,
+            shell_entry,
             shared_region_url,
             deferred_route_hrefs,
             route_launch,
