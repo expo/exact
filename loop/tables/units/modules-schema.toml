@@ -75,6 +75,7 @@ paths = [
   "modules/registry/declarations/vision.json",
   "modules/registry/declarations/webview.json",
   "modules/rust-runtime",
+  "modules/examples/face-tracking",
   "modules/schema",
 ]
 

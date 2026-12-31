@@ -1,5 +1,52 @@
-use crate::plan::Plan;
-use exact_plan::Opcode;
+use crate::{expr::Scope, plan::Plan};
+use exact_plan::{ArmsId, NodesId, Opcode};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Version<'a> {
+    Full,
+    Row(NodesId, exact_plan::RegionsId),
+    Text,
+    Membership(&'a [String]),
+    Resource,
+}
+
+impl Version<'_> {
+    pub(super) fn is_view(self) -> bool {
+        matches!(self, Self::Full | Self::Row(..) | Self::Text)
+    }
+}
+
+pub(super) fn projects_rows(plan: &Plan, scope: &Scope, kind: Version) -> bool {
+    kind.is_view()
+        && !plan.facts.development
+        && scope.flat
+        && !scope.root_text
+        && scope.component_def.is_none()
+}
+
+// A row that reads a root list near its own position compares just that entry.
+pub(super) fn row_entry(
+    plan: &Plan,
+    scope: &Scope,
+    arm: Option<ArmsId>,
+    kind: Version,
+    read: &[u8],
+) -> Option<String> {
+    if !projects_rows(plan, scope, kind) {
+        return None;
+    }
+    let mut read = exact_plan::bytecode::instructions(read).map(Result::unwrap);
+    let index = read.next().filter(|i| i.op == Opcode::LoadIndex)?;
+    let offset = crate::derive::row_offset(&mut read)?;
+    let owner = scope.owner(plan, Some(arm?)).ok()?;
+    if plan.region(owner.frame_region(index.args[0])?).kind != exact_plan::RegionKind::Each {
+        return None;
+    }
+    Some(crate::derive::row_lookup(
+        &owner.index(plan, index.args[0])?,
+        offset,
+    ))
+}
 
 #[derive(PartialEq)]
 pub(super) enum ModeTest {

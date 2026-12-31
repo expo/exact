@@ -27,7 +27,10 @@ impl<L: Layer> AnimationState<L> {
             renderer,
             place,
             (catalogue, records, bound),
-            |arrival, digest, bytes| self.0.borrow().turns.admit(arrival, digest, bytes),
+            |arrival, digest, bytes| {
+                let admitted = self.0.borrow().turns.admit(arrival, digest, bytes);
+                admitted.map_err(|(why, _)| why.into())
+            },
             |at, entry, record| {
                 let fits = self.0.borrow_mut().fits(record);
                 // The arrival compares digests later: damage is no misfit.

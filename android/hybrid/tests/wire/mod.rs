@@ -45,6 +45,7 @@ pub struct Node {
     pub inert: bool,
     pub autofocus: bool,
     pub windowed: bool,
+    pub sticky: bool,
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
     pub snap_runs: Option<String>,
@@ -414,7 +415,8 @@ impl Mirror {
                 node.inert = geometry & 1 != 0;
                 node.autofocus = geometry & 16 != 0;
                 node.reports_scroll_x = geometry & 2 != 0;
-                node.windowed = geometry & 128 != 0;
+                node.windowed = node.flags & SCROLLS != 0 && geometry & 128 != 0;
+                node.sticky = node.flags & SCROLLS == 0 && geometry & 128 != 0;
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
                 node.snap_port = (geometry & 32 != 0)
                     .then(|| (r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));

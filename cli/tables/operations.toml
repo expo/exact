@@ -2958,9 +2958,9 @@ description = """
 `test NAME` runs Swift tests in modules/NAME/tests on Mac.
 `install NAME`
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
-iOS alarms, face-tracking, scenes, watch-pulse
+iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android gallery
+iOS/Android face-tracking, gallery
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process

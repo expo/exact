@@ -153,7 +153,6 @@ pub(super) fn tree(
         .regions_at(parent, arm)
         .filter(|(_, r)| crate::regions::included(plan, r.parent, r.arm))
     {
-        let selected = plan.route_arm(id as u32);
         // The document already chose this arm. Keep its lexical scope and
         // append its members in place without reading a condition at runtime.
         if let Some(&n) = plan.baked_arms().get(&RegionsId(id as u32)) {
@@ -161,7 +160,7 @@ pub(super) fn tree(
                 .arms
                 .iter()
                 .nth(n)
-                .filter(|_| selected.is_none_or(|i| i == n))
+                .filter(|&arm| crate::regions::included(plan, None, Some(arm)))
             {
                 let inner = scope.clone().in_arm(plan, arm);
                 rows.extend(tree(plan, None, Some(arm), &inner, membership)?);
@@ -188,7 +187,7 @@ pub(super) fn tree(
                 (depth == shell_depth).then(|| crate::resource::quote(plan.str(row.name)))
             });
         for (n, arm) in region.arms.iter().enumerate() {
-            if selected.is_some_and(|i| i != n) {
+            if !crate::regions::included(plan, None, Some(arm)) {
                 arms.push(None);
                 continue;
             }

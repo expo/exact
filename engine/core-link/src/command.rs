@@ -145,6 +145,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
     ("--has-pointer-events", link::android_pointer_events),
+    ("--has-pointer-facts", link::android_pointer_facts),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))
