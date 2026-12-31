@@ -129,7 +129,7 @@ object Http {
         body: ByteArray? = null,
         timeout: Timeout = Timeout.Idle,
     ): Reply {
-        val ctx = currentCallContext()
+        val ctx = currentCallContextAnyThread()
         return ctx.runtime.send(ctx.callId, method, url, headers, body, timeout)
     }
 }
@@ -155,13 +155,13 @@ suspend fun reopen() {
 }
 
 /** Yields the current coroutine to a later wave or turn so other calls are never starved. */
-suspend fun yield() {
+suspend fun yieldTurn() {
     val ctx = currentCallContext()
     ctx.runtime.yieldCall(ctx.callId)
 }
 
 /** A child coroutine running on the library's turn thread under the active call. */
-class Deferred<T> internal constructor(
+class Task<T> internal constructor(
     private val runtime: Runtime,
     internal val childState: CallState,
     private val parentState: CallState,
@@ -209,7 +209,7 @@ class Deferred<T> internal constructor(
     suspend fun await(): T {
         val ctx = currentCallContext()
         if (ctx.runtime !== runtime) {
-            throw ExactError("E_CONTEXT", "cannot await a deferred from another library")
+            throw ExactError("E_CONTEXT", "cannot await a task from another library")
         }
         ctx.runtime.checkNotCancelled(ctx.callId)
         if (completed) {
@@ -228,17 +228,17 @@ class Deferred<T> internal constructor(
     }
 }
 
-/** Starts a child coroutine on the library's turn thread scoped to the active call. */
-suspend fun <T> async(block: suspend () -> T): Deferred<T> {
+/** Starts a child task on the library's turn thread scoped to the active call. */
+suspend fun <T> fork(block: suspend () -> T): Task<T> {
     val ctx = currentCallContext()
     return ctx.runtime.startChild(ctx.callId, block)
 }
 
-/** Structured concurrency scope that cancels its unfinished children on failure or exit. */
-class CoroutineScope internal constructor(private val runtime: Runtime, private val callId: Long) {
-    private val launched = ArrayList<Deferred<*>>()
+/** Structured concurrency scope that cancels its unfinished tasks on failure or exit. */
+class TaskScope internal constructor(private val runtime: Runtime, private val callId: Long) {
+    private val launched = ArrayList<Task<*>>()
 
-    fun <T> async(block: suspend () -> T): Deferred<T> {
+    fun <T> async(block: suspend () -> T): Task<T> {
         val child = runtime.startChild(callId, block)
         launched.add(child)
         return child
@@ -250,17 +250,17 @@ class CoroutineScope internal constructor(private val runtime: Runtime, private 
     }
 }
 
-/** Awaits every deferred in the collection in order, returning their values. */
-suspend fun <T> Collection<Deferred<T>>.awaitAll(): List<T> {
+/** Awaits every task in the collection in order, returning their values. */
+suspend fun <T> Collection<Task<T>>.awaitAll(): List<T> {
     val out = ArrayList<T>(size)
     for (item in this) out.add(item.await())
     return out
 }
 
-/** Runs [block] in a structured [CoroutineScope]; cancels remaining children if [block] throws. */
-suspend fun <T> coroutineScope(block: suspend CoroutineScope.() -> T): T {
+/** Runs [block] in a structured [TaskScope]; cancels remaining tasks if [block] throws. */
+suspend fun <T> taskScope(block: suspend TaskScope.() -> T): T {
     val ctx = currentCallContext()
-    val scope = CoroutineScope(ctx.runtime, ctx.callId)
+    val scope = TaskScope(ctx.runtime, ctx.callId)
     return try {
         scope.block()
     } catch (t: Throwable) {
@@ -324,9 +324,12 @@ fun <A : Any> exactExport(
 /** Names exported synchronous direct functions in a direct-only `app.kt`. */
 fun exactExport(direct: List<String>): ExactExportMarker = ExactExportMarker
 
-internal suspend fun currentCallContext(): CallContext {
-    val ctx = coroutineContext[CallContext]
+internal suspend fun currentCallContextAnyThread(): CallContext =
+    coroutineContext[CallContext]
         ?: throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")
+
+internal suspend fun currentCallContext(): CallContext {
+    val ctx = currentCallContextAnyThread()
     if (!ctx.runtime.shared.isOnTurnThread()) {
         throw ExactError("E_CONTEXT", "only the code of a source can do this, on the library's thread")
     }

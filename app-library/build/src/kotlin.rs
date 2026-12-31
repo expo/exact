@@ -4,10 +4,11 @@
 
 use crate::{
     cached, codegen::ContractPlans, codegen_kotlin, collect_ext, direct, direct_kotlin, env_value,
-    fingerprint, ir, lock_work, run, write_changed, write_depfile, Built, CrateType, Language,
-    Package,
+    fingerprint, ir, kotlin_maven, lock_work, run, write_changed, write_depfile, Built, CrateType,
+    Language, Package,
 };
 use std::{
+    collections::BTreeSet,
     env, fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -18,11 +19,14 @@ const CP_SEP: &str = if cfg!(windows) { ";" } else { ":" };
 
 pub(crate) struct KotlinTools {
     pub(crate) java_home: PathBuf,
+    pub(crate) kotlin_home: PathBuf,
     pub(crate) java: PathBuf,
     pub(crate) javac: PathBuf,
+    pub(crate) jar: PathBuf,
     pub(crate) kotlinc_js: PathBuf,
     pub(crate) compiler_jar: PathBuf,
     pub(crate) stdlib_jar: PathBuf,
+    pub(crate) coroutines_jar: PathBuf,
     pub(crate) stdlib_wasm_klib: PathBuf,
 }
 
@@ -63,9 +67,10 @@ pub(crate) fn find_kotlin_tools() -> Result<KotlinTools, String> {
         "Building app.kt requires Kotlin; install Kotlin (kotlinc) and set EXACT_KOTLIN_HOME to its directory.",
     )?;
     let ext = if cfg!(windows) { ".exe" } else { "" };
-    let (java, javac) = (
+    let (java, javac, jar) = (
         java_home.join(format!("bin/java{ext}")),
         java_home.join(format!("bin/javac{ext}")),
+        java_home.join(format!("bin/jar{ext}")),
     );
     if !java.is_file() {
         return Err(format!(
@@ -84,15 +89,125 @@ pub(crate) fn find_kotlin_tools() -> Result<KotlinTools, String> {
             kotlin_home.display()
         ));
     }
+    let coroutines_jar = kotlin_home.join("lib/kotlinx-coroutines-core-jvm.jar");
     Ok(KotlinTools {
         java_home,
+        kotlin_home: kotlin_home.clone(),
         java,
         javac,
+        jar,
         kotlinc_js: kotlin_home.join("bin/kotlinc-js"),
         compiler_jar,
         stdlib_jar,
+        coroutines_jar,
         stdlib_wasm_klib: kotlin_home.join("lib/kotlin-stdlib-wasm-js.klib"),
     })
+}
+
+/// Locates the highest installed Android SDK `android.jar` for compiling `import android.*`.
+pub(crate) fn find_android_jar() -> Option<PathBuf> {
+    if let Some(p) = env::var_os("EXACT_ANDROID_JAR").map(PathBuf::from) {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let mut sdk_candidates = Vec::new();
+    for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Some(v) = env::var_os(var).filter(|v| !v.is_empty()) {
+            sdk_candidates.push(PathBuf::from(v));
+        }
+    }
+    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
+        sdk_candidates.push(home.join("Library/Android/sdk"));
+        sdk_candidates.push(home.join("Android/Sdk"));
+    }
+    for sdk in sdk_candidates {
+        let platforms = sdk.join("platforms");
+        if !platforms.is_dir() {
+            continue;
+        }
+        let mut jars: Vec<(Vec<u64>, PathBuf)> = fs::read_dir(&platforms)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path().join("android.jar");
+                if !p.is_file() {
+                    return None;
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                let key: Vec<u64> = name
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|s| s.parse().ok())
+                    .collect();
+                Some((key, p))
+            })
+            .collect();
+        jars.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        if let Some((_, jar)) = jars.pop() {
+            return Some(jar);
+        }
+    }
+    None
+}
+
+/// Discovers `app.kt`, all sibling `.kt` files directly in `app`, and explicit `code.kotlin.sources`.
+pub(crate) fn collect_kotlin_sources(
+    app: &Path,
+    main_source: &Path,
+    cfg: &kotlin_maven::KotlinConfig,
+) -> Result<Vec<PathBuf>, String> {
+    let main_canon = main_source
+        .canonicalize()
+        .unwrap_or_else(|_| main_source.to_path_buf());
+    let mut out = vec![main_canon.clone()];
+    let mut siblings = Vec::new();
+    if let Ok(entries) = fs::read_dir(app) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("kt") {
+                let canon = p.canonicalize().unwrap_or(p);
+                if canon != main_canon {
+                    siblings.push(canon);
+                }
+            }
+        }
+    }
+    siblings.sort();
+    for s in siblings {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    for s in &cfg.sources {
+        let canon = s.canonicalize().unwrap_or_else(|_| s.clone());
+        if !out.contains(&canon) {
+            out.push(canon);
+        }
+    }
+    Ok(out)
+}
+
+fn uses_kotlinx_coroutines(sources: &[PathBuf], cfg: &kotlin_maven::KotlinConfig) -> bool {
+    if let Some(explicit) = cfg.coroutines {
+        return explicit;
+    }
+    if cfg
+        .dependencies
+        .iter()
+        .any(|d| d.contains("kotlinx-coroutines"))
+    {
+        return true;
+    }
+    for src in sources {
+        if let Ok(text) = fs::read_to_string(src) {
+            if text.contains("kotlinx.coroutines") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn check_kotlin_tools() -> Result<(), String> {
@@ -126,7 +241,21 @@ pub(crate) fn render_kotlin_generated(
     let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
     let decl = direct_kotlin::parse_kotlin_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
-    let direct_surface = direct_kotlin::inspect_kotlin_direct(&text, &decl, &shapes)?;
+    let target = if is_jvm {
+        "aarch64-linux-android"
+    } else {
+        "wasm32-unknown-unknown"
+    };
+    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
+    let sources = collect_kotlin_sources(app, &kt_path, &cfg)?;
+    let mut combined = text;
+    for extra in sources.iter().skip(1) {
+        if let Ok(s) = fs::read_to_string(extra) {
+            combined.push('\n');
+            combined.push_str(&s);
+        }
+    }
+    let direct_surface = direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, is_jvm);
     let entry_src = if is_jvm {
@@ -231,6 +360,167 @@ pub(crate) fn ensure_exact_app_jar(
     Ok(sdk_jar)
 }
 
+fn ensure_exact_coroutines_jar(
+    root: &Path,
+    work: &Path,
+    sdk_jar: &Path,
+    tools: &KotlinTools,
+    coroutines_jar: &Path,
+) -> Result<PathBuf, String> {
+    let sdk_out = work.join("kotlin-sdk");
+    fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
+    let coro_out = sdk_out.join("exact-coroutines.jar");
+    let src = root.join("app-library/kotlin/src/coroutines/ExactCoroutines.kt");
+    let stamp = fingerprint(
+        &["jvm-17-coroutines-v1"],
+        &[
+            &tools.java,
+            &tools.compiler_jar,
+            &tools.stdlib_jar,
+            sdk_jar,
+            coroutines_jar,
+        ],
+        &[src.clone()],
+    )?;
+    cached(
+        &sdk_out.join("coroutines.stamp"),
+        &stamp,
+        coro_out.is_file(),
+        || {
+            let cp = format!(
+                "{}{CP_SEP}{}{CP_SEP}{}",
+                sdk_jar.display(),
+                coroutines_jar.display(),
+                tools.stdlib_jar.display()
+            );
+            run_kotlinc_jvm(
+                tools,
+                &cp,
+                &["-Werror"],
+                &coro_out,
+                &[src.clone()],
+                "compile exact.app coroutines bridge (Kotlin)",
+            )
+        },
+    )?;
+    Ok(coro_out)
+}
+
+struct PreparedJvmInputs {
+    all_sources: Vec<PathBuf>,
+    compile_cp: String,
+    extra_flags: Vec<String>,
+    runtime_jars: Vec<PathBuf>,
+    proguard_files: Vec<PathBuf>,
+    jni_libs: std::collections::BTreeMap<String, Vec<PathBuf>>,
+    watch_files: Vec<PathBuf>,
+}
+
+fn prepare_kotlin_jvm_inputs(
+    app: &Path,
+    root: &Path,
+    work: &Path,
+    target: &str,
+    main_source: &Path,
+    sdk_jar: &Path,
+    types_jar: Option<&Path>,
+    tools: &KotlinTools,
+    release: bool,
+    override_android_jar: Option<&Path>,
+) -> Result<PreparedJvmInputs, String> {
+    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
+    let all_sources = collect_kotlin_sources(app, main_source, &cfg)?;
+    let mut deps = kotlin_maven::resolve_dependencies(app, work, &tools.jar, &cfg, release)?;
+    let (mut extra_flags, plugin_rt_jars) =
+        kotlin_maven::resolve_kotlin_plugins(app, &tools.kotlin_home, &cfg.plugins)?;
+    extra_flags.extend(cfg.flags.clone());
+
+    let mut runtime_jars = Vec::new();
+    let need_coro = uses_kotlinx_coroutines(&all_sources, &cfg);
+    if need_coro {
+        let user_has_coro = deps.classpath_jars.iter().any(|p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.starts_with("kotlinx-coroutines-core-jvm"))
+        });
+        let coro_core = if user_has_coro {
+            deps.classpath_jars
+                .iter()
+                .find(|p| {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|n| n.starts_with("kotlinx-coroutines-core-jvm"))
+                })
+                .unwrap()
+                .clone()
+        } else {
+            if !tools.coroutines_jar.is_file() {
+                return Err(format!(
+                    "app.kt imports kotlinx.coroutines, but {} was not found in EXACT_KOTLIN_HOME.",
+                    tools.coroutines_jar.display()
+                ));
+            }
+            let bytes = fs::read(&tools.coroutines_jar)
+                .map_err(|e| format!("{}: {e}", tools.coroutines_jar.display()))?;
+            let digest = kotlin_maven::sha256_hex(&bytes);
+            let extract_root = work.join("kotlin-maven-extracted");
+            let mut coro_dep = kotlin_maven::ResolvedKotlinDeps::default();
+            kotlin_maven::ingest_artifact(
+                &tools.coroutines_jar,
+                "jar",
+                &digest,
+                &extract_root,
+                &tools.jar,
+                &mut coro_dep,
+            )?;
+            deps.proguard_files.extend(coro_dep.proguard_files);
+            runtime_jars.push(tools.coroutines_jar.clone());
+            tools.coroutines_jar.clone()
+        };
+        let bridge_jar = ensure_exact_coroutines_jar(root, work, sdk_jar, tools, &coro_core)?;
+        runtime_jars.push(bridge_jar);
+    }
+    runtime_jars.extend(plugin_rt_jars);
+    runtime_jars.extend(deps.classpath_jars);
+
+    let mut cp_parts: Vec<String> = vec![sdk_jar.display().to_string()];
+    if let Some(tjar) = types_jar {
+        cp_parts.push(tjar.display().to_string());
+    }
+    for j in &runtime_jars {
+        cp_parts.push(j.display().to_string());
+    }
+    cp_parts.push(tools.stdlib_jar.display().to_string());
+
+    if let Some(ajar) = override_android_jar {
+        cp_parts.push(ajar.display().to_string());
+    } else if target.contains("android") {
+        if let Some(ajar) = find_android_jar() {
+            cp_parts.push(ajar.display().to_string());
+        }
+    }
+
+    let mut watch_set = BTreeSet::new();
+    for s in &all_sources {
+        watch_set.insert(s.clone());
+    }
+    for w in cfg.watch {
+        watch_set.insert(w);
+    }
+    for w in deps.watch_files {
+        watch_set.insert(w);
+    }
+    Ok(PreparedJvmInputs {
+        all_sources,
+        compile_cp: cp_parts.join(CP_SEP),
+        extra_flags,
+        runtime_jars,
+        proguard_files: deps.proguard_files,
+        jni_libs: deps.jni_libs,
+        watch_files: watch_set.into_iter().collect(),
+    })
+}
+
 fn ensure_exact_types_jar(
     types_out: &Path,
     sdk_jar: &Path,
@@ -313,7 +603,7 @@ fn ensure_exact_types_wasm_klib(
 }
 
 impl Package<'_> {
-    pub(crate) fn check_kotlin(&self, source: &Path) -> Result<(), String> {
+    pub(crate) fn check_kotlin(&self, source: &Path, release: bool) -> Result<(), String> {
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
@@ -327,19 +617,28 @@ impl Package<'_> {
             ensure_exact_types_jar(&out_dir.join("types"), &sdk_jar, &tools, &types_src)?;
         let entry_kt = out_dir.join("ExactEntry.kt");
         write_changed(&entry_kt, &entry_src)?;
+        let prepared = prepare_kotlin_jvm_inputs(
+            self.app,
+            self.root,
+            self.work,
+            self.target,
+            &source,
+            &sdk_jar,
+            Some(&types_jar),
+            &tools,
+            release,
+            None,
+        )?;
         let check_jar = out_dir.join("check.jar");
-        let cp = format!(
-            "{}{CP_SEP}{}{CP_SEP}{}",
-            sdk_jar.display(),
-            types_jar.display(),
-            tools.stdlib_jar.display()
-        );
+        let mut kt_sources = prepared.all_sources;
+        kt_sources.push(entry_kt);
+        let extra_refs: Vec<&str> = prepared.extra_flags.iter().map(String::as_str).collect();
         run_kotlinc_jvm(
             &tools,
-            &cp,
-            &[],
+            &prepared.compile_cp,
+            &extra_refs,
             &check_jar,
-            &[source, entry_kt],
+            &kt_sources,
             "check app.kt",
         )
     }
@@ -363,37 +662,95 @@ impl Package<'_> {
             ensure_exact_types_jar(&out_dir.join("types"), &sdk_jar, &tools, &types_src)?;
         let entry_kt = out_dir.join("ExactEntry.kt");
         write_changed(&entry_kt, &entry_src)?;
+        let prepared = prepare_kotlin_jvm_inputs(
+            self.app,
+            self.root,
+            self.work,
+            self.target,
+            &source,
+            &sdk_jar,
+            Some(&types_jar),
+            &tools,
+            release,
+            None,
+        )?;
         let app_jar = out_dir.join("app.jar");
-        let cp = format!(
-            "{}{CP_SEP}{}{CP_SEP}{}",
-            sdk_jar.display(),
-            types_jar.display(),
-            tools.stdlib_jar.display()
-        );
+        let mut kt_sources = prepared.all_sources;
+        kt_sources.push(entry_kt);
+        let extra_refs: Vec<&str> = prepared.extra_flags.iter().map(String::as_str).collect();
         run_kotlinc_jvm(
             &tools,
-            &cp,
-            &[],
+            &prepared.compile_cp,
+            &extra_refs,
             &app_jar,
-            &[source.clone(), entry_kt],
+            &kt_sources,
             "compile app.kt",
         )?;
 
+        // Stage JARs, ProGuard rules, and AAR JNI `.so` files cleanly into `$work/kotlin/`
+        // (clearing stale files from earlier builds so removed dependencies add zero bytes, P9).
         let stage_dir = self.work.join("kotlin");
+        fs::create_dir_all(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
+        if let Ok(entries) = fs::read_dir(&stage_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("jar") {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+        let pg_dir = stage_dir.join("proguard");
+        let jni_dir = stage_dir.join("jni");
+        let _ = fs::remove_dir_all(&pg_dir);
+        let _ = fs::remove_dir_all(&jni_dir);
+
         let staged_sdk = stage_dir.join("exact-app.jar");
         let staged_types = stage_dir.join("exact-types.jar");
         let staged_app = stage_dir.join("app.jar");
         fs::copy(&sdk_jar, &staged_sdk).map_err(|e| format!("copy exact-app.jar: {e}"))?;
         fs::copy(&types_jar, &staged_types).map_err(|e| format!("copy exact-types.jar: {e}"))?;
         fs::copy(&app_jar, &staged_app).map_err(|e| format!("copy app.jar: {e}"))?;
+        let mut staged_jars = vec![staged_sdk, staged_types, staged_app];
+        for (i, rjar) in prepared.runtime_jars.iter().enumerate() {
+            let name = rjar
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("dep.jar");
+            let dest = stage_dir.join(format!("dep-{i:02}-{name}"));
+            fs::copy(rjar, &dest).map_err(|e| format!("copy {}: {e}", rjar.display()))?;
+            staged_jars.push(dest);
+        }
+        if !prepared.proguard_files.is_empty() {
+            fs::create_dir_all(&pg_dir).map_err(|e| format!("{}: {e}", pg_dir.display()))?;
+            for (i, pro) in prepared.proguard_files.iter().enumerate() {
+                let dest = pg_dir.join(format!("pg-{i:02}.pro"));
+                fs::copy(pro, &dest).map_err(|e| format!("copy {}: {e}", pro.display()))?;
+            }
+        }
+        for (abi, libs) in &prepared.jni_libs {
+            let abi_dir = jni_dir.join(abi);
+            fs::create_dir_all(&abi_dir).map_err(|e| format!("{}: {e}", abi_dir.display()))?;
+            for so in libs {
+                if let Some(name) = so.file_name() {
+                    let dest = abi_dir.join(name);
+                    fs::copy(so, &dest).map_err(|e| format!("copy {}: {e}", so.display()))?;
+                }
+            }
+        }
 
         let is_hostless_cdylib =
             self.crate_type == CrateType::Cdylib && !self.target.contains("android");
         let hostless_jars: Option<Vec<PathBuf>> = if is_hostless_cdylib {
-            let mut jars = Vec::with_capacity(4);
-            for p in [&sdk_jar, &types_jar, &app_jar, &tools.stdlib_jar] {
-                jars.push(p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+            let mut jars = Vec::with_capacity(staged_jars.len() + 1);
+            for p in &staged_jars {
+                jars.push(p.canonicalize().unwrap_or_else(|_| p.clone()));
             }
+            jars.push(
+                tools
+                    .stdlib_jar
+                    .canonicalize()
+                    .unwrap_or_else(|_| tools.stdlib_jar.clone()),
+            );
             Some(jars)
         } else {
             None
@@ -471,7 +828,7 @@ impl Package<'_> {
             run(ar, "archive app.kt shim")?;
         }
 
-        let mut files = vec![source];
+        let mut files = prepared.watch_files;
         for cf in &plans.contract_files {
             let canon = cf.canonicalize().unwrap_or_else(|_| cf.clone());
             if !files.contains(&canon) {
@@ -499,6 +856,10 @@ impl Package<'_> {
             .map_err(|e| format!("{}: {e}", app_klib_dir.display()))?;
 
         let source = validated_kotlin_source(source)?;
+        let cfg = kotlin_maven::load_kotlin_config(self.app, self.target)?;
+        let all_sources = collect_kotlin_sources(self.app, &source, &cfg)?;
+        let (plugin_flags, _) =
+            kotlin_maven::resolve_kotlin_plugins(self.app, &tools.kotlin_home, &cfg.plugins)?;
         let sdk_klib_dir = ensure_exact_app_wasm_klib(self.root, self.work, &tools)?;
         let (types_src, entry_src, _) = render_kotlin_generated(self.app, plans, false)?;
         let types_klib_dir = ensure_exact_types_wasm_klib(
@@ -517,7 +878,12 @@ impl Package<'_> {
             types_klib_dir.display()
         );
         let mut compile = kotlinc_wasm(&tools, &libs, &app_klib_dir, "exact_app_code");
-        compile.arg("-nopack").arg(&source).arg(&entry_path);
+        compile
+            .arg("-nopack")
+            .args(&plugin_flags)
+            .args(&cfg.flags)
+            .args(&all_sources)
+            .arg(&entry_path);
         run(compile, "compile app.kt")?;
 
         // Link with standardized Wasm exception handling (supported in Chrome and WebKit).
@@ -531,7 +897,12 @@ impl Package<'_> {
         run(link, "link app.kt (wasm)")?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
-        let mut files = vec![source];
+        let mut files = all_sources;
+        for w in cfg.watch {
+            if !files.contains(&w) {
+                files.push(w);
+            }
+        }
         for cf in &plans.contract_files {
             let canon = cf.canonicalize().unwrap_or_else(|_| cf.clone());
             if !files.contains(&canon) {
@@ -797,8 +1168,8 @@ impl KotlinDevCompiler {
         }
     }
 
-    /// Compiles `app.kt` alongside generated `ExactTypes.kt` and `ExactEntry.kt` into `classes.dex`
-    /// inside `dex_dir`.
+    /// Compiles `app.kt` (plus any sibling `.kt` files, plugins, coroutines, and Maven deps)
+    /// alongside generated `ExactTypes.kt` and `ExactEntry.kt` into `classes.dex` inside `dex_dir`.
     pub fn compile_dex(
         &mut self,
         app: &Path,
@@ -820,23 +1191,36 @@ impl KotlinDevCompiler {
         let entry_kt = out_dir.join("ExactEntry.kt");
         write_changed(&types_kt, &types_src)?;
         write_changed(&entry_kt, &entry_src)?;
+        let prepared = prepare_kotlin_jvm_inputs(
+            app,
+            &self.root,
+            &self.work,
+            "aarch64-linux-android",
+            &source,
+            &sdk_jar,
+            None,
+            &tools,
+            false,
+            Some(&self.android_jar),
+        )?;
         let app_jar = out_dir.join("app.jar");
-        let cp = format!(
-            "{}{CP_SEP}{}{CP_SEP}{}",
-            sdk_jar.display(),
-            tools.stdlib_jar.display(),
-            self.android_jar.display()
-        );
 
-        let line = format!(
-            "{cp}\t{}\t{}\t{}\t{min_api}\t{}\t{}\t{}\n",
-            self.android_jar.display(),
-            app_jar.display(),
-            dex_dir.display(),
-            types_kt.display(),
-            source.display(),
-            entry_kt.display()
-        );
+        let mut parts: Vec<String> = vec![
+            prepared.compile_cp,
+            self.android_jar.display().to_string(),
+            app_jar.display().to_string(),
+            dex_dir.display().to_string(),
+            min_api.to_string(),
+        ];
+        for flag in &prepared.extra_flags {
+            parts.push(flag.clone());
+        }
+        parts.push(types_kt.display().to_string());
+        for s in &prepared.all_sources {
+            parts.push(s.display().to_string());
+        }
+        parts.push(entry_kt.display().to_string());
+        let line = format!("{}\n", parts.join("\t"));
         let mut outcome = self.send_request(&line);
         if matches!(outcome, WorkerOutcome::Crashed(_)) {
             self.restart(&tools)?;
@@ -848,7 +1232,7 @@ impl KotlinDevCompiler {
                 if !dex.is_file() {
                     return Err("compile app.kt:\nD8 produced no classes.dex".into());
                 }
-                Ok((dex, vec![source]))
+                Ok((dex, prepared.watch_files))
             }
             WorkerOutcome::CompileError(err) => Err(err),
             WorkerOutcome::Crashed(err) => Err(format!("compile app.kt:\n{err}")),

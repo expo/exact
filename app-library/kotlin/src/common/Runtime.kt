@@ -113,10 +113,23 @@ internal class Waiter<T> {
     }
 }
 
+/**
+ * Optional bridge supplied by `exact-coroutines.jar` when an app uses `kotlinx.coroutines`.
+ * Keeps apps without `kotlinx.coroutines` free of any coroutines dependency (P9).
+ */
+interface CoroutinesBridge {
+    fun createCallContext(
+        enqueue: (() -> Unit) -> Unit,
+        isOnTurnThread: () -> Boolean,
+        registerCancel: (() -> Unit) -> Unit,
+    ): CoroutineContext
+}
+
 internal class CallState(val id: Long) {
     var cancelled: Boolean = false
     val waiters = LinkedHashSet<Waiter<*>>()
-    val children = ArrayList<Deferred<*>>()
+    val children = ArrayList<Task<*>>()
+    val onCancelHooks = ArrayList<() -> Unit>()
 
     fun cancel() {
         if (cancelled) return
@@ -127,6 +140,14 @@ internal class CallState(val id: Long) {
             val current = stack.removeLast()
             if (current.cancelled) continue
             current.cancelled = true
+            val hookSnapshot = current.onCancelHooks.toList()
+            current.onCancelHooks.clear()
+            for (hook in hookSnapshot) {
+                try {
+                    hook()
+                } catch (_: Throwable) {
+                }
+            }
             val childSnapshot = current.children.toList()
             current.children.clear()
             for (child in childSnapshot) {
@@ -171,6 +192,29 @@ private class KeepEntry(
 /** Per-opening runtime state. Nothing is shared across openings (P12). */
 internal class Runtime(val shared: SharedState) {
     val dispatcher = LibraryDispatcher(shared)
+    private val coroutinesBridge: CoroutinesBridge? = discoverCoroutinesBridge()
+
+    private fun callContextFor(callId: Long, state: CallState): CoroutineContext {
+        val callCtx = CallContext(this, callId)
+        val bridge = coroutinesBridge
+        if (bridge != null) {
+            return bridge.createCallContext(
+                enqueue = { task -> shared.enqueue(task) },
+                isOnTurnThread = { shared.isOnTurnThread() },
+                registerCancel = { hook -> state.onCancelHooks.add(hook) },
+            ) + callCtx
+        }
+        return dispatcher + callCtx
+    }
+
+    private suspend fun ensureTurnThread() {
+        if (!shared.isOnTurnThread()) {
+            suspendCoroutineUninterceptedOrReturn<Unit> { cont ->
+                shared.enqueue { cont.resume(Unit) }
+                COROUTINE_SUSPENDED
+            }
+        }
+    }
 
     var currentTurn: Long = 0L
     var afterFailure: Boolean = false
@@ -230,17 +274,17 @@ internal class Runtime(val shared: SharedState) {
         }
     }
 
-    internal fun <T> startChild(parentCallId: Long, block: suspend () -> T): Deferred<T> {
+    internal fun <T> startChild(parentCallId: Long, block: suspend () -> T): Task<T> {
         val parentState = callState(parentCallId) ?: throw CallCancelledException()
         if (parentState.cancelled) throw CallCancelledException()
         val rootCallId = rootCallIdOf(parentCallId)
         val childId = nextChildId--
         val childState = CallState(rootCallId)
         childCalls[childId] = childState
-        val deferred = Deferred<T>(this, childState, parentState)
+        val deferred = Task<T>(this, childState, parentState)
         parentState.children.add(deferred)
         val completion = object : Continuation<T> {
-            override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, childId)
+            override val context: CoroutineContext = callContextFor(childId, childState)
             override fun resumeWith(result: Result<T>) {
                 childCalls.remove(childId)
                 childState.cancel()
@@ -266,12 +310,13 @@ internal class Runtime(val shared: SharedState) {
         val state = CallState(Abi.SESSION)
         childCalls[spawnedId] = state
         val completion = object : Continuation<Unit> {
-            override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, spawnedId)
+            override val context: CoroutineContext = callContextFor(spawnedId, state)
             override fun resumeWith(result: Result<Unit>) {
+                val wasCancelled = state.cancelled
                 childCalls.remove(spawnedId)
                 state.cancel()
                 result.onFailure { error ->
-                    if (error !is CallCancelledException) {
+                    if (!wasCancelled && error !is CallCancelledException) {
                         turnFailed = true
                     }
                 }
@@ -295,6 +340,7 @@ internal class Runtime(val shared: SharedState) {
         body: ByteArray?,
         timeout: Http.Timeout = Http.Timeout.Idle,
     ): Http.Reply {
+        ensureTurnThread()
         val rootId = rootCallIdOf(callId)
         val state = callState(callId)
         if (state == null || state.cancelled || (rootId != Abi.SESSION && !calls.containsKey(rootId))) {
@@ -331,6 +377,7 @@ internal class Runtime(val shared: SharedState) {
         length: Int,
         raw: PlatformView,
     ): Kept {
+        ensureTurnThread()
         checkNotCancelled(callId)
         val waiter = Waiter<Kept>()
         val existing = keeping[handle]
@@ -359,7 +406,7 @@ internal class Runtime(val shared: SharedState) {
             else app.call(source, args, tables)
         }
         val completion = object : Continuation<Value> {
-            override val context: CoroutineContext = dispatcher + CallContext(this@Runtime, id)
+            override val context: CoroutineContext = callContextFor(id, state)
             override fun resumeWith(result: Result<Value>) {
                 val removed = calls.remove(id)
                 if (removed == null || removed.cancelled) return

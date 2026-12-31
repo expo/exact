@@ -29,6 +29,17 @@ internal fun popAfterFailureFlag(previous: Boolean) {
     if (previous) currentAfterFailure.set(true) else currentAfterFailure.remove()
 }
 
+internal fun discoverCoroutinesBridge(): CoroutinesBridge? = try {
+    val cls = Class.forName(
+        "exact.app.ExactCoroutinesBridge",
+        true,
+        CoroutinesBridge::class.java.classLoader,
+    )
+    cls.getDeclaredConstructor().newInstance() as? CoroutinesBridge
+} catch (_: Throwable) {
+    null
+}
+
 /**
  * Unified little-endian IBSL v1 byte reader over either a zero-copy JNI direct [ByteBuffer] or an
  * owned [ByteArray].

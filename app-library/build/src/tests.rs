@@ -283,16 +283,11 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("Extra.kt"), "class Extra\n").unwrap();
-    let kt_sib = check_all_sources(dir.path(), &declared).unwrap_err();
-    assert!(
-        kt_sib.contains("app.kt") && kt_sib.contains("Extra.kt"),
-        "{kt_sib}"
-    );
-    fs::remove_file(dir.path().join("Extra.kt")).unwrap();
     assert_eq!(
         check_all_sources(dir.path(), &declared).unwrap(),
         vec![(Language::Kotlin, vec!["greeting".into()])]
     );
+    fs::remove_file(dir.path().join("Extra.kt")).unwrap();
 
     // `c_headers` asks clang (`-MM -MG`), returning existing, missing, and symlinked headers even
     // when app.c has a syntax error, while ignoring commented-out `#include` lines.

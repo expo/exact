@@ -13,7 +13,7 @@ class ConcurrentApp {
 
     suspend fun fanOut(count: Double): String {
         val total = count.toInt()
-        val bodies = coroutineScope {
+        val bodies = taskScope {
             (0 until total).map { i ->
                 val group = if (i < 17) 0 else if (i < 34) 1 else 2
                 val url = "https://api.example.test/fan/$group/$i"

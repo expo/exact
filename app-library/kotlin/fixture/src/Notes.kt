@@ -12,7 +12,7 @@ import exact.app.RawTable
 import exact.app.Value
 import exact.app.awaitAll
 import exact.app.byteLength
-import exact.app.coroutineScope
+import exact.app.taskScope
 import exact.app.getDoubleLE
 import exact.app.getIntLE
 import exact.app.reopen
@@ -132,7 +132,7 @@ class Notes(private val afterFailure: Boolean) : App {
             }
             source == "fanOut" && args.size == 1 && tables.isEmpty() -> {
                 val n = args[0].number?.toInt() ?: throw ExactError.code("E_ARGUMENTS", source)
-                val replies = coroutineScope {
+                val replies = taskScope {
                     (0 until n).map {
                         async { Http.get(NOTES_URL).timeout(2500L).send() }
                     }.awaitAll()

@@ -6,11 +6,11 @@ import exact.app.Http
 import exact.app.Kept
 import exact.app.RawTable
 import exact.app.Value
-import exact.app.async
 import exact.app.byteLength
+import exact.app.fork
 import exact.app.getByte
 import exact.app.thread
-import exact.app.yield
+import exact.app.yieldTurn
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
@@ -125,9 +125,9 @@ internal suspend fun carelessPlatformCall(
         "thread checks" -> {
             val entryThread = Thread.currentThread()
             val helperThread = suspendHelper()
-            yield()
+            yieldTurn()
             val afterYieldThread = Thread.currentThread()
-            val childThread = async { Thread.currentThread() }.await()
+            val childThread = fork { Thread.currentThread() }.await()
             Http.get("https://notes.test/").send()
             val afterHttpThread = Thread.currentThread()
             val workerThread = thread { Thread.currentThread() }

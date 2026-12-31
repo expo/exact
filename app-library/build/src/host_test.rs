@@ -250,6 +250,14 @@ fn compute_stamp(
     } else if lang == Language::Blood {
         let cfg = code_config::load(app, "blood", target)?;
         content.extend(cfg.watch);
+    } else if lang == Language::Kotlin {
+        let cfg = crate::kotlin_maven::load_kotlin_config(app, target)?;
+        content.extend(crate::kotlin::collect_kotlin_sources(app, source, &cfg)?);
+        content.extend(cfg.watch);
+        let lock = app.join(crate::kotlin_maven::LOCK_FILE);
+        if lock.is_file() {
+            content.push(lock);
+        }
     }
     let mut meta: Vec<PathBuf> = deps.to_vec();
     let abi_h = root.join("app-library/abi/include/exact_library.h");

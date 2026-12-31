@@ -29,6 +29,9 @@ mod direct_zig;
 mod host_test;
 pub mod ir;
 mod kotlin;
+#[cfg(test)]
+mod kotlin_android_tests;
+mod kotlin_maven;
 mod laser;
 pub mod rust_naming;
 mod swift;
@@ -734,12 +737,8 @@ pub fn check_all_sources(
     }
     for (lang, _) in &langs {
         let file = lang.file_name();
-        if matches!(lang, Language::Swift | Language::Kotlin) {
-            let ext = if *lang == Language::Swift {
-                "swift"
-            } else {
-                "kt"
-            };
+        if *lang == Language::Swift {
+            let ext = "swift";
             if let Ok(entries) = fs::read_dir(app) {
                 let mut extras: Vec<String> = entries
                     .flatten()
@@ -1274,7 +1273,7 @@ impl Package<'_> {
                     }
                 }
                 Language::Kotlin => {
-                    self.check_kotlin(&source)?;
+                    self.check_kotlin(&source, release)?;
                 }
             }
         }

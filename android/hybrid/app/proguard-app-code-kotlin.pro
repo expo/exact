@@ -16,3 +16,6 @@
 -keep class ExactDirectBridge {
     public static *;
 }
+-keep class exact.app.ExactCoroutinesBridge {
+    public <init>();
+}

@@ -47,6 +47,8 @@ internal fun popAfterFailureFlag(previous: Boolean) {
     currentAfterFailureFlagValue = previous
 }
 
+internal fun discoverCoroutinesBridge(): CoroutinesBridge? = null
+
 /**
  * Unified little-endian IBSL v1 byte reader over either a Kotlin [ByteArray] or zero-copy Wasm
  * linear memory (`linearBase != 0`).
