@@ -20,17 +20,24 @@
                            TaskSleep TaskClock TaskLifeState TaskLifeNext
                            TaskLifeSubscribe TaskLifeSubNext TaskLifeUnsubscribe
                            TaskLifeBegin TaskLifeEnd
-                           TaskSecret TaskFile TaskFileWatchNext TaskFileWatchStop TaskBg))
+                           TaskSecret TaskFile TaskFileWatchNext TaskFileWatchStop TaskBg
+                           TaskPkgCall TaskPkgSubscribe TaskPkgSubNext TaskPkgUnsubscribe
+                           TaskPlatformMain TaskPlatformMainInfo
+                           TaskStreamOpen TaskStreamSend TaskStreamSendBytes TaskStreamEnd TaskStreamKeepOpen
+                           TaskRefresh))
   (import exact_rt :only (Rt WorkRec make-WorkRec
                           Cont KCall KBind KCatch KScopeFinish KJoinBranch KRaceBranch KSeq KDone
                           RunItem RunTask RunOk RunErr RunJoinLaunch RunRaceSecond RunSeq
                           CallInfo-source CallInfo-encode-fn CallInfo-is-table CallInfo-temp-slabs
+                          CallInfo-with-temp-slabs
+                          ScreenStreamSt-keep-open ScreenStreamSt-ended
                           JoinState make-JoinState JoinState-parent-scope JoinState-join-scope
                           JoinState-ks JoinState-rem JoinState-total JoinState-results
                           RaceState make-RaceState RaceState-parent-scope RaceState-race-scope RaceState-ks
                           Rt-after-failure Rt-user-app Rt-clock Rt-life-state
-                          Rt-calls Rt-joins Rt-races Rt-runq
-                          Rt-with-user-app Rt-with-calls Rt-with-joins Rt-with-races Rt-with-runq
+                          Rt-calls Rt-joins Rt-races Rt-screen-streams Rt-runq
+                          Rt-with-user-app Rt-with-calls Rt-with-joins Rt-with-races
+                          Rt-with-screen-streams Rt-with-runq
                           alloc-id push-work push-simple-work enqueue-item
                           scope-alive? rt-scope-call-id scope-new scope-finish scope-cancel
                           free-slab-list))
@@ -43,7 +50,12 @@
                            start-life-next start-life-subscribe start-life-sub-next
                            start-life-unsubscribe start-life-begin start-life-end
                            start-svc-view-op start-bg-op
-                           start-file-watch-next start-file-watch-stop))
+                           start-file-watch-next start-file-watch-stop
+                           start-pkg-call start-pkg-subscribe start-pkg-sub-next start-pkg-unsubscribe
+                           start-platform-main start-platform-main-info
+                           start-stream-open start-stream-send start-stream-send-bytes
+                           start-stream-end start-stream-keep-open
+                           start-refresh))
 
   ;; --- Top-level call completion ---
   (def finish-call-ok ((rt Rt) (call-id i64) (scope-id i64) (val any)) -> Rt (!ffi !dyn)
@@ -52,35 +64,50 @@
       (let ((ci (map-get (Rt-calls rt) call-id)))
         (if (null ci)
           rt
-          (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
-                 (rt0 (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
-                 (rt1 (scope-finish rt0 scope-id 0)))
-            (if (CallInfo-is-table ci)
-              (let* ((tbl val)
-                     (k (Table-kind tbl)))
-                (if (= k 1)
-                  (let* ((sh (Table-slab-h tbl))
-                         (p (Table-ptr tbl))
-                         (n (Table-len tbl))
-                         (sb0 (strbuf-new 32))
+          (let ((ss (map-get (Rt-screen-streams rt) call-id)))
+            (if (not (null ss))
+              ;; Stream call: never emit WORK_ANSWER; auto-end unless ended or kept open.
+              (let ((_ (free-slab-list (CallInfo-temp-slabs ci))))
+                (if (and (ScreenStreamSt-keep-open ss) (not (ScreenStreamSt-ended ss)))
+                  (let* ((rt0 (Rt-with-calls rt (map-put (Rt-calls rt) call-id (CallInfo-with-temp-slabs ci nil)))))
+                    (scope-finish rt0 scope-id 0))
+                  (let* ((rt0 (Rt-with-screen-streams
+                                (Rt-with-calls rt (map-del (Rt-calls rt) call-id))
+                                (map-del (Rt-screen-streams rt) call-id)))
+                         (rt1 (scope-finish rt0 scope-id 0)))
+                    (if (ScreenStreamSt-ended ss)
+                      rt1
+                      (let ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_STREAM_END))) (f64 call-id))))
+                        (push-simple-work rt1 (strbuf-to-str sb)))))))
+              (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
+                     (rt0 (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
+                     (rt1 (scope-finish rt0 scope-id 0)))
+                (if (CallInfo-is-table ci)
+                  (let* ((tbl val)
+                         (k (Table-kind tbl)))
+                    (if (= k 1)
+                      (let* ((sh (Table-slab-h tbl))
+                             (p (Table-ptr tbl))
+                             (n (Table-len tbl))
+                             (sb0 (strbuf-new 32))
+                             (sb1 (pv-w-list sb0 3))
+                             (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER_VIEW))))
+                             (sb3 (pv-w-num sb2 (f64 call-id))))
+                        (push-work rt1 (make-WorkRec (strbuf-to-str sb3) "" 2 "" sh p n call-id (CallInfo-source ci) nil)))
+                      (let* ((eh (Table-exact-h tbl))
+                             (sb0 (strbuf-new 32))
+                             (sb1 (pv-w-list sb0 3))
+                             (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER_HANDLE))))
+                             (sb3 (pv-w-num sb2 (f64 call-id)))
+                             (sb4 (pv-w-num sb3 (f64 eh))))
+                        (push-simple-work rt1 (strbuf-to-str sb4)))))
+                  (let* ((enc-fn (CallInfo-encode-fn ci))
+                         (sb0 (strbuf-new 64))
                          (sb1 (pv-w-list sb0 3))
-                         (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER_VIEW))))
-                         (sb3 (pv-w-num sb2 (f64 call-id))))
-                    (push-work rt1 (make-WorkRec (strbuf-to-str sb3) "" 2 "" sh p n call-id (CallInfo-source ci))))
-                  (let* ((eh (Table-exact-h tbl))
-                         (sb0 (strbuf-new 32))
-                         (sb1 (pv-w-list sb0 3))
-                         (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER_HANDLE))))
+                         (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER))))
                          (sb3 (pv-w-num sb2 (f64 call-id)))
-                         (sb4 (pv-w-num sb3 (f64 eh))))
-                    (push-simple-work rt1 (strbuf-to-str sb4)))))
-              (let* ((enc-fn (CallInfo-encode-fn ci))
-                     (sb0 (strbuf-new 64))
-                     (sb1 (pv-w-list sb0 3))
-                     (sb2 (pv-w-num sb1 (f64 (WORK_ANSWER))))
-                     (sb3 (pv-w-num sb2 (f64 call-id)))
-                     (sb4 (enc-fn sb3 val)))
-                (push-simple-work rt1 (strbuf-to-str sb4)))))))))
+                         (sb4 (enc-fn sb3 val)))
+                    (push-simple-work rt1 (strbuf-to-str sb4)))))))))))
 
   (def finish-call-fail ((rt Rt) (call-id i64) (scope-id i64) (code str) (msg str)) -> Rt !ffi
     (if (= call-id 0)
@@ -89,7 +116,9 @@
         (if (null ci)
           rt
           (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
-                 (rt0 (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
+                 (rt0 (Rt-with-screen-streams
+                        (Rt-with-calls rt (map-del (Rt-calls rt) call-id))
+                        (map-del (Rt-screen-streams rt) call-id)))
                  (rt1 (scope-finish rt0 scope-id 0))
                  (sb0 (strbuf-new 64))
                  (sb1 (pv-w-list sb0 4))
@@ -313,7 +342,31 @@
         ((TaskFileWatchStop watch-id)
          (start-file-watch-stop rt scope-id watch-id ks))
         ((TaskBg action tid extra)
-         (start-bg-op rt scope-id action tid extra ks)))))
+         (start-bg-op rt scope-id action tid extra ks))
+        ((TaskPkgCall pkg op args views)
+         (start-pkg-call rt scope-id pkg op args views ks))
+        ((TaskPkgSubscribe pkg ev args views)
+         (start-pkg-subscribe rt scope-id pkg ev args views ks))
+        ((TaskPkgSubNext sub-id)
+         (start-pkg-sub-next rt scope-id sub-id ks))
+        ((TaskPkgUnsubscribe sub-id)
+         (start-pkg-unsubscribe rt scope-id sub-id ks))
+        ((TaskPlatformMain handler arg)
+         (start-platform-main rt scope-id handler arg ks))
+        ((TaskPlatformMainInfo)
+         (start-platform-main-info rt scope-id ks))
+        ((TaskStreamOpen kind cap)
+         (start-stream-open rt scope-id kind cap ks))
+        ((TaskStreamSend val)
+         (start-stream-send rt scope-id val ks))
+        ((TaskStreamSendBytes data)
+         (start-stream-send-bytes rt scope-id data ks))
+        ((TaskStreamEnd)
+         (start-stream-end rt scope-id ks))
+        ((TaskStreamKeepOpen)
+         (start-stream-keep-open rt scope-id ks))
+        ((TaskRefresh names)
+         (start-refresh rt scope-id names ks)))))
 
   ;; --- Non-recursive single dispatch step ---
   (def- step-one ((rt Rt) (item RunItem)) -> Rt (!ffi !dyn)

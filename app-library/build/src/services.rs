@@ -278,7 +278,7 @@ pub(crate) fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
-fn strip_alien_comments_and_strings(source: &str) -> String {
+pub(crate) fn strip_alien_comments_and_strings(source: &str) -> String {
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut i = 0;
@@ -311,7 +311,7 @@ fn strip_alien_comments_and_strings(source: &str) -> String {
     out
 }
 
-fn collect_alien_sources(app: &Path, out: &mut String) {
+pub(crate) fn collect_alien_sources(app: &Path, out: &mut String) {
     let Ok(entries) = fs::read_dir(app) else {
         return;
     };
@@ -481,6 +481,9 @@ fn uses_background_transfer_code(code: &str) -> bool {
             "(transfer-status",
             "(transfer-forget",
             "(transfer-wait",
+            "(transfer-subscribe",
+            "(transfer-sub-next",
+            "(transfer-unsubscribe",
             "(transfer-call",
         ],
     )
@@ -572,6 +575,9 @@ fn uses_life_code(code: &str) -> bool {
             "LIFE_END_TASK",
             "(life-state",
             "(life-next",
+            "(life-subscribe",
+            "(life-sub-next",
+            "(life-unsubscribe",
             "(life-begin-task",
             "(life-end-task",
         ],
@@ -620,6 +626,7 @@ fn uses_files_code(code: &str) -> bool {
             "(file-dirs",
             "(file-asset",
             "(file-private-",
+            "(file-watch-",
             "(file-call",
         ],
     )
@@ -661,6 +668,8 @@ fn uses_packages_code(code: &str) -> bool {
             "exact_package_subscribe(",
             "EXACT_PACKAGE_CALL",
             "EXACT_PACKAGE_SUBSCRIBE",
+            "(import exact_packages",
+            "(pkg-",
         ],
     )
 }
@@ -675,6 +684,8 @@ fn uses_platform_code(code: &str) -> bool {
             "EXACT_PLATFORM_MAIN",
             "Platform.mainThread",
             "WORK_PLATFORM_MAIN",
+            "(platform-main",
+            "(def exact-main",
         ],
     )
 }
@@ -690,6 +701,11 @@ fn uses_streams_code(code: &str) -> bool {
             "exact_stream_emit",
             "EXACT_STREAM_OPEN",
             "EXACT_STREAM_EMIT",
+            "(stream-open-",
+            "(stream-send",
+            "(stream-end",
+            "(stream-keep-open",
+            "-stream-send",
         ],
     )
 }
@@ -711,6 +727,9 @@ fn uses_refresh_code(code: &str) -> bool {
             "exact_refresh_all(",
             "exact_refresh_many(",
             "EXACT_REFRESH",
+            "(refresh ",
+            "(refresh-many",
+            "(refresh-all",
         ],
     )
 }

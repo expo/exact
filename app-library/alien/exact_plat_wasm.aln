@@ -8,7 +8,10 @@
           plat-buf-alloc plat-buf-realloc plat-buf-free
           plat-slab-alloc plat-slab-ptr plat-slab-len plat-slab-retain
           plat-slab-release
-          plat-memcpy-big plat-read-view-into plat-read-view-str)
+          plat-memcpy-big plat-read-view-into plat-read-view-str
+          plat-main-ctx-new plat-main-closure-bytes plat-main-ctx-kind
+          plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release
+          plat-main-ctx-cancel plat-main-write-res)
 
   (extern-c wasm-read "read" ((handle u64) (from u32) (len u32) (into c-ptr)) -> i32)
 
@@ -114,4 +117,21 @@
                 (let ((s (if (= rc 0) (ffi-read-str tmp len) "")))
                   (ffi-free-buf tmp len)
                   s))))
-          "")))))
+          ""))))
+
+  (def plat-main-ctx-new ((handler-idx i64) (arg str)) -> int !ffi
+    (let ((_ handler-idx) (__ arg)) 0))
+  (def plat-main-closure-bytes ((ctx int)) -> str !ffi
+    (let ((_ ctx)) ""))
+  (def plat-main-ctx-kind ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) 6))
+  (def plat-main-ctx-rc ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) -1))
+  (def plat-main-ctx-res-str ((ctx int)) -> str !ffi
+    (let ((_ ctx)) ""))
+  (def plat-main-ctx-release ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) 0))
+  (def plat-main-ctx-cancel ((ctx int)) -> i64 !ffi
+    (let ((_ ctx)) 0))
+  (def plat-main-write-res ((ctx int) (s str)) -> i64 !ffi
+    (let ((_ ctx) (__ s)) -1)))

@@ -107,7 +107,7 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
             let rname = &rtbl.name;
             let _ = writeln!(
                 entry_body,
-                "{ind}(list (task-bind {call_expr} (lambda (__rt) (task-ok ({rname}Table-raw __rt)))) (lambda (__sb __v) __sb) t {tslabs_expr})"
+                "{ind}(list (task-bind {call_expr} (lambda (__rt) (task-ok (if (null __rt) nil ({rname}Table-raw __rt))))) (lambda (__sb __v) __sb) t {tslabs_expr})"
             );
         } else if let Some(ret_ty) = &s.ret {
             let w_expr = pv_write_expr(ret_ty, "__sb", "__v", &mut entry_helpers, &mut seq, "");
@@ -155,6 +155,41 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
     }
     out.push_str("      (t (cons 'err (cat \"unknown source: \" __src))))))\n\n");
 
+    // Platform main-thread handler lookup + native entry dispatcher.
+    out.push_str("(def- exact-main-lookup ((__name str)) -> i64\n  (cond\n");
+    for (mi, m) in hooks.main_handlers.iter().enumerate() {
+        let _ = writeln!(out, "    ((equal __name {}) {mi})", alien_str(m));
+    }
+    out.push_str("    (t -1)))\n\n");
+
+    if !is_wasm {
+        out.push_str(
+            "(def entry-main ((__idx i64) (__hptr int) (__aptr int) (__alen int) (__ctx int)) -> i64 (!ffi !dyn)\n",
+        );
+        if hooks.main_handlers.is_empty() {
+            out.push_str(
+                "  (let ((_ __idx) (__ __hptr) (___ __aptr) (____ __alen) (_____ __ctx)) -1))\n\n",
+            );
+        } else {
+            out.push_str(
+                "  (let* ((__p (rt-read-platform-handles __hptr))\n\
+                 \x20        (__arg (if (or (= __aptr 0) (<= __alen 0)) \"\" (ffi-read-str __aptr __alen)))\n\
+                 \x20        (__res (cond\n",
+            );
+            for (mi, m) in hooks.main_handlers.iter().enumerate() {
+                let fn_sym = resolve_alien_fn_name(m, hooks);
+                let _ = writeln!(
+                    out,
+                    "                 ((= __idx {mi}) (user/{fn_sym} __p __arg))"
+                );
+            }
+            out.push_str(
+                "                 (t (error \"unknown exact-main handler\")))))\n\
+                 \x20   (plat-main-write-res __ctx __res)))\n\n",
+            );
+        }
+    }
+
     // Lifecycle functions.
     let init_expr = if hooks.has_app_init {
         "(user/app-init)"
@@ -164,7 +199,7 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
     let _ = writeln!(
         out,
         "(def entry-open ((__host int)) -> int (!ffi !dyn)\n\
-         \x20 (rt-open __host {init_expr} exact-dispatch))\n\n\
+         \x20 (rt-open __host {init_expr} exact-dispatch exact-main-lookup))\n\n\
          (def entry-turn ((__app int) (__ev int) (__wk int)) -> i64 (!ffi !dyn)\n\
          \x20 (rt-turn __app __ev __wk))\n\n\
          (def entry-release ((__app int)) -> i64 !ffi\n\
@@ -245,7 +280,8 @@ pub(crate) fn render_entry_aln(ir: &AppIr, hooks: &AlienHooks, is_wasm: bool) ->
             "(export-c \"exact_alien_entry_open\" entry-open ((host c-ptr)) -> c-ptr)\n\
              (export-c \"exact_alien_entry_turn\" entry-turn ((app c-ptr) (ev c-ptr) (wk c-ptr)) -> i32 :on-error -1)\n\
              (export-c \"exact_alien_entry_release\" entry-release ((app c-ptr)) -> void)\n\
-             (export-c \"exact_alien_entry_close\" entry-close ((app c-ptr)) -> void)\n",
+             (export-c \"exact_alien_entry_close\" entry-close ((app c-ptr)) -> void)\n\
+             (export-c \"exact_alien_entry_main\" entry-main ((idx i32) (handles c-ptr) (arg c-ptr) (len u64) (ctx c-ptr)) -> i32 :on-error -1)\n",
         );
         for (fi, f) in ir.direct_functions.iter().enumerate() {
             let _ = writeln!(

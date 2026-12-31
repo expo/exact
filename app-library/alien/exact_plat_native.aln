@@ -7,7 +7,10 @@
           plat-buf-alloc plat-buf-realloc plat-buf-free
           plat-slab-alloc plat-slab-ptr plat-slab-len plat-slab-retain
           plat-slab-release
-          plat-memcpy-big plat-read-view-into plat-read-view-str)
+          plat-memcpy-big plat-read-view-into plat-read-view-str
+          plat-main-ctx-new plat-main-closure-bytes plat-main-ctx-kind
+          plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release
+          plat-main-ctx-cancel plat-main-write-res)
 
   (extern-c c-slab-alloc "exact_alien_slab_alloc" ((n u64)) -> u64)
   (extern-c c-slab-ptr "exact_alien_slab_ptr" ((h u64)) -> c-ptr)
@@ -17,6 +20,16 @@
   (extern-c c-raw-alloc "exact_alien_raw_alloc" ((n u64)) -> c-ptr)
   (extern-c c-raw-realloc "exact_alien_raw_realloc" ((p c-ptr) (n u64)) -> c-ptr)
   (extern-c c-raw-free "exact_alien_raw_free" ((p c-ptr)) -> void)
+  (extern-c c-main-ctx-new "exact_alien_main_ctx_new" ((idx i32) (arg c-ptr) (len u64)) -> c-ptr)
+  (extern-c c-main-closure-size "exact_alien_main_closure_size" () -> u64)
+  (extern-c c-main-closure-fill "exact_alien_main_closure_fill" ((dst c-ptr) (ctx c-ptr)) -> void)
+  (extern-c c-main-ctx-kind "exact_alien_main_ctx_kind" ((ctx c-ptr)) -> u32)
+  (extern-c c-main-ctx-rc "exact_alien_main_ctx_rc" ((ctx c-ptr)) -> i32)
+  (extern-c c-main-ctx-res-ptr "exact_alien_main_ctx_res_ptr" ((ctx c-ptr)) -> c-ptr)
+  (extern-c c-main-ctx-res-len "exact_alien_main_ctx_res_len" ((ctx c-ptr)) -> u64)
+  (extern-c c-main-ctx-release "exact_alien_main_ctx_release" ((ctx c-ptr)) -> void)
+  (extern-c c-main-ctx-cancel "exact_alien_main_ctx_cancel" ((ctx c-ptr)) -> void)
+  (extern-c c-main-write-res "exact_alien_main_write_res" ((ctx c-ptr) (ptr c-ptr) (len u64)) -> i32)
 
   (def plat-is-wasm () -> bool nil)
   (def plat-ptr-size () -> i64 8)
@@ -92,4 +105,62 @@
     (let ((_ handle))
       (if (or (<= len 0) (= ptr 0))
         ""
-        (ffi-read-str ptr len)))))
+        (ffi-read-str ptr len))))
+
+  (def plat-main-ctx-new ((handler-idx i64) (arg str)) -> int !ffi
+    (let ((n (len arg)))
+      (if (= n 0)
+        (c-main-ctx-new handler-idx 0 0)
+        (let ((tmp (c-raw-alloc n)))
+          (if (= tmp 0)
+            0
+            (progn
+              (ffi-write-bytes tmp n arg)
+              (let ((ctx (c-main-ctx-new handler-idx tmp n)))
+                (c-raw-free tmp)
+                ctx)))))))
+
+  (def plat-main-closure-bytes ((ctx int)) -> str !ffi
+    (let* ((sz (c-main-closure-size))
+           (tmp (c-raw-alloc sz)))
+      (if (= tmp 0)
+        ""
+        (progn
+          (c-main-closure-fill tmp ctx)
+          (let ((s (ffi-read-str tmp sz)))
+            (c-raw-free tmp)
+            s)))))
+
+  (def plat-main-ctx-kind ((ctx int)) -> i64 !ffi
+    (c-main-ctx-kind ctx))
+
+  (def plat-main-ctx-rc ((ctx int)) -> i64 !ffi
+    (c-main-ctx-rc ctx))
+
+  (def plat-main-ctx-res-str ((ctx int)) -> str !ffi
+    (let ((p (c-main-ctx-res-ptr ctx))
+          (n (c-main-ctx-res-len ctx)))
+      (if (or (= p 0) (<= n 0))
+        ""
+        (ffi-read-str p n))))
+
+  (def plat-main-ctx-release ((ctx int)) -> i64 !ffi
+    (if (not (= ctx 0)) (c-main-ctx-release ctx) nil)
+    0)
+
+  (def plat-main-ctx-cancel ((ctx int)) -> i64 !ffi
+    (if (not (= ctx 0)) (c-main-ctx-cancel ctx) nil)
+    0)
+
+  (def plat-main-write-res ((ctx int) (s str)) -> i64 !ffi
+    (let ((n (len s)))
+      (if (= n 0)
+        (c-main-write-res ctx 0 0)
+        (let ((tmp (c-raw-alloc n)))
+          (if (= tmp 0)
+            -1
+            (progn
+              (ffi-write-bytes tmp n s)
+              (let ((rc (c-main-write-res ctx tmp n)))
+                (c-raw-free tmp)
+                rc))))))))

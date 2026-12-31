@@ -41,6 +41,9 @@ extern void *exact_alien_entry_open(const void *host);
 extern int32_t exact_alien_entry_turn(void *app, const void *events, void *work);
 extern void exact_alien_entry_release(void *app);
 extern void exact_alien_entry_close(void *app);
+extern int32_t exact_alien_entry_main(
+    int32_t handler_idx, const void *handles, const void *arg_ptr, uint64_t arg_len, void *ctx_ptr
+);
 
 #define EXACT_ALIEN_SLAB_MAGIC_ 0x4541534Cu
 
@@ -143,6 +146,132 @@ EXACT_ALIEN_HIDDEN_ void *exact_alien_raw_realloc(void *ptr, uint64_t byte_len) 
 
 EXACT_ALIEN_HIDDEN_ void exact_alien_raw_free(void *ptr) {
     free(ptr);
+}
+
+/* --- Platform main-thread closure bridge (LLP 1279 step 5c) ---
+ * Never passes GC-heap pointers across threads: copies UTF-8 arg/result bytes through raw
+ * C allocations owned by an atomic-refcounted context (refs=2: Exact closure + Alien waiter). */
+typedef struct {
+    exact_alien_atomic_u32_ refs;
+    exact_alien_atomic_u32_ cancelled;
+    int32_t handler_idx;
+    uint32_t platform_kind;
+    int32_t rc;
+    char *arg_bytes;
+    uint64_t arg_len;
+    char *res_bytes;
+    uint64_t res_len;
+} exact_alien_main_ctx_;
+
+EXACT_ALIEN_HIDDEN_ void exact_alien_main_ctx_release(void *raw) {
+    if (!raw) return;
+    exact_alien_main_ctx_ *c = (exact_alien_main_ctx_ *)raw;
+    if (exact_alien_rc_dec_(&c->refs) == 1u) {
+        free(c->arg_bytes);
+        free(c->res_bytes);
+        free(c);
+    }
+}
+
+EXACT_ALIEN_HIDDEN_ void exact_alien_main_ctx_cancel(void *raw) {
+    if (!raw) return;
+    exact_alien_main_ctx_ *c = (exact_alien_main_ctx_ *)raw;
+    atomic_store_explicit(&c->cancelled, 1u, memory_order_release);
+    exact_alien_main_ctx_release(c);
+}
+
+EXACT_ALIEN_HIDDEN_ int32_t exact_alien_main_write_res(void *raw, const void *ptr, uint64_t len) {
+    if (!raw) return -1;
+    exact_alien_main_ctx_ *c = (exact_alien_main_ctx_ *)raw;
+    free(c->res_bytes);
+    c->res_bytes = NULL;
+    c->res_len = 0u;
+    if (len > 0u) {
+        size_t sz = (size_t)len;
+        if ((uint64_t)sz != len) return -1;
+        c->res_bytes = (char *)malloc(sz);
+        if (!c->res_bytes) return -1;
+        memcpy(c->res_bytes, ptr, sz);
+        c->res_len = len;
+    }
+    return 0;
+}
+
+static void exact_alien_main_run_(void *user_data, const exact_platform_handles *handles) {
+    exact_alien_main_ctx_ *c = (exact_alien_main_ctx_ *)user_data;
+    if (!c) return;
+    if (atomic_load_explicit(&c->cancelled, memory_order_acquire) != 0u) {
+        exact_alien_main_ctx_release(c);
+        return;
+    }
+    c->platform_kind = handles ? handles->platform_kind : 0u;
+    if (c->handler_idx >= 0) {
+        if (exact_alien_alien_lib_init() != 0) {
+            c->rc = EXACT_ALIEN_ERR_PANIC;
+        } else {
+            int32_t rc = exact_alien_entry_main(
+                c->handler_idx, handles, c->arg_bytes, c->arg_len, c);
+            if (rc != 0 || exact_alien_alien_last_error() != NULL) {
+                c->rc = rc != 0 ? rc : EXACT_ALIEN_ERR_PANIC;
+            } else {
+                c->rc = 0;
+            }
+        }
+    } else {
+        c->rc = 0;
+    }
+    exact_alien_main_ctx_release(c);
+}
+
+static void exact_alien_main_drop_(void *user_data) {
+    exact_alien_main_ctx_release(user_data);
+}
+
+EXACT_ALIEN_HIDDEN_ void *exact_alien_main_ctx_new(
+    int32_t handler_idx, const void *arg_ptr, uint64_t arg_len
+) {
+    exact_alien_main_ctx_ *c = (exact_alien_main_ctx_ *)calloc(1u, sizeof(exact_alien_main_ctx_));
+    if (!c) return NULL;
+    exact_alien_rc_init_(&c->refs, 2u);
+    exact_alien_rc_init_(&c->cancelled, 0u);
+    c->handler_idx = handler_idx;
+    if (arg_len > 0u && arg_ptr) {
+        size_t sz = (size_t)arg_len;
+        if ((uint64_t)sz != arg_len) { free(c); return NULL; }
+        c->arg_bytes = (char *)malloc(sz);
+        if (!c->arg_bytes) { free(c); return NULL; }
+        memcpy(c->arg_bytes, arg_ptr, sz);
+        c->arg_len = arg_len;
+    }
+    return c;
+}
+
+EXACT_ALIEN_HIDDEN_ uint64_t exact_alien_main_closure_size(void) {
+    return (uint64_t)sizeof(exact_main_closure);
+}
+
+EXACT_ALIEN_HIDDEN_ void exact_alien_main_closure_fill(void *dst, void *ctx_ptr) {
+    exact_main_closure cl;
+    cl.run = exact_alien_main_run_;
+    cl.drop_ctx = exact_alien_main_drop_;
+    cl.user_data = ctx_ptr;
+    memcpy(dst, &cl, sizeof(cl));
+}
+
+EXACT_ALIEN_HIDDEN_ uint32_t exact_alien_main_ctx_kind(void *raw) {
+    return raw ? ((exact_alien_main_ctx_ *)raw)->platform_kind : 0u;
+}
+
+EXACT_ALIEN_HIDDEN_ int32_t exact_alien_main_ctx_rc(void *raw) {
+    return raw ? ((exact_alien_main_ctx_ *)raw)->rc : -1;
+}
+
+EXACT_ALIEN_HIDDEN_ const void *exact_alien_main_ctx_res_ptr(void *raw) {
+    return raw ? ((exact_alien_main_ctx_ *)raw)->res_bytes : NULL;
+}
+
+EXACT_ALIEN_HIDDEN_ uint64_t exact_alien_main_ctx_res_len(void *raw) {
+    return raw ? ((exact_alien_main_ctx_ *)raw)->res_len : 0u;
 }
 
 static void *exact_alien_open_(const exact_host *host) {

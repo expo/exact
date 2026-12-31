@@ -56,6 +56,19 @@
     TRANSFER_CANCEL TRANSFER_STATUS TRANSFER_FORGET
     TRANSFER_EVENT_PROGRESS TRANSFER_EVENT_COMPLETED
     TRANSFER_EVENT_FAILED TRANSFER_EVENT_CANCELLED
+    ;; Device packages, Platform handles, Streams to screen, Refresh (Step 5c)
+    PKG_EVENT_ITEM PKG_EVENT_END PKG_EVENT_ERROR
+    PkgReply make-PkgReply PkgReply-ok PkgReply-value PkgReply-views PkgReply-code PkgReply-message
+    PkgEvent make-PkgEvent PkgEvent-kind PkgEvent-value PkgEvent-views PkgEvent-code PkgEvent-message
+    PLATFORM_HOSTLESS PLATFORM_IOS PLATFORM_MACOS PLATFORM_ANDROID
+    PLATFORM_WINDOWS PLATFORM_LINUX PLATFORM_WEB PLATFORM_WATCHOS
+    PlatformHandles make-PlatformHandles PlatformHandles-kind
+    PlatformHandles-java-vm PlatformHandles-class-loader
+    PlatformHandles-android-application PlatformHandles-android-activity
+    PlatformHandles-ios-window-scene PlatformHandles-ios-window PlatformHandles-ios-view-controller
+    PlatformHandles-macos-window PlatformHandles-windows-hwnd PlatformHandles-linux-gtk-window
+    platform-kind-name
+    STREAM_LATEST STREAM_EVERY
     ;; Cooperative Task ADT & combinators
     Task TaskOk TaskFail TaskBind TaskCatch TaskJoinAll TaskRace TaskSpawn
     TaskOnDrop TaskGetState TaskSetState TaskAfterFailure TaskReopen
@@ -67,6 +80,10 @@
     TaskSleep TaskClock TaskLifeState TaskLifeNext TaskLifeSubscribe TaskLifeSubNext TaskLifeUnsubscribe
     TaskLifeBegin TaskLifeEnd
     TaskSecret TaskFile TaskFileWatchNext TaskFileWatchStop TaskBg
+    TaskPkgCall TaskPkgSubscribe TaskPkgSubNext TaskPkgUnsubscribe
+    TaskPlatformMain TaskPlatformMainInfo
+    TaskStreamOpen TaskStreamSend TaskStreamSendBytes TaskStreamEnd TaskStreamKeepOpen
+    TaskRefresh
     task-ok task-fail task-bind task-catch task-join task-join-all task-race task-spawn
     task-on-drop state-get state-set state-update after-failure reopen
     table-keep table-release
@@ -84,6 +101,10 @@
     file-private-remove file-private-list
     file-watch-start file-watch-start-recursive file-watch-next file-watch-stop
     bg-call bg-availability bg-register bg-request bg-unregister
+    pkg-call pkg-subscribe pkg-sub-next pkg-unsubscribe
+    platform-main platform-main-info
+    stream-open-latest stream-open-every stream-send stream-send-bytes stream-end stream-keep-open
+    refresh refresh-many refresh-all
     ;; Macros & stack-safe string/number/list helpers
     task-do str-trim str-lower str-repeat f64-int-str f64<= f64>=
     list-length list-map list-rev list-rev-append list-append)
@@ -140,6 +161,19 @@
   (def TRANSFER_EVENT_COMPLETED () -> i64 (abi/TRANSFER_EVENT_COMPLETED))
   (def TRANSFER_EVENT_FAILED () -> i64 (abi/TRANSFER_EVENT_FAILED))
   (def TRANSFER_EVENT_CANCELLED () -> i64 (abi/TRANSFER_EVENT_CANCELLED))
+  (def PKG_EVENT_ITEM () -> i64 (abi/PKG_EVENT_ITEM))
+  (def PKG_EVENT_END () -> i64 (abi/PKG_EVENT_END))
+  (def PKG_EVENT_ERROR () -> i64 (abi/PKG_EVENT_ERROR))
+  (def PLATFORM_HOSTLESS () -> i64 (abi/PLATFORM_HOSTLESS))
+  (def PLATFORM_IOS () -> i64 (abi/PLATFORM_IOS))
+  (def PLATFORM_MACOS () -> i64 (abi/PLATFORM_MACOS))
+  (def PLATFORM_ANDROID () -> i64 (abi/PLATFORM_ANDROID))
+  (def PLATFORM_WINDOWS () -> i64 (abi/PLATFORM_WINDOWS))
+  (def PLATFORM_LINUX () -> i64 (abi/PLATFORM_LINUX))
+  (def PLATFORM_WEB () -> i64 (abi/PLATFORM_WEB))
+  (def PLATFORM_WATCHOS () -> i64 (abi/PLATFORM_WATCHOS))
+  (def STREAM_LATEST () -> i64 (abi/STREAM_LATEST))
+  (def STREAM_EVERY () -> i64 (abi/STREAM_EVERY))
 
   ;; Constant-stack list utilities re-exported from `exact_pv`.
   (def (list-rev-append a) ((rev (list a)) (tail (list a))) -> (list a) (pv/pv-list-rev-append rev tail))
@@ -357,6 +391,45 @@
     (status i64)
     (error str))
 
+  (struct PkgReply
+    (ok bool)
+    (value pv/PvVal)
+    (views (list str))
+    (code str)
+    (message str))
+
+  (struct PkgEvent
+    (kind i64)
+    (value pv/PvVal)
+    (views (list str))
+    (code str)
+    (message str))
+
+  (struct PlatformHandles
+    (kind i64)
+    (java-vm int)
+    (class-loader int)
+    (android-application int)
+    (android-activity int)
+    (ios-window-scene int)
+    (ios-window int)
+    (ios-view-controller int)
+    (macos-window int)
+    (windows-hwnd int)
+    (linux-gtk-window int))
+
+  (def platform-kind-name ((kind i64)) -> str
+    (cond
+      ((= kind (PLATFORM_HOSTLESS)) "hostless")
+      ((= kind (PLATFORM_IOS)) "ios")
+      ((= kind (PLATFORM_MACOS)) "macos")
+      ((= kind (PLATFORM_ANDROID)) "android")
+      ((= kind (PLATFORM_WINDOWS)) "windows")
+      ((= kind (PLATFORM_LINUX)) "linux")
+      ((= kind (PLATFORM_WEB)) "web")
+      ((= kind (PLATFORM_WATCHOS)) "watchos")
+      (t "unknown")))
+
   ;; --- Single-threaded cooperative Task ADT ---
   (data Task
     (TaskOk (val any))
@@ -401,7 +474,19 @@
     (TaskFile (action i64) (arg str) (data str) (has-data bool) (extra pv/PvVal))
     (TaskFileWatchNext (watch-id i64))
     (TaskFileWatchStop (watch-id i64))
-    (TaskBg (action i64) (tid str) (extra pv/PvVal)))
+    (TaskBg (action i64) (tid str) (extra pv/PvVal))
+    (TaskPkgCall (pkg str) (op str) (args pv/PvVal) (views (list str)))
+    (TaskPkgSubscribe (pkg str) (event str) (args pv/PvVal) (views (list str)))
+    (TaskPkgSubNext (sub-id i64))
+    (TaskPkgUnsubscribe (sub-id i64))
+    (TaskPlatformMain (handler str) (arg str))
+    (TaskPlatformMainInfo)
+    (TaskStreamOpen (kind i64) (capacity i64))
+    (TaskStreamSend (val any))
+    (TaskStreamSendBytes (data str))
+    (TaskStreamEnd)
+    (TaskStreamKeepOpen)
+    (TaskRefresh (names (list str))))
 
   ;; --- Task constructors & combinators ---
   (def task-ok ((v any)) -> Task (TaskOk v))
@@ -518,6 +603,28 @@
   (def bg-request ((id str) (earliest-ms i64)) -> Task
     (TaskBg (BG_REQUEST) id (if (> earliest-ms 0) (pv/PvSome (pv/PvNum (f64 earliest-ms))) (pv/PvNone))))
   (def bg-unregister ((id str)) -> Task (TaskBg (BG_UNREGISTER) id (pv/PvUnit)))
+
+  (def pkg-call ((pkg str) (op str) (args pv/PvVal) (views (list str))) -> Task
+    (TaskPkgCall pkg op args views))
+  (def pkg-subscribe ((pkg str) (event str) (args pv/PvVal) (views (list str))) -> Task
+    (TaskPkgSubscribe pkg event args views))
+  (def pkg-sub-next ((sub-id i64)) -> Task (TaskPkgSubNext sub-id))
+  (def pkg-unsubscribe ((sub-id i64)) -> Task (TaskPkgUnsubscribe sub-id))
+
+  (def platform-main ((handler str) (arg str)) -> Task (TaskPlatformMain handler arg))
+  (def platform-main-info () -> Task (TaskPlatformMainInfo))
+
+  (def stream-open-latest () -> Task (TaskStreamOpen (STREAM_LATEST) 1))
+  (def stream-open-every ((capacity i64)) -> Task
+    (TaskStreamOpen (STREAM_EVERY) (if (<= capacity 0) 64 capacity)))
+  (def stream-send ((val any)) -> Task (TaskStreamSend val))
+  (def stream-send-bytes ((data str)) -> Task (TaskStreamSendBytes data))
+  (def stream-end () -> Task (TaskStreamEnd))
+  (def stream-keep-open () -> Task (TaskStreamKeepOpen))
+
+  (def refresh ((name str)) -> Task (TaskRefresh (list name)))
+  (def refresh-many ((names (list str))) -> Task (TaskRefresh names))
+  (def refresh-all () -> Task (TaskRefresh nil))
 
   ;; --- Hygienic `task-do` sequential await macro ---
   (defmacro task-do (&rest forms)

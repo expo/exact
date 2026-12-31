@@ -7,28 +7,51 @@
     start-life-next start-life-subscribe start-life-sub-next start-life-unsubscribe
     start-life-begin start-life-end handle-life handle-life-task-result
     start-svc-view-op start-bg-op handle-svc-view-result handle-svc-val-result
-    start-file-watch-next start-file-watch-stop handle-file-changed)
+    start-file-watch-next start-file-watch-stop handle-file-changed
+    start-pkg-call start-pkg-subscribe start-pkg-sub-next start-pkg-unsubscribe
+    handle-pkg-result handle-pkg-event
+    start-platform-main start-platform-main-info handle-platform-main-result rt-read-platform-handles
+    start-stream-open start-stream-send start-stream-send-bytes start-stream-end start-stream-keep-open
+    handle-stream-demand
+    start-refresh)
 
   (import exact_abi)
-  (import exact_plat :only (plat-slab-retain plat-slab-release))
-  (import exact_pv :only (pv-w-num pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-val
-                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-list pv-r-val PvVal pv-list-append))
+  (import exact_plat :only (plat-is-wasm plat-ptr-size plat-read-ptr
+                            plat-slab-retain plat-slab-release
+                            plat-main-ctx-new plat-main-closure-bytes plat-main-ctx-kind
+                            plat-main-ctx-rc plat-main-ctx-res-str plat-main-ctx-release))
+  (import exact_pv :only (pv-w-num pv-w-bool pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-val
+                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-list pv-r-val PvVal PvUnit
+                          pv-list-rev pv-list-append))
   (import exact_slab :only (Table make-Table Table-kind Table-slab-h Table-exact-h Table-ptr Table-len
                             Table-schema-id Table-stride Table-has-null Table-row-count
                             Table-rows-off Table-pool-off Table-pool-len slab-table-release))
   (import exact_app :only (make-AppError Ok Err make-Clock LifeEvent make-LifeEvent make-LifeTask
-                           make-SvcReply FileChange make-FileChange))
+                           make-SvcReply FileChange make-FileChange
+                           make-PkgReply make-PkgEvent
+                           PlatformHandles make-PlatformHandles))
   (import exact_rt :only (Rt WorkRec make-WorkRec Cont Waiter make-Waiter Waiter-scope-id
+                          CallInfo-encode-fn CallInfo-is-table CallInfo-source
                           SubSt make-SubSt SubSt-owner-scope SubSt-waiter SubSt-queue
                           SubSt-with-waiter SubSt-with-queue
                           WatchSt make-WatchSt WatchSt-owner-scope WatchSt-waiter WatchSt-queue
                           WatchSt-with-waiter WatchSt-with-queue
                           KeepWaiter make-KeepWaiter KeepWaiter-waiter KeepWaiter-tbl
-                          Rt-timers Rt-svc-waiters Rt-life-waiters Rt-life-subs Rt-watches
-                          Rt-kept-exact Rt-keep-waiters
+                          PkgSubSt make-PkgSubSt PkgSubSt-owner-scope PkgSubSt-waiter
+                          PkgSubSt-queue PkgSubSt-ended
+                          PkgSubSt-with-waiter PkgSubSt-with-queue PkgSubSt-with-ended
+                          MainWaiter make-MainWaiter MainWaiter-waiter MainWaiter-ctx MainWaiter-is-info
+                          ScreenStreamSt make-ScreenStreamSt ScreenStreamSt-kind ScreenStreamSt-credits
+                          ScreenStreamSt-keep-open ScreenStreamSt-ended ScreenStreamSt-pending
+                          ScreenStreamSt-with-credits ScreenStreamSt-with-keep-open
+                          ScreenStreamSt-with-ended ScreenStreamSt-with-pending
+                          Rt-main-lookup-fn Rt-calls Rt-timers Rt-svc-waiters Rt-life-waiters Rt-life-subs
+                          Rt-watches Rt-kept-exact Rt-keep-waiters
+                          Rt-pkg-subs Rt-main-waiters Rt-screen-streams
                           Rt-with-clock Rt-with-life-state Rt-with-timers Rt-with-svc-waiters
                           Rt-with-life-waiters Rt-with-life-subs Rt-with-watches
                           Rt-with-kept-exact Rt-with-keep-waiters
+                          Rt-with-pkg-subs Rt-with-main-waiters Rt-with-screen-streams
                           alloc-id call-source-name push-work push-simple-work
                           resume-ok resume-err scope-alive? rt-scope-call-id
                           scope-add-timer scope-del-timer scope-add-svc scope-del-svc
@@ -37,7 +60,9 @@
                           scope-add-watch scope-del-watch
                           scope-add-watch-waiter scope-del-watch-waiter
                           scope-add-keep-waiter scope-del-keep-waiter
-                          r-int-list-loop view-bytes-str))
+                          scope-add-pkg-sub scope-del-pkg-sub
+                          scope-add-main-req scope-del-main-req
+                          w-str-list r-int-list-loop view-bytes-str))
 
   ;; --- Keeping & releasing tables across turns (awaits host EXACT_KEPT confirmation) ---
   (def keep-table-step ((rt Rt) (scope-id i64) (tbl Table) (ks (list Cont))) -> Rt !ffi
@@ -319,8 +344,8 @@
            (pfx (strbuf-to-str (if has-data (pv-w-some sb5) (pv-w-none sb5))))
            (sfx (strbuf-to-str (pv-w-val (strbuf-new 32) tail-val)))
            (wr (if has-data
-                 (make-WorkRec pfx sfx 1 data 0 0 0 call-id src)
-                 (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0 call-id src)))
+                 (make-WorkRec pfx sfx 1 data 0 0 0 call-id src nil)
+                 (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0 call-id src nil)))
            (rt2 (push-work rt1 wr))
            (rt3 (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (make-Waiter scope-id ks)))))
       (scope-add-svc rt3 scope-id req-id)))
@@ -429,4 +454,347 @@
                 (cons (resume-ok rt2 w ev) (cdr rp)))
               (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id
                            (WatchSt-with-queue st (pv-list-append (WatchSt-queue st) (list ev)))))))
-                (cons rt1 (cdr rp))))))))))
+                (cons rt1 (cdr rp)))))))))
+
+  ;; --- Device Packages (EXACT_PACKAGE_CALL / SUBSCRIBE / UNSUBSCRIBE) ---
+  (def- read-view-list ((rt Rt) (places (list i64)) (acc (list str))) -> (list str) !ffi
+    (if (null places)
+      (pv-list-rev acc)
+      (read-view-list rt (cdr places) (cons (view-bytes-str rt (car places)) acc))))
+
+  (def start-pkg-call ((rt Rt) (scope-id i64) (pkg str) (op str) (args PvVal) (views (list str)) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (src (call-source-name rt call-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 128) 7))
+           (sb1 (pv-w-num sb0 (f64 (WORK_PACKAGE_CALL))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-str sb3 pkg))
+           (sb5 (pv-w-str sb4 op))
+           (sb6 (pv-w-val sb5 args))
+           (wr (if (null views)
+                 (make-WorkRec (strbuf-to-str (pv-w-list sb6 0)) "" 0 "" 0 0 0 call-id src nil)
+                 (make-WorkRec (strbuf-to-str sb6) "" 3 "" 0 0 0 call-id src views)))
+           (rt2 (push-work rt1 wr))
+           (rt3 (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (make-Waiter scope-id ks)))))
+      (scope-add-svc rt3 scope-id req-id)))
+
+  (def start-pkg-subscribe ((rt Rt) (scope-id i64) (pkg str) (ev-name str) (args PvVal) (views (list str)) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (src (call-source-name rt call-id))
+           (pr (alloc-id rt))
+           (sub-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 128) 7))
+           (sb1 (pv-w-num sb0 (f64 (WORK_PACKAGE_SUBSCRIBE))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 sub-id)))
+           (sb4 (pv-w-str sb3 pkg))
+           (sb5 (pv-w-str sb4 ev-name))
+           (sb6 (pv-w-val sb5 args))
+           (wr (if (null views)
+                 (make-WorkRec (strbuf-to-str (pv-w-list sb6 0)) "" 0 "" 0 0 0 call-id src nil)
+                 (make-WorkRec (strbuf-to-str sb6) "" 3 "" 0 0 0 call-id src views)))
+           (rt2 (push-work rt1 wr))
+           (rt3 (Rt-with-pkg-subs rt2 (map-put (Rt-pkg-subs rt2) sub-id (make-PkgSubSt sub-id scope-id nil nil nil))))
+           (rt4 (scope-add-pkg-sub rt3 scope-id sub-id)))
+      (resume-ok rt4 (make-Waiter scope-id ks) sub-id)))
+
+  (def start-pkg-sub-next ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
+    (let ((sub (map-get (Rt-pkg-subs rt) sub-id))
+          (w (make-Waiter scope-id ks)))
+      (if (null sub)
+        (resume-ok rt w (make-PkgEvent (PKG_EVENT_END) (PvUnit) nil "" ""))
+        (let ((q (PkgSubSt-queue sub)))
+          (if (not (null q))
+            (let* ((ev (car q))
+                   (rest (cdr q))
+                   (rt1 (if (and (null rest) (PkgSubSt-ended sub))
+                          (scope-del-pkg-sub (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id))
+                                             (PkgSubSt-owner-scope sub) sub-id)
+                          (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id (PkgSubSt-with-queue sub rest))))))
+              (resume-ok rt1 w ev))
+            (if (PkgSubSt-ended sub)
+              (let ((rt1 (scope-del-pkg-sub (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id))
+                                            (PkgSubSt-owner-scope sub) sub-id)))
+                (resume-ok rt1 w (make-PkgEvent (PKG_EVENT_END) (PvUnit) nil "" "")))
+              (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id (PkgSubSt-with-waiter sub w)))))))))
+
+  (def start-pkg-unsubscribe ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
+    (let* ((sub (map-get (Rt-pkg-subs rt) sub-id))
+           (rt1 (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id)))
+           (rt2 (if (null sub) rt1 (scope-del-pkg-sub rt1 (PkgSubSt-owner-scope sub) sub-id)))
+           (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_PACKAGE_UNSUBSCRIBE))) (f64 sub-id)))
+           (rt3 (push-simple-work rt2 (strbuf-to-str sb))))
+      (resume-ok rt3 (make-Waiter scope-id ks) nil)))
+
+  (def handle-pkg-result ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rok (pv-r-bool buf (cdr rr)))
+           (rv (pv-r-val buf (cdr rok) 0))
+           (rvl (pv-r-list buf (cdr rv)))
+           (rvp (r-int-list-loop buf (cdr rvl) (car rvl) nil))
+           (rc (pv-r-str buf (cdr rvp)))
+           (rm (pv-r-str buf (cdr rc)))
+           (w (map-get (Rt-svc-waiters rt) req-id)))
+      (if (null w)
+        (cons rt (cdr rm))
+        (let* ((rt1 (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) req-id)))
+               (rt2 (scope-del-svc rt1 (Waiter-scope-id w) req-id))
+               (vstrs (read-view-list rt2 (car rvp) nil))
+               (rep (make-PkgReply (car rok) (car rv) vstrs (car rc) (car rm))))
+          (cons (resume-ok rt2 w rep) (cdr rm))))))
+
+  (def handle-pkg-event ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
+    (let* ((rs (pv-r-num buf pos))
+           (sub-id (f64->int (car rs)))
+           (rek (pv-r-num buf (cdr rs)))
+           (ev-kind (f64->int (car rek)))
+           (rv (pv-r-val buf (cdr rek) 0))
+           (rvl (pv-r-list buf (cdr rv)))
+           (rvp (r-int-list-loop buf (cdr rvl) (car rvl) nil))
+           (rc (pv-r-str buf (cdr rvp)))
+           (rm (pv-r-str buf (cdr rc)))
+           (sub (map-get (Rt-pkg-subs rt) sub-id)))
+      (if (null sub)
+        (cons rt (cdr rm))
+        (let* ((vstrs (read-view-list rt (car rvp) nil))
+               (ev (make-PkgEvent ev-kind (car rv) vstrs (car rc) (car rm)))
+               (is-term (not (= ev-kind (PKG_EVENT_ITEM))))
+               (w (PkgSubSt-waiter sub)))
+          (if (null w)
+            (let* ((sub2 (PkgSubSt-with-ended
+                           (PkgSubSt-with-queue sub (pv-list-append (PkgSubSt-queue sub) (list ev)))
+                           is-term))
+                   (rt1 (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id sub2))))
+              (cons rt1 (cdr rm)))
+            (if (scope-alive? rt (Waiter-scope-id w))
+              (let ((rt1 (if is-term
+                           (scope-del-pkg-sub (Rt-with-pkg-subs rt (map-del (Rt-pkg-subs rt) sub-id))
+                                              (PkgSubSt-owner-scope sub) sub-id)
+                           (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id (PkgSubSt-with-waiter sub nil))))))
+                (cons (resume-ok rt1 w ev) (cdr rm)))
+              (let* ((sub2 (PkgSubSt-with-ended
+                             (PkgSubSt-with-waiter
+                               (PkgSubSt-with-queue sub (pv-list-append (PkgSubSt-queue sub) (list ev)))
+                               nil)
+                             is-term))
+                     (rt1 (Rt-with-pkg-subs rt (map-put (Rt-pkg-subs rt) sub-id sub2))))
+                (cons rt1 (cdr rm)))))))))
+
+  ;; --- Platform Main-Thread Handles (EXACT_PLATFORM_MAIN / RESULT) ---
+  (def rt-read-platform-handles ((hptr int)) -> PlatformHandles !ffi
+    (if (= hptr 0)
+      (make-PlatformHandles 0 0 0 0 0 0 0 0 0 0 0)
+      (let* ((ps (plat-ptr-size))
+             (kind (ffi-read-u32 hptr 4)))
+        (make-PlatformHandles
+          kind
+          (plat-read-ptr hptr 8)
+          (plat-read-ptr hptr (+ 8 ps))
+          (plat-read-ptr hptr (+ 8 (* 2 ps)))
+          (plat-read-ptr hptr (+ 8 (* 3 ps)))
+          (plat-read-ptr hptr (+ 8 (* 4 ps)))
+          (plat-read-ptr hptr (+ 8 (* 5 ps)))
+          (plat-read-ptr hptr (+ 8 (* 6 ps)))
+          (plat-read-ptr hptr (+ 8 (* 7 ps)))
+          (plat-read-ptr hptr (+ 8 (* 8 ps)))
+          (plat-read-ptr hptr (+ 8 (* 9 ps)))))))
+
+  (def- start-platform-main-idx ((rt Rt) (scope-id i64) (idx i64) (arg str) (is-info bool) (ks (list Cont))) -> Rt !ffi
+    (let ((w (make-Waiter scope-id ks)))
+      (if (plat-is-wasm)
+        (resume-ok rt w
+          (Err (make-AppError "E_UNSUPPORTED"
+                 "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead.")))
+        (let ((ctx (plat-main-ctx-new idx arg)))
+          (if (= ctx 0)
+            (resume-ok rt w (Err (make-AppError "E_OOM" "failed to allocate platform main-thread context")))
+            (let ((cl-bytes (plat-main-closure-bytes ctx)))
+              (if (= (len cl-bytes) 0)
+                (progn
+                  (plat-main-ctx-release ctx)
+                  (plat-main-ctx-release ctx)
+                  (resume-ok rt w (Err (make-AppError "E_OOM" "failed to build platform main-thread closure"))))
+                (let* ((call-id (rt-scope-call-id rt scope-id))
+                       (src (call-source-name rt call-id))
+                       (pr (alloc-id rt))
+                       (req-id (car pr))
+                       (rt1 (cdr pr))
+                       (sb0 (pv-w-list (strbuf-new 32) 4))
+                       (sb1 (pv-w-num sb0 (f64 (WORK_PLATFORM_MAIN))))
+                       (sb2 (pv-w-num sb1 (f64 call-id)))
+                       (sb3 (pv-w-num sb2 (f64 req-id)))
+                       (wr (make-WorkRec (strbuf-to-str sb3) "" 1 cl-bytes 0 0 0 call-id src nil))
+                       (rt2 (push-work rt1 wr))
+                       (rt3 (Rt-with-main-waiters rt2 (map-put (Rt-main-waiters rt2) req-id (make-MainWaiter w ctx is-info)))))
+                  (scope-add-main-req rt3 scope-id req-id)))))))))
+
+  (def start-platform-main ((rt Rt) (scope-id i64) (handler str) (arg str) (ks (list Cont))) -> Rt (!ffi !dyn)
+    (let* ((lookup (Rt-main-lookup-fn rt))
+           (idx (lookup handler)))
+      (if (< idx 0)
+        (resume-ok rt (make-Waiter scope-id ks)
+          (Err (make-AppError "E_INVALID_ARG" (cat "undeclared exact-main handler: " handler))))
+        (start-platform-main-idx rt scope-id idx arg nil ks))))
+
+  (def start-platform-main-info ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt !ffi
+    (start-platform-main-idx rt scope-id -1 "" t ks))
+
+  (def handle-platform-main-result ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rok (pv-r-bool buf (cdr rr)))
+           (rc (pv-r-str buf (cdr rok)))
+           (rm (pv-r-str buf (cdr rc)))
+           (mw (map-get (Rt-main-waiters rt) req-id)))
+      (if (null mw)
+        (cons rt (cdr rm))
+        (let* ((w (MainWaiter-waiter mw))
+               (ctx (MainWaiter-ctx mw))
+               (is-info (MainWaiter-is-info mw))
+               (rt1 (Rt-with-main-waiters rt (map-del (Rt-main-waiters rt) req-id)))
+               (rt2 (scope-del-main-req rt1 (Waiter-scope-id w) req-id))
+               (val (if (not (car rok))
+                      (Err (make-AppError (car rc) (car rm)))
+                      (let ((hrc (plat-main-ctx-rc ctx)))
+                        (if (not (= hrc 0))
+                          (Err (make-AppError "E_PANIC" "platform main-thread handler trapped"))
+                          (if is-info
+                            (Ok (plat-main-ctx-kind ctx))
+                            (Ok (plat-main-ctx-res-str ctx))))))))
+          (plat-main-ctx-release ctx)
+          (cons (resume-ok rt2 w val) (cdr rm))))))
+
+  ;; --- Streams to a Screen (EXACT_STREAM_OPEN / EMIT / EMIT_VIEW / EMIT_HANDLE / END / DEMAND) ---
+  (def start-stream-open ((rt Rt) (scope-id i64) (kind i64) (capacity i64) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (w (make-Waiter scope-id ks))
+           (cap (if (= kind (STREAM_EVERY)) (if (<= capacity 0) 64 capacity) 1))
+           (st (make-ScreenStreamSt call-id kind cap nil nil nil))
+           (sb0 (pv-w-list (strbuf-new 36) 4))
+           (sb1 (pv-w-num sb0 (f64 (WORK_STREAM_OPEN))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 kind)))
+           (sb4 (pv-w-num sb3 (f64 cap)))
+           (rt1 (push-simple-work rt (strbuf-to-str sb4)))
+           (rt2 (Rt-with-screen-streams rt1 (map-put (Rt-screen-streams rt1) call-id st))))
+      (resume-ok rt2 w nil)))
+
+  (def- emit-stream-sample ((rt Rt) (call-id i64) (is-bytes bool) (payload any)) -> Rt (!ffi !dyn)
+    (let ((ci (map-get (Rt-calls rt) call-id)))
+      (if (null ci)
+        rt
+        (let ((src (CallInfo-source ci)))
+          (if is-bytes
+            (let* ((sb0 (pv-w-list (strbuf-new 32) 4))
+                   (sb1 (pv-w-num sb0 (f64 (WORK_STREAM_EMIT_VIEW))))
+                   (sb2 (pv-w-num sb1 (f64 call-id)))
+                   (sfx (strbuf-to-str (pv-w-bool (strbuf-new 4) t))))
+              (push-work rt (make-WorkRec (strbuf-to-str sb2) sfx 1 payload 0 0 0 call-id src nil)))
+            (if (CallInfo-is-table ci)
+              (let* ((tbl payload)
+                     (k (Table-kind tbl)))
+                (if (= k 1)
+                  (let* ((sh (Table-slab-h tbl))
+                         (p (Table-ptr tbl))
+                         (n (Table-len tbl))
+                         (sb0 (pv-w-list (strbuf-new 32) 4))
+                         (sb1 (pv-w-num sb0 (f64 (WORK_STREAM_EMIT_VIEW))))
+                         (sb2 (pv-w-num sb1 (f64 call-id)))
+                         (sfx (strbuf-to-str (pv-w-bool (strbuf-new 4) nil))))
+                    (push-work rt (make-WorkRec (strbuf-to-str sb2) sfx 2 "" sh p n call-id src nil)))
+                  (let* ((eh (Table-exact-h tbl))
+                         (sb0 (pv-w-list (strbuf-new 36) 4))
+                         (sb1 (pv-w-num sb0 (f64 (WORK_STREAM_EMIT_HANDLE))))
+                         (sb2 (pv-w-num sb1 (f64 call-id)))
+                         (sb3 (pv-w-num sb2 (f64 eh)))
+                         (sb4 (pv-w-bool sb3 nil)))
+                    (push-simple-work rt (strbuf-to-str sb4)))))
+              (let* ((enc-fn (CallInfo-encode-fn ci))
+                     (sb0 (pv-w-list (strbuf-new 64) 3))
+                     (sb1 (pv-w-num sb0 (f64 (WORK_STREAM_EMIT))))
+                     (sb2 (pv-w-num sb1 (f64 call-id)))
+                     (sb3 (enc-fn sb2 payload)))
+                (push-simple-work rt (strbuf-to-str sb3)))))))))
+
+  (def- stream-send-inner ((rt Rt) (scope-id i64) (is-bytes bool) (payload any) (ks (list Cont))) -> Rt (!ffi !dyn)
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (w (make-Waiter scope-id ks))
+           (st (map-get (Rt-screen-streams rt) call-id)))
+      (if (or (null st) (ScreenStreamSt-ended st))
+        (resume-err rt w "E_CLOSED" "stream is not open")
+        (if (and (= (ScreenStreamSt-kind st) (STREAM_EVERY)) (<= (ScreenStreamSt-credits st) 0))
+          ;; Every-value stream out of credits: suspend until EVENT_STREAM_DEMAND arrives.
+          (Rt-with-screen-streams rt
+            (map-put (Rt-screen-streams rt) call-id
+              (ScreenStreamSt-with-pending st (list w is-bytes payload))))
+          (let* ((rt1 (if (= (ScreenStreamSt-kind st) (STREAM_EVERY))
+                        (Rt-with-screen-streams rt
+                          (map-put (Rt-screen-streams rt) call-id
+                            (ScreenStreamSt-with-credits st (- (ScreenStreamSt-credits st) 1))))
+                        rt))
+                 (rt2 (emit-stream-sample rt1 call-id is-bytes payload)))
+            (resume-ok rt2 w nil))))))
+
+  (def start-stream-send ((rt Rt) (scope-id i64) (val any) (ks (list Cont))) -> Rt (!ffi !dyn)
+    (stream-send-inner rt scope-id nil val ks))
+
+  (def start-stream-send-bytes ((rt Rt) (scope-id i64) (data str) (ks (list Cont))) -> Rt (!ffi !dyn)
+    (stream-send-inner rt scope-id t data ks))
+
+  (def start-stream-end ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (w (make-Waiter scope-id ks))
+           (st (map-get (Rt-screen-streams rt) call-id)))
+      (if (or (null st) (ScreenStreamSt-ended st))
+        (resume-ok rt w nil)
+        (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_STREAM_END))) (f64 call-id)))
+               (rt1 (push-simple-work rt (strbuf-to-str sb)))
+               (rt2 (Rt-with-screen-streams rt1
+                      (map-put (Rt-screen-streams rt1) call-id (ScreenStreamSt-with-ended st t)))))
+          (resume-ok rt2 w nil)))))
+
+  (def start-stream-keep-open ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (w (make-Waiter scope-id ks))
+           (st (map-get (Rt-screen-streams rt) call-id))
+           (rt1 (if (null st)
+                  rt
+                  (Rt-with-screen-streams rt
+                    (map-put (Rt-screen-streams rt) call-id (ScreenStreamSt-with-keep-open st t))))))
+      (resume-ok rt1 w nil)))
+
+  (def handle-stream-demand ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) (!ffi !dyn)
+    (let* ((rc (pv-r-num buf pos))
+           (call-id (f64->int (car rc)))
+           (rcr (pv-r-num buf (cdr rc)))
+           (credits (f64->int (car rcr)))
+           (st (map-get (Rt-screen-streams rt) call-id)))
+      (if (or (null st) (ScreenStreamSt-ended st))
+        (cons rt (cdr rcr))
+        (let* ((new-cr (+ (ScreenStreamSt-credits st) credits))
+               (pend (ScreenStreamSt-pending st)))
+          (if (and (not (null pend)) (> new-cr 0))
+            (let* ((w (car pend))
+                   (is-bytes (car (cdr pend)))
+                   (payload (car (cdr (cdr pend))))
+                   (st2 (ScreenStreamSt-with-pending (ScreenStreamSt-with-credits st (- new-cr 1)) nil))
+                   (rt1 (Rt-with-screen-streams rt (map-put (Rt-screen-streams rt) call-id st2)))
+                   (rt2 (emit-stream-sample rt1 call-id is-bytes payload)))
+              (cons (resume-ok rt2 w nil) (cdr rcr)))
+            (let ((rt1 (Rt-with-screen-streams rt
+                         (map-put (Rt-screen-streams rt) call-id (ScreenStreamSt-with-credits st new-cr)))))
+              (cons rt1 (cdr rcr))))))))
+
+  ;; --- Resource Waking / Refresh (EXACT_REFRESH) ---
+  (def start-refresh ((rt Rt) (scope-id i64) (names (list str)) (ks (list Cont))) -> Rt
+    (let* ((sb0 (pv-w-list (strbuf-new 64) 2))
+           (sb1 (pv-w-num sb0 (f64 (WORK_REFRESH))))
+           (sb2 (w-str-list sb1 names))
+           (rt1 (push-simple-work rt (strbuf-to-str sb2))))
+      (resume-ok rt1 (make-Waiter scope-id ks) nil))))

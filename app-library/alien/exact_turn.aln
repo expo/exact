@@ -7,24 +7,27 @@
   (export InView InView-handle InView-ptr InView-len
           rt-open rt-turn rt-release rt-close
           rt-wasm-library rt-wasm-reserve rt-wasm-alloc rt-wasm-free rt-wasm-drop-view
-          rt-direct-read-str)
+          rt-direct-read-str rt-read-platform-handles)
 
   (import exact_abi)
   (import exact_plat :only (plat-is-wasm plat-ptr-size plat-view-size
                             plat-read-usize plat-write-usize plat-read-ptr plat-write-ptr
-                            plat-buf-alloc plat-buf-free plat-slab-release))
+                            plat-buf-alloc plat-buf-free plat-slab-release plat-main-ctx-cancel))
   (import exact_pv :only (pv-w-num pv-w-str pv-w-list pv-r-num pv-r-bool pv-r-str pv-r-list pv-r-skip
                           pv-list-rev pv-list-append))
   (import exact_slab :only (slab-ptr-utf8-valid?))
   (import exact_rt :as rt)
   (import exact_rt :only (WorkRec make-WorkRec WorkRec-prefix WorkRec-suffix WorkRec-view-kind
                           WorkRec-view-str WorkRec-slab-h WorkRec-slab-ptr WorkRec-slab-len
-                          WorkRec-call-id WorkRec-source
+                          WorkRec-call-id WorkRec-source WorkRec-extra-views
                           KCall RunTask
                           CallInfo make-CallInfo CallInfo-scope-id CallInfo-temp-slabs
-                          Rt Rt-user-app Rt-dispatch-fn Rt-turn-seq Rt-calls Rt-turn-views
+                          MainWaiter-ctx
+                          Rt Rt-user-app Rt-dispatch-fn Rt-turn-seq Rt-calls Rt-main-waiters
+                          Rt-screen-streams Rt-turn-views
                           Rt-work Rt-spilled Rt-work-bufs Rt-work-slabs
-                          Rt-with-after-failure Rt-with-turn-seq Rt-with-calls Rt-with-turn-views
+                          Rt-with-after-failure Rt-with-turn-seq Rt-with-calls
+                          Rt-with-screen-streams Rt-with-turn-views
                           Rt-with-work Rt-with-spilled Rt-with-work-bufs Rt-with-work-slabs
                           make-init-rt rt-load rt-save finish-call-fail-direct
                           enqueue-item scope-new scope-cancel
@@ -35,11 +38,18 @@
                            handle-transfer-event
                            handle-ws-opened handle-ws-message handle-ws-sent
                            handle-ws-closed handle-ws-failed))
+  (import exact_svc :as svc)
   (import exact_svc :only (handle-kept handle-timer-fired handle-clock
                            handle-life handle-life-task-result
                            handle-svc-view-result handle-svc-val-result
-                           handle-file-changed))
+                           handle-file-changed
+                           handle-pkg-result handle-pkg-event
+                           handle-platform-main-result handle-stream-demand))
   (import exact_step :only (drain-runq))
+  (import exact_app :only (PlatformHandles))
+
+  (def rt-read-platform-handles ((hptr int)) -> PlatformHandles !ffi
+    (svc/rt-read-platform-handles hptr))
 
   ;; Re-export `InView` and its accessors for `exact_entry.aln`.
   (type InView rt/InView)
@@ -113,7 +123,9 @@
          (if (null ci)
            (cons rt (cdr rc))
            (let* ((_ (free-slab-list (CallInfo-temp-slabs ci)))
-                  (rt1 (Rt-with-calls rt (map-del (Rt-calls rt) call-id)))
+                  (rt1 (Rt-with-screen-streams
+                         (Rt-with-calls rt (map-del (Rt-calls rt) call-id))
+                         (map-del (Rt-screen-streams rt) call-id)))
                   (rt2 (scope-cancel rt1 (CallInfo-scope-id ci))))
              (cons (drain-runq rt2) (cdr rc))))))
 
@@ -204,6 +216,22 @@
        (let ((r (handle-ws-failed rt buf pos)))
          (cons (drain-runq (car r)) (cdr r))))
 
+      ((and (= kind (EVENT_PACKAGE_RESULT)) (= fields 7))
+       (let ((r (handle-pkg-result rt buf pos)))
+         (cons (drain-runq (car r)) (cdr r))))
+
+      ((and (= kind (EVENT_PACKAGE_EVENT)) (= fields 7))
+       (let ((r (handle-pkg-event rt buf pos)))
+         (cons (drain-runq (car r)) (cdr r))))
+
+      ((and (= kind (EVENT_PLATFORM_MAIN_RESULT)) (= fields 5))
+       (let ((r (handle-platform-main-result rt buf pos)))
+         (cons (drain-runq (car r)) (cdr r))))
+
+      ((and (= kind (EVENT_STREAM_DEMAND)) (= fields 3))
+       (let ((r (handle-stream-demand rt buf pos)))
+         (cons (drain-runq (car r)) (cdr r))))
+
       (t (skip-rest-fields rt buf pos (- fields 1)))))
 
   (def- process-events-loop ((rt Rt) (buf str) (pos i64) (rem i64)) -> Rt (!ffi !dyn)
@@ -225,7 +253,28 @@
   (def- count-views ((ws (list WorkRec)) (acc i64)) -> i64
     (if (null ws)
       acc
-      (count-views (cdr ws) (+ acc (if (= (WorkRec-view-kind (car ws)) 0) 0 1)))))
+      (let* ((w (car ws))
+             (vk (WorkRec-view-kind w))
+             (add (cond ((= vk 0) 0) ((= vk 3) (len (WorkRec-extra-views w))) (t 1))))
+        (count-views (cdr ws) (+ acc add)))))
+
+  (def- emit-extra-views ((evs (list str)) (sb strbuf) (vptr int) (vidx i64) (bufs (list any))) -> any !ffi
+    (if (null evs)
+      (list 'ok (strbuf-to-str sb) vidx bufs)
+      (let* ((s (car evs))
+             (slen (len s))
+             (p (if (> slen 0) (plat-buf-alloc slen) 0)))
+        (if (and (> slen 0) (= p 0))
+          (progn
+            (free-buf-list bufs)
+            (cons 'oom nil))
+          (let ((voff (* vidx (plat-view-size))))
+            (if (> slen 0) (ffi-write-bytes p slen s) nil)
+            (ffi-write-u64 vptr voff 0)
+            (plat-write-ptr vptr (+ voff 8) p)
+            (plat-write-usize vptr (+ voff 8 (plat-ptr-size)) slen)
+            (let ((bufs2 (if (> slen 0) (cons (cons p slen) bufs) bufs)))
+              (emit-extra-views (cdr evs) (pv-w-num sb (f64 vidx)) vptr (+ vidx 1) bufs2)))))))
 
   (def- push-oom-fail ((sb strbuf) (call-id i64) (src str)) -> strbuf
     (let* ((label (if (> (len src) 0) src (cat "call " (number-to-string call-id))))
@@ -266,6 +315,21 @@
                         (sb3 (strbuf-push-str! sb2 (WorkRec-suffix w)))
                         (bufs2 (if (> slen 0) (cons (cons p slen) bufs) bufs)))
                    (emit-work-items (cdr ws) sb3 vptr (+ emitted 1) (+ vidx 1) bufs2 slabs oom-calls))))))
+          ((= vk 3)
+           (let* ((evs (WorkRec-extra-views w))
+                  (isb (pv-w-list (strbuf-push-str! (strbuf-new 64) (WorkRec-prefix w)) (len evs)))
+                  (er (emit-extra-views evs isb vptr vidx nil)))
+             (if (eq (car er) 'oom)
+               (let ((cid (WorkRec-call-id w)))
+                 (if (not (= cid 0))
+                   (emit-work-items (cdr ws) (push-oom-fail sb cid (WorkRec-source w))
+                                    vptr (+ emitted 1) vidx bufs slabs (cons cid oom-calls))
+                   (emit-work-items (cdr ws) sb vptr emitted vidx bufs slabs oom-calls)))
+               (let* ((item-bytes (car (cdr er)))
+                      (vidx2 (car (cdr (cdr er))))
+                      (new-bufs (car (cdr (cdr (cdr er)))))
+                      (sb1 (strbuf-push-str! (strbuf-push-str! sb item-bytes) (WorkRec-suffix w))))
+                 (emit-work-items (cdr ws) sb1 vptr (+ emitted 1) vidx2 (pv-list-append new-bufs bufs) slabs oom-calls)))))
           (t
            (let* ((sh (WorkRec-slab-h w))
                   (sp (WorkRec-slab-ptr w))
@@ -317,7 +381,7 @@
            (head (car sp))
            (tail (cdr sp))
            (batch-ws (if (not (null tail))
-                       (pv-list-append head (list (make-WorkRec (strbuf-to-str (pv-w-num (pv-w-list (strbuf-new 16) 1) (f64 (WORK_AGAIN)))) "" 0 "" 0 0 0 0 "")))
+                       (pv-list-append head (list (make-WorkRec (strbuf-to-str (pv-w-num (pv-w-list (strbuf-new 16) 1) (f64 (WORK_AGAIN)))) "" 0 "" 0 0 0 0 "" nil)))
                        head))
            (rec-count (len batch-ws)))
       (if (= rec-count 0)
@@ -391,10 +455,17 @@
         (if (not (null ci)) (free-slab-list (CallInfo-temp-slabs ci)) 0)
         (free-call-slabs calls (cdr ids)))))
 
+  (def- free-main-ctxs ((mws (map i64 any)) (ids (list i64))) -> i64 !ffi
+    (if (null ids)
+      0
+      (let ((mw (map-get mws (car ids))))
+        (if (not (null mw)) (plat-main-ctx-cancel (MainWaiter-ctx mw)) 0)
+        (free-main-ctxs mws (cdr ids)))))
+
   ;; --- Public lifecycle entry points ---
-  (def rt-open ((host-ptr int) (init-app any) (dispatch-fn fn)) -> int !ffi
+  (def rt-open ((host-ptr int) (init-app any) (dispatch-fn fn) (main-lookup-fn fn)) -> int !ffi
     (let* ((_ host-ptr)
-           (rt (make-init-rt init-app dispatch-fn))
+           (rt (make-init-rt init-app dispatch-fn main-lookup-fn))
            (h (ffi-handle-new rt)))
       (if (= h 0)
         0
@@ -444,7 +515,8 @@
             (progn
               (free-buf-list (Rt-work-bufs rt))
               (free-slab-list (Rt-work-slabs rt))
-              (free-call-slabs (Rt-calls rt) (map-keys (Rt-calls rt))))
+              (free-call-slabs (Rt-calls rt) (map-keys (Rt-calls rt)))
+              (free-main-ctxs (Rt-main-waiters rt) (map-keys (Rt-main-waiters rt))))
             nil)
           (if (not (= h 0)) (ffi-handle-free h) nil)
           (plat-buf-free app-box 8)

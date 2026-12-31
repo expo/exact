@@ -79,8 +79,8 @@
                      (pv-w-num (pv-w-some (strbuf-new 16)) (f64 (HttpReq-timeout-ms req)))
                      (pv-w-none (strbuf-new 4))))
            (w (if has-body
-                (make-WorkRec (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx) 1 (HttpReq-body req) 0 0 0 call-id src)
-                (make-WorkRec (cat (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx)) "" 0 "" 0 0 0 call-id src)))
+                (make-WorkRec (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx) 1 (HttpReq-body req) 0 0 0 call-id src nil)
+                (make-WorkRec (cat (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx)) "" 0 "" 0 0 0 call-id src nil)))
            (rt2 (push-work rt1 w))
            (rt3 (Rt-with-http-waiters rt2 (map-put (Rt-http-waiters rt2) req-id (make-Waiter scope-id ks))))
            (on-p (HttpReq-on-progress req))
@@ -144,10 +144,10 @@
       (cond
         ((= bk (HTTP_BODY_BYTES))
          (let ((pfx (strbuf-to-str (pv-w-num (pv-w-list sb7 2) (f64 (HTTP_BODY_BYTES))))))
-           (make-WorkRec pfx tail 1 (HttpReq-body req) 0 0 0 call-id src)))
+           (make-WorkRec pfx tail 1 (HttpReq-body req) 0 0 0 call-id src nil)))
         ((= bk (HTTP_BODY_STREAM))
          (let ((sb8 (pv-w-none (pv-w-num (pv-w-list sb7 2) (f64 (HTTP_BODY_STREAM))))))
-           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0 call-id src)))
+           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0 call-id src nil)))
         ((= bk (HTTP_BODY_FILE))
          (let* ((sb8 (pv-w-num (pv-w-list sb7 4) (f64 (HTTP_BODY_FILE))))
                 (sb9 (pv-w-str sb8 (HttpReq-file-path req)))
@@ -155,10 +155,10 @@
                 (sb11 (if (HttpReq-has-file-len req)
                         (pv-w-num (pv-w-some sb10) (f64 (HttpReq-file-len req)))
                         (pv-w-none sb10))))
-           (make-WorkRec (cat (strbuf-to-str sb11) tail) "" 0 "" 0 0 0 call-id src)))
+           (make-WorkRec (cat (strbuf-to-str sb11) tail) "" 0 "" 0 0 0 call-id src nil)))
         (t
          (let ((sb8 (pv-w-num (pv-w-list sb7 1) (f64 (HTTP_BODY_NONE)))))
-           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0 call-id src))))))
+           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0 call-id src nil))))))
 
   (def start-http-open ((rt Rt) (scope-id i64) (req HttpReq) (on-want (? fn)) (ks (list Cont))) -> Rt
     (let* ((call-id (rt-scope-call-id rt scope-id))
@@ -221,8 +221,8 @@
            (pfx (strbuf-to-str (if has-data (pv-w-some sb0) (pv-w-none sb0))))
            (sfx (strbuf-to-str (pv-w-bool (strbuf-new 4) eof)))
            (w (if has-data
-                (make-WorkRec pfx sfx 1 data 0 0 0 call-id src)
-                (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0 call-id src)))
+                (make-WorkRec pfx sfx 1 data 0 0 0 call-id src nil)
+                (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0 call-id src nil)))
            (rt1 (push-work rt w)))
       (resume-ok rt1 (make-Waiter scope-id ks) nil)))
 
@@ -487,8 +487,8 @@
                (sb4 (pv-w-num sb3 (f64 kind)))
                (pfx (strbuf-to-str (if has-p (pv-w-some sb4) (pv-w-none sb4))))
                (wr (if has-p
-                     (make-WorkRec pfx "" 1 payload 0 0 0 call-id src)
-                     (make-WorkRec pfx "" 0 "" 0 0 0 call-id src)))
+                     (make-WorkRec pfx "" 1 payload 0 0 0 call-id src nil)
+                     (make-WorkRec pfx "" 0 "" 0 0 0 call-id src nil)))
                (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
                (rt2 (scope-add-ws-sender rt1 scope-id sid seq)))
           (push-work rt2 wr)))))

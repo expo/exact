@@ -49,6 +49,12 @@ pub(crate) fn generate_alien_files(
     if hooks.has_app_init {
         push_exp("app-init".into());
     }
+    if !hooks.main_handlers.is_empty() {
+        push_exp("exact-main".into());
+        for m in &hooks.main_handlers {
+            push_exp(resolve_alien_fn_name(m, hooks));
+        }
+    }
     for s in &app_ir.sources {
         if s.active && s.exported {
             push_exp(resolve_alien_fn_name(&s.name, hooks));
@@ -877,6 +883,7 @@ fn emit_table(
         format!("{n}-table-release"),
         format!("{n}-table-keep"),
         format!("{n}-table-release-task"),
+        format!("{n}-stream-send"),
         format!("{n}-rows-len"),
         format!("{n}-builder-new"),
         format!("{n}-builder-push-cols"),
@@ -902,6 +909,8 @@ fn emit_table(
          \x20   (task-bind (table-keep ({n}Table-raw __t)) (lambda (__kt) (task-ok (make-{n}Table __kt)))))\n\
          \x20 (def {n}-table-release-task ((__t {n}Table)) -> Task\n\
          \x20   (table-release ({n}Table-raw __t)))\n\
+         \x20 (def {n}-stream-send ((__t {n}Table)) -> Task\n\
+         \x20   (stream-send ({n}Table-raw __t)))\n\
          \x20 (def {n}-rows-len ((__r {n}Rows)) -> i64\n\
          \x20   (slab-rows-len ({n}Rows-raw __r)))"
     );

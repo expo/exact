@@ -12,6 +12,7 @@ pub use code_config::drawing_only_module;
 pub mod codegen;
 pub mod codegen_alien;
 mod codegen_alien_entry;
+pub mod codegen_alien_packages;
 pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
@@ -55,6 +56,8 @@ mod tests;
 mod typed_alien_faults2_tests;
 #[cfg(test)]
 mod typed_alien_faults_tests;
+#[cfg(test)]
+mod typed_alien_step5c_tests;
 #[cfg(test)]
 mod typed_alien_tests;
 #[cfg(test)]

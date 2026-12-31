@@ -42,16 +42,27 @@ pub(crate) fn alien_kebab(name: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AlienHooks {
     pub has_app_init: bool,
+    /// Optional main-thread handler names declared by `(def exact-main () -> str "...")`.
+    pub main_handlers: Vec<String>,
     /// Maps lowercased top-level `(def <name> ...)` names in `app.aln` to their written spelling.
     pub defined_fns: BTreeMap<String, String>,
 }
 
-/// Scans `app.aln` for top-level `(def <name> ...)` definitions.
+/// Scans `app.aln` for top-level `(def <name> ...)` definitions and optional `(def exact-main ...)`.
 pub(crate) fn scan_alien_hooks(text: &str) -> AlienHooks {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut hooks = AlienHooks::default();
     for raw in text.lines() {
         let line = strip_semicolon_comment(raw).trim_end();
+        if starts_with_def(line, "exact-main") {
+            if let Ok(names) = extract_quoted_csv(line, "exact-main") {
+                for n in names {
+                    if !hooks.main_handlers.iter().any(|x| x == &n) {
+                        hooks.main_handlers.push(n);
+                    }
+                }
+            }
+        }
         if let Some(rest) = line.strip_prefix("(def ") {
             let name = rest
                 .trim_start()

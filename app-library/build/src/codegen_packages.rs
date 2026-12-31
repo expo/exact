@@ -4,7 +4,10 @@
 
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
-use crate::services::{collect_c_sources, collect_rust_sources, strip_comments_and_strings_for};
+use crate::services::{
+    collect_alien_sources, collect_c_sources, collect_rust_sources,
+    strip_alien_comments_and_strings, strip_comments_and_strings_for,
+};
 use crate::{detect_all, Language};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,7 +97,7 @@ fn upper_camel_name(name: &str) -> String {
 
 /// Matches `js/ts-build/src/local/standard.rs::contract_only` (P11): options whose presence is
 /// tracked only on Contract calls and omitted from imperative app-code options structs.
-fn contract_only_option(package: &str, option: &str) -> bool {
+pub(crate) fn contract_only_option(package: &str, option: &str) -> bool {
     match package {
         "@exact/clipboard" => matches!(option, "sensitive" | "expiresIn" | "localOnly"),
         "@exact/notifications" => matches!(option, "tapUrl" | "actions" | "at" | "daily"),
@@ -153,22 +156,27 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     };
     let mut rust_code = String::new();
     let mut c_code = String::new();
+    let mut alien_code = String::new();
     let mut has_rust = false;
     let mut has_c = false;
+    let mut has_alien = false;
     for (lang, path) in entries {
         if let Ok(raw) = fs::read_to_string(&path) {
-            let nested_block = !matches!(lang, Language::C | Language::Cpp);
-            let stripped = strip_comments_and_strings_for(&raw, nested_block);
             match lang {
                 Language::Rust => {
                     has_rust = true;
                     rust_code.push('\n');
-                    rust_code.push_str(&stripped);
+                    rust_code.push_str(&strip_comments_and_strings_for(&raw, true));
                 }
                 Language::C | Language::Cpp => {
                     has_c = true;
                     c_code.push('\n');
-                    c_code.push_str(&stripped);
+                    c_code.push_str(&strip_comments_and_strings_for(&raw, false));
+                }
+                Language::Alien => {
+                    has_alien = true;
+                    alien_code.push('\n');
+                    alien_code.push_str(&strip_alien_comments_and_strings(&raw));
                 }
                 _ => {}
             }
@@ -180,11 +188,17 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
     if has_c {
         collect_c_sources(app, app, &mut c_code);
     }
+    if has_alien {
+        collect_alien_sources(app, &mut alien_code);
+    }
     if !rust_code.is_empty() {
         scan_rust_exact_packages(&rust_code, &mut out);
     }
     if !c_code.is_empty() {
         scan_c_exact_packages(&c_code, &mut out);
+    }
+    if !alien_code.is_empty() {
+        crate::codegen_alien_packages::scan_alien_exact_packages(&alien_code, &mut out);
     }
     out
 }
@@ -206,7 +220,7 @@ fn read_ident(s: &str, start: usize) -> Option<(&str, usize)> {
     (i > id_start).then_some((&s[id_start..i], i))
 }
 
-fn map_snake_member_to_declared(pkg: &str, snake: &str) -> Option<String> {
+pub(crate) fn map_snake_member_to_declared(pkg: &str, snake: &str) -> Option<String> {
     if pkg == "@exact/location" && snake == "current" {
         return Some("getCurrentPosition".to_owned());
     }
@@ -360,7 +374,7 @@ fn scan_c_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>
 }
 
 #[derive(Clone, Debug)]
-enum WireType {
+pub(crate) enum WireType {
     Unit,
     Bool,
     Number,
@@ -404,32 +418,32 @@ impl WireType {
 }
 
 #[derive(Clone, Debug)]
-struct PkgField {
-    wire_name: String,
-    ty: WireType,
+pub(crate) struct PkgField {
+    pub(crate) wire_name: String,
+    pub(crate) ty: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgOp {
-    wire_name: String,
-    options: Vec<PkgField>,
-    result: WireType,
+pub(crate) struct PkgOp {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) result: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgStream {
-    wire_name: String,
-    options: Vec<PkgField>,
-    item: WireType,
+pub(crate) struct PkgStream {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) item: WireType,
 }
 
-struct ParsedPackage {
-    package_id: String,
-    slug: String,
-    enums: BTreeMap<String, Vec<String>>,
-    shapes: BTreeMap<String, Vec<PkgField>>,
-    operations: Vec<PkgOp>,
-    streams: Vec<PkgStream>,
+pub(crate) struct ParsedPackage {
+    pub(crate) package_id: String,
+    pub(crate) slug: String,
+    pub(crate) enums: BTreeMap<String, Vec<String>>,
+    pub(crate) shapes: BTreeMap<String, Vec<PkgField>>,
+    pub(crate) operations: Vec<PkgOp>,
+    pub(crate) streams: Vec<PkgStream>,
 }
 
 fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
@@ -447,7 +461,11 @@ fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
     Ok(out)
 }
 
-fn parse_package(package_id: &str, slug: &str, text: &str) -> Result<ParsedPackage, String> {
+pub(crate) fn parse_package(
+    package_id: &str,
+    slug: &str,
+    text: &str,
+) -> Result<ParsedPackage, String> {
     let doc: Json = serde_json::from_str(text).map_err(|e| format!("{package_id}: {e}"))?;
     let mut enums = BTreeMap::new();
     if let Some(map) = doc["enums"].as_object() {

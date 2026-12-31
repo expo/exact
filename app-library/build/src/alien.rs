@@ -516,9 +516,11 @@ fn write_uleb(out: &mut Vec<u8>, mut val: u32) {
 /// Renders combined generated Alien sources for caching digests on web and hostless tests.
 pub fn alien_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
     let g = render_alien_all(app, plans)?;
+    let used = crate::codegen_packages::used_packages(app, Some(plans));
+    let packages_aln = crate::codegen_alien_packages::render_packages_alien(&used)?;
     Ok(format!(
-        "{}\n;; --- ENTRY NATIVE ---\n{}\n;; --- ENTRY WASM ---\n{}\n/* --- BRIDGE --- */\n{}",
-        g.types_aln, g.entry_native_aln, g.entry_wasm_aln, g.bridge_c
+        "{}\n;; --- PACKAGES ---\n{}\n;; --- ENTRY NATIVE ---\n{}\n;; --- ENTRY WASM ---\n{}\n/* --- BRIDGE --- */\n{}",
+        g.types_aln, packages_aln, g.entry_native_aln, g.entry_wasm_aln, g.bridge_c
     ))
 }
 
@@ -607,6 +609,9 @@ impl Package<'_> {
         }
 
         stage_write("exact_types.aln", &gen.types_aln)?;
+        let used_pkgs = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let packages_aln = crate::codegen_alien_packages::render_packages_alien(&used_pkgs)?;
+        stage_write("exact_packages.aln", &packages_aln)?;
         let entry_aln = stage_write(
             "exact_entry.aln",
             if is_wasm {

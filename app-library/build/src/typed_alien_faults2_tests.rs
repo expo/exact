@@ -293,31 +293,16 @@ fn b5_http_progress_file_changed_and_complete_capabilities_abi_coverage() {
     }
     let event_names: Vec<&str> = capabilities::ABI_EVENTS.iter().map(|c| c.name).collect();
     let work_names: Vec<&str> = capabilities::ABI_WORK.iter().map(|c| c.name).collect();
-    // Temporary gaps solely for Step 5c rows not yet implemented in Alien (removed in Step 5).
-    let step5c_gaps: &[(&str, &str)] = &[
-        ("EVENT_PACKAGE_RESULT", "Step 5c packages pending"),
-        ("EVENT_PACKAGE_EVENT", "Step 5c packages pending"),
-        ("EVENT_PLATFORM_MAIN_RESULT", "Step 5c platform pending"),
-        ("EVENT_STREAM_DEMAND", "Step 5c streams pending"),
-        ("WORK_PACKAGE_CALL", "Step 5c packages pending"),
-        ("WORK_PACKAGE_SUBSCRIBE", "Step 5c packages pending"),
-        ("WORK_PACKAGE_UNSUBSCRIBE", "Step 5c packages pending"),
-        ("WORK_PLATFORM_MAIN", "Step 5c platform pending"),
-        ("WORK_STREAM_OPEN", "Step 5c streams pending"),
-        ("WORK_STREAM_EMIT", "Step 5c streams pending"),
-        ("WORK_STREAM_EMIT_VIEW", "Step 5c streams pending"),
-        ("WORK_STREAM_EMIT_HANDLE", "Step 5c streams pending"),
-        ("WORK_STREAM_END", "Step 5c streams pending"),
-        ("WORK_REFRESH", "Step 5c refresh pending"),
-    ];
-    let res = check_alien_abi_coverage(&corpus, &event_names, &work_names, step5c_gaps);
+    // Every event and work record in capabilities.toml is handled by Alien (zero gaps).
+    let gaps: &[(&str, &str)] = &[];
+    let res = check_alien_abi_coverage(&corpus, &event_names, &work_names, gaps);
     assert!(
         res.is_ok(),
         "Alien SDK is missing ABI records from capabilities.toml: {:?}",
         res.unwrap_err()
     );
     // W1 seeded check: an unimplemented fake event record must fail the check.
-    let seeded_err = check_alien_abi_coverage(&corpus, &["SEEDED_FAKE_RECORD"], &[], step5c_gaps);
+    let seeded_err = check_alien_abi_coverage(&corpus, &["SEEDED_FAKE_RECORD"], &[], gaps);
     assert!(
         seeded_err.is_err(),
         "seeded missing ABI record must fail coverage check"
