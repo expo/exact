@@ -95,7 +95,7 @@ impl DialogWidgets {
             }
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
-                layers::watch_context(widget, target, false, tx);
+                layers::watch_context(widget, target, Some(self.content.upcast_ref()), false, tx);
             }
             #[cfg(feature = "commands")]
             if meta.pointer.any() {
@@ -595,6 +595,8 @@ use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
+#[cfg(feature = "context-menus")]
+pub(super) use fields::node;
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
@@ -956,7 +958,8 @@ impl Native {
         }
         #[cfg(feature = "context-menus")]
         if layers::asks_context(&c.meta) {
-            layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
+            let field = c.kind == Kind::Field;
+            layers::watch_context(&widget, target, Some(&widget), field, &context);
         }
         #[cfg(feature = "context-menus")]
         if let Some(around) = &c.around {
@@ -973,7 +976,7 @@ impl Native {
                 );
             }
             if let Some(owner) = around.context {
-                layers::watch_context(&widget, owner, false, &context);
+                layers::watch_context(&widget, owner, None, false, &context);
             }
         }
         if c.kind == Kind::Box && c.meta.tab_index == Some(0) {

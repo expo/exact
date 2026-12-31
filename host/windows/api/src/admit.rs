@@ -278,6 +278,7 @@ const EVENTS: &[EventKind] = {
         Pointermove,
         Pointerup,
         Pointercancel,
+        Contextmenu,
         Pan,
         Panrelease,
         Pancancel,
@@ -302,6 +303,7 @@ const POINTER: &[EventKind] = &[
     EventKind::Pointermove,
     EventKind::Pointerup,
     EventKind::Pointercancel,
+    EventKind::Contextmenu,
 ];
 
 /// The `scrollIntoView` that names a row by its key.
@@ -939,10 +941,10 @@ const INNER_FOCUS: &str =
     "Windows gives no focus of its own to a part of a button, a link or an element with `press`. A screen reader reads those as one. Put `tabindex` on the outer element, or put this element beside it.";
 
 const FIELD_POINTER: &str =
-    "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
+    "Windows does not send `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
 
 const RUN_POINTER: &str =
-    "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
+    "Windows does not send `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
 const BLANK: &str =
     "Windows opens a link with `target=\"_blank\"` in the person's browser. Start its `href` with https://, or remove `target` or `window`.";
@@ -1446,7 +1448,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || report.scales
         || report.moves
         || exact_core_plan::key_groups(plan)
-        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
+        || plan
+            .handlers
+            .iter()
+            .any(|h| h.event == EventKind::Contextmenu || plan.hover_pointer(&h))
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();

@@ -31,7 +31,7 @@ pub(super) fn receive<C: crate::Sources>(
         }
     }
     Ok(match input {
-        Some(Input::Context(point)) => Some(point),
+        Some(Input::Context(point, ..)) => Some(point),
         _ => None,
     })
 }

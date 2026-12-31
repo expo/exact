@@ -31,8 +31,7 @@ pub(crate) mod observations;
 #[cfg(any(
     exact_native,
     exact_engine_development,
-    feature = "pointer-events",
-    feature = "contact-input"
+    not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
 ))]
 mod pointers;
 mod secure;
@@ -43,8 +42,7 @@ mod windows;
 pub(crate) use kinds::native_kind;
 #[cfg(any(
     exact_engine_development,
-    feature = "pointer-events",
-    feature = "contact-input",
+    not(any(exact_core_no_std, target_os = "android", target_os = "ios")),
     all(
         exact_native,
         any(
@@ -406,7 +404,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     None
                 }
                 #[cfg(feature = "context-input")]
-                FieldAction::ContextMenu => None,
+                FieldAction::ContextMenu(_) => None,
                 FieldAction::Hover(..) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. } | ControlEdit::Commit(_)) => {
                     Some(Kind::Range)

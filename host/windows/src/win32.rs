@@ -1,6 +1,8 @@
 //! The window thread owns the STA and posts input, including during native
 //! move and resize loops. It neither calls the engine nor borrows its state.
-use crate::{Animation, Display, Frame, Held, Input, Message, Program, Quad, Targets, TextLayer};
+use crate::{
+    Animation, Display, Frame, Held, Input, Message, PointerType, Program, Quad, Targets, TextLayer,
+};
 #[cfg(feature = "tray")]
 use display::keymap::Value;
 use exact_plan::Plan;
@@ -1317,7 +1319,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_CONTEXTMENU if wparam == hwnd as usize => {
             if (x, y) == (-1, -1) {
-                post(Input::Context(None));
+                post(Input::Context(None, message_keys(), PointerType::Mouse));
             } else {
                 let mut point = POINT { x, y };
                 let mut client = RECT::default();
@@ -1327,7 +1329,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 {
                     return DefWindowProcW(hwnd, message, wparam, lparam);
                 }
-                post(Input::Context(Some((point.x, point.y))));
+                let pointer = crate::turns::pointer(GetMessageExtraInfo() as u32);
+                post(Input::Context(
+                    Some((point.x, point.y)),
+                    message_keys(),
+                    pointer,
+                ));
             }
         }
         WM_MOUSEWHEEL => {

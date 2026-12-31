@@ -539,8 +539,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 Ok(())
             }
             #[cfg(feature = "context-menus")]
-            Action::Context(t, anchor, text) => {
-                let free = self.ask_context(t.node, anchor)?;
+            Action::Context(t, ask, text) => {
+                let free = self.ask_context(t.node, &ask)?;
                 if let Some(text) = text {
                     let _ = text.send(free);
                 }

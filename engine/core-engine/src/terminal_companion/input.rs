@@ -196,8 +196,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(true)
     }
 
-    pub fn terminal_context_menu(&mut self, node: u32) -> Result<(), String> {
-        self.companion_event(node, EventKind::Contextmenu, None)
+    #[cfg(not(any(exact_core_no_std, target_os = "android", target_os = "ios")))]
+    pub fn terminal_context_menu(
+        &mut self,
+        node: u32,
+        request: &exact_engine_api::MenuRequest,
+    ) -> Result<(), String> {
+        let Some(record) = self.menu_record(node, request) else {
+            return Ok(());
+        };
+        self.companion_dispatch(node, EventKind::Contextmenu, None, &[record])
     }
 
     pub fn terminal_hover(
