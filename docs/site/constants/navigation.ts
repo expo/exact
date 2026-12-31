@@ -177,10 +177,16 @@ export const sections: NavSection[] = [
         description: 'Trace a checkout across screens and requests, investigate hangs and replay a masked screen in Sentry.',
       },
       {
+        route: 'softwear',
+        path: '/docs/examples/softwear',
+        source: 'site/pages/softwear.md',
+        description: 'Run Exact’s e-commerce showcase, filter a clothing catalog, check live stock and place a demo order.',
+      },
+      {
         route: 'shop',
         path: '/docs/examples/shop',
         source: 'site/pages/shop.md',
-        description: 'Browse a shop app with collections, search, products and a cart, and answer its requests from files.',
+        description: 'Test paginated collections, search and cart updates against recorded storefront replies.',
       },
       {
         route: 'sdui',
@@ -453,7 +459,7 @@ export const sections: NavSection[] = [
         route: 'platformLinux',
         path: '/docs/platforms/linux',
         source: 'site/pages/platforms/linux.md',
-        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window and package it for Debian.',
+        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window, show reminders and package it for Debian.',
       },
       {
         route: 'platformWindows',

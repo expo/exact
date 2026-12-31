@@ -109,6 +109,7 @@ pub(crate) fn parse_laser_export_header(text: &str) -> Result<ExportDecl, String
         app_type: (!sources.is_empty()).then(|| "App".to_owned()),
         sources,
         direct,
+        ..Default::default()
     })
 }
 

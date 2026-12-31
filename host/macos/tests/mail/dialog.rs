@@ -200,6 +200,17 @@ fn recycled_transforms() {
 }
 
 #[test]
+#[ignore = "drags a card in an AppKit window"]
+fn tilt_card() {
+    exercise_list_fixture(
+        false,
+        "Tilt",
+        include_str!("tilt.contract"),
+        include_str!("TiltWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "unfolds a row in the list of an AppKit window"]
 fn unfolded_row() {
     for worker in [false, true] {

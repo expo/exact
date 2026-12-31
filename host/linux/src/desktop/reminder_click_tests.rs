@@ -288,6 +288,14 @@ fn desk() -> Desk {
 
 /// Open the app as its executable does with `flag`, and return when its window closes.
 fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
+    run_with(root, flag, |package| package)
+}
+
+fn run_with(
+    root: &Path,
+    flag: Option<&str>,
+    wrap: impl FnOnce(Package) -> Package,
+) -> Result<(), String> {
     let entry = root.join("app.contract");
     let compiled = contract::compile_path_ported_for_target(&entry, "linux").unwrap();
     let mut linked = api::providers::Linked::default();
@@ -295,7 +303,7 @@ fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
         contract::PortCompiled::Ordinary(plan, _) => plan,
         contract::PortCompiled::Collection(compiled) => {
             linked.collection = Some(compiled.envelope);
-            linked.envelope().unwrap().unwrap().plan().clone()
+            linked.envelope_for(false).unwrap().unwrap().into_plan()
         }
     };
     let app = linked.describe(root, &plan, false).unwrap();
@@ -316,7 +324,7 @@ fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
     Package::with_reminders(&schema, |package| {
         let linked = Linked {
             release: &release,
-            packages: vec![package.with_permission(crate::providers::allowed)],
+            packages: vec![wrap(package).with_permission(crate::providers::allowed)],
             factories: &[],
         };
         show_providers(app, plan, linked, launch)
@@ -338,14 +346,8 @@ fn app(source: &str) -> std::path::PathBuf {
     root
 }
 
-fn click_in_each_state(source: &str) {
-    if let Some(log) = private_log() {
-        // One line for each click on a used reminder.
-        let line = "The reminder was used, replaced or has expired. Nothing ran.\n";
-        assert_eq!(log.matches(line).count(), 3, "{log}");
-        return;
-    }
-    let root = app(source);
+/// Install the desktop file of this program.
+fn install() {
     let applications = glib::user_data_dir().join("applications");
     fs::create_dir_all(&applications).unwrap();
     let program = std::env::current_exe().unwrap();
@@ -354,6 +356,17 @@ fn click_in_each_state(source: &str) {
         program.display()
     );
     fs::write(applications.join(format!("{ID}.desktop")), entry).unwrap();
+}
+
+fn click_in_each_state(source: &str) {
+    if let Some(log) = private_log() {
+        // One line for each click on a used reminder.
+        let line = "The reminder was used, replaced or has expired. Nothing ran.\n";
+        assert_eq!(log.matches(line).count(), 3, "{log}");
+        return;
+    }
+    let root = app(source);
+    install();
     gtk4::init().unwrap();
 
     let desk = desk();
@@ -417,6 +430,10 @@ fn seeded_a_reminder_click_runs_the_root_action_once() {
 fn seeded_a_reminder_click_runs_the_root_action_of_a_collection_once() {
     click_in_each_state(&ORDINARY.replace("TYPES", TYPES).replace("LIST", LIST));
 }
+
+#[cfg(feature = "clipboard")]
+#[path = "reminder_time_tests.rs"]
+mod times;
 
 /// The window of an app without a clipboard follows its focus for this call alone. The portal of
 /// this test has no notification server beside it, so nothing shows a reminder.

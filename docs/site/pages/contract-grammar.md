@@ -459,7 +459,7 @@ On the web, the colours and lines need a browser with the [CSS Custom Highlight 
 
 In a Windows contrast theme, the system supplies the text and background colours. Italics, weight and lines still apply.
 
-Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with a Rust drawing, live activities or signed updates refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
 
 A Linux app that posts reminders can use `decorations` on a field. This one needs `"packages": ["@exact/notifications"]` and the grant `notifications.deliver` in `app.json`:
 
@@ -1228,7 +1228,9 @@ component Import:
       text status
 ```
 
-On iOS and macOS a computed list links the document picker. If a branch written directly in `accept` returns the literal `image/*` or `video/*`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`, it also links the system photo picker for that choice. A literal list or a reference such as `accept=kinds` uses only the document picker, even when `kinds` evaluates to `"image/*"`.
+On iOS and Android, `accept="image/*"` or `accept="video/*"` opens the photo picker. Any other list opens the files, so write `accept="image/*, .png"` to choose pictures from there. An Android phone without a photo picker opens the files.
+
+The kind can depend on state. Write the literal in a branch directly in `accept`, as in `accept=(mode == "photo" ? "image/*" : ".csv, text/csv")`. On iOS, a reference such as `accept=kinds` opens the files even when `kinds` is `"image/*"`. On macOS, `accept="image/*"` opens the files, and a branch as above opens the photos.
 
 On every host, `input type="file" webkitdirectory=true change=picked` lets a person choose a folder. The action receives every matching file at any depth, sorted by path in UTF-16 code unit order, so `Z.jpg` comes before `a.jpg`. In each `Picked`, `name` is the file name and `relativePath` starts with the chosen folder, as in `"photos/2026/a.jpg"`. For an ordinary file `relativePath` is empty.
 
@@ -2302,9 +2304,27 @@ component App
     iframe src="data:text/html,<p id='page'>Page 1</p><button onclick='page.textContent=`Page 2`'>Turn</button> <a href='https://example.com/'>Notes</a>" sandbox="allow-scripts" height=200 navigate=follow
 ```
 
-A script that clicks a link by itself gets no report. It can use a person’s press to click a different link, so check `e.destination` before opening it. On iOS and macOS, the first navigation within half a second of a tap or click in that frame can report a same-frame HTTP or HTTPS link or form. A later script cannot reuse the press. On Windows a new window or a change of `location` during a press can also produce a report.
+By default, a script that clicks a link by itself gets no report. It can use a person’s press to click a different link, so check `e.destination` before opening it. On iOS and macOS, the first navigation within half a second of a tap or click in that frame can report a same-frame HTTP or HTTPS link or form. A later script cannot reuse the press. On Windows a new window or a change of `location` during a press can also produce a report.
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
+
+On Android, add `-exact-navigation="all"` to hear about attempts to leave a message without a press. Put `preventDefault()` before any branch. The message stays visible. This example shows `automatic https://example.com/next` for the refresh and opens the browser only for a press on **Read more**.
+
+```contract
+component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType + " " + e.destination
+    if e.navigationType == "push" && e.destination == "https://example.com/"
+      openURL(e.destination)
+  view
+    column
+      iframe src="data:text/html,<meta http-equiv='refresh' content='0;url=https://example.com/next'><a href='https://example.com/'>Read more</a>" sandbox="" navigate=went -exact-navigation="all" height=120
+      text last
+```
+
+A meta refresh or a script setting `location` without a gesture reports `"automatic"`. WebView reports a gesture as `"push"`, even when a script uses the press to choose the address. Check both fields before opening it. The same rules apply with `sandbox="allow-scripts"`. Form reports still omit field values. Omit `-exact-navigation` to keep automatic attempts out of the action.
 
 On Android, you can decide which addresses an HTTPS page opens in the frame. Use `sandbox=""`, `sandbox="allow-scripts"` or a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"`. Omit `messageOrigins` and `newwindow=`. Links that ask for a new window go through the same tab. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
 

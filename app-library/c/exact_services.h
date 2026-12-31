@@ -25,9 +25,22 @@ typedef struct {
     double remaining_ms;
 } exact_svc_reply;
 
+typedef struct {
+    bool ok;
+    exact_bytes value; /* plan-encoded result/payload bytes valid for the turn */
+    const exact_bytes *views;
+    size_t view_count;
+    exact_str code;
+    exact_str message;
+} exact_pkg_reply;
+
 typedef void (*exact_timer_cb)(exact_call *call, uint64_t timer_id, void *userdata);
 typedef void (*exact_life_cb)(exact_runtime *rt, int kind, uint64_t task_id, void *userdata);
 typedef void (*exact_svc_cb)(exact_call *call, const exact_svc_reply *reply, void *userdata);
+typedef void (*exact_pkg_cb)(exact_call *call, const exact_pkg_reply *reply, void *userdata);
+typedef void (*exact_pkg_event_cb)(
+    exact_call *call, int event_kind, const exact_pkg_reply *ev, void *userdata);
+typedef void (*exact_stream_demand_cb)(exact_call *call, uint32_t credits, void *userdata);
 
 typedef struct exact_svc_timer_ {
     uint64_t call_id;
@@ -43,10 +56,28 @@ typedef struct exact_svc_op_ {
     uint64_t call_id;
     uint64_t req_id;
     exact_svc_cb on_reply;
+    exact_pkg_cb on_pkg_reply;
     exact_drop_cb on_drop;
     void *userdata;
     struct exact_svc_op_ *next;
 } exact_svc_op_;
+
+typedef struct exact_pkg_sub_ {
+    uint64_t call_id;
+    uint64_t sub_id;
+    exact_pkg_event_cb on_event;
+    exact_drop_cb on_drop;
+    void *userdata;
+    struct exact_pkg_sub_ *next;
+} exact_pkg_sub_;
+
+typedef struct exact_stream_cb_ {
+    uint64_t call_id;
+    exact_stream_demand_cb on_demand;
+    exact_drop_cb on_drop;
+    void *userdata;
+    struct exact_stream_cb_ *next;
+} exact_stream_cb_;
 
 struct exact_svc_state_ {
     exact_clock_sample clock;
@@ -54,8 +85,11 @@ struct exact_svc_state_ {
     exact_life_cb life_cb;
     void *life_ud;
     uint64_t next_timer;
+    uint64_t next_pkg_sub;
     exact_svc_timer_ *timers;
     exact_svc_op_ *ops;
+    exact_pkg_sub_ *pkg_subs;
+    exact_stream_cb_ *streams;
 };
 
 static inline struct exact_svc_state_ *exact_svc_ensure_(exact_runtime *rt) {
@@ -284,6 +318,500 @@ static inline void exact_bg_send(
     exact_work_push_(rt, item);
 }
 
+/* --- Device packages (LLP 1279 step 5c) --- */
+static inline void exact_svc_copy_views_(
+    exact_work_item_ *item, const exact_bytes *views, size_t view_count
+) {
+    if (!views || view_count == 0) return;
+    item->extra_views = (uint8_t **)calloc(view_count, sizeof(uint8_t *));
+    item->extra_view_lens = (size_t *)calloc(view_count, sizeof(size_t));
+    if (!item->extra_views || !item->extra_view_lens) abort();
+    item->extra_view_count = view_count;
+    for (size_t i = 0; i < view_count; i++) {
+        item->extra_view_lens[i] = views[i].length;
+        if (views[i].length > 0 && views[i].data) {
+            item->extra_views[i] = (uint8_t *)malloc(views[i].length);
+            if (!item->extra_views[i]) abort();
+            memcpy(item->extra_views[i], views[i].data, views[i].length);
+        }
+    }
+}
+
+static inline void exact_package_call(
+    exact_call *call, const char *package_name, const char *operation,
+    const uint8_t *args_encoded, size_t args_len,
+    const exact_bytes *views, size_t view_count,
+    exact_pkg_cb on_reply, exact_drop_cb on_drop, void *userdata
+) {
+    exact_runtime *rt = call->rt;
+    uint64_t req_id = ++rt->next_req;
+    exact_svc_op_ *op = exact_svc_push_op_(
+        rt, EXACT_PACKAGE_RESULT, call->id, req_id, NULL, on_drop, userdata);
+    op->on_pkg_reply = on_reply;
+
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->req_id = req_id;
+    item->kind = EXACT_PACKAGE_CALL;
+    exact_val_w_list(&item->record, 7u);
+    exact_val_w_f64(&item->record, (double)EXACT_PACKAGE_CALL);
+    exact_val_w_f64(&item->record, (double)call->id);
+    exact_val_w_f64(&item->record, (double)req_id);
+    exact_val_w_cstr(&item->record, package_name ? package_name : "");
+    exact_val_w_cstr(&item->record, operation ? operation : "");
+    if (args_encoded && args_len > 0) {
+        exact_buf_append(&item->record, args_encoded, args_len);
+    } else {
+        exact_val_w_list(&item->record, 0u);
+    }
+    exact_svc_copy_views_(item, views, view_count);
+    exact_work_push_(rt, item);
+}
+
+static inline uint64_t exact_package_subscribe(
+    exact_call *call, const char *package_name, const char *event_name,
+    const uint8_t *args_encoded, size_t args_len,
+    const exact_bytes *views, size_t view_count,
+    exact_pkg_event_cb on_event, exact_drop_cb on_drop, void *userdata
+) {
+    exact_runtime *rt = call->rt;
+    struct exact_svc_state_ *svc = exact_svc_ensure_(rt);
+    uint64_t sub_id = ++svc->next_pkg_sub;
+    exact_pkg_sub_ *sub = (exact_pkg_sub_ *)calloc(1, sizeof(exact_pkg_sub_));
+    if (!sub) abort();
+    sub->call_id = call->id;
+    sub->sub_id = sub_id;
+    sub->on_event = on_event;
+    sub->on_drop = on_drop;
+    sub->userdata = userdata;
+    sub->next = svc->pkg_subs;
+    svc->pkg_subs = sub;
+
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->kind = EXACT_PACKAGE_SUBSCRIBE;
+    exact_val_w_list(&item->record, 7u);
+    exact_val_w_f64(&item->record, (double)EXACT_PACKAGE_SUBSCRIBE);
+    exact_val_w_f64(&item->record, (double)call->id);
+    exact_val_w_f64(&item->record, (double)sub_id);
+    exact_val_w_cstr(&item->record, package_name ? package_name : "");
+    exact_val_w_cstr(&item->record, event_name ? event_name : "");
+    if (args_encoded && args_len > 0) {
+        exact_buf_append(&item->record, args_encoded, args_len);
+    } else {
+        exact_val_w_list(&item->record, 0u);
+    }
+    exact_svc_copy_views_(item, views, view_count);
+    exact_work_push_(rt, item);
+    return sub_id;
+}
+
+static inline void exact_package_unsubscribe(exact_runtime *rt, uint64_t sub_id) {
+    if (rt->svc) {
+        for (exact_pkg_sub_ **p = &rt->svc->pkg_subs; *p; p = &(*p)->next) {
+            if ((*p)->sub_id == sub_id) {
+                exact_pkg_sub_ *hit = *p;
+                *p = hit->next;
+                if (hit->on_drop) hit->on_drop(hit->userdata);
+                free(hit);
+                break;
+            }
+        }
+    }
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = EXACT_SESSION;
+    item->kind = EXACT_PACKAGE_UNSUBSCRIBE;
+    exact_val_w_list(&item->record, 2u);
+    exact_val_w_f64(&item->record, (double)EXACT_PACKAGE_UNSUBSCRIBE);
+    exact_val_w_f64(&item->record, (double)sub_id);
+    exact_work_push_(rt, item);
+}
+
+/* --- Platform main-thread handles (LLP 1279 step 5c) ---
+ * Runs `run(user_data, handles)` on the host's main/UI thread.
+ *
+ * HANDLE LIFETIME: every non-null pointer inside `handles` (`android_application`,
+ * `android_activity`, `java_vm`, `class_loader`, `ios_window_scene`, `ios_window`,
+ * `ios_view_controller`, `macos_window`, `windows_hwnd`, `linux_gtk_window`) is borrowed
+ * ONLY for the synchronous duration of `run`. Do NOT store, cache, or use any handle after
+ * `run` returns.
+ *
+ * OWNERSHIP: either `run` OR `drop_ctx` is invoked exactly once for `user_data`. */
+static inline void exact_platform_main_thread(
+    exact_call *call, exact_main_fn run, exact_main_drop_fn drop_ctx, void *user_data,
+    exact_svc_cb on_done, exact_drop_cb on_drop, void *done_userdata
+) {
+#ifdef __wasm__
+    (void)run;
+    if (drop_ctx) drop_ctx(user_data);
+    if (on_done) {
+        exact_svc_reply rep;
+        memset(&rep, 0, sizeof(rep));
+        rep.ok = false;
+        rep.code = exact_str_lit("E_UNSUPPORTED");
+        rep.message = exact_str_lit(
+            "A web page has no native window, activity, or view controller handles; "
+            "use browser APIs or device packages instead.");
+        on_done(call, &rep, done_userdata);
+    } else if (on_drop) {
+        on_drop(done_userdata);
+    }
+#else
+    if (!run || !drop_ctx) {
+        if (drop_ctx) drop_ctx(user_data);
+        if (on_done) {
+            exact_svc_reply rep;
+            memset(&rep, 0, sizeof(rep));
+            rep.ok = false;
+            rep.code = exact_str_lit("E_INVALID_ARG");
+            rep.message = exact_str_lit("run and drop_ctx must both be non-null");
+            on_done(call, &rep, done_userdata);
+        } else if (on_drop) {
+            on_drop(done_userdata);
+        }
+        return;
+    }
+    exact_runtime *rt = call->rt;
+    uint64_t req_id = ++rt->next_req;
+    exact_svc_push_op_(
+        rt, EXACT_PLATFORM_MAIN_RESULT, call->id, req_id, on_done, on_drop, done_userdata);
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->req_id = req_id;
+    item->kind = EXACT_PLATFORM_MAIN;
+    item->has_main_closure = true;
+    item->main_closure.run = run;
+    item->main_closure.drop_ctx = drop_ctx;
+    item->main_closure.user_data = user_data;
+    exact_val_w_list(&item->record, 4u);
+    exact_val_w_f64(&item->record, (double)EXACT_PLATFORM_MAIN);
+    exact_val_w_f64(&item->record, (double)call->id);
+    exact_val_w_f64(&item->record, (double)req_id);
+    exact_work_push_(rt, item);
+#endif
+}
+
+/* --- Streams to a screen (LLP 1279 step 5c, LLP 1172.008 E4) --- */
+static inline void exact_stream_open(exact_call *call, int kind, uint32_t capacity) {
+    if (!call || call->answered) return;
+    exact_runtime *rt = call->rt;
+    uint32_t cap = (kind == EXACT_STREAM_EVERY) ? (capacity ? capacity : 64u) : 1u;
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->kind = EXACT_STREAM_OPEN;
+    exact_val_w_list(&item->record, 4u);
+    exact_val_w_f64(&item->record, (double)EXACT_STREAM_OPEN);
+    exact_val_w_f64(&item->record, (double)call->id);
+    exact_val_w_f64(&item->record, (double)kind);
+    exact_val_w_f64(&item->record, (double)cap);
+    exact_work_push_(rt, item);
+}
+
+static inline void exact_stream_on_demand(
+    exact_call *call, exact_stream_demand_cb on_demand, exact_drop_cb on_drop, void *userdata
+) {
+    if (!call) return;
+    struct exact_svc_state_ *svc = exact_svc_ensure_(call->rt);
+    for (exact_stream_cb_ *s = svc->streams; s; s = s->next) {
+        if (s->call_id == call->id) {
+            if (s->on_drop) s->on_drop(s->userdata);
+            s->on_demand = on_demand;
+            s->on_drop = on_drop;
+            s->userdata = userdata;
+            return;
+        }
+    }
+    exact_stream_cb_ *s = (exact_stream_cb_ *)calloc(1, sizeof(exact_stream_cb_));
+    if (!s) abort();
+    s->call_id = call->id;
+    s->on_demand = on_demand;
+    s->on_drop = on_drop;
+    s->userdata = userdata;
+    s->next = svc->streams;
+    svc->streams = s;
+}
+
+static inline void exact_stream_emit(
+    exact_call *call, const uint8_t *encoded_val, size_t val_len
+) {
+    if (!call || call->answered) return;
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->kind = EXACT_STREAM_EMIT;
+    exact_val_w_list(&item->record, 3u);
+    exact_val_w_f64(&item->record, (double)EXACT_STREAM_EMIT);
+    exact_val_w_f64(&item->record, (double)call->id);
+    if (encoded_val && val_len > 0) {
+        exact_buf_append(&item->record, encoded_val, val_len);
+    } else {
+        exact_val_w_unit(&item->record);
+    }
+    exact_work_push_(call->rt, item);
+}
+
+static inline void exact_stream_emit_table(exact_call *call, exact_table_ref_ ref) {
+    if (!call || call->answered || (!ref.owned && !ref.held)) return;
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->is_bytes_sample = false;
+    if (ref.owned) {
+        item->kind = EXACT_STREAM_EMIT_VIEW;
+        item->owned_table = exact_slab_buf_retain_(ref.owned);
+        exact_val_w_list(&item->record, 4u);
+        exact_val_w_f64(&item->record, (double)EXACT_STREAM_EMIT_VIEW);
+        exact_val_w_f64(&item->record, (double)call->id);
+    } else {
+        item->kind = EXACT_STREAM_EMIT_HANDLE;
+        item->held_table = exact_held_retain_(ref.held);
+        exact_val_w_list(&item->record, 4u);
+        exact_val_w_f64(&item->record, (double)EXACT_STREAM_EMIT_HANDLE);
+        exact_val_w_f64(&item->record, (double)call->id);
+        exact_val_w_f64(&item->record, (double)ref.held->handle);
+        exact_val_w_bool(&item->record, false);
+    }
+    exact_work_push_(call->rt, item);
+}
+
+static inline void exact_stream_emit_bytes(exact_call *call, const uint8_t *data, size_t len) {
+    if (!call || call->answered) return;
+    exact_slab_buf_ *buf = (exact_slab_buf_ *)calloc(1, sizeof(exact_slab_buf_));
+    if (!buf) abort();
+    buf->refs = 1u;
+    buf->length = len;
+    if (len > 0) {
+        buf->bytes = (uint8_t *)malloc(len);
+        if (!buf->bytes) abort();
+        if (data) memcpy(buf->bytes, data, len);
+    }
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->kind = EXACT_STREAM_EMIT_VIEW;
+    item->is_bytes_sample = true;
+    item->owned_table = buf;
+    exact_val_w_list(&item->record, 4u);
+    exact_val_w_f64(&item->record, (double)EXACT_STREAM_EMIT_VIEW);
+    exact_val_w_f64(&item->record, (double)call->id);
+    exact_work_push_(call->rt, item);
+}
+
+static inline void exact_stream_end(exact_call *call) {
+    if (!call || call->answered) return;
+    call->answered = true;
+    exact_runtime *rt = call->rt;
+    if (rt->svc) {
+        for (exact_stream_cb_ **p = &rt->svc->streams; *p; p = &(*p)->next) {
+            if ((*p)->call_id == call->id) {
+                exact_stream_cb_ *d = *p;
+                *p = d->next;
+                if (d->on_drop) d->on_drop(d->userdata);
+                free(d);
+                break;
+            }
+        }
+    }
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = call->id;
+    item->kind = EXACT_STREAM_END;
+    exact_val_w_list(&item->record, 2u);
+    exact_val_w_f64(&item->record, (double)EXACT_STREAM_END);
+    exact_val_w_f64(&item->record, (double)call->id);
+    exact_work_push_(rt, item);
+    exact_call_unlink_(rt, call, false);
+}
+
+/* --- Resource waking / refresh (LLP 1279 step 5c) --- */
+static inline void exact_refresh_many(
+    exact_runtime *rt, const char *const *names, size_t count
+) {
+    exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
+    if (!item) abort();
+    item->call_id = EXACT_SESSION;
+    item->kind = EXACT_REFRESH;
+    exact_val_w_list(&item->record, 2u);
+    exact_val_w_f64(&item->record, (double)EXACT_REFRESH);
+    exact_val_w_list(&item->record, (uint32_t)count);
+    for (size_t i = 0; i < count; i++) {
+        exact_val_w_cstr(&item->record, names[i] ? names[i] : "");
+    }
+    exact_work_push_(rt, item);
+}
+
+static inline void exact_refresh(exact_runtime *rt, const char *name) {
+    if (!name || !name[0]) return;
+    exact_refresh_many(rt, &name, 1u);
+}
+
+static inline void exact_refresh_all(exact_runtime *rt) {
+    exact_refresh_many(rt, NULL, 0u);
+}
+
+/* --- Internal turn-emission helpers used by exact_app.h --- */
+static inline size_t exact_out_alloc_view_(exact_runtime *rt, size_t *view_cap) {
+    if (rt->out_view_count == *view_cap) {
+        *view_cap = *view_cap ? *view_cap * 2u : 8u;
+        rt->out_views = (exact_view *)realloc(rt->out_views, *view_cap * sizeof(exact_view));
+        rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, *view_cap * sizeof(uint8_t *));
+        rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, *view_cap * sizeof(exact_slab_buf_ *));
+        if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
+    }
+    return rt->out_view_count++;
+}
+
+static inline size_t exact_svc_push_body_view_(
+    exact_runtime *rt, uint8_t *data, size_t len, size_t *view_cap
+) {
+    size_t place = exact_out_alloc_view_(rt, view_cap);
+    rt->out_views[place].handle = 0;
+    rt->out_views[place].bytes.data = data;
+    rt->out_views[place].bytes.length = len;
+    rt->out_bodies[place] = data;
+    rt->out_slabs[place] = NULL;
+    return place;
+}
+
+static inline void exact_out_push_body_(
+    exact_runtime *rt, exact_work_item_ *item, size_t *view_cap, size_t *body_bytes
+) {
+    size_t place = exact_svc_push_body_view_(rt, item->body, item->body_len, view_cap);
+    item->body = NULL;
+    *body_bytes += item->body_len;
+    exact_val_w_some(&rt->out_records);
+    exact_val_w_f64(&rt->out_records, (double)place);
+}
+
+static inline size_t exact_svc_push_slab_view_(
+    exact_runtime *rt, exact_slab_buf_ *buf, size_t *view_cap, size_t *body_bytes
+) {
+    size_t place = exact_out_alloc_view_(rt, view_cap);
+    rt->out_bodies[place] = NULL;
+#ifdef __wasm__
+    rt->out_views[place].handle = 0;
+    rt->out_views[place].bytes.data = buf->bytes;
+    rt->out_views[place].bytes.length = buf->length;
+    rt->out_slabs[place] = buf;
+    *body_bytes += buf->length;
+#else
+    (void)body_bytes;
+    rt->out_views[place].handle = (uint64_t)(uintptr_t)buf;
+    rt->out_views[place].bytes.data = buf->bytes;
+    rt->out_views[place].bytes.length = buf->length;
+    rt->out_slabs[place] = NULL;
+#endif
+    return place;
+}
+
+static inline void exact_svc_drain_pending_(exact_runtime *rt) {
+    (void)rt;
+}
+
+static inline void exact_svc_item_extra_(
+    const exact_work_item_ *item, size_t *extra_rec, size_t *extra_body
+) {
+    if (item->kind == EXACT_SEND || item->kind == EXACT_SECRET || item->kind == EXACT_FILE) {
+        *extra_rec += 20u;
+    } else if (item->kind == EXACT_ANSWER_VIEW || item->kind == EXACT_PLATFORM_MAIN) {
+        *extra_rec += 9u;
+    } else if (item->kind == EXACT_STREAM_EMIT_VIEW) {
+        *extra_rec += 10u;
+    } else if (item->kind == EXACT_PACKAGE_CALL || item->kind == EXACT_PACKAGE_SUBSCRIBE) {
+        *extra_rec += 5u + item->extra_view_count * 9u;
+        for (size_t i = 0; i < item->extra_view_count; i++) *extra_body += item->extra_view_lens[i];
+    }
+#ifdef __wasm__
+    if ((item->kind == EXACT_ANSWER_VIEW || item->kind == EXACT_STREAM_EMIT_VIEW)
+        && item->owned_table) {
+        *extra_body += item->owned_table->length;
+    }
+#endif
+}
+
+static inline void exact_svc_emit_work_item_(
+    exact_runtime *rt, exact_work_item_ *item, size_t *view_cap, size_t *body_bytes
+) {
+    if (item->kind == EXACT_SECRET || item->kind == EXACT_FILE) {
+        if (item->has_body) {
+            exact_out_push_body_(rt, item, view_cap, body_bytes);
+        } else {
+            exact_val_w_none(&rt->out_records);
+        }
+        if (item->tail && item->tail_len > 0) {
+            exact_buf_append(&rt->out_records, item->tail, item->tail_len);
+        }
+    } else if (item->kind == EXACT_PACKAGE_CALL || item->kind == EXACT_PACKAGE_SUBSCRIBE) {
+        exact_val_w_list(&rt->out_records, (uint32_t)item->extra_view_count);
+        for (size_t i = 0; i < item->extra_view_count; i++) {
+            size_t place = exact_svc_push_body_view_(
+                rt, item->extra_views[i], item->extra_view_lens[i], view_cap);
+            item->extra_views[i] = NULL;
+            *body_bytes += item->extra_view_lens[i];
+            exact_val_w_f64(&rt->out_records, (double)place);
+        }
+    } else if (item->kind == EXACT_PLATFORM_MAIN && item->has_main_closure) {
+        size_t sz = sizeof(exact_main_closure);
+        uint8_t *copy = (uint8_t *)malloc(sz);
+        if (!copy) abort();
+        memcpy(copy, &item->main_closure, sz);
+        item->has_main_closure = false; /* ownership transfers to Exact */
+        size_t place = exact_svc_push_body_view_(rt, copy, sz, view_cap);
+        *body_bytes += sz;
+        exact_val_w_f64(&rt->out_records, (double)place);
+    } else if (item->kind == EXACT_STREAM_EMIT_VIEW && item->owned_table) {
+        size_t place = exact_svc_push_slab_view_(rt, item->owned_table, view_cap, body_bytes);
+        item->owned_table = NULL;
+        exact_val_w_f64(&rt->out_records, (double)place);
+        exact_val_w_bool(&rt->out_records, item->is_bytes_sample);
+    } else if (item->kind == EXACT_STREAM_EMIT_HANDLE && item->held_table) {
+        exact_held_release_(item->held_table);
+        item->held_table = NULL;
+    }
+}
+
+static inline bool exact_svc_refuse_wasm_(exact_runtime *rt, exact_work_item_ *item) {
+    uint8_t ev = 0;
+    if (item->kind == EXACT_SECRET) ev = EXACT_SECRET_RESULT;
+    else if (item->kind == EXACT_FILE) ev = EXACT_FILE_RESULT;
+    else if (item->kind == EXACT_BG) ev = EXACT_BG_RESULT;
+    else if (item->kind == EXACT_PACKAGE_CALL) ev = EXACT_PACKAGE_RESULT;
+    else if (item->kind == EXACT_PLATFORM_MAIN) ev = EXACT_PLATFORM_MAIN_RESULT;
+    else return false;
+    exact_svc_op_ *hit = NULL;
+    if (rt->svc) {
+        for (exact_svc_op_ **p = &rt->svc->ops; *p; p = &(*p)->next) {
+            if ((*p)->event_kind == ev && (*p)->req_id == item->req_id) {
+                hit = *p; *p = hit->next; break;
+            }
+        }
+    }
+    if (!hit) return true;
+    exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
+    exact_str code = exact_str_lit("E_TOO_LARGE");
+    exact_str msg = exact_str_lit("WebAssembly memory limit: payload exceeds 16 MiB batch limit");
+    if (ev == EXACT_PACKAGE_RESULT && hit->on_pkg_reply && (hit->call_id == EXACT_SESSION || c)) {
+        exact_pkg_reply rep;
+        memset(&rep, 0, sizeof(rep));
+        rep.ok = false; rep.code = code; rep.message = msg;
+        hit->on_pkg_reply(c, &rep, hit->userdata);
+    } else if (hit->on_reply && (hit->call_id == EXACT_SESSION || c)) {
+        exact_svc_reply rep;
+        memset(&rep, 0, sizeof(rep));
+        rep.ok = false; rep.code = code; rep.message = msg;
+        hit->on_reply(c, &rep, hit->userdata);
+    } else if (hit->on_drop) {
+        hit->on_drop(hit->userdata);
+    }
+    free(hit);
+    return true;
+}
+
 static inline exact_svc_op_ *exact_svc_take_op_(exact_runtime *rt, uint8_t ev_kind, uint64_t req_id) {
     if (!rt->svc) return NULL;
     for (exact_svc_op_ **p = &rt->svc->ops; *p; p = &(*p)->next) {
@@ -319,6 +847,26 @@ static inline void exact_svc_drop_call_(exact_runtime *rt, uint64_t call_id) {
             p = &(*p)->next;
         }
     }
+    for (exact_pkg_sub_ **p = &rt->svc->pkg_subs; *p; ) {
+        if ((*p)->call_id == call_id) {
+            exact_pkg_sub_ *d = *p;
+            *p = d->next;
+            if (d->on_drop) d->on_drop(d->userdata);
+            free(d);
+        } else {
+            p = &(*p)->next;
+        }
+    }
+    for (exact_stream_cb_ **p = &rt->svc->streams; *p; ) {
+        if ((*p)->call_id == call_id) {
+            exact_stream_cb_ *d = *p;
+            *p = d->next;
+            if (d->on_drop) d->on_drop(d->userdata);
+            free(d);
+        } else {
+            p = &(*p)->next;
+        }
+    }
 }
 
 static inline void exact_svc_close_(exact_runtime *rt) {
@@ -334,6 +882,18 @@ static inline void exact_svc_close_(exact_runtime *rt) {
         rt->svc->ops = op->next;
         if (op->on_drop) op->on_drop(op->userdata);
         free(op);
+    }
+    while (rt->svc->pkg_subs) {
+        exact_pkg_sub_ *s = rt->svc->pkg_subs;
+        rt->svc->pkg_subs = s->next;
+        if (s->on_drop) s->on_drop(s->userdata);
+        free(s);
+    }
+    while (rt->svc->streams) {
+        exact_stream_cb_ *s = rt->svc->streams;
+        rt->svc->streams = s->next;
+        if (s->on_drop) s->on_drop(s->userdata);
+        free(s);
     }
     free(rt->svc);
     rt->svc = NULL;
@@ -491,6 +1051,145 @@ static inline int exact_svc_handle_event_(
             return 1;
         }
         return 2;
+    }
+    if (kind == EXACT_PACKAGE_RESULT && fields == 7u) {
+        double reqf = 0.0;
+        bool ok = false;
+        uint32_t vcount = 0;
+        exact_str code = { NULL, 0 }, msg = { NULL, 0 };
+        if (!exact_val_r_f64(r, &reqf) || !exact_val_r_bool(r, &ok)) return -1;
+        size_t val_start = r->pos;
+        if (!exact_val_r_skip(r)) return -1;
+        size_t val_end = r->pos;
+        if (!exact_val_r_list(r, &vcount)) return -1;
+        exact_bytes *vlist = vcount
+            ? (exact_bytes *)exact_arena_alloc(rt, vcount * sizeof(exact_bytes)) : NULL;
+        for (uint32_t k = 0; k < vcount; k++) {
+            double pf = 0.0;
+            if (!exact_val_r_f64(r, &pf) || (size_t)pf >= events->view_count) return -1;
+            const exact_view *v = &events->views[(size_t)pf];
+            vlist[k].length = v->bytes.length;
+            vlist[k].data = NULL;
+            if (v->bytes.length > 0) {
+#ifdef __wasm__
+                uint8_t *copy = (uint8_t *)exact_arena_alloc(rt, v->bytes.length);
+                if (!exact_view_read(v, 0, v->bytes.length, copy)) return -1;
+                vlist[k].data = copy;
+#else
+                vlist[k].data = v->bytes.data;
+#endif
+            }
+        }
+        if (!exact_val_r_str(r, &code) || !exact_val_r_str(r, &msg)) return -1;
+        exact_svc_op_ *hit = exact_svc_take_op_(rt, EXACT_PACKAGE_RESULT, (uint64_t)reqf);
+        if (hit) {
+            exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
+            if (hit->call_id == EXACT_SESSION || c != NULL) {
+                exact_pkg_reply rep;
+                memset(&rep, 0, sizeof(rep));
+                rep.ok = ok;
+                rep.value.data = r->data + val_start;
+                rep.value.length = val_end - val_start;
+                rep.views = vlist; rep.view_count = vcount;
+                rep.code = code; rep.message = msg;
+                if (hit->on_pkg_reply) hit->on_pkg_reply(c, &rep, hit->userdata);
+            } else if (hit->on_drop) hit->on_drop(hit->userdata);
+            free(hit);
+        }
+        return 1;
+    }
+    if (kind == EXACT_PACKAGE_EVENT && fields == 7u) {
+        double subf = 0.0, evkf = 0.0;
+        uint32_t vcount = 0;
+        exact_str code = { NULL, 0 }, msg = { NULL, 0 };
+        if (!exact_val_r_f64(r, &subf) || !exact_val_r_f64(r, &evkf)) return -1;
+        size_t val_start = r->pos;
+        if (!exact_val_r_skip(r)) return -1;
+        size_t val_end = r->pos;
+        if (!exact_val_r_list(r, &vcount)) return -1;
+        exact_bytes *vlist = vcount
+            ? (exact_bytes *)exact_arena_alloc(rt, vcount * sizeof(exact_bytes)) : NULL;
+        for (uint32_t k = 0; k < vcount; k++) {
+            double pf = 0.0;
+            if (!exact_val_r_f64(r, &pf) || (size_t)pf >= events->view_count) return -1;
+            const exact_view *v = &events->views[(size_t)pf];
+            vlist[k].length = v->bytes.length;
+            vlist[k].data = NULL;
+            if (v->bytes.length > 0) {
+#ifdef __wasm__
+                uint8_t *copy = (uint8_t *)exact_arena_alloc(rt, v->bytes.length);
+                if (!exact_view_read(v, 0, v->bytes.length, copy)) return -1;
+                vlist[k].data = copy;
+#else
+                vlist[k].data = v->bytes.data;
+#endif
+            }
+        }
+        if (!exact_val_r_str(r, &code) || !exact_val_r_str(r, &msg)) return -1;
+        uint64_t sub_id = (uint64_t)subf;
+        int ev_kind = (int)evkf;
+        exact_pkg_sub_ *hit = NULL;
+        if (rt->svc) {
+            for (exact_pkg_sub_ **p = &rt->svc->pkg_subs; *p; p = &(*p)->next) {
+                if ((*p)->sub_id == sub_id) {
+                    hit = *p;
+                    if (ev_kind != EXACT_PKG_EVENT_ITEM) *p = hit->next;
+                    break;
+                }
+            }
+        }
+        if (hit) {
+            exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
+            if (hit->call_id == EXACT_SESSION || c != NULL) {
+                exact_pkg_reply rep;
+                memset(&rep, 0, sizeof(rep));
+                rep.ok = (ev_kind != EXACT_PKG_EVENT_ERROR);
+                rep.value.data = r->data + val_start;
+                rep.value.length = val_end - val_start;
+                rep.views = vlist; rep.view_count = vcount;
+                rep.code = code; rep.message = msg;
+                if (hit->on_event) hit->on_event(c, ev_kind, &rep, hit->userdata);
+            } else if (ev_kind != EXACT_PKG_EVENT_ITEM && hit->on_drop) {
+                hit->on_drop(hit->userdata);
+            }
+            if (ev_kind != EXACT_PKG_EVENT_ITEM) free(hit);
+        }
+        return 1;
+    }
+    if (kind == EXACT_PLATFORM_MAIN_RESULT && fields == 5u) {
+        double reqf = 0.0;
+        bool ok = false;
+        exact_str code = { NULL, 0 }, msg = { NULL, 0 };
+        if (!exact_val_r_f64(r, &reqf) || !exact_val_r_bool(r, &ok)
+            || !exact_val_r_str(r, &code) || !exact_val_r_str(r, &msg)) return -1;
+        exact_svc_op_ *hit = exact_svc_take_op_(rt, EXACT_PLATFORM_MAIN_RESULT, (uint64_t)reqf);
+        if (hit) {
+            exact_call *c = hit->call_id == EXACT_SESSION ? NULL : exact_call_find_(rt, hit->call_id);
+            if (hit->call_id == EXACT_SESSION || c != NULL) {
+                exact_svc_reply rep;
+                memset(&rep, 0, sizeof(rep));
+                rep.ok = ok; rep.code = code; rep.message = msg;
+                if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
+            } else if (hit->on_drop) hit->on_drop(hit->userdata);
+            free(hit);
+        }
+        return 1;
+    }
+    if (kind == EXACT_STREAM_DEMAND && fields == 3u) {
+        double callf = 0.0, credf = 0.0;
+        if (!exact_val_r_f64(r, &callf) || !exact_val_r_f64(r, &credf)) return -1;
+        uint64_t cid = (uint64_t)callf;
+        uint32_t credits = (uint32_t)credf;
+        if (rt->svc) {
+            for (exact_stream_cb_ *s = rt->svc->streams; s; s = s->next) {
+                if (s->call_id == cid) {
+                    exact_call *c = exact_call_find_(rt, cid);
+                    if (c && s->on_demand) s->on_demand(c, credits, s->userdata);
+                    break;
+                }
+            }
+        }
+        return 1;
     }
     return 0;
 }

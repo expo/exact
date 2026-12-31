@@ -28,7 +28,8 @@ internal open class PageClient(
         if (FrameDocument.link(request.url.scheme)) {
             if (!request.isForMainFrame) return false
             val destination = request.url.toString()
-            if (page.veto && !page.inline) {
+            if (page.inline && page.veto && destination.startsWith(url)) return !destination.startsWith("$url#")
+            if (page.reportsAll) {
                 // WebView cannot suspend the request. The app can start a fresh GET.
                 val kind = when {
                     request.isRedirect -> FrameDocument.REDIRECT
@@ -38,7 +39,6 @@ internal open class PageClient(
                 send(kind, "", "", destination)
                 return true
             }
-            if (page.veto && destination.startsWith(url)) return !destination.startsWith("$url#")
             if (request.hasGesture() && !request.isRedirect) {
                 send(FrameDocument.NAVIGATE, "", "", destination)
             }

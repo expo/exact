@@ -272,4 +272,15 @@ impl Navigation {
             && std::iter::successors(Some(node), |&id| scene.parent(id))
                 .any(|id| self.hidden.contains(&id))
     }
+
+    /// As `covered`, but not by a `visibility`.
+    #[cfg(any(feature = "commands", feature = "toggles"))]
+    pub fn buried(&self, scene: &Snapshot, node: u32) -> bool {
+        #[cfg(feature = "motion")]
+        return !self.hidden.is_empty()
+            && std::iter::successors(Some(node), |&id| scene.parent(id))
+                .any(|id| self.hidden.0.get(&id) == Some(&false));
+        #[cfg(not(feature = "motion"))]
+        self.covered(scene, node)
+    }
 }

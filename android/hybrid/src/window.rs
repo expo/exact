@@ -64,6 +64,16 @@ impl AndroidApp {
     }
 }
 
+/// The part of the window that its bars leave.
+#[cfg(any(test, exact_native, target_os = "android", exact_android_open_url))]
+pub(crate) fn inside(window: Viewport, bars: SafeAreaInsets) -> Viewport {
+    Viewport {
+        width: window.width - (bars.left + bars.right),
+        height: window.height - (bars.top + bars.bottom),
+        ..window
+    }
+}
+
 /// A refused URL as a refusal names it: its RFC 3986 scheme, lowercased (a
 /// letter, then letters, digits, `+`, `-` or `.`), after the leading C0
 /// controls and spaces a URL parser strips, of at most 64 characters, or
@@ -228,8 +238,7 @@ impl Session {
         let mut viewport = window;
         let mut edges = bars;
         if safe {
-            viewport.width -= bars.left + bars.right;
-            viewport.height -= bars.top + bottom;
+            viewport = inside(window, SafeAreaInsets { bottom, ..bars });
             edges = SafeAreaInsets::default();
         } else if policy.is_none() {
             edges.bottom = bottom;
@@ -602,6 +611,8 @@ pub(crate) fn push_page(
 
 #[cfg(test)]
 mod boot_tests;
+#[cfg(all(test, exact_native))]
+mod opening_tests;
 
 #[cfg(test)]
 mod tests {

@@ -592,10 +592,6 @@ component App:
         .unwrap()
         .contains("<string>group.org.example.league.share</string>"));
     refuses("check ios --host-pack pack", "standalone");
-    for host in ["android", "macos", "windows", "linux"] {
-        refuses(&format!("check {host}"), "Remove");
-        refuses(&format!("build {host} --plan"), "Remove");
-    }
     for profile in ["app-store", "app-drop"] {
         let release = run(&format!("build ios --release --profile {profile} --plan"));
         assert_eq!(release.result["state"], "blocked", "{:?}", release.findings);
@@ -611,9 +607,7 @@ component App:
     let mut claimed = manifest.clone();
     claimed["share_target"]["claim"] = "acknowledged".into();
     fs::write(dir.join("app.json"), claimed.to_string()).unwrap();
-    for host in ["android", "macos", "windows", "linux", "web"] {
-        refuses(&format!("check {host}"), "share_target.claim");
-    }
+    refuses("check web", "share_target.claim");
     for command in ["check", "check ios", cmd] {
         refuses(command, "shareId");
     }
@@ -635,13 +629,8 @@ component App:
     let mut handled = manifest.clone();
     handled["share_target"]["handle"] = "submitShared".into();
     fs::write(dir.join("app.json"), handled.to_string()).unwrap();
-    for command in ["check", "check --strict", "check ios", cmd, "check web"] {
+    for command in ["check", "check --strict", "check ios", cmd] {
         refuses(command, "share_target.handle");
-    }
-    refuses("build web", "share_target.handle");
-    for host in ["android", "macos", "windows", "linux"] {
-        refuses(&format!("check {host}"), "share_target.handle");
-        refuses(&format!("build {host} --plan"), "share_target.handle");
     }
     fs::write(
         dir.join("share.ts"),

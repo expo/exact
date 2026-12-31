@@ -23,6 +23,10 @@ life = []
 secrets = ["dep:exact-service-secrets"]
 files = ["dep:exact-service-files"]
 background = ["dep:exact-pkg-background"]
+packages = []
+platform = []
+streams = []
+refresh = []
 
 [dependencies]
 exact-engine-api = { path = "../../engine/api" }

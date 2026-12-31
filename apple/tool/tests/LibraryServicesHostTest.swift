@@ -65,6 +65,7 @@ struct LibraryServicesHostTest {
     testAttachLifePusherRacingWithStop()
     testIosBackgroundTaskWaitAndEarlyExpiration()
     testMacBackgroundOpRequestAndClosedGuard()
+    testPlatformMainRunsOnMainAndDropsOnceOnCancel()
     print("LibraryServicesHostTest passed")
   }
 
@@ -83,6 +84,74 @@ struct LibraryServicesHostTest {
       log.fires.count == 2 && log.fires[0] == (true, 42) && log.fires[1] == (false, 0),
       "ExpireBox fires mismatch: \(log.fires)"
     )
+  }
+
+  static func testPlatformMainRunsOnMainAndDropsOnceOnCancel() {
+    final class Probe: @unchecked Sendable {
+      let lock = NSLock()
+      var invoked = 0
+      var dropped = 0
+      var sawMain = false
+      var sawKind: UInt8 = 255
+      var doneOk = false
+      var doneCount = 0
+      let sem = DispatchSemaphore(value: 0)
+    }
+
+    let invokeCb: MainClosureBox.Invoke = { ctx, kind, _, _, _, _ in
+      guard let ctx else { return }
+      let p = Unmanaged<Probe>.fromOpaque(ctx).takeUnretainedValue()
+      p.lock.withLock {
+        p.invoked += 1
+        p.sawMain = Thread.isMainThread
+        p.sawKind = kind
+      }
+    }
+    let dropCb: MainClosureBox.DropFn = { ctx in
+      guard let ctx else { return }
+      let p = Unmanaged<Probe>.fromOpaque(ctx).takeUnretainedValue()
+      p.lock.withLock { p.dropped += 1 }
+    }
+    let doneCb: MainClosureBox.Done = { ctx, ok, _, _ in
+      guard let ctx else { return }
+      let p = Unmanaged<Probe>.fromOpaque(ctx).takeUnretainedValue()
+      p.lock.withLock {
+        p.doneOk = ok
+        p.doneCount += 1
+      }
+      p.sem.signal()
+    }
+
+    // 1. Live host runs closure on main thread and invokes done(true) once without dropping.
+    let host = ExactLibraryServicesHost(presenter: nil)
+    let p1 = Probe()
+    let raw1 = Unmanaged.passUnretained(p1).toOpaque()
+    let box1 = MainClosureBox(
+      closureCtx: raw1, invoke: invokeCb, dropFn: dropCb, replyCtx: raw1, done: doneCb)
+    DispatchQueue.global().async { host.runPlatformMain(box1) }
+    // Pump main runloop briefly so DispatchQueue.main.async executes during the CLI test.
+    let deadline = Date(timeIntervalSinceNow: 2.0)
+    while p1.lock.withLock({ p1.doneCount == 0 }) && Date() < deadline {
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
+    }
+    check(
+      p1.lock.withLock {
+        p1.invoked == 1 && p1.dropped == 0 && p1.sawMain && p1.doneOk && p1.doneCount == 1
+      },
+      "platformMain live run mismatch")
+    check(p1.lock.withLock { p1.sawKind == 2 }, "expected macOS platform kind (2)")
+
+    // 2. Closed host never runs closure and invokes dropFn + done(false) strictly once.
+    host.stop()
+    let p2 = Probe()
+    let raw2 = Unmanaged.passUnretained(p2).toOpaque()
+    let box2 = MainClosureBox(
+      closureCtx: raw2, invoke: invokeCb, dropFn: dropCb, replyCtx: raw2, done: doneCb)
+    host.runPlatformMain(box2)
+    check(p2.sem.wait(timeout: .now() + 1.0) == .success, "closed platformMain did not reply")
+    check(
+      p2.lock.withLock { p2.invoked == 0 && p2.dropped == 1 && !p2.doneOk && p2.doneCount == 1 },
+      "platformMain closed cancel mismatch")
   }
 
   static func testExactBgCancelConcurrency() {
