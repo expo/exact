@@ -778,6 +778,7 @@ dependencies = [
  "exact-core-route",
  "exact-data-crypto",
  "exact-data-seam",
+ "exact-delivery",
  "exact-diag",
  "exact-engine-api",
  "exact-filesystem",
@@ -2218,6 +2219,7 @@ dependencies = [
  "contract-lower",
  "contract-syntax",
  "exact-android-tool",
+ "exact-apple-keychain",
  "exact-apple-stamp",
  "exact-apple-tool",
  "exact-core-eval",
@@ -3663,6 +3665,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "tempfile",
+ "zune-jpeg",
 ]
 
 [[package]]

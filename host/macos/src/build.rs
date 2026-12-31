@@ -161,6 +161,8 @@ pub(super) fn resolve(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Where an app's build goes when nobody names a folder, beside its compilers' caches.
+///
+/// A variant is written beside it and compiles in the same place.
 const DEFAULT_OUT: &str = ".exact/build/macos";
 
 // Clang records module paths in its cache. An alias of the same directory
@@ -661,7 +663,7 @@ fn build_compiled(
     // Only a release that takes signed updates pays for them.
     config.any_expression = manifest.updates_use_any_expression("macos")?
         && options.release
-        && app_dir.join("delivery.json").is_file();
+        && contract::delivery_file(app_dir).is_file();
     let mut selected = compiled.select(&mut config, options.release);
     let live = queries.is_some();
     if live {
@@ -695,7 +697,7 @@ fn build_compiled(
     let mut out_dir = options
         .out_dir
         .clone()
-        .unwrap_or_else(|| app_dir.join(DEFAULT_OUT));
+        .unwrap_or_else(|| app_dir.join(contract::for_variant(DEFAULT_OUT)));
     compiled.resources.check_output(&out_dir)?;
     // Keep build caches outside the disposable generation.
     let (mut output, mut work_dir, _lock) = publish::locked_work(out_dir.clone())?;
@@ -738,6 +740,7 @@ fn build_compiled(
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
     let capture = plan::app_store(options)
+        || !config.swift_entitlements.is_empty()
         || hardened_runtime
             && (!options.provisioning_profiles.is_empty()
                 || !packages.entitlements.is_empty()
@@ -745,11 +748,12 @@ fn build_compiled(
     if capture || external {
         fs::write(
             &entitlements,
-            crate::plist::module_entitlements(
+            crate::plist::module_entitlements_with_extra(
                 packages,
                 &config.bundle_id,
                 !options.release,
                 &groups,
+                &config.swift_entitlements,
             ),
         )
         .map_err(|e| e.to_string())?;

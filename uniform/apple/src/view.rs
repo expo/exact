@@ -139,6 +139,13 @@ impl Surface {
     }
 }
 
+/// The light and the dark form of a colour of the system's, which are those that the engine gives a box.
+fn role(role: u32) -> Option<[u32; 2]> {
+    let nth = usize::try_from(role).ok()?.checked_sub(1)?;
+    let role = exact_schema::COLOR_ROLES.get(nth)?;
+    Some([role.light, role.dark])
+}
+
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot) -> Vec<Look> {
@@ -645,6 +652,7 @@ impl View {
                 scale,
                 by,
                 looks: &self.looks,
+                role: &role,
             },
         )
     }

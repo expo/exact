@@ -5,12 +5,13 @@
 
 mod fonts;
 mod host;
+mod posed;
 mod tree;
 mod view;
 
 pub use exact_uniform::{
-    Bytes, Drawn, Encoded, Known, LetterKey, Lines, Look, Picture, Reader, Scheme, Sheet, State,
-    Vectors, hovered,
+    Bytes, Drawn, Encoded, Known, LetterKey, Lines, Look, Other, Page, Picture, Pose, Reader,
+    Scheme, Sheet, State, Vectors, hovered,
 };
 pub use fonts::{Asked, Packed, Part as TextPart, letter, shaper};
-pub use view::{Part, Patch, Storey, Update, View};
+pub use view::{Part, Patch, Storey, Turned, Update, View};

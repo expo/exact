@@ -2289,7 +2289,7 @@ component App
     iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" height=200 navigate=follow
 ```
 
-On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request. Windows and Linux [report a form](#know-when-a-form-in-a-message-is-sent), and Android does not.
+On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request. All three [report a form](#know-when-a-form-in-a-message-is-sent) without sending it.
 
 No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
@@ -2414,7 +2414,7 @@ component App
 
 #### Know when a form in a message is sent
 
-On iOS, macOS, Windows and Linux, `e.navigationType` is `"push"` for a link and `"form"` for a submitted form. With either sandbox setting, tapping or clicking **Send** below shows `https://example.com/send` and leaves the message in place. The frame sends no request. The action gets the HTTP or HTTPS address of the form or its submit button, without any field values. A form that cancels submission in `onsubmit` gives no report. Check the type before opening a link in the browser.
+On Android, iOS, macOS, Windows and Linux, `e.navigationType` is `"push"` for a link and `"form"` for a submitted form. With either sandbox setting, tapping or clicking **Send** below shows `https://example.com/send` and leaves the message in place. The frame sends no request. The action gets the HTTP or HTTPS address of the form or its submit button, without any field values. A form that cancels submission in `onsubmit` gives no report. Check the type before opening a link in the browser.
 
 ```contract
 component App
@@ -2428,7 +2428,9 @@ component App
       text last
 ```
 
-On iOS and macOS, the form must target the same frame, and with `sandbox="allow-scripts"`, Return alone does not count as a tap or click. On Windows and Linux, a form with `target="_blank"` reports too, and so does Enter in a field. A handler that only stops propagation still allows the report. Use `event.preventDefault()` in the document’s `submit` handler to cancel the submission. In a script, use `requestSubmit()` to run that handler. Calling `form.submit()` skips it.
+On Android, iOS and macOS, the form must target the same frame. With `sandbox="allow-scripts"`, Return alone does not count as a tap or click. On Android, one tap or click can report one form within half a second. With `sandbox=""` on Android, pressing Enter in the reply field or on **Send** also reports the form.
+
+On Windows and Linux, a form with `target="_blank"` reports too, and so does Enter in a field. A handler that only stops propagation still allows the report. Use `event.preventDefault()` in the document’s `submit` handler to cancel the submission. In a script, use `requestSubmit()` to run that handler. Calling `form.submit()` skips it.
 
 #### Link to a place in a message
 
@@ -2598,7 +2600,7 @@ The fields of each record, in order, with each field's Contract type.
 | `PanEvent` | `dx: number`, `dy: number`, `clause: number` |
 | `WheelEvent` | `offsetX: number`, `offsetY: number`, `deltaX: number`, `deltaY: number`, `deltaMode: number` (0 pixels, 1 lines, 2 pages), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `phase: string`, `momentum: bool` |
 | `KeyboardEvent` | `key: string`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `code: string`, `repeat: bool`, `isComposing: bool` |
-| `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool` |
+| `InputEvent` | `value: string`, `checked: bool`, `selectionStart: number`, `selectionEnd: number`, `selectionDirection: string` (`"forward"`, `"backward"` or `"none"`), `inputType: string`, `data: string?`, `cancelable: bool`, `isComposing: bool`, `selectionAffinity: string` (`"upstream"`, `"downstream"` or `"automatic"`) |
 | `FocusEvent` | `target: string`, `relatedTarget: string?`, `within: bool` ([every host but Windows](#focus)) |
 | `CompositionEvent` | `data: string` (at the start, the selected text that the composition replaces; at the end, the committed text) |
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
@@ -2636,16 +2638,16 @@ Three records have more fields. An app that reads none of them sends no more tha
 | Field | On | Meaning | Hosts |
 | --- | --- | --- | --- |
 | `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux |
-| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On iOS a finger keeps the press point while Apple Pencil and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | `MouseEvent`: web, macOS, iOS, Android, Linux. `PointerEvent`: web, macOS, iOS, Linux |
+| `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. Only the nearest `press` action runs, so for a press it is true only if other code in the web page prevented the click. | Web, macOS, iOS, Android, Linux |
 | `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, macOS, iOS, Android, Linux |
-| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. On iOS both dimensions are twice the radius UIKit reports for the touch, or 1 if it supplies no size. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, iOS, Linux |
+| `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. Android reports a finger’s minor and major contact diameters in dp as width and height. A pen or a missing measurement gives 1. On iOS both dimensions are twice the radius UIKit reports for the touch, or 1 if it supplies no size. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, iOS, Android, Linux |
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
-| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Linux |
+| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On Android a move or lift measures from the preceding point of that contact. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Android, Linux |
 
 On the web, iOS, macOS, Android, Linux and Windows, write `action over(inside: bool, e: PointerEvent)` for
 `hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
-tells whether Shift is down. On the web, iOS, macOS and Linux, `e.target` names
+tells whether Shift is down. On all five hosts, `e.target` names
 the element entered or left or its nearest ancestor with an ID. On those
 hosts, `movementX` and `movementY` are zero on entry and exit. Use `pointermove=` for movement within the element.
 The offsets start just inside its border. When a page is restored or a row
@@ -2660,10 +2662,25 @@ supported display gives `"pen"`. A crossing has no stroke samples. If UIKit
 cancels the hover, the action gets a leave with zero coordinates.
 
 On Android, a mouse or a hovering pen sends `"mouse"` or `"pen"` on entry and exit.
-A finger on the screen does not hover. To identify the element, bind its name
-in the handler, as in `hover=over("pad")`. Android does not send `target`,
-contact size, movement or lock keys on a pointer event.
-For a word inside a paragraph, put the handler on the outer `text`.
+A finger on the screen does not hover. For a word inside a paragraph, put
+the handler on the outer `text`.
+
+On Android and the web, pressing the handle gives `handle` and zero movement.
+Once the pointer moves more than four pixels from the press, the card
+captures the drag. Starting with the next event, `target` is `card`. A
+`PointerEvent` can also tell whether Scroll Lock is on.
+
+```contract
+component App:
+  state log = ""
+  action drag(e: PointerEvent):
+    log = `${e.target} ${e.width} ${e.height} ${e.movementX} ${e.movementY} ${e.getModifierState("ScrollLock")}`
+  view:
+    column:
+      box id="card" width=160 height=80 touch-action="none" pointerdown=drag pointermove=drag pointerup=drag:
+        box id="handle" width=60 height=40
+      text log
+```
 
 On Windows, `pointerType` on `hover` is `"mouse"`. Leaving the window gives
 the last position inside it. To identify the element, bind its name in
@@ -2677,7 +2694,7 @@ last place over the element.
 For the element's size, take a `HoverEvent` instead. The width and height of a
 `PointerEvent` measure the contact.
 
-`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. They work on `KeyboardEvent` and `MouseEvent` on the web, macOS, iOS, Android and Linux, and on `PointerEvent` on the web, macOS, iOS and Linux. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
+`e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. Both work on `KeyboardEvent`, `MouseEvent` and `PointerEvent` on the web, macOS, iOS, Android and Linux. On the web and Android, a `PointerEvent` also answers `e.getModifierState("ScrollLock")`. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
 `exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`.
 
@@ -2736,11 +2753,16 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |
+| `setSelectionRange(id, at, at, affinity="upstream")` | Places a caret in a `textarea`. At a soft wrap, `"upstream"` chooses the end of the previous line and `"downstream"` the start of the next. Omit `affinity` for automatic placement. | iOS and macOS. The web has no equivalent. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Focuses a field and [replaces a range of it](#replace-part-of-a-field). The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Android, Linux, Windows |
 | `removeAllRanges()` | Clears the text selected in the document. Fields keep theirs. On iOS, Canvas and Origin sessions do not support this command. | Web, iOS, macOS, Linux |
 
 In a list, the field of every row can have the same `id`. On the web, iOS, macOS and Android, a command from an action of a row then takes the field in that row. On Linux and Windows, give each field its own `id`, for example ``id=`note-${note.id}` ``.
+
+To restore the caret at the beginning of a wrapped word after closing an annotation, call `focus("note")` and then `setSelectionRange("note", start, start, affinity="downstream")`. To restore the side the person chose, save `e.selectionAffinity` from the text area's `selectionchange` handler along with `e.selectionStart`. On iOS, an `input` event always reports `"automatic"`. When the event reports `"automatic"`, omit the option. Omit the direction and use the same nonnegative UTF-16 offset twice.
+
+With `affinity`, the two numbers must match before conversion or clamping. If they differ at run time, even for `1.2` and `1.8`, `then=` reports `"unavailable"` before the host checks for marked text. A valid request during composition returns `"composing"`. Equal offsets follow the usual conversion for that host. Both discard the fractional part and clamp to the text length. For `-1`, iOS uses zero and macOS converts to an unsigned 32-bit value, placing the caret at the end.
 
 When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
 
@@ -2987,7 +3009,7 @@ On Android, only a file input opens while it has `display="none"`.
 | --- | --- | --- |
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
-| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. | Web, iOS and Android in an app that mounts a game |
+| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game |
 | `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. | Web, in an app that mounts a game |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. iOS and macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |

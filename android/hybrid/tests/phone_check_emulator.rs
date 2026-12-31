@@ -546,7 +546,8 @@ fn ensure_apk(root: &Path) -> PathBuf {
     }
     let out_dir = apk.parent().unwrap();
     fs::create_dir_all(out_dir).expect("create target/phone-check/android");
-    let exact = root.join("target/debug/exact");
+    let exact = std::env::var_os("EXACT_BIN")
+        .expect("EXACT_BIN names the exact command, or EXACT_PHONE_CHECK_APK the APK it built");
     let status = Command::new(&exact)
         .current_dir(root.join("app-library/phone-check"))
         .args(["build", "android", "--release", "--out"])

@@ -129,7 +129,7 @@ impl SessionArchive {
                 plan.resources.iter().any(|row| {
                     plan.str(row.source) == "exactDelivery"
                         && plan.field_index(row.ty, PRODUCTION).is_some()
-                }) || app.join("delivery.json").is_file()
+                }) || contract::delivery_file(app).is_file()
             }),
             pinch: development_app.is_some() || exact_core_plan::pinches(plan),
             layout_pan: development_app.is_some()

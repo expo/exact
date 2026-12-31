@@ -378,7 +378,7 @@ fn field_command(name: &str, n: u64) -> bool {
     matches!(
         name,
         "focus" | "blur" | "selectText" | "setRangeText" | "format"
-    ) || (name == "setSelectionRange" && matches!(n, 3 | 4))
+    ) || (name == "setSelectionRange" && matches!(n, 3..=5))
 }
 
 pub fn plan_uses_set_range_text(p: &Plan) -> bool {
@@ -889,6 +889,12 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
 /// `popovertarget`, or imperative `showModal`/`close` dialog commands (`P9`, `P11`).
 pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
+}
+
+/// The primary flag alone needs no measurements from Android.
+pub fn android_pointer_facts(plan: &Plan) -> bool {
+    plan.optional_fields("PointerEvent")
+        .any(|name| !matches!(name, "isPrimary" | "characterRange" | "samples"))
 }
 
 /// The canvas uses the same coordinate conversion on contact and on hover.

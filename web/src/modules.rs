@@ -245,6 +245,15 @@ impl Modules {
             .iter()
             .find(|v| plan.str(v.package) == MEDIA_PROVIDER);
         let finder = camera.is_some();
+        let rate = camera
+            .is_some_and(|view| contract::uses_view_prop(plan, plan.str(view.tag), "frameRate"));
+        let reports = camera.is_some_and(|view| {
+            exact_core_plan::native_tables::handles_view_event(
+                plan,
+                plan.str(view.tag),
+                "settingschange",
+            )
+        });
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -375,6 +384,8 @@ impl Modules {
                         }
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "levels", live(media::LEVEL));
+                        let source = select_template(&source, "reports", reports);
+                        let source = select_template(&source, "rate", rate);
                         let source = select_template(&source, "finder", finder);
                         // A choice inside another one is made first.
                         [
@@ -407,6 +418,10 @@ impl Modules {
                     } else if pkg == photos::PACKAGE_ID {
                         select_template(std::str::from_utf8(bytes).unwrap(), "crop", crop)
                             .into_bytes()
+                    } else if pkg == vision::PACKAGE_ID {
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let source = select_template(source, "cut", calls("cropImage"));
+                        select_template(&source, "resize", calls("resizeImage")).into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();
@@ -422,16 +437,12 @@ impl Modules {
                     };
                     assets.insert(path(name), bytes);
                 }
-                if let Some(camera) = camera.filter(|_| pkg == media::PACKAGE_ID) {
+                if finder && pkg == media::PACKAGE_ID {
                     let view = include_str!("../../modules/packages/media/web/viewfinder.mjs");
-                    let reports = exact_core_plan::native_tables::handles_view_event(
-                        plan,
-                        plan.str(camera.tag),
-                        "settingschange",
-                    );
+                    let view = select_template(view, "reports", reports);
                     assets.insert(
                         path("viewfinder"),
-                        select_template(view, "reports", reports).into_bytes(),
+                        select_template(&view, "rate", rate).into_bytes(),
                     );
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));

@@ -30,6 +30,16 @@ pub struct Gradient {
 }
 
 impl Ramp {
+    /// The mean of its stops' alphas.
+    pub(crate) fn opacity(&self) -> u8 {
+        let sum: usize = self
+            .stops
+            .iter()
+            .map(|(_, colour)| usize::from(colour[3]))
+            .sum();
+        (sum / self.stops.len().max(1)) as u8
+    }
+
     /// Red, green, blue and alpha of each entry, one row for each, multiplied by the alpha as
     /// CSS interpolates them (CSS Images 3 §3.4.2).
     pub fn mask(&self) -> Mask {

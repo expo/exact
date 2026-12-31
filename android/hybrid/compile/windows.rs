@@ -34,6 +34,8 @@ pub(crate) struct Features {
     snap_changes: bool,
     pinch: bool,
     pointer_events: bool,
+    pointer_facts: bool,
+    event_facts: bool,
     key_routes: bool,
     focus_groups: bool,
     focus_stops: bool,
@@ -141,15 +143,15 @@ impl Features {
         let caret = link::binds_style(plan, &[exact_core_plan::vocab::StyleId::CaretColor]);
         let admission =
             caret || scheme || link::plan_uses_accent_color(plan) || link::plan_uses_head(plan);
+        let event_facts = plan.reads_event_facts();
+        let pointer_facts = link::android_pointer_facts(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         flags.extend(
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
         );
-        flags.extend(
-            plan.reads_event_facts()
-                .then_some("--cfg=exact_event_facts"),
-        );
+        flags.extend(pointer_facts.then_some("--cfg=exact_android_pointer_facts"));
+        flags.extend((event_facts || pointer_facts).then_some("--cfg=exact_event_facts"));
         flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
         flags.extend(link::plan_uses_set_range_text(plan).then_some("--cfg=exact_set_range_text"));
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
@@ -245,6 +247,8 @@ impl Features {
             snap_changes,
             pinch,
             pointer_events,
+            pointer_facts,
+            event_facts,
             focus_groups,
             key_routes,
             focus_stops: exact_core_plan::has_focus_stops(plan),
@@ -425,10 +429,6 @@ impl Features {
             sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
             sources.push(src.join("press/PressDetail.kt"));
         }
-        if self.link_flags.contains(&"--cfg=exact_event_facts") {
-            sources.retain(|p| !p.ends_with("EventFactsStub.kt"));
-            sources.push(src.join("press/EventFacts.kt"));
-        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
@@ -459,6 +459,8 @@ impl Features {
             (self.tile_reorder, "gestures", "TileReorder"),
             (self.snap_changes, "scroll", "SnapChanges"),
             (self.pinch, "gestures", "Pinches"),
+            (self.event_facts, "press", "EventFacts"),
+            (self.pointer_facts, "press", "PointerFacts"),
             (self.pointer_events, "press", "PointerInput"),
             (self.pull_refresh, "scroll", "PullRefresh"),
             (self.scroll_zoom, "scroll", "ScrollZoom"),
