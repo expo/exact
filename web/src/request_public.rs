@@ -147,7 +147,7 @@ pub(super) fn check(plan: &Plan, public: &BTreeSet<String>) -> Result<(), String
         if reads.peek().is_none() {
             return Err(format!("No resource reads the public source {name}()"));
         }
-        let one = crate::app_data::esm::answers_once(plan, name);
+        let one = crate::app_data::client::answers_once(plan, name);
         if !one || !reads.all(|(_, row)| app_read(plan, row)) {
             return Err(format!(
                 "A host can answer only a function of app.ts that returns one value, unlike {name}()"
