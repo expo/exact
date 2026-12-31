@@ -719,6 +719,9 @@ impl<'a> NodeContext<'a> {
                             plan, node_site, prop, b.expr, &value, tag, namespace, scope, census,
                             keep,
                         )?;
+                        if expr.is_empty() {
+                            return Ok(());
+                        }
                         if tag == "img" && prop == PropId::Loading {
                             attrs.insert(0, expr);
                         } else {
@@ -1178,7 +1181,10 @@ impl<'a> NodeContext<'a> {
                 })
                 .map(|kind| events::node_field(plan, node_id, kind))
                 .unwrap_or_default();
-            let mut fields = range_rows::fields(census, scope, id, level, &attrs);
+            let own_site = level.is_none()
+                && shell_children.is_none()
+                && range_rows::own_site(plan, scope, row_plan.as_ref());
+            let mut fields = range_rows::fields(census, scope, id, level, own_site, &attrs);
             fields.push_str(&plan.facts.motion.exit_row(
                 plan,
                 scope,

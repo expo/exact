@@ -98,10 +98,7 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
         "app.contract",
         "component App:\n  resource fast = quick(2) as shape string\n  resource slow = script(3) as shape string\n  view:\n    column:\n      text fast\n      text slow\n",
     );
-    write(
-        "app.c",
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"quick\", \"iosOnly\");\n",
-    );
+    write("app.c", "EXACT_EXPORT(App, quick, iosOnly);\n");
     write(
         "helpers.ts",
         "export function script(n: number): string { return `${n}`; }\n",
@@ -295,19 +292,21 @@ fn external_c_header_is_watched_by_macos_dev_even_after_a_failed_first_build() {
     let header = shared.join("h.h");
     fs::write(&header, "#define BROKEN syntax_error_here(\n").unwrap();
     fs::write(
+        app_dir.join("app.contract"),
+        "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+    )
+    .unwrap();
+    fs::write(
         app_dir.join("app.c"),
-        r#"#include "exact_app.h"
+        r#"#include "exact_types.h"
 #include "../shared/h.h"
-static void *app_open(const exact_host *h) { (void)h; return (void *)1; }
-static int32_t app_turn(void *a, const exact_batch *e, exact_batch *w) {
-    (void)a; (void)e;
+typedef struct { int unused; } App;
+static void greeting(App *a, exact_call *call) {
+    (void)a;
     int x = BROKEN; (void)x;
-    w->records.data = NULL; w->records.length = 0; w->views = NULL; w->view_count = 0;
-    return 0;
+    exact_answer_greeting(call, exact_str_lit("ok"));
 }
-static void app_release(void *a) { (void)a; }
-static void app_close(void *a) { (void)a; }
-EXACT_EXPORT(app_open, app_turn, app_release, app_close, "greeting");
+EXACT_EXPORT(App, greeting);
 "#,
     )
     .unwrap();
@@ -385,23 +384,32 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
     }
     fs::remove_file(dir.path().join("app.rs")).unwrap();
 
-    for (file, body) in [
-        ("app.c", "EXACT_EXPORT(a, b, c, d, \"iosOnly\");\n"),
-        (
-            "app.swift",
-            "let exactApp = exactExport(App.self, \"iosOnly\")\n",
-        ),
-    ] {
-        write(file, body);
-        let config = MacosAppConfig::load(dir.path()).unwrap();
-        let err = compile_mapped(&plan, dir.path(), None, &config, false, false, None)
-            .err()
-            .expect("non-Rust direct import must fail");
-        assert!(
-            err.message.contains(file) && err.message.contains("exact:app"),
-            "{file}: {}",
-            err.message
-        );
-        fs::remove_file(dir.path().join(file)).unwrap();
-    }
+    // app.c direct functions stay built and linked on macOS just like app.rs.
+    write(
+        "app.c",
+        "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
+    );
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    let used_c = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
+    assert!(
+        used_c.uses_app_code && used_c.ibc.is_some(),
+        "app.c exporting a direct function must stay built and linked"
+    );
+    fs::remove_file(dir.path().join("app.c")).unwrap();
+
+    // Non-direct language (app.swift) is refused when app.ts imports exact:app.
+    write(
+        "app.swift",
+        "let exactApp = exactExport(App.self, \"iosOnly\")\n",
+    );
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    let err = compile_mapped(&plan, dir.path(), None, &config, false, false, None)
+        .err()
+        .expect("app.swift with direct import must fail");
+    assert!(
+        err.message.contains("app.swift") && err.message.contains("exact:app"),
+        "app.swift: {}",
+        err.message
+    );
+    fs::remove_file(dir.path().join("app.swift")).unwrap();
 }

@@ -80,6 +80,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
+- On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
+  Use Contract for buttons and text replies.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebview) and
@@ -165,7 +167,7 @@ the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
 the macOS and Windows `loginItem` stream from `@exact/login-item`, the iOS, macOS and
 Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
-and web event `notificationshow`, the iOS, macOS, Android and web event
+and web event `notificationshow`, the iOS, macOS, Android, Linux, Windows and web event
 `notificationclick`, the iOS event `pushmessage` and the Android and web
 stream `pushEvents` from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
@@ -193,17 +195,18 @@ export async function whereAmI(): Promise<{ text: string }> {
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage` and `writePng` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| Linux | `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| Linux | `scheduleLocal`, `cancelLocal`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| Windows | `scheduleLocal` and `cancelLocal` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS and Linux, call `writeText` in Contract. On Linux and Windows,
-send and dismiss reminders there too, and on Linux set the number on the icon. On iOS and macOS, start an audio recording
+Android, macOS and Linux, call `writeText` in Contract. On Linux, set the
+number on the icon in Contract. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
+`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
 `sensitive`, `expiresIn` and `localOnly` are Contract options.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
@@ -3145,13 +3148,30 @@ images and other native modules or views. They can use the
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
-Windows apps support `scheduleLocal` and `cancelLocal`, called from Contract. See
+On Windows and Linux, call `scheduleLocal` and `cancelLocal` from Contract or
+`app.ts`. For example, with the `notifications.deliver` grant, a Notes app
+can post or dismiss the reminder for one draft.
+
+```ts
+import { scheduleLocal, cancelLocal } from "@exact/notifications";
+
+export async function review(id: string, show: boolean): Promise<string> {
+  if (show) {
+    await scheduleLocal({ id, title: "Review " + id });
+  } else {
+    await cancelLocal({ id });
+  }
+  return id;
+}
+```
+
+See
 [Show a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder) for
 what Windows needs and what a click does after the app ends.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `actions: ReminderAction[]` (iOS and macOS), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `actions: ReminderAction[]` (iOS, macOS and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
 | `notificationStatus` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
 | `requestNotificationPermission` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
@@ -3444,9 +3464,9 @@ destination, the app launches at its start page. Without `tapUrl`, a click
 withdraws reminders whose click does neither and all reminders from
 uninstalled builds.
 
-To dismiss a reminder on iOS, macOS, Android or Linux, import `cancelLocal`
+To dismiss a reminder on iOS, macOS, Android, Linux or Windows, import `cancelLocal`
 from the same package and call `cancelLocal(id="review")`. It uses the same
-grant and removes a reminder that waits or shows. On Android it also removes a
+grant and removes a reminder that waits or shows. On Android and Windows it also removes a
 reminder that an earlier run of the app posted. On iOS and macOS it removes
 a reminder from an earlier run if the reminder had a time or a path. Other
 reminders belong to the window that posted them. On Linux it withdraws only
@@ -3475,12 +3495,12 @@ and on an ordinary tap.
 | Root attribute | Host | When the handler runs |
 |---|---|---|
 | [`notificationshow`](#hear-that-a-reminder-appeared) | Standalone iOS, macOS, web and `exact test` | A local reminder appears while the page is visible |
-| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android, Linux and web | The person activates a local reminder without a destination |
+| [`notificationclick`](#hear-a-reminder-tap) | Standalone iOS, macOS, Android, Linux, Windows and web | The person activates a local reminder without a destination |
 | [`pushmessage`](#register-for-push) | Standalone iOS with one window | iOS delivers a silent push, even before a window opens |
 
 #### Hear a reminder tap
 
-On iOS, macOS, Android, Linux and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
+On iOS, macOS, Android, Linux, Windows and the web, import `notificationclick` and [`NotificationEvent`](#notificationevent)
 alongside `scheduleLocal`. Write `column notificationclick=receive` on the
 root component's outermost node. The [clicks example](packages/notifications/tests/clicks/app.contract)
 reads all six fields in `action receive(e: NotificationEvent)`.
@@ -3489,7 +3509,8 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. On Windows, use `tapUrl` to open a page instead.
+the action. Windows delivers clicks on the last 128 toasts while the app
+runs, even when its window is hidden.
 
 On Android a reminder with a handler stays available after the activity
 finishes. A tap starts the app if needed and runs the action once the root
@@ -3505,26 +3526,26 @@ package, with xdg-desktop-portal 1.20 or later, for a click to start the app
 after exit. The action runs once the first page is up. A second click on
 the same reminder, or one after seven days, runs nothing and logs one line.
 
-In standalone iOS and macOS apps, import `ReminderAction` from
+In standalone iOS, macOS and Windows apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.
 Write the list and its fields as literals so the system stores a bounded
 set of button definitions.
 The [reply example](packages/notifications/tests/replies/app.contract)
-asks where a visitor found an item. The first button says Reply and the
-button beside the text field says Send.
+asks where a visitor found an item. The reply field has the label Reply and
+the button beside it says Send on Windows.
 
 ```contract
 action post:
   scheduleLocal(id="gate", title="Visitor", requestPermission=true, actions=[ReminderAction(action="reply", title="Reply", placeholder=some("Where did you find it?"), textInputButtonTitle=some("Send"))])
 ```
 
-Read `e.action` and `e.reply` in the root handler. A reply can open the app
-after it ends. Use `textInputButtonTitle=none` to repeat the action title.
+Read `e.action` and `e.reply` in the root handler. On iOS and macOS a reply can
+open the app after it ends. Use `textInputButtonTitle=none` to repeat the action title.
 For a button without a field, write `placeholder=none` and
 `textInputButtonTitle=none`. A submit title needs a field and cannot be
-blank. Omit `at`, `daily` and `tapUrl` when adding buttons. Both
-`actions=none` and `actions=[]` leave the reminder without buttons.
-Android, Linux, Windows and the web do not accept local reminder buttons.
+blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
+`actions=none`, `actions=[]` and `actions=some([])` leave the reminder without buttons.
+Android, Linux and the web do not accept local reminder buttons.
 
 #### Hear that a reminder appeared
 
