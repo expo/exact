@@ -198,7 +198,11 @@ impl Surface {
 
     /// How far, in points, the part is from where the scene has it.
     fn shift(&self, scene: &Snapshot, top: u32) -> [f32; 2] {
-        let from = scene.window_frame(top);
+        let node = match top {
+            PAGE => scene.roots().first(),
+            _ => Some(&top),
+        };
+        let from = node.and_then(|node| scene.window_frame(*node));
         let (Some(to), Some((x, y, ..))) = (self.corner, from) else {
             return [0.; 2];
         };
