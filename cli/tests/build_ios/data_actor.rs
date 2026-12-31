@@ -647,7 +647,6 @@ fn actor_socket_app(grant: &str, active: bool) -> TempDir {
     .unwrap();
     let value = match (active, grant) {
         (false, _) => "1",
-        (_, "local-network") => r#"new WebSocket("ws://192.168.1.2").readyState"#,
         (_, "wss://a.example.test") => r#"new WebSocket("wss://a.example.test").readyState"#,
         _ => r#"new WebSocket("ws://a.example.test").readyState"#,
     };
