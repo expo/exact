@@ -1065,9 +1065,13 @@ fn dialog_owner_does_not_require_a_router_or_programmatic_commands() {
 }
 
 #[test]
-fn only_a_critical_alert_links_the_reader_of_its_severity() {
+fn alerts_link_only_the_requested_severity_and_quit_policy() {
     let config = MacosAppConfig::defaults_for("Quit");
-    for (word, critical) in [("", false), (r#"-exact-severity="critical""#, true)] {
+    for (word, critical, quit) in [
+        ("", false, false),
+        (r#"-exact-severity="critical""#, true, false),
+        ("-exact-prevents-app-termination=false", false, true),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   view:
@@ -1081,6 +1085,11 @@ fn only_a_critical_alert_links_the_reader_of_its_severity() {
         .unwrap();
         for release in [false, true] {
             let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(
+                swift.contains("preventsApplicationTerminationWhenModal"),
+                quit,
+                "{word}"
+            );
             assert_eq!(swift.contains("critical: (snapshot"), critical, "{word}");
         }
     }

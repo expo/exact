@@ -204,6 +204,7 @@ impl Selected {
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkInteractive(_)
             | BuildAction::LinkPath { core: true, .. }
+            | BuildAction::LinkPathWithDsym { .. }
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),

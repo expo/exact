@@ -1033,6 +1033,28 @@ impl Lowerer<'_> {
         let dialog = tag == "dialog";
         let confirmation =
             literal(attrs, "role") == Some("alertdialog") && (dialog || has(attrs, "popover"));
+        if let Some(a) = attrs
+            .iter()
+            .find(|a| a.name == "-exact-prevents-app-termination")
+        {
+            if !confirmation {
+                return err(
+                    "lower-attr-tag",
+                    r#"`-exact-prevents-app-termination` needs a `dialog` with `role="alertdialog"`. Move it there or remove it"#,
+                    a.span,
+                );
+            }
+            if !matches!(a.value, Expr::Bool(..)) {
+                return err(
+                    "lower-attr-value",
+                    "Write `-exact-prevents-app-termination=true` or `false`, or omit it for the macOS default",
+                    a.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                sites.alert_quit.get_or_insert(a.span);
+            }
+        }
         if let Some(a) = attrs.iter().rev().find(|a| a.name == SEVERITY) {
             if !confirmation {
                 return err(

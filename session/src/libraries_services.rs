@@ -268,7 +268,9 @@ impl TestServices {
                     .with_secrets(NativeSecretBackend::new(granted))
                     .with_files(NativeFileBackend::new(folders, assets, picker, replies))
             },
+            None,
             source,
+            &[],
             Duration::from_secs(5),
             None,
         );

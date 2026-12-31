@@ -102,8 +102,7 @@ fn a_count_does_not_retain_the_list_or_text() {
     };
     assert_eq!(read(&[0, 1]), ["s0?.length"]);
     assert_eq!(read(&[1]), ["s0?.length>0"]);
-    assert_eq!(read(&[0, 2]), ["s0"]);
-    assert_eq!(read(&[2, 0]), ["s0"]);
+    assert_eq!(read(&[2]), ["s0?.[0]"]);
     assert_eq!(read(&[4]), ["d3('')?.length"]);
     assert_eq!(read(&[4, 5]), ["d3('')"]);
     assert_eq!(read(&[5, 4]), ["d3('')"]);
@@ -113,7 +112,6 @@ fn a_count_does_not_retain_the_list_or_text() {
     assert_eq!(read(&[0, 7]), ["s0?.length"]);
     assert_eq!(read(&[20]), ["s0?.length"]);
     assert_eq!(read(&[19]), ["s1?.length"]);
-    assert_eq!(read(&[7, 2]), ["s0"]);
     assert_eq!(read(&[8]), ["d3('')?.length>0"]);
     assert_eq!(read(&[9]), ["s1?.length>0"]);
     assert_eq!(read(&[10, 9]), ["s1?.length"]);

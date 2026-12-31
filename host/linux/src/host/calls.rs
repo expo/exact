@@ -60,6 +60,12 @@ pub trait Calls {
         None
     }
 
+    /// The client that `dataActor` keeps for the window.
+    #[cfg(feature = "data-actor")]
+    fn actor(&mut self) -> Option<&mut crate::data_actor::Actor> {
+        None
+    }
+
     #[cfg(feature = "reminders")]
     fn flush_reminders(&mut self) {}
 
