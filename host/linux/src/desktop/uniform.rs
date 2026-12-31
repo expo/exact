@@ -180,6 +180,7 @@ impl Painter {
             lines: &lines.unwrap_or_default(),
             colours,
             posed: &[],
+            forced: None,
         };
         let [red, green, blue, _] = palette.canvas().to_be_bytes();
         let parts = std::iter::once(Part::Page([red, green, blue]))

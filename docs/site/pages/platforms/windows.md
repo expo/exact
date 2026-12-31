@@ -1135,7 +1135,7 @@ On the boxes, buttons and text that it draws, the uniform renderer shows these [
 
 - `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color`, `opacity` and `scale`, on the element or a named child (`#name:`). `exact check windows` accepts `box-shadow` and `outline`, but they draw nothing.
 - `:active` draws `background-color`, `opacity` and `scale`. `exact check windows` refuses `color`, `cursor` and `#name:` there.
-- In a Windows contrast theme, the system's colours replace the colours that these states set. Their `opacity` still applies.
+- In a Windows contrast theme, the system's colours replace the page's, and those that these states set. Their `opacity` still applies. Gradients, `box-shadow` and `text-shadow` are not drawn, and a button with a background gets an edge.
 
 It also draws what `exact check windows` refuses in other apps: gradients in the [`background-image`](../styles.md#layer-gradients-behind-a-container) of a box, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), `blur()`, and `dashed` and `dotted` borders. The host paints the box of a text field, a checkbox and each other control except a button. Put these styles on a box around such a control.
 

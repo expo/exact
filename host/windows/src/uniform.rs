@@ -252,7 +252,11 @@ impl Uniform {
         let boxes = sheets.iter().flat_map(|sheet| &sheet.boxes);
         let tops: HashSet<u32> = boxes.clone().map(|(node, _)| *node).collect();
         let before = &self.turned;
-        let now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        let mut now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        if palette.contrast().is_some() {
+            let coloured = |look: &Look| matches!(look.other, Other::Background(_));
+            now.played.retain(|look| !coloured(look));
+        }
         let before = std::mem::replace(&mut self.turned, now);
         let mut turned: Vec<u32> = self.turned.poses.keys().copied().collect();
         turned.sort_unstable();
@@ -298,6 +302,7 @@ impl Uniform {
                 of: &colours(host, palette),
                 all: varies(host, palette),
             },
+            forced: palette.contrast().map(|system| system.link),
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
