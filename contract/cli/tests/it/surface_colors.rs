@@ -204,6 +204,8 @@ fn a_colour_that_the_platform_looks_up_passes_where_a_colour_does() {
         "-exact-platform-color(ios systemRedColor, web var(--ink), light-dark(#ff0000, #aa0000))";
     for value in [
         platform.to_owned(),
+        "-exact-platform-color(ios systemTealColor, macos systemTealColor, web CanvasText, light-dark(#30b0c7, #40c8e0))".into(),
+        "-exact-platform-color(ios named:Brand, web rgb(1, 2, 3), macos controlAccentColor, #123456)".into(),
         format!("#336699\n    when density=compact: {platform}"),
     ] {
         let design = format!(
@@ -250,4 +252,22 @@ fn a_role_that_the_design_gives_a_wide_colour_has_it_in_srgb() {
     assert_eq!(colours(&plan), [&*accent, srgb, srgb, "LinkText"]);
     let entry = std::path::Path::new("app.contract");
     contract::check_plan_target(&plan, "android", Some(&map), entry).unwrap();
+}
+
+#[test]
+fn apple_colour_names_are_checked_on_the_platform_that_declares_them() {
+    let source =
+        "component App:\n  view:\n    canvas surface=board(dot=color(\"board.dot\")) height=8\n";
+    for (host, wrong, right) in [
+        ("ios", "systemTelColor", "systemTealColor"),
+        ("macos", "controlAccntColor", "controlAccentColor"),
+    ] {
+        let value = format!("-exact-platform-color(web rgb(1, 2, 3), {host} {wrong}, #123456)");
+        let design = DESIGN.replace("#336699", &value);
+        let why = App::new(&design, source).refusal();
+        assert!(why.contains(wrong) && why.contains(right), "{why}");
+        let inline = format!("component App:\n  view:\n    text \"dot\" color=\"{value}\"\n");
+        let why = App::new(DESIGN, &inline).refusal();
+        assert!(why.contains(wrong) && why.contains(right), "{why}");
+    }
 }

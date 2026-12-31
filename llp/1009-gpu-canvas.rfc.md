@@ -140,7 +140,9 @@ keeps the scrollback. Contract passes settings in and hears events.
   text. A token that follows a mode or a dial has its value in the modes of the canvas: the engine reads
   what a text there takes from the token, and the web page the variable of a box. A
   `-exact-platform-color()` is its fallback on every native host, as in a box there, and its `web`
-  colour on the web.
+  colour on the web. Contract checks each Apple class colour against the properties of
+  `UIColor` or `NSColor` for the named platform and suggests the closest spelling. The compiler
+  table is checked against both SDKs on macOS. Asset names belong to the app.
 - **Out:** `cx.send(text)` runs the action of `message=` for each text, in order. The queue holds 64
   messages and 64 KiB; a full one answers `Err(Full)`, since a frame thread that waited for the app
   would hold up its own drawing. `cx.publish(json)` keeps only the newest object, which

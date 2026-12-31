@@ -11,6 +11,7 @@
 //! outside its views (a data or a native module) every token, or its
 //! design's `exports`.
 
+pub(crate) mod apple_colours;
 mod bind;
 pub(crate) mod dials;
 mod inherit;
@@ -360,6 +361,17 @@ impl Lowerer<'_> {
             self.push(LowerError { span, ..e });
         }
         crate::params::add_to(&mut design, &kinded, &identities);
+        for token in &design.tokens {
+            for value in std::iter::once(&token.value).chain(token.whens.iter().map(|w| &w.value)) {
+                if let Some(message) = apple_colours::refusal(&value.value) {
+                    self.push(LowerError {
+                        id: "forma-syntax",
+                        message,
+                        span: self.token_span(&origin, value.line, value.col),
+                    });
+                }
+            }
+        }
         let declared = std::sync::Arc::new(rows::Declared::new(
             self.declared_fonts.clone(),
             self.font_files.clone(),

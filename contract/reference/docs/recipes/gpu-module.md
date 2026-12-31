@@ -458,8 +458,12 @@ A token can name a colour of iOS, macOS or the web, and ends with the colours fo
 
 ```text
 theme
-  board.line = -exact-platform-color(web CanvasText, light-dark(#30b0c7, #40c8e0))
+  board.line = -exact-platform-color(ios systemTealColor, macos systemTealColor, web CanvasText, light-dark(#30b0c7, #40c8e0))
 ```
+
+Use the Objective-C class property name from `UIColor` for `ios` and `NSColor` for `macos`.
+`exact check` checks each name against its platform's list. For example, if you write
+`ios systemTelColor`, it suggests `systemTealColor`. It leaves `named:` asset names to the app.
 
 `color("board.line")` gives a surface on the web `CanvasText`. On every native host the surface and a
 box take the last argument, here `light-dark(#30b0c7, #40c8e0)`. That includes iOS and macOS, also
