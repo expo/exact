@@ -766,6 +766,30 @@ of sound. The delay to the speaker also depends on the route. A device
 change can interrupt a note while the mixer reopens the stream.
 The app's `audio_session` still controls audio focus.
 
+**Try a shorter path on Android.** Some phones apply an effect to the
+whole mix that keeps declared sounds off the fast mixer. To try the pad
+above with that effect out of the way, add this setting to `app.json`
+and rebuild the Android app.
+
+```json
+{ "host": { "android": { "fastSound": true } } }
+```
+
+Leave it off unless the delay matters. Two silent tracks use power and
+the person's chosen effect, such as an equalizer, may no longer reach
+your sounds. The setting applies to `playSound` and `playSounds`.
+It leaves `scheduleSounds` and `loopSounds` alone.
+
+Press Hit and keep the app in front. If Android refuses low latency,
+the player starts a low-latency track, waits 60 ms, starts a power-saving
+track and reopens the output. This can interrupt a note. Run
+`adb logcat -s Exact:I` and look for `fastSound`. Compare `beforeUs` and
+`afterUs`, the median of three estimates in microseconds from AAudio
+presentation timestamps on each stream. These exclude acoustic delay.
+The player keeps the tracks only for a smaller result. They stop on
+pause, a disconnected output or when the player closes the stream
+after five seconds of silence.
+
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
 respects Silent mode. If the engine stops before playback finishes,

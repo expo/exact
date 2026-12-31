@@ -2491,6 +2491,10 @@
           "type": "object",
           "description": "The Android host's settings.",
           "properties": {
+            "fastSound": {
+              "type": "boolean",
+              "description": "Try two silent tracks when Android refuses low latency for declared sounds. This uses power and can bypass sound effects."
+            },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
@@ -3203,6 +3207,9 @@
               "$ref": "#/$defs/placementPolicy"
             },
             "ios": {
+              "$ref": "#/$defs/placementPolicy"
+            },
+            "watchos": {
               "$ref": "#/$defs/placementPolicy"
             },
             "macos": {

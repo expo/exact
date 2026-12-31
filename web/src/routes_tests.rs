@@ -964,4 +964,15 @@ component App:
             assert_eq!(omitted(&input.replace(from, to)), None, "{to}");
         }
     }
+    // A label that prints a field as text keeps that field of the group.
+    let labelled = source.replace("\"Choose\"", "caption");
+    for read in ["`${group.id}`", "group.id.toString()"] {
+        let inner = labelled.replace(
+            "key=item:\n",
+            &format!("key=item:\n                  let caption = {read}\n"),
+        );
+        let js = emit(&inner);
+        assert!(js.contains("String(items[2][0])"), "{read}: {js}");
+        assert!(js.contains(projected), "{read}: {js}");
+    }
 }

@@ -46,7 +46,7 @@ fn watch_admits_c_cpp_zig_laser_and_blood() {
         ),
     ] {
         fs::write(app.join(file), body).unwrap();
-        let p = plan(app, &entry).unwrap_or_else(|e| panic!("watch::plan failed for {file}: {e}"));
+        let p = plan(app, &entry, true).unwrap_or_else(|e| panic!("watch::plan failed for {file}: {e}"));
         assert!(p.app_code, "{file} should enable watch app_code");
         fs::remove_file(app.join(file)).unwrap();
     }
@@ -334,7 +334,7 @@ pub fn demoWidget(mut app: App, call: exact.Call, now: f64) needs { exact.Host }
 
         let manifest = contract::Manifest::read(&app).unwrap();
         let entry = manifest.watch().unwrap().unwrap();
-        let product = plan(&app, &entry).unwrap_or_else(|e| panic!("{lang} watch plan: {e}"));
+        let product = plan(&app, &entry, true).unwrap_or_else(|e| panic!("{lang} watch plan: {e}"));
         assert!(product.app_code, "{lang}: expected watch app_code");
 
         // 1. Verify real watchOS device (aarch64-apple-watchos) compilation and symbol isolation.

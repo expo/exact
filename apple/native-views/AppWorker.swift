@@ -30,14 +30,16 @@ class AppWorker {
   let raw: UnsafeMutableRawPointer
   private let services: AnyObject?
 
-  init?(owner: AppWorkerOwner, plan: UnsafeBufferPointer<UInt8>, ibc: Data, library: String? = nil)
-  {
+  init?(
+    owner: AppWorkerOwner, app: UnsafeMutableRawPointer? = nil, plan: UnsafeBufferPointer<UInt8>,
+    ibc: Data, library: String? = nil
+  ) {
     let wake = Wake()
     wake.owner = owner
     self.wake = wake
     let handle = ibc.withCarrierBytes {
-      exact_mac_calls_start(
-        plan.baseAddress, plan.count, $0, $1, library, Unmanaged.passRetained(wake).toOpaque(),
+      exact_mac_calls_start_in_app(
+        app, plan.baseAddress, plan.count, $0, $1, library, Unmanaged.passRetained(wake).toOpaque(),
         { context, refused in
           if let context {
             Unmanaged<Wake>.fromOpaque(context).takeUnretainedValue().schedule(refused)

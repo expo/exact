@@ -762,7 +762,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field | `color` |
+| `::placeholder` | A text field | `color`, and `font-size` on the web |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -791,9 +791,22 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
+On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. The search hint below stays at 16px while the entered text follows the reader’s body size. Use a relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` to let the hint scale too.
+
+```contract
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+```
+
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Yes | Yes | Yes | Yes | Yes |
+| `::placeholder` | Colour and size | Colour | Colour | Colour | Colour |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
@@ -830,7 +843,7 @@ On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 - macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
 - On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Windows blurs the page under the colour when desktop composition and Transparency effects are on. With battery saver on, either effect off or the uniform renderer selected, Windows draws the colour alone.
+- Windows blurs the page under the colour when desktop composition and Transparency effects are on. With battery saver on or either effect off, Windows draws the colour alone.
 - Linux draws the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur.
 - In high contrast, Windows and Linux keep their own dimming.
 - Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
