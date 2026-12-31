@@ -682,6 +682,35 @@ fn a_convex_sign_in_wins_over_a_sign_out_that_still_waits() {
 
 #[test]
 #[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
+fn a_convex_sign_out_waits_for_the_answer_to_a_new_sign_in() {
+    for answers in [true, false] {
+        let mut w = World::new();
+        let first = w.sign_in();
+        assert!(w.saw("Ok(Bool(true))"));
+        w.network = Network::Down;
+        w.close(first, 1006, "");
+        w.start("signOut", &[]);
+        w.network = Network::Silent;
+        w.start("signIn", &["kit", "a long password"]);
+        w.advance(SIGN_IN_MS - 1.);
+        assert!(w.seen.is_empty(), "{answers}: {:?}", w.seen);
+        if answers {
+            let [id] = w.live().try_into().unwrap();
+            w.actor.hear_socket(id, SocketEvent::Open(String::new()));
+            w.network = Network::Up;
+            w.settle();
+            assert_eq!(w.seen, ["Ok(Bool(true))"; 2]);
+        } else {
+            w.advance(1.);
+            assert!(w.saw("Ok(Bool(false))"));
+            assert_eq!(w.kept(), None);
+        }
+        assert_eq!(w.actor.take_diagnostics(), []);
+    }
+}
+
+#[test]
+#[ignore = "needs the guide's app at CONVEX_ACCOUNT"]
 fn a_convex_account_ignores_the_connection_before() {
     let mut w = World::new();
     w.start("account", &[]);

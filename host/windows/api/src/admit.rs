@@ -14,7 +14,7 @@ mod family;
 mod menus;
 pub(crate) mod protocol;
 mod styles;
-use menus::{Menus, MENU};
+use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
@@ -142,6 +142,7 @@ const PROPS: &[PropId] = {
         NavigationScroll,
         NavigationSource,
         Virtualized,
+        KeepMounted,
         ListRows,
         ListItemKey,
         EstimatedItemHeight,
@@ -375,6 +376,7 @@ const STANDARD: &[&str] = &[
     "the turn of the display",
     "a folder in a file input",
     "menus of buttons in the page",
+    "popover panels and submenus",
     "appearance none on a radiogroup",
     "appearance none on a list",
 ];
@@ -403,20 +405,6 @@ fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str>
     let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
     let found = bindings.find(|b| b.is_prop(prop))?;
     found.direct_text(plan).map(str::trim)
-}
-
-/// Whether the element is a hint that `interestfor` opens.
-fn hint(plan: &Plan, node: &NodesRow, named: &BTreeSet<&str>) -> bool {
-    let text = |prop| literal(plan, node, prop);
-    text(PropId::Id).is_some_and(|id| named.contains(id))
-        && match text(PropId::Popover) {
-            Some("manual") => text(PropId::AccessibilityRole) == Some("tooltip"),
-            kind => kind == Some("hint"),
-        }
-}
-
-fn placed(plan: &Plan, node: &NodesRow) -> bool {
-    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 impl Report<'_> {
@@ -705,8 +693,8 @@ impl Report<'_> {
                 }
                 continue;
             }
-            // The system draws a tooltip's surface.
-            if tip && binding.is_prop(PropId::DefaultSurface) {
+            // The host draws the default surface of a popover.
+            if (tip || self.menus.holds(id)) && binding.is_prop(PropId::DefaultSurface) {
                 continue;
             }
             if (tip || self.menus.holds(id)) && binding.is_style(StyleId::PositionArea) {

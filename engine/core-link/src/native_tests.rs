@@ -585,7 +585,9 @@ fn android_link_checks_both_animation_bindings() {
 }
 
 #[test]
-fn open_and_baked_button_families_preserve_explicit_inheritance() {
+fn open_and_baked_families_keep_inheritance_and_the_implied_title() {
+    use exact_core::style_ir::TITLE_FAMILY;
+    use exact_core_plan::{parse_scalar_open, Declaration, StyleValue};
     let plan = contract::compile(
         r#"component App:
   state fam = "inherit"
@@ -594,27 +596,22 @@ fn open_and_baked_button_families_preserve_explicit_inheritance() {
 "#,
     )
     .unwrap();
-    let binding = plan
+    let mut binding = plan
         .bindings
         .iter()
         .find(|b| b.is_style(StyleId::FontFamily))
         .unwrap();
-    for family in ["inherit", "unset", ""] {
+    let check = |b: &BindingsRow, family, face| {
         let value = exact_plan::Value::str(family);
-        let inherited = Some(exact_core_plan::Declaration::Set(
-            exact_core_plan::StyleValue::Auto,
-        ));
-        assert_eq!(
-            crate::parse_style(&plan, &binding, &value),
-            inherited,
-            "{family}"
-        );
-        assert_eq!(
-            exact_core_plan::parse_scalar_open(&plan, &binding, &value),
-            inherited,
-            "{family}"
-        );
+        let expected = Some(Declaration::Set(face));
+        assert_eq!(crate::parse_style(&plan, b, &value), expected, "{family}");
+        assert_eq!(parse_scalar_open(&plan, b, &value), expected, "{family}");
+    };
+    for family in ["inherit", "unset", ""] {
+        check(&binding, family, StyleValue::Auto);
     }
+    binding.written = false;
+    check(&binding, "-exact-title", StyleValue::Keyword(TITLE_FAMILY));
 }
 
 #[test]

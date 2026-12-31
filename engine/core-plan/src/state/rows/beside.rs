@@ -8,8 +8,11 @@ use exact_core::keyed::tree::{reconcile_siblings, Siblings, Subscriptions};
 use exact_core::SmallSort;
 use exact_plan::RegionKind;
 
-/// How many rows a list has at least when a render keeps it. The work of a turn over the
-/// sites of fewer is small beside the rest of the turn.
+/// How many rows a list has at least when a render keeps it. A kept row renders whole. The
+/// sites of a shorter list render the part of each row that a change reaches, which is less
+/// work where every row reads the changed value. In exchange, a change to one row can also
+/// render content around the list, the same amount at every length, and an edit of the order
+/// renders the rows after it.
 pub(in crate::state) const LEAST: usize = 64;
 
 /// The root's kept lists, in document order.

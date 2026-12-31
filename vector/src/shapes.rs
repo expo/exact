@@ -95,9 +95,12 @@ impl Drawing {
                 rest = record.1;
                 (0, Self::read(record.0)?)
             };
+            let moved = |of: u32| of - from + site;
             for row in &mut Arc::make_mut(&mut drawing.record).rows {
-                row.site = row.site - from + site;
+                row.site = moved(row.site);
             }
+            let templates = std::mem::take(&mut drawing.templates);
+            drawing.templates = templates.into_iter().map(|(of, template)| (moved(of), template)).collect();
             drawings.push((site, drawing));
         }
         Ok(drawings)

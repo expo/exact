@@ -66,6 +66,9 @@ pub struct Vector {
 /// a platform colour (2), then its light and dark forms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VectorPart {
+    pub node: u32,
+    pub parent: Option<u32>,
+    /// The element's place in the app, which every item of a loop shares.
     pub site: u32,
     /// The value of `currentColor`.
     pub current: [u32; 3],
@@ -637,6 +640,8 @@ fn vector(s: &Snapshot, node: u32, kind: Kind) -> Option<Vector> {
     while let Some(node) = left.pop() {
         let rows = s.row::<exact_scene::VectorPaint>(node);
         parts.extend(rows.map(|(row, shape)| VectorPart {
+            node,
+            parent: s.parent(node),
             site: row.site,
             current: [row.current, row.light, row.dark],
             fill: [row.fill, row.fill_light, row.fill_dark],

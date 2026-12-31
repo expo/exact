@@ -792,9 +792,12 @@ fn compile_ts_module(
     let build = build.ok_or_else(|| {
         format!("compile app.ts{reason}: run exact test with the TypeScript build tools")
     })?;
-    let declarations = map
+    let mut declarations = map
         .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
+    if matches!(map.tested(), None | Some("linux" | "windows")) {
+        map.declare_stream_reads(plan, &mut declarations.text);
+    }
     let mut sources =
         exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
     if !exclude_sources.is_empty() {
@@ -1118,11 +1121,17 @@ fn script(
         names.insert(key, plan.str(plan.source(m.source).name).to_owned());
     }
     let table = faults.cloned();
-    let local = (!names.is_empty()).then(|| {
+    let streams = crate::scripts::loops::streams(plan);
+    let readable: std::collections::HashSet<_> = streams.keys().cloned().collect();
+    let local = (!names.is_empty() || !streams.is_empty()).then(|| {
         Box::new(move |request: exact_js_ibex::LocalRequest| {
             let key = (request.package, request.operation);
             let name = names.get(&key).ok_or_else(|| {
-                CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
+                let why = match readable.contains(&key) {
+                    true => "a function that dataActor names cannot read a module's stream",
+                    false => "undeclared local operation",
+                };
+                CallFailure::new(CallFailureKind::UnknownSource, why)
             })?;
             if let Some(table) = &table {
                 if let Some(reply) = table.lock().local_reply(name, native.is_some()) {
@@ -1143,7 +1152,7 @@ fn script(
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
     let zone = faults.and_then(|table| table.lock().time_zone.clone());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone, direct)
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone, direct, streams)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {
