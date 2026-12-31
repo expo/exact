@@ -80,12 +80,12 @@ fn data(page: &Answer) -> Json {
 #[test]
 fn a_page_shows_no_text_of_an_internal_error() {
     let server = prepared(&told(&[]), None, &[]);
-    let refused = "connect 10.1.2.3:5432: Connection refused (os error 111)";
+    let refused = "connect 192.0.2.7:5432: Connection refused (os error 111)";
     for (stock, shown, logged) in [
         (Err(io::ErrorKind::ConnectionRefused), "offline:", refused),
         (Err(io::ErrorKind::TimedOut), "timeout:", refused),
-        (Ok(r#"{"left":"10.1.2.3"}"#), "shape:", "left"),
-        (Ok("<title>10.1.2.3</title>"), "error:", ""),
+        (Ok(r#"{"left":"192.0.2.7"}"#), "shape:", "left"),
+        (Ok("<title>192.0.2.7</title>"), "error:", ""),
     ] {
         let page = render(&server, |_| match stock {
             Ok(body) => response(200, body),
@@ -93,7 +93,7 @@ fn a_page_shows_no_text_of_an_internal_error() {
         });
         assert_eq!((page.status, &page.refusal), (200, &None));
         assert!(page.html.contains(&format!(">{shown}<")), "{page:?}");
-        for secret in ["10.1.2.3", "os error", "onnection refused"] {
+        for secret in ["192.0.2.7", "os error", "onnection refused"] {
             assert!(!page.html.contains(secret), "{secret}: {page:?}");
         }
         let [why] = &page.failures[..] else {
@@ -108,13 +108,13 @@ fn a_page_shows_no_text_of_an_internal_error() {
 fn a_page_shows_the_message_of_an_http_status() {
     let message = "stock: HTTP 503 from https://shop.example";
     let page = render(&prepared(&told(&[]), None, &[]), |_| {
-        response(503, "10.1.2.3 is down")
+        response(503, "192.0.2.7 is down")
     });
     assert!(
         page.html.contains(&format!(">error:{message}<")),
         "{page:?}"
     );
-    assert!(!page.html.contains("10.1.2.3"));
+    assert!(!page.html.contains("192.0.2.7"));
     assert_eq!(page.failures, [format!("shelf: {message}")]);
 }
 
@@ -122,10 +122,10 @@ fn a_page_shows_the_message_of_an_http_status() {
 fn a_page_that_handles_no_failure_leaves_its_reason_in_the_log() {
     let source = edit(FIXTURE, &[(r#"failed(shelf) ? "Ask in the shop" : "#, "")]);
     let page = render(&prepared(&source, None, &[]), |_| {
-        Err(io::Error::other("no route to 10.1.2.3"))
+        Err(io::Error::other("no route to 192.0.2.7"))
     });
     assert_eq!((page.status, page.html.as_str()), (502, ""));
-    assert_eq!(page.failures, ["shelf: no route to 10.1.2.3"]);
+    assert_eq!(page.failures, ["shelf: no route to 192.0.2.7"]);
 }
 
 /// The server sends no such read. The document gives the failure under the address that the
@@ -201,14 +201,14 @@ fn a_page_without_a_script_follows_the_same_rules() {
             "/items/7?q=blue",
             LIMITS,
             |get| match get.resource {
-                "first" => Err(io::Error::other("connect 10.1.2.3:5432")),
+                "first" => Err(io::Error::other("connect 192.0.2.7:5432")),
                 _ => response(200, r#"{"value":"second"}"#),
             },
         )
         .unwrap();
         assert_eq!((page.status, &page.refusal), (200, &None));
         assert!(page.html.contains(&format!(">{shown}<")), "{page:?}");
-        assert!(!page.html.contains("10.1.2.3"));
+        assert!(!page.html.contains("192.0.2.7"));
         assert_eq!(page.failures.len(), 1);
     }
 }
