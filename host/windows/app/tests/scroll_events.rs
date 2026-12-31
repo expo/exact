@@ -155,6 +155,63 @@ fn every_way_to_scroll_tells_the_offsets_and_one_end() {
 }
 
 #[test]
+fn a_reveal_and_a_sideways_turn_tell_a_move_and_an_end() {
+    let page = |attributes: &str, rows: &str, reveal: &str| {
+        Page::open(&format!(
+            r#"component App:
+  state log = ""
+  action moved(x: number, y: number):
+    log = `${{log}}${{x}},${{y}} `
+  action snapped(e: SnapEvent):
+    log = `${{log}}${{e.snapTargetInline?.id ?? "-"}} `
+  action ended:
+    log = `${{log}}end `
+  action seek:
+    scrollIntoView({reveal})
+  action clear:
+    log = ""
+  view:
+    column width=400:
+      row height=40:
+        button "Clear" press=clear testId="clear"
+        button "Seek" press=seek testId="seek"
+      {attributes} testId="box" width=200 height=200 scroll=moved scrollend=ended:
+        for n in range(1000) key=n:
+          {rows}
+      text log testId="log"
+"#
+        ))
+    };
+    let mut plain = page(
+        r#"scroll id="box""#,
+        "column id=`row-${n}` height=20 flex-shrink=0",
+        r#""row-50", block="start""#,
+    );
+    let mut keyed = page(
+        r#"list id="box" virtualized=true listStyle="none" estimated-item-height=20"#,
+        "column height=20",
+        r#""box", 50, block="start""#,
+    );
+    for page in [&mut plain, &mut keyed] {
+        page.click("seek");
+        assert_eq!(page.heard(), pair("0,1000", "end"));
+        // The row is there already.
+        page.click("seek");
+        assert_eq!(page.heard(), pair("", ""));
+    }
+    let mut cards = page(
+        r#"scroll id="box" display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=snapped"#,
+        r#"column id=`card-${n}` width=200 height=200 flex-shrink=0 scroll-snap-align="start""#,
+        r#""card-3", inline="start""#,
+    );
+    cards.click("seek");
+    assert_eq!(cards.heard(), pair("600,0", "card-3 end"));
+    let [x, y, ..] = bounds(&cards.display, "box");
+    cards.send(Input::Pan(x + 9, y + 9, 120.));
+    assert_eq!(cards.heard(), pair("800,0", "card-4 end"));
+}
+
+#[test]
 fn an_end_needs_no_scroll_action_and_a_scroll_action_no_end() {
     let mut page = feed("scrollend=ended");
     page.wheel("feed", 48.);
@@ -357,5 +414,181 @@ fn a_scroller_that_leaves_before_it_rests_tells_nothing() {
         page.wait(1000);
         assert_eq!(page.log(), log, "{heard}");
         assert_eq!(page.display.host.rest_due(), None);
+    }
+}
+
+/// The outer card starts first and holds the inner one. At the end of the range both rest there.
+#[test]
+fn of_two_cards_at_the_end_the_first_along_the_axis_is_named() {
+    for (direction, side) in [("ltr", "left"), ("rtl", "right")] {
+        let mut page = Page::open(&format!(
+            r#"component App:
+  state log = ""
+  action settled(e: SnapEvent):
+    log = `${{log}}${{e.snapTargetInline?.id ?? "-"}} `
+  action on:
+    scrollBy("shelf", {by}, 0)
+  action clear:
+    log = ""
+  view:
+    column width=400:
+      row height=40:
+        button "Clear" press=clear testId="clear"
+        button "On" press=on testId="on"
+      scroll id="shelf" direction="{direction}" display="flex" flex-direction="row" width=200 height=200 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled:
+        column id="first" width=200 height=200 flex-shrink=0 scroll-snap-align="start"
+        column width=100 height=200 flex-shrink=0
+        column id="outer" position="relative" width=100 height=200 flex-shrink=0 scroll-snap-align="start":
+          column id="inner" position="absolute" top=0 {side}=20 width=40 height=40 scroll-snap-align="start"
+      text log testId="log"
+"#,
+            by = if direction == "ltr" { 200 } else { -200 },
+        ));
+        page.click("on");
+        assert_eq!(page.heard(), pair("", "outer"), "{direction}");
+    }
+}
+
+#[test]
+fn the_first_cards_are_no_change_when_they_arrive_during_a_scroll() {
+    let mut page = Page::open(
+        r#"component App:
+  state log = ""
+  state cards = 0
+  action settled(e: SnapEvent):
+    log = `${log}${e.snapTargetBlock?.id ?? "-"} `
+  action ended:
+    log = `${log}end `
+  action arrive:
+    cards = 5
+  action clear:
+    log = ""
+  view:
+    column width=400:
+      row height=40:
+        button "Clear" press=clear testId="clear"
+        button "Arrive" press=arrive testId="arrive"
+      scroll testId="shelf" width=200 height=200 scroll-snap-type="y mandatory" scrollsnapchange=settled scrollend=ended:
+        for n in range(cards) key=n:
+          column id=`card-${n}` height=200 flex-shrink=0 scroll-snap-align="start"
+        column height=600 flex-shrink=0
+      text log testId="log"
+"#,
+    );
+    page.wheel("shelf", 48.);
+    page.click("arrive");
+    assert_eq!(page.heard(), pair("", "end"));
+    page.wheel("shelf", 48.);
+    assert_eq!(page.heard(), pair("", "card-1 end"));
+}
+
+#[test]
+fn a_card_reached_from_no_card_is_a_change_also_if_the_page_changes_meanwhile() {
+    let mut page = Page::open(
+        r#"component App:
+  state log = ""
+  state more = false
+  action settled(e: SnapEvent):
+    log = `${log}${e.snapTargetBlock?.id ?? "-"} `
+  action add:
+    more = true
+  action clear:
+    log = ""
+  view:
+    column width=400:
+      row height=40:
+        button "Clear" press=clear testId="clear"
+        button "Add" press=add testId="add"
+      scroll testId="shelf" width=200 height=200 scroll-snap-type="y proximity" scrollsnapchange=settled:
+        column height=500 flex-shrink=0
+        column id="card" height=200 flex-shrink=0 scroll-snap-align="start"
+        if more:
+          column height=200 flex-shrink=0
+      text log testId="log"
+"#,
+    );
+    page.wheel("shelf", 500.);
+    page.click("add");
+    assert_eq!(page.heard(), pair("", "card"));
+}
+
+/// A feed that a dialog, another page or `inert` covers.
+const COVERED: &str = r#"routes nav:
+  home "/":
+    item "/item"
+
+component App:
+  state log = ""
+  state rows = 10
+  state locked = false
+  action moved(x: number, y: number):
+    log = `${log}${y} `
+  action settled(e: SnapEvent):
+    log = `${log}${e.snapTargetBlock?.id ?? "-"} `
+  action ended:
+    log = `${log}end `
+  action dialog:
+    showModal("ask")
+  action page:
+    nav = push(nav, "/item")
+  action lock:
+    locked = true
+  action free:
+    close("ask")
+    locked = false
+    nav = back(nav)
+  action fewer:
+    rows = 3
+  view:
+    column width="100%" height="100%":
+      row height=40:
+        button "Dialog" press=dialog testId="dialog"
+        button "Page" press=page testId="page"
+        button "Lock" press=lock testId="lock"
+        button "Fewer" press=fewer testId="fewer"
+        button "Free" press=free testId="free"
+      text log testId="log"
+      column height=300 width="100%" position="relative":
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            if e.name == "home":
+              column inert=locked:
+                scroll testId="feed" height=100 width=200 scroll-snap-type="y mandatory" scroll=moved scrollsnapchange=settled scrollend=ended:
+                  for n in range(rows) key=n:
+                    column id=`row-${n}` height=100 flex-shrink=0 scroll-snap-align="start"
+      dialog id="ask" aria-label="Ask":
+        button "Fewer" press=fewer testId="ask-fewer"
+        button "Free" press=free testId="ask-free"
+"#;
+
+#[test]
+fn a_movement_ends_when_something_covers_the_scroller_meanwhile() {
+    for cover in ["dialog", "page", "lock"] {
+        let mut page = Page::open(COVERED);
+        page.wheel("feed", 48.);
+        page.click(cover);
+        assert_eq!(page.log(), "100", "{cover}");
+        page.wait(120);
+        page.wait(1000);
+        assert_eq!(page.log(), "100 row-1 end", "{cover}");
+    }
+}
+
+#[test]
+fn a_covered_scroller_that_the_layout_moves_tells_it_once_uncovered() {
+    for cover in ["dialog", "page", "lock"] {
+        let mut page = Page::open(COVERED);
+        page.wheel("feed", 500.);
+        page.wait(120);
+        assert_eq!(page.log(), "500 row-5 end");
+        page.click(cover);
+        for name in ["fewer", "free"] {
+            match cover {
+                "dialog" => page.click(&format!("ask-{name}")),
+                _ => page.click(name),
+            }
+        }
+        page.wait(1000);
+        assert_eq!(page.log(), "500 row-5 end 200", "{cover}");
     }
 }

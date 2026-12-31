@@ -35,6 +35,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         mounted.is_some_and(|(session, id)| session.handler(id, event).is_some())
     }
 
+    /// Whether something covers this scroller or makes it inert, so that it tells no `scroll`.
+    pub fn drops_scroll(&self, node: u32) -> bool {
+        let mounted = self.mounted_node(node);
+        mounted.is_some_and(|(_, id)| self.covers(id, node))
+    }
+
     /// A scroller came to rest on other elements: the one on the block axis and the one on the
     /// inline axis.
     pub fn terminal_snapped(&mut self, node: u32, snapped: [Option<u32>; 2]) -> Result<(), String> {

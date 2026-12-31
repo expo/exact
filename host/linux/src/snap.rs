@@ -81,10 +81,13 @@ impl Stops {
     /// along the axis.
     #[cfg(feature = "scroll-rests")]
     pub fn element(&self, value: f64, page: f64, upper: f64) -> Option<u32> {
-        let way = if self.leftward { -1. } else { 1. };
+        let first = |area: &Area| match self.leftward {
+            true => -(area.start + area.size),
+            false => area.start,
+        };
         let near = self.areas.iter().filter_map(|area| {
             let away = (self.rest(area, value, page, upper)? - value).abs();
-            Some((away, way * area.start, area.node))
+            Some((away, first(area), area.node))
         });
         let (away, _, node) = near.min_by(|a, b| {
             let order = a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));

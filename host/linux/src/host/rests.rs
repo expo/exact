@@ -3,7 +3,7 @@
 //! scroller for [`QUIET`].
 use super::*;
 use crate::bars::Axis;
-use crate::snap::{stops, QUIET};
+use crate::snap::{stops, Stops, QUIET};
 use exact_plan::EventKind;
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -14,8 +14,8 @@ type Elements = [Option<(u32, u32)>; 2];
 struct Snapped {
     generation: u32,
     elements: Elements,
-    /// The app has heard of a change on this scroller.
-    heard: bool,
+    /// It has had an element to rest on.
+    placed: bool,
 }
 
 #[derive(Default)]
@@ -62,6 +62,10 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     pub(super) fn note_report(&mut self, node: u32, offset: f32) {
+        // The core drops this report. The offset is told once nothing covers the scroller.
+        if self.rests.is_some() && self.engine.drops_scroll(node) {
+            return;
+        }
         let generation = self.generation(node);
         if let Some((rests, generation)) = self.rests.as_mut().zip(generation) {
             rests.told.insert(node, (generation, offset));
@@ -146,15 +150,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         };
         for (node, generation) in hearing(self, EventKind::Scrollsnapchange) {
             let rests = self.rests.as_ref().unwrap();
-            // Its first rows put a scroller on an element too.
-            let known = rests.snapped.get(&node).is_some_and(|at| {
-                at.heard || at.elements != [None; 2] || rests.moving.contains_key(&node)
-            });
-            if !known {
+            // The first elements of an empty scroller are no change, also during a movement.
+            if !rests.snapped.get(&node).is_some_and(|at| at.placed) {
+                let stops = stops(&self.snapshot, &self.companion, node);
                 let snapped = Snapped {
                     generation,
-                    elements: self.elements(node),
-                    heard: false,
+                    placed: stops.iter().any(|axis| !axis.is_empty()),
+                    elements: self.elements(node, &stops),
                 };
                 self.rests.as_mut().unwrap().snapped.insert(node, snapped);
             }
@@ -182,7 +184,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     fn tell_snapped(&mut self, node: u32, generation: u32) -> Result<(), String> {
-        let now = self.elements(node);
+        let now = self.elements(node, &stops(&self.snapshot, &self.companion, node));
         let Some(snapped) = self.rests.as_mut().unwrap().snapped.get_mut(&node) else {
             return Ok(());
         };
@@ -190,15 +192,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             return Ok(());
         }
         snapped.elements = now;
-        snapped.heard = true;
         let nodes = now.map(|element| element.map(|(node, _)| node));
         self.engine.terminal_snapped(node, nodes)?;
         self.settle()
     }
 
     /// The elements that a scroller rests on.
-    fn elements(&self, node: u32) -> Elements {
-        let stops = stops(&self.snapshot, &self.companion, node);
+    fn elements(&self, node: u32, stops: &[Stops; 2]) -> Elements {
         [Axis::Down, Axis::Across].map(|axis| {
             let (at, most, page) = self.extent(node, axis)?;
             let upper = (most + page).into();
