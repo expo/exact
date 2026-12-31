@@ -1433,3 +1433,35 @@ MainActor.assumeIsolated {
   precondition(!list.isLiveScrolling)
   precondition(owner.scrollActivity == [true, false, true, false, true, false])
 }
+
+// Measured rows move the end of a long list by a few points. The document takes that when the
+// scroll ends, or at once where a reader can come to the end, or when the list itself changed.
+MainActor.assumeIsolated {
+  let host = SessionView()
+  let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+  host.views[8] = list
+  list.host = host
+  func show(_ height: CGFloat, rows: Int = 500) -> CGFloat {
+    host.rowCount = rows
+    list.updateExtent(CGSize(width: 320, height: height))
+    return list.flippedDoc.frame.height
+  }
+  func scroll(to y: CGFloat) { list.contentView.scrollToPosition(CGPoint(x: 0, y: y)) }
+  let center = NotificationCenter.default
+  precondition(show(10000) == 10000)
+  scroll(to: 2000)
+  precondition(show(10010) == 10010, "a list at rest kept its height")
+  center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+  scroll(to: 2060)
+  precondition(show(10022) == 10010, "a scroll changed the height")
+  precondition(list.contentView.scrollPosition.y == 2060)
+  precondition(show(10300) == 10300, "a change of more than a window waited")
+  precondition(show(10320, rows: 501) == 10320, "a new row waited")
+  scroll(to: 9400)
+  precondition(show(10330, rows: 501) == 10330, "the end waited for a reader near it")
+  scroll(to: 2000)
+  precondition(show(10318, rows: 501) == 10330)
+  center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+  precondition(list.flippedDoc.frame.height == 10318, "the height did not come with the end")
+  precondition(list.contentView.scrollPosition.y == 2000)
+}

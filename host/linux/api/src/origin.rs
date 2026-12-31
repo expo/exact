@@ -281,29 +281,51 @@ pub fn describe_script(
     dev: bool,
     module: Vec<u8>,
 ) -> Result<(App, Plan), Refusals> {
-    let check = match script::sends(&module) {
-        true => script::IbexAppCarrier::verify_sending,
-        false => script::verify,
-    };
-    let p = script_plan(&bytes, &module, check)?.into_plan();
+    let p = scripted_plan(&bytes)?.into_plan();
     let payload = Payload::DeviceScript(bytes, module);
-    Ok((describe_inner(root, &p, dev, Some(payload))?, p))
+    let app = describe_inner(root, &p, dev, Some(payload))?;
+    if let Some(Payload::DeviceScript(_, module)) = &app.payload {
+        let check = match script::sends(module) {
+            _ if script::keeps_client(&app) => script::IbexAppCarrier::verify_sending_and_keeping,
+            true => script::IbexAppCarrier::verify_sending,
+            false => script::verify,
+        };
+        check(&p, module, &[])?;
+    }
+    Ok((app, p))
 }
 
 #[cfg(feature = "script")]
 pub fn decode_script(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
-    decode_checked(bytes, script::verify)
+    decode_checked(bytes, false, script::verify)
 }
 
 /// As [`decode_script`], in the presenter with a client.
 #[cfg(feature = "script")]
 pub fn decode_sending(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
-    decode_checked(bytes, script::IbexAppCarrier::verify_sending)
+    decode_checked(bytes, false, script::IbexAppCarrier::verify_sending)
+}
+
+/// As [`decode_script`], in the presenter that keeps the client of `dataActor`.
+#[cfg(feature = "data-actor")]
+pub fn decode_actor(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked(
+        bytes,
+        true,
+        script::IbexAppCarrier::verify_sending_and_keeping,
+    )
 }
 
 #[cfg(feature = "script")]
-fn decode_checked(bytes: &[u8], check: Check) -> Result<(App, CollectionPlan), String> {
+fn decode_checked(
+    bytes: &[u8],
+    actor: bool,
+    check: Check,
+) -> Result<(App, CollectionPlan), String> {
     let (mut header, payload) = unpack(bytes)?;
+    if actor != script::keeps_client(&header.app) {
+        return Err("Wrong Linux collection presenter for dataActor".into());
+    }
     let (bytes, module) = script::split_module(payload)?;
     let envelope = script_plan(bytes, module, check)?;
     header.app.payload = Some(Payload::DeviceScript(bytes.to_vec(), module.to_vec()));
@@ -326,13 +348,13 @@ pub fn describe_app_code(
     let p = validated(&bytes, true, false)?.into_plan();
     #[cfg(feature = "script")]
     let payload = if let Some(module) = module {
-        app_code::verify_script(&p, &module, &code.sources)?;
         Payload::DeviceScript(bytes, module)
     } else {
         Payload::Device(bytes)
     };
     #[cfg(not(feature = "script"))]
     let payload = Payload::Device(bytes);
+    // It also checks app.ts beside the sources of `code`.
     let app = describe_with_app_code(root, &p, dev, Some(payload), Some(code))?;
     Ok((app, p))
 }
@@ -354,6 +376,11 @@ pub fn decode_app_code<const MOTION: bool>(
         || header
             .protocol
             .starts_with(&Provider::OriginScriptHttp.protocol());
+    #[cfg(feature = "data-actor")]
+    let scripted = scripted
+        || header
+            .protocol
+            .starts_with(&Provider::OriginScriptActor.protocol());
     #[cfg(not(feature = "script"))]
     let scripted = false;
     let envelope = if scripted {
@@ -364,7 +391,8 @@ pub fn decode_app_code<const MOTION: bool>(
             if !http && (code.http || script::sends(module)) {
                 return Err("Wrong Linux collection presenter for outbound HTTP".into());
             }
-            app_code::verify_script(envelope.plan(), module, &code.sources)?;
+            let keeps = script::keeps_client(&header.app);
+            app_code::verify_script(envelope.plan(), module, &code.sources, keeps)?;
             header.app.payload = Some(Payload::DeviceScript(env_bytes.to_vec(), module.to_vec()));
             envelope
         }

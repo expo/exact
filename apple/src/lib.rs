@@ -75,6 +75,8 @@ pub use settings::store as root_settings;
 mod box_edges;
 #[cfg(exact_focus_look)]
 mod focus_look;
+#[cfg(all(exact_native, exact_glass_unions))]
+mod glass_unions;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]

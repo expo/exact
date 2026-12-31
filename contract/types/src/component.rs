@@ -593,13 +593,9 @@ pub(crate) fn check_component_expanded(
             // @ref LLP 1054.000.002 D2 — `empty(field=value, …)` is the
             // compiler's constant, not a source.
             if p.source == crate::placeholder::EMPTY {
-                if let Err(errors) = crate::placeholder::materialize(
-                    &ct.resources[i],
-                    &p.args,
-                    shapes,
-                    &r.name,
-                    p.span,
-                ) {
+                if let Err(errors) =
+                    crate::placeholder::for_resource(r, &ct.resources[i], p, shapes)
+                {
                     for e in errors {
                         sink.push(e);
                     }

@@ -137,10 +137,15 @@ check of `exact:http` with the `net.websocket` grants, and dials only an address
 passed. It needs `wss://`, except for a numeric loopback address under
 `exact dev linux`. `exact:secrets` keeps its values in
 the desktop keyring, in the namespace that the Rust data sources use. The actor has
-a presenter of its own, `exact-linux-script-actor`, so the other presenters link
-none of this. A collection, compiled app code, a Rust query worker, a document
-store, operations and views of packages, reminders, live activities, drags, signed updates and a
-drawing presenter have windows of other kinds, and the build refuses each by name.
+a presenter of its own, `exact-linux-script-actor`, and one for an app with a device
+collection, `exact-linux-origin-script-actor`, so the other presenters link none of
+this. Beside compiled app code or packages the build links the actor into the app's
+program. There the window hands each call to the part that owns its source. The
+packages answer both the actor and the other sources of `app.ts` through one gate,
+and a reset or the end of the window cancels what the actor asked of them. A live
+activity and a drawing presenter have windows that run no `app.ts`. The build refuses
+these by name, and signed updates, an account's collection, a Rust query worker, a
+document store and drags.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves

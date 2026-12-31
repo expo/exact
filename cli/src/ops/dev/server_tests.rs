@@ -269,6 +269,79 @@ fn dev_server_streams_html_with_reload() {
 }
 
 #[test]
+fn a_preview_loads_only_in_a_frame_of_the_same_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = format!("<head>{}</head><body></body>", exact_static_web::DEV_ORIGIN);
+    fs::write(dir.path().join("index.html"), page).unwrap();
+    fs::write(dir.path().join("exact-preview.x.mjs"), "previewPaths").unwrap();
+    let mut server = DevServer::bind(dir.path().into(), Some(0), true, false).unwrap();
+    let previews = server.serve_previews(dir.path()).unwrap().unwrap();
+    assert!(matches!(previews, PreviewOrigin::Port(_)));
+    *server.state.active.lock().unwrap() = Arc::new(ActiveState {
+        retained: vec![dir.path().into()],
+        previews: Some(previews),
+        ..ActiveState::default()
+    });
+    let port = server.preview_port.unwrap();
+    assert_ne!(port, server.port());
+
+    let ask = |port: u16, headers: &str| {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        write!(stream, "GET / HTTP/1.1\r\n{headers}\r\n").unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply
+    };
+    let lan = Ipv4Addr::new(192, 168, 1, 20).to_string();
+    for host in ["localhost", "127.0.0.1", &lan] {
+        let page = ask(
+            server.port(),
+            &format!("Host: {host}:{}\r\n", server.port()),
+        );
+        assert!(
+            page.contains(&format!("<head>http://{host}:{port}</head>")),
+            "{page}"
+        );
+    }
+    for (at, site, dest, status) in [
+        (port, "same-site", "iframe", 200),
+        (port, "same-origin", "script", 200),
+        (port, "same-site", "script", 403),
+        (port, "cross-site", "iframe", 403),
+        (server.port(), "same-site", "iframe", 403),
+    ] {
+        let headers =
+            format!("Host: 127.0.0.1:{at}\r\nSec-Fetch-Site: {site}\r\nSec-Fetch-Dest: {dest}\r\n");
+        let reply = ask(at, &headers);
+        assert!(
+            reply.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{site} {dest}: {reply}"
+        );
+    }
+}
+
+#[test]
+fn a_public_preview_origin_differs_from_the_page() {
+    let page = "https://gallery.example/";
+    assert_eq!(preview_origin_for(page, Some(" ")), Ok(None));
+    let origin = preview_origin_for(page, Some(" https://stories.example/ ")).unwrap();
+    assert_eq!(origin.as_deref(), Some("https://stories.example"));
+    for value in [
+        page,
+        "https://stories.example/v1",
+        "https://stories.example/?theme=dark",
+        "https://stories.example/#story",
+        "https://name:secret@stories.example/",
+        "https://stories.exam\nple/",
+        "file:///stories",
+        "stories",
+    ] {
+        let why = preview_origin_for(page, Some(value)).unwrap_err();
+        assert!(why.contains("EXACT_DEV_PREVIEW_URL"), "{value}: {why}");
+    }
+}
+
+#[test]
 fn an_image_outlives_a_build_that_changed_nothing() {
     let app = tempfile::tempdir().unwrap();
     let write = |path: &str, text: &str| fs::write(app.path().join(path), text).unwrap();

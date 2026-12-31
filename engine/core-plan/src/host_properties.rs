@@ -175,6 +175,11 @@ pub fn access_options(plan: &Plan) -> bool {
         || button_value(plan)
 }
 
+/// Whether a button names the glass that it shares with its neighbours.
+pub fn glass_unions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::GlassUnion)
+}
+
 /// Whether a keyed list offers a named subset to VoiceOver.
 pub fn list_rotors(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListRotor)

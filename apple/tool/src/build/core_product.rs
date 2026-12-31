@@ -286,6 +286,7 @@ impl Selected {
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.glass_unions = exact_core_plan::glass_unions(plan);
         self.config.window_rotors = exact_core_plan::window_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
@@ -432,6 +433,8 @@ impl Selected {
             self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
         self.config.apple_backdrop =
             super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
+        self.config.backdrop_colour = self.links_every_reader(resident)
+            || exact_core_plan::backdrops::names_colour(plan, "ios");
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.modal_panels =
