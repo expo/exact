@@ -5,15 +5,16 @@ extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     let host = sessionView!
-    func wait(_ done: () -> Bool) {
+    var errors = [String]()
+    func wait(_ label: String, _ done: () -> Bool) {
       let limit = Date().addingTimeInterval(8)
       while !done() {
-        precondition(Date() < limit)
+        if Date() >= limit { fatalError("waiting for \(label), \(errors)") }
         window?.layoutIfNeeded()
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
       }
     }
-    wait { host.testIds.values.contains("note") }
+    wait("mount") { host.testIds.values.contains("note") }
     func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
     func layer(_ name: String) -> CALayer { host.views[id(name)]!.layer! }
     func track(_ name: String, _ path: String = "opacity") -> CAKeyframeAnimation? {
@@ -23,12 +24,11 @@ extension ExactMacAppDelegate {
     func press(_ name: String) {
       let revision = host.snapshot!.header.revision
       precondition(host.performAccessiblePress(id(name)))
-      wait { host.snapshot!.header.revision != revision }
+      wait(name) { host.snapshot!.header.revision != revision }
     }
     func wake() {
       NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
     }
-    var errors = [String]()
     func check(_ label: String, _ value: Double?, _ expected: Double, _ tolerance: Double = 0.005) {
       if let value, abs(value - expected) <= tolerance { return }
       errors.append("\(label) got \(String(describing: value)), expected \(expected)")
@@ -53,6 +53,7 @@ extension ExactMacAppDelegate {
     check("late", track("late")?.beginTime, zero - 30)
     let held = track("hold")
     let instant = track("instant")
+    let finished = track("finished")!
     check("zero duration", instant?.values?.first as? Double, 1)
     check("paused", held?.values?.first as? Double, 0.25, 0.04)
     check("paused list", height("list"), 1.25, 0.04)
@@ -64,6 +65,7 @@ extension ExactMacAppDelegate {
     check("before wake", track("late")?.beginTime, zero - 35)
     wake()
     check("wake", note().beginTime, zero + 54)
+    if finished !== track("finished") { errors.append("wake replaced finished animation") }
     if instant !== track("instant") { errors.append("wake replaced paused animation") }
     press("resume")
     check("resume", track("hold")?.beginTime, zero - 35)
@@ -78,11 +80,33 @@ extension ExactMacAppDelegate {
     check("wake after clear", note().beginTime, changed.beginTime, 0)
     press("change")
     check("restored", note().beginTime, zero + 49.001)
-    let last = note()
+
+    // Core Animation discards an offscreen window's tracks.
+    window!.orderFrontRegardless()
+    press("watch")
+    let running = note()
+    wait("start") { layer("note").convertTime(CACurrentMediaTime(), from: nil) > running.beginTime }
+    press("resize")
+    check("resized", layer("note").bounds.width, 20)
+    check("continued", note().beginTime, running.beginTime)
+    wait("completion after resize") { host.snapshot?.text(id("count")) == "1" }
+
+    let last = track("late")!
     host.layer!.timeOffset -= 5
     host.retireWindow()
     wake()
-    if last !== note() { errors.append("retired window restarted") }
+    if last !== track("late") { errors.append("retired window restarted") }
+
+    // Count deliveries past teardown, even if the handler would ignore them.
+    let observer = class_getInstanceMethod(
+      SessionView.self, #selector(SessionView.resumeTimedAnimations))!
+    var callbacks = 0
+    let count: @convention(block) (SessionView) -> Void = { _ in callbacks += 1 }
+    let previous = method_setImplementation(observer, imp_implementationWithBlock(count))
+    defer { imp_removeBlock(method_setImplementation(observer, previous)) }
+    wait("teardown") { host.session == nil }
+    wake()
+    if callbacks != 0 { errors.append("retired window still observed wake") }
     if !errors.isEmpty { fatalError(errors.joined(separator: ", ")) }
   }
 }

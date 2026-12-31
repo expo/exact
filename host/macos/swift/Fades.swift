@@ -225,19 +225,25 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         previous?.scaleY = basis.scaleY
       }
       let start = MacAnimationStart(row)
-      let changed = old?.start.ms != start.ms
+      let startChanged = old?.start.ms != start.ms
+      let unchanged = !startChanged && old.map { $0.wire == wire && previous == basis } == true
+      if unchanged, start.ms == nil { continue }
+      let newStart = startChanged && start.ms != nil
       // Newly mounted layers can still be waiting for AppKit to attach
       // their ancestors. Start them on the window's existing clock.
-      lazy var now = (host.layer ?? layer).convertTime(CACurrentMediaTime(), from: nil)
-      lazy var sinceStart = start.elapsed(host)
+      let now = (host.layer ?? layer).convertTime(CACurrentMediaTime(), from: nil)
+      let sinceStart = start.elapsed(host)
       // A layout can arrive before the wake notification. Allow for the time between clock reads.
-      let restart =
-        start.ms != nil
-        && (changed
-          || old?.clocks.contains {
-            $0.pause == nil && abs(now - $0.start - (sinceStart ?? 0)) > 0.005
-          } == true)
-      if !restart, !changed, let old, old.wire == wire, previous == basis { continue }
+      var drifted = false
+      if !startChanged, start.ms != nil, let old {
+        drifted = zip(old.clocks, old.enter).contains { clock, spec in
+          guard clock.pause == nil else { return false }
+          let elapsed = now - clock.start
+          return abs(elapsed - (sinceStart ?? 0)) > 0.005
+            && elapsed < Double(spec.delayMs) / 1000 + spec.activeDuration
+        }
+      }
+      if unchanged, !drifted { continue }
       guard let decoded = MotionWire.decode(wire) else {
         timelines.remove(id)
         states.removeValue(forKey: id)?.clear()
@@ -245,13 +251,13 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       }
       let wasDriven = timelines.drives(id)
       let driven = timelines.update(id, decoded.timeline, decoded.enter)
+      let continuing = !newStart && !wasDriven
       let clocks =
         driven
         ? []
         : decoded.enter.enumerated().map { i, spec -> Clock in
           var elapsed = sinceStart ?? 0
-          if !wasDriven, let old, old.enter.indices.contains(i),
-            !changed || start.ms == nil,
+          if continuing, let old, old.enter.indices.contains(i),
             start.ms == nil || (spec.paused && old.clocks[i].pause != nil),
             Self.sameSpecIgnoringPaused(old.enter[i], spec)
           {
@@ -262,7 +268,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       var channels = Channels(decoded.enter)
       let moves = driven ? channels.translate : nil
       if driven { channels.translate = nil }
-      if restart || driven || wasDriven || old?.enter != decoded.enter
+      if newStart || drifted || driven || wasDriven || old?.enter != decoded.enter
         || previous != basis
       {
         old?.clear()
@@ -271,7 +277,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
             animation, key, i in
             watchEntry(
               host, id, animation, key,
-              !changed && !wasDriven && old?.enter.indices.contains(i) == true
+              continuing && old?.enter.indices.contains(i) == true
                 && old?.enter[i] == decoded.enter[i])
           }
         }
@@ -438,9 +444,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       }
     }
     let delay = Double(spec.delayMs) / 1000 - elapsed
-    let duration = Double(spec.durationMs) / 1000
-    let active =
-      duration == 0 ? 0 : (spec.infinite ? Double.infinity : duration * Double(spec.iterations))
+    let active = spec.activeDuration
     func sample(_ progress: Double, before: Bool) -> Double {
       sampleTrack(
         spec: spec, progress: progress, before: before, resting: resting, extract: track.value,
@@ -448,9 +452,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     }
 
     if paused || reduced || active == 0 || delay + active <= 0 {
-      let forward = spec.fillMode == 1 || spec.fillMode == 3
-      let final = Self.finalDirectedProgress(
-        direction: spec.direction, iterations: spec.iterations, infinite: spec.infinite)
+      let forward = spec.fillsAfter
+      let final = Self.finalDirectedProgress(spec)
       let held = CAKeyframeAnimation(keyPath: path)
       (held.duration, held.fillMode, held.isRemovedOnCompletion) = (0.0001, .both, false)
       if paused {
