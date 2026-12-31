@@ -1187,7 +1187,7 @@ pub(crate) fn try_answer_cold_grid(
                     let (child, space) = ((it.node, &cinfo), &fgeo.space);
                     let (id, run, in_slot) = match guard.ids[idx] {
                         Some(first) => {
-                            cold.note_measured(first, it.obs_serial);
+                            cold.note_measured(tree, first, it.obs_serial);
                             let first = (first, cold.answers_taken != taken);
                             cold.layout_child_again(ctx, child, space, slot, first, budget)?
                         }
