@@ -45,6 +45,7 @@ pub const transfers = net.transfers;
 pub const ws = net.ws;
 pub const HttpStreamCbs = net.HttpStreamCbs;
 pub const HttpOpenOpts = net.HttpOpenOpts;
+pub const NetErrorKind = net.ErrorKind;
 pub const HttpError = net.HttpError;
 pub const HttpProgress = net.HttpProgress;
 pub const TransferInfo = net.TransferInfo;

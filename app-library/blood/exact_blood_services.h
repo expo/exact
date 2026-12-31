@@ -231,12 +231,12 @@ static void exact_bld_on_life_(exact_runtime *rt, int kind, uint64_t task_id, vo
 void exact_bld_life_on_event(uint64_t rt_h, uint64_t tag, uint64_t ctx) {
     exact_runtime *rt = (exact_runtime *)(uintptr_t)rt_h;
     if (!rt) return;
-    exact_bld_cb_ *cb = (exact_bld_cb_ *)exact_arena_alloc(rt, sizeof(*cb));
-    if (!cb) return;
+    exact_bld_cb_ *cb = (exact_bld_cb_ *)calloc(1, sizeof(*cb));
+    if (!cb) abort();
     cb->rt = rt;
     cb->tag = tag;
     cb->ctx = ctx;
-    exact_life_on_event(rt, exact_bld_on_life_, cb);
+    exact_life_on_event_with_drop(rt, exact_bld_on_life_, exact_bld_drop_cb_, cb);
 }
 
 void exact_bld_life_begin_task(
@@ -692,17 +692,42 @@ uint32_t exact_bld_transfer_ev_status(uint64_t h) {
 }
 
 /* --- WebSockets --- */
+/* Prefix-compatible with `exact_bld_bytes_view_` so `bytes_str` keeps working on all WS events. */
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    const exact_header *headers;
+    size_t header_count;
+} exact_bld_ws_open_view_;
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    const exact_ws_error *err;
+} exact_bld_ws_err_view_;
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    uint64_t seq;
+} exact_bld_ws_sent_view_;
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+    bool clean;
+} exact_bld_ws_closed_view_;
+
 static void exact_bld_ws_open_(
     exact_runtime *rt, uint64_t sid, exact_str proto,
     const exact_header *hdrs, size_t n, void *raw
 ) {
-    (void)hdrs; (void)n;
     exact_bld_cb_ *cb = (exact_bld_cb_ *)raw;
     if (!cb || !rt || !rt->app) return;
-    exact_bld_bytes_view_ bv = { (const uint8_t *)proto.data, proto.len };
+    exact_bld_ws_open_view_ ov = { (const uint8_t *)proto.data, proto.len, hdrs, n };
     exact_bld_dispatch_ws_(
         (exact_bld_app_box_ *)rt->app, (uint64_t)(uintptr_t)rt, sid, 1u, 0u,
-        (uint64_t)(uintptr_t)&bv, cb->tag, cb->ctx);
+        (uint64_t)(uintptr_t)&ov, cb->tag, cb->ctx);
 }
 
 static void exact_bld_ws_msg_(exact_runtime *rt, uint64_t sid, int kind, exact_bytes buf, void *raw) {
@@ -715,26 +740,24 @@ static void exact_bld_ws_msg_(exact_runtime *rt, uint64_t sid, int kind, exact_b
 }
 
 static void exact_bld_ws_sent_(exact_runtime *rt, uint64_t sid, uint64_t seq, bool ok, exact_str reason, void *raw) {
-    (void)seq;
     exact_bld_cb_ *cb = (exact_bld_cb_ *)raw;
     if (!cb || !rt || !rt->app) return;
-    exact_bld_bytes_view_ bv = { (const uint8_t *)reason.data, reason.len };
+    exact_bld_ws_sent_view_ sv = { (const uint8_t *)reason.data, reason.len, seq };
     exact_bld_dispatch_ws_(
         (exact_bld_app_box_ *)rt->app, (uint64_t)(uintptr_t)rt, sid, 3u, ok ? 1u : 0u,
-        (uint64_t)(uintptr_t)&bv, cb->tag, cb->ctx);
+        (uint64_t)(uintptr_t)&sv, cb->tag, cb->ctx);
 }
 
 static void exact_bld_ws_closed_(exact_runtime *rt, uint64_t sid, uint16_t code, exact_str reason, bool clean, void *raw) {
-    (void)clean;
     exact_bld_cb_ *cb = (exact_bld_cb_ *)raw;
     if (!cb) return;
     uint64_t tag = cb->tag, ctx = cb->ctx;
     free(cb);
     if (!rt || !rt->app) return;
-    exact_bld_bytes_view_ bv = { (const uint8_t *)reason.data, reason.len };
+    exact_bld_ws_closed_view_ cv = { (const uint8_t *)reason.data, reason.len, clean };
     exact_bld_dispatch_ws_(
         (exact_bld_app_box_ *)rt->app, (uint64_t)(uintptr_t)rt, sid, 4u, (uint32_t)code,
-        (uint64_t)(uintptr_t)&bv, tag, ctx);
+        (uint64_t)(uintptr_t)&cv, tag, ctx);
 }
 
 static void exact_bld_ws_failed_(exact_runtime *rt, uint64_t sid, const exact_ws_error *err, void *raw) {
@@ -743,13 +766,78 @@ static void exact_bld_ws_failed_(exact_runtime *rt, uint64_t sid, const exact_ws
     uint64_t tag = cb->tag, ctx = cb->ctx;
     free(cb);
     if (!rt || !rt->app) return;
-    exact_bld_bytes_view_ bv = {
+    exact_bld_ws_err_view_ ev = {
         err ? (const uint8_t *)err->message.data : NULL,
-        err ? err->message.len : 0u
+        err ? err->message.len : 0u,
+        err
     };
     exact_bld_dispatch_ws_(
         (exact_bld_app_box_ *)rt->app, (uint64_t)(uintptr_t)rt, sid, 5u,
-        err ? (uint32_t)err->kind : 0u, (uint64_t)(uintptr_t)&bv, tag, ctx);
+        err ? (uint32_t)err->kind : 0u, (uint64_t)(uintptr_t)&ev, tag, ctx);
+}
+
+uint32_t exact_bld_net_error_kind_name_len(uint32_t kind) {
+    return (uint32_t)strlen(exact_net_error_kind_name((int)kind));
+}
+void exact_bld_net_error_kind_name_copy(uint32_t kind, uint8_t *dst, size_t n) {
+    const char *s = exact_net_error_kind_name((int)kind);
+    size_t len = strlen(s);
+    if (n > 0u && n <= len) memcpy(dst, s, n);
+}
+uint32_t exact_bld_http_error_code_len(uint32_t kind) {
+    return (uint32_t)strlen(exact_http_error_code((int)kind));
+}
+void exact_bld_http_error_code_copy(uint32_t kind, uint8_t *dst, size_t n) {
+    const char *s = exact_http_error_code((int)kind);
+    size_t len = strlen(s);
+    if (n > 0u && n <= len) memcpy(dst, s, n);
+}
+uint32_t exact_bld_ws_error_code_len(uint32_t kind) {
+    return (uint32_t)strlen(exact_ws_error_code((int)kind));
+}
+void exact_bld_ws_error_code_copy(uint32_t kind, uint8_t *dst, size_t n) {
+    const char *s = exact_ws_error_code((int)kind);
+    size_t len = strlen(s);
+    if (n > 0u && n <= len) memcpy(dst, s, n);
+}
+bool exact_bld_ws_error_has_status(uint64_t h) {
+    const exact_bld_ws_err_view_ *v = (const exact_bld_ws_err_view_ *)(uintptr_t)h;
+    return v && v->err && v->err->has_status;
+}
+uint32_t exact_bld_ws_error_status(uint64_t h) {
+    const exact_bld_ws_err_view_ *v = (const exact_bld_ws_err_view_ *)(uintptr_t)h;
+    return (v && v->err && v->err->has_status) ? (uint32_t)v->err->status : 0u;
+}
+uint32_t exact_bld_ws_error_header_len(uint64_t h, const uint8_t *name, size_t n_name) {
+    const exact_bld_ws_err_view_ *v = (const exact_bld_ws_err_view_ *)(uintptr_t)h;
+    if (!v || !v->err) return 0u;
+    char *nm = exact_bld_dup_cstr_(name, n_name);
+    exact_str val = exact_ws_error_header(v->err, nm);
+    free(nm);
+    return (uint32_t)val.len;
+}
+void exact_bld_ws_error_header_copy(uint64_t h, const uint8_t *name, size_t n_name, uint8_t *dst, size_t n) {
+    const exact_bld_ws_err_view_ *v = (const exact_bld_ws_err_view_ *)(uintptr_t)h;
+    if (!v || !v->err || n == 0u) return;
+    char *nm = exact_bld_dup_cstr_(name, n_name);
+    exact_str val = exact_ws_error_header(v->err, nm);
+    free(nm);
+    if (val.data && n <= val.len) memcpy(dst, val.data, n);
+}
+uint32_t exact_bld_transfer_error_kind(uint64_t h) {
+    const exact_transfer_reply *r = (const exact_transfer_reply *)(uintptr_t)h;
+    return r ? (uint32_t)exact_transfer_error_kind(r->code) : (uint32_t)EXACT_NET_ERR_OTHER;
+}
+uint32_t exact_bld_transfer_error_code_len(uint64_t h) {
+    const exact_transfer_reply *r = (const exact_transfer_reply *)(uintptr_t)h;
+    const char *s = r ? exact_transfer_error_code(r->code) : "E_TRANSFER";
+    return (uint32_t)strlen(s);
+}
+void exact_bld_transfer_error_code_copy(uint64_t h, uint8_t *dst, size_t n) {
+    const exact_transfer_reply *r = (const exact_transfer_reply *)(uintptr_t)h;
+    const char *s = r ? exact_transfer_error_code(r->code) : "E_TRANSFER";
+    size_t len = strlen(s);
+    if (n > 0u && n <= len) memcpy(dst, s, n);
 }
 
 uint64_t exact_bld_ws_connect(
@@ -878,7 +966,8 @@ void exact_bld_pkg_resolve_bytes_copy(
 
 /* --- Platform main thread --- */
 typedef struct exact_bld_main_ctx_ {
-    int refs;
+    volatile int64_t refs;
+    volatile int32_t cancelled;
     exact_runtime *rt;
     uint64_t tag;
     uint64_t ctx;
@@ -886,22 +975,32 @@ typedef struct exact_bld_main_ctx_ {
 } exact_bld_main_ctx_;
 
 static void exact_bld_main_release_(exact_bld_main_ctx_ *m) {
-    if (m && --m->refs == 0) free(m);
+    if (m && exact_ref_dec_(&m->refs) == 0) free(m);
 }
 static void exact_bld_main_run_(void *ud, const exact_platform_handles *handles) {
     exact_bld_main_ctx_ *m = (exact_bld_main_ctx_ *)ud;
-    if (m && handles) m->kind = handles->platform_kind;
+    if (m && handles && exact_flag_get_(&m->cancelled) == 0) m->kind = handles->platform_kind;
     exact_bld_main_release_(m);
 }
-static void exact_bld_main_drop_(void *ud) { exact_bld_main_release_((exact_bld_main_ctx_ *)ud); }
+static void exact_bld_main_drop_ctx_(void *ud) {
+    exact_bld_main_release_((exact_bld_main_ctx_ *)ud);
+}
+static void exact_bld_main_drop_op_(void *ud) {
+    exact_bld_main_ctx_ *m = (exact_bld_main_ctx_ *)ud;
+    if (m) {
+        exact_flag_set_(&m->cancelled, 1);
+        exact_bld_main_release_(m);
+    }
+}
 static void exact_bld_main_done_(exact_call *call, const exact_svc_reply *rep, void *ud) {
     exact_bld_main_ctx_ *m = (exact_bld_main_ctx_ *)ud;
     if (!m) return;
+    bool active = exact_flag_get_(&m->cancelled) == 0;
     exact_runtime *rt = m->rt;
     uint64_t tag = m->tag, ctx = m->ctx;
-    uint32_t kind = m->kind;
+    uint32_t kind = active ? m->kind : 0u;
     exact_bld_main_release_(m);
-    if (rt && rt->app) {
+    if (active && rt && rt->app) {
         exact_bld_dispatch_platform_main_(
             (exact_bld_app_box_ *)rt->app, (uint64_t)(uintptr_t)call,
             tag, ctx, kind, rep ? rep->ok : false);
@@ -914,12 +1013,13 @@ void exact_bld_platform_main_thread(uint64_t call_h, uint64_t tag, uint64_t ctx)
     exact_bld_main_ctx_ *m = (exact_bld_main_ctx_ *)calloc(1, sizeof(*m));
     if (!m) abort();
     m->refs = 2;
+    m->cancelled = 0;
     m->rt = exact_call_runtime(call);
     m->tag = tag;
     m->ctx = ctx;
     exact_platform_main_thread(
-        call, exact_bld_main_run_, exact_bld_main_drop_, m,
-        exact_bld_main_done_, exact_bld_main_drop_, m);
+        call, exact_bld_main_run_, exact_bld_main_drop_ctx_, m,
+        exact_bld_main_done_, exact_bld_main_drop_op_, m);
 }
 
 /* --- Streams & refresh --- */

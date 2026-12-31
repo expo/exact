@@ -577,6 +577,20 @@ extern fn exact_lsr_ws_read(rt: u64, sid: u64, credits: u32)
 extern fn exact_lsr_ws_close(rt: u64, sid: u64, code: u32, reason: u8[])
 extern fn exact_lsr_ws_drop(rt: u64, sid: u64)
 
+extern fn exact_lsr_net_error_kind_name_len(kind: u32) -> u32
+extern fn exact_lsr_net_error_kind_name_copy(kind: u32, edit dst: u8[])
+extern fn exact_lsr_http_error_code_len(kind: u32) -> u32
+extern fn exact_lsr_http_error_code_copy(kind: u32, edit dst: u8[])
+extern fn exact_lsr_ws_error_code_len(kind: u32) -> u32
+extern fn exact_lsr_ws_error_code_copy(kind: u32, edit dst: u8[])
+extern fn exact_lsr_ws_error_has_status(h: u64) -> bool
+extern fn exact_lsr_ws_error_status(h: u64) -> u32
+extern fn exact_lsr_ws_error_header_len(h: u64, name: u8[]) -> u32
+extern fn exact_lsr_ws_error_header_copy(h: u64, name: u8[], edit dst: u8[])
+extern fn exact_lsr_transfer_error_kind(h: u64) -> u32
+extern fn exact_lsr_transfer_error_code_len(h: u64) -> u32
+extern fn exact_lsr_transfer_error_code_copy(h: u64, edit dst: u8[])
+
 extern fn exact_lsr_pkg_unsubscribe(rt: u64, sub_id: u64)
 extern fn exact_lsr_pkg_value_len(h: u64) -> u32
 extern fn exact_lsr_pkg_value_copy(h: u64, edit dst: u8[])
@@ -914,6 +928,55 @@ fn ws_read(rt: u64, sid: u64, credits: u32):
 
 fn ws_close(rt: u64, sid: u64, code: u32, reason: u8[]):
 	exact_lsr_ws_close(rt, sid, code, reason)
+
+fn net_error_kind_name(kind: u32) -> u8[+]:
+	let n = exact_lsr_net_error_kind_name_len(kind)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_net_error_kind_name_copy(kind, edit out[0..<n])
+	return out
+
+fn http_error_code(kind: u32) -> u8[+]:
+	let n = exact_lsr_http_error_code_len(kind)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_http_error_code_copy(kind, edit out[0..<n])
+	return out
+
+fn ws_error_code(kind: u32) -> u8[+]:
+	let n = exact_lsr_ws_error_code_len(kind)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_ws_error_code_copy(kind, edit out[0..<n])
+	return out
+
+fn ws_error_has_status(ev: WsEvent) -> bool:
+	return exact_lsr_ws_error_has_status(ev.handle)
+
+fn ws_error_status(ev: WsEvent) -> u32:
+	return exact_lsr_ws_error_status(ev.handle)
+
+fn ws_error_header(ev: WsEvent, name: u8[]) -> u8[+]:
+	let n = exact_lsr_ws_error_header_len(ev.handle, name)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_ws_error_header_copy(ev.handle, name, edit out[0..<n])
+	return out
+
+fn transfer_error_kind(ev: TransferEvent) -> u32:
+	return exact_lsr_transfer_error_kind(ev.handle)
+
+fn transfer_error_code(ev: TransferEvent) -> u8[+]:
+	let n = exact_lsr_transfer_error_code_len(ev.handle)
+	var out: u8[+]
+	if n > 0:
+		out.add_many(n, 0)
+		exact_lsr_transfer_error_code_copy(ev.handle, edit out[0..<n])
+	return out
 
 fn ws_drop(rt: u64, sid: u64):
 	exact_lsr_ws_drop(rt, sid)

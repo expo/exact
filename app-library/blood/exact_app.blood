@@ -311,6 +311,19 @@ pub extern service Host {
     fn ws_read(rt: u64, sid: u64, credits: u32) = "exact_bld_ws_read"
     fn ws_close(rt: u64, sid: u64, code: u32, reason: [u8]) = "exact_bld_ws_close"
     fn ws_drop(rt: u64, sid: u64) = "exact_bld_ws_drop"
+    fn net_error_kind_name_len(kind: u32) -> u32 = "exact_bld_net_error_kind_name_len"
+    fn net_error_kind_name_copy(kind: u32, mut dst: [u8]) = "exact_bld_net_error_kind_name_copy"
+    fn http_error_code_len(kind: u32) -> u32 = "exact_bld_http_error_code_len"
+    fn http_error_code_copy(kind: u32, mut dst: [u8]) = "exact_bld_http_error_code_copy"
+    fn ws_error_code_len(kind: u32) -> u32 = "exact_bld_ws_error_code_len"
+    fn ws_error_code_copy(kind: u32, mut dst: [u8]) = "exact_bld_ws_error_code_copy"
+    fn ws_error_has_status(h: u64) -> bool = "exact_bld_ws_error_has_status"
+    fn ws_error_status(h: u64) -> u32 = "exact_bld_ws_error_status"
+    fn ws_error_header_len(h: u64, name: [u8]) -> u32 = "exact_bld_ws_error_header_len"
+    fn ws_error_header_copy(h: u64, name: [u8], mut dst: [u8]) = "exact_bld_ws_error_header_copy"
+    fn transfer_error_kind(h: u64) -> u32 = "exact_bld_transfer_error_kind"
+    fn transfer_error_code_len(h: u64) -> u32 = "exact_bld_transfer_error_code_len"
+    fn transfer_error_code_copy(h: u64, mut dst: [u8]) = "exact_bld_transfer_error_code_copy"
 
     fn pkg_unsubscribe(rt: u64, sub_id: u64) = "exact_bld_pkg_unsubscribe"
     fn pkg_value_len(h: u64) -> u32 = "exact_bld_pkg_value_len"
@@ -960,6 +973,10 @@ pub fn transfer_cancel(call: Call, id: str, tag: u64, ctx: u64) -> u64 needs { H
     let ib = str_bytes(id)
     Host.transfer_op(call.raw, EXACT_TRANSFER_CANCEL.to_u32(), ib.view_of(), tag, ctx)
 }
+pub fn transfer_list(call: Call, tag: u64, ctx: u64) -> u64 needs { Host } {
+    let empty: Vec<u8> = []
+    Host.transfer_op(call.raw, EXACT_TRANSFER_LIST.to_u32(), empty.view_of(), tag, ctx)
+}
 pub fn transfer_on_event(rt: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
     Host.transfer_on_event(rt, tag, ctx)
 }
@@ -1007,6 +1024,45 @@ pub fn ws_read(rt: u64, sid: u64, credits: u32) needs { Host } { Host.ws_read(rt
 pub fn ws_close(rt: u64, sid: u64, code: u32, reason: str) needs { Host } {
     let rb = str_bytes(reason)
     Host.ws_close(rt, sid, code, rb.view_of())
+}
+pub fn net_error_kind_name(kind: u32) -> str needs { Host } {
+    let n: u64 = Host.net_error_kind_name_len(kind).to_u64()
+    if n == 0 { return "other" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.net_error_kind_name_copy(kind, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn http_error_code(kind: u32) -> str needs { Host } {
+    let n: u64 = Host.http_error_code_len(kind).to_u64()
+    if n == 0 { return "E_NETWORK" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.http_error_code_copy(kind, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn ws_error_code(kind: u32) -> str needs { Host } {
+    let n: u64 = Host.ws_error_code_len(kind).to_u64()
+    if n == 0 { return "E_SOCKET" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.ws_error_code_copy(kind, mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn ws_error_has_status(ev: WsEvent) -> bool needs { Host } { Host.ws_error_has_status(ev.raw) }
+pub fn ws_error_status(ev: WsEvent) -> u32 needs { Host } { Host.ws_error_status(ev.raw) }
+pub fn ws_error_header(ev: WsEvent, name: str) -> str needs { Host } {
+    let nb = str_bytes(name)
+    let n: u64 = Host.ws_error_header_len(ev.raw, nb.view_of()).to_u64()
+    if n == 0 { return "" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.ws_error_header_copy(ev.raw, nb.view_of(), mut b.slice_mut(0, n))
+    b.into_str_lossy()
+}
+pub fn transfer_error_kind(ev: TransferEvent) -> u32 needs { Host } { Host.transfer_error_kind(ev.raw) }
+pub fn transfer_error_code(ev: TransferEvent) -> str needs { Host } {
+    let n: u64 = Host.transfer_error_code_len(ev.raw).to_u64()
+    if n == 0 { return "E_TRANSFER" }
+    let b = std.bytes.Bytes.zeroed(n)
+    Host.transfer_error_code_copy(ev.raw, mut b.slice_mut(0, n))
+    b.into_str_lossy()
 }
 pub fn ws_drop(rt: u64, sid: u64) needs { Host } { Host.ws_drop(rt, sid) }
 

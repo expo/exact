@@ -169,10 +169,50 @@ extern fn exact_zig_ws_send(*exact.Runtime, u64, i32, ?[*]const u8, usize) callc
 extern fn exact_zig_ws_read(*exact.Runtime, u64, u32) callconv(.c) void;
 extern fn exact_zig_ws_close(*exact.Runtime, u64, u16, ?[*]const u8, usize) callconv(.c) void;
 extern fn exact_zig_ws_drop(*exact.Runtime, u64) callconv(.c) void;
+extern fn exact_zig_net_error_kind_name(i32) callconv(.c) exact.CStr;
+extern fn exact_zig_http_error_code(i32) callconv(.c) exact.CStr;
+extern fn exact_zig_ws_error_code(i32) callconv(.c) exact.CStr;
+extern fn exact_zig_transfer_error_kind(?[*]const u8, usize) callconv(.c) i32;
+extern fn exact_zig_transfer_error_code(?[*]const u8, usize) callconv(.c) exact.CStr;
 
 // --- Idiomatic Zig types ---
+pub const ErrorKind = enum(i32) {
+    other = abi.NET_ERR_OTHER,
+    timeout = abi.NET_ERR_TIMEOUT,
+    no_connection = abi.NET_ERR_NO_CONNECTION,
+    name_not_found = abi.NET_ERR_NAME_NOT_FOUND,
+    tls = abi.NET_ERR_TLS,
+    refused_by_grant = abi.NET_ERR_REFUSED_BY_GRANT,
+    cancelled = abi.NET_ERR_CANCELLED,
+    http_status = abi.NET_ERR_HTTP_STATUS,
+    invalid_input = abi.NET_ERR_INVALID_INPUT,
+    protocol = abi.NET_ERR_PROTOCOL,
+    unsent = abi.NET_ERR_UNSENT,
+
+    pub fn fromWire(raw: i32) ErrorKind {
+        return switch (raw) {
+            abi.NET_ERR_TIMEOUT => .timeout,
+            abi.NET_ERR_NO_CONNECTION => .no_connection,
+            abi.NET_ERR_NAME_NOT_FOUND => .name_not_found,
+            abi.NET_ERR_TLS => .tls,
+            abi.NET_ERR_REFUSED_BY_GRANT => .refused_by_grant,
+            abi.NET_ERR_CANCELLED => .cancelled,
+            abi.NET_ERR_HTTP_STATUS => .http_status,
+            abi.NET_ERR_INVALID_INPUT => .invalid_input,
+            abi.NET_ERR_PROTOCOL => .protocol,
+            abi.NET_ERR_UNSENT => .unsent,
+            else => .other,
+        };
+    }
+
+    pub fn name(self: ErrorKind) []const u8 {
+        return exact_zig_net_error_kind_name(@intFromEnum(self)).slice();
+    }
+};
+
 pub const HttpError = struct {
-    kind: i32,
+    kind: ErrorKind,
+    code: []const u8,
     message: []const u8,
 };
 
@@ -249,7 +289,11 @@ const HttpStreamThunk = struct {
         const f = self.cbs.on_failed;
         const ctx = self.ctx;
         exact.allocator.destroy(self);
-        if (f) |cb| cb(call, req_id, .{ .kind = err.kind, .message = err.message.slice() }, ctx);
+        if (f) |cb| cb(call, req_id, .{
+            .kind = ErrorKind.fromWire(err.kind),
+            .code = exact_zig_http_error_code(err.kind).slice(),
+            .message = err.message.slice(),
+        }, ctx);
     }
     fn cDrop(ud: ?*anyopaque) callconv(.c) void {
         const self: *HttpStreamThunk = @ptrCast(@alignCast(ud orelse return));
@@ -371,6 +415,16 @@ pub const TransferReply = struct {
     value: []const u8,
     code: []const u8,
     message: []const u8,
+
+    pub fn errorKind(self: TransferReply) ErrorKind {
+        return ErrorKind.fromWire(
+            exact_zig_transfer_error_kind(if (self.code.len > 0) self.code.ptr else null, self.code.len),
+        );
+    }
+
+    pub fn errorCode(self: TransferReply) []const u8 {
+        return exact_zig_transfer_error_code(if (self.code.len > 0) self.code.ptr else null, self.code.len).slice();
+    }
 };
 
 pub const TransferCb = *const fn (*exact.Call, TransferReply, ?*anyopaque) void;
@@ -538,9 +592,18 @@ pub const transfers = struct {
 
 // --- WebSockets ---
 pub const WsError = struct {
-    kind: i32,
+    kind: ErrorKind,
+    code: []const u8,
     status: ?u16,
+    headers: []const exact.Header,
     message: []const u8,
+
+    pub fn header(self: WsError, name: []const u8) ?[]const u8 {
+        for (self.headers) |h| {
+            if (std.ascii.eqlIgnoreCase(h.name, name)) return h.value;
+        }
+        return null;
+    }
 };
 
 pub const WsCbs = struct {
@@ -583,11 +646,16 @@ const WsThunk = struct {
         const f = self.cbs.on_failed;
         const ctx = self.ctx;
         exact.allocator.destroy(self);
-        if (f) |cb| cb(rt, sid, .{
-            .kind = err.kind,
-            .status = if (err.has_status) err.status else null,
-            .message = err.message.slice(),
-        }, ctx);
+        if (f) |cb| {
+            const zh = exact.copyCHeaders(rt.turnAllocator(), err.headers, err.header_count);
+            cb(rt, sid, .{
+                .kind = ErrorKind.fromWire(err.kind),
+                .code = exact_zig_ws_error_code(err.kind).slice(),
+                .status = if (err.has_status) err.status else null,
+                .headers = zh,
+                .message = err.message.slice(),
+            }, ctx);
+        }
     }
     fn cDrop(ud: ?*anyopaque) callconv(.c) void {
         const self: *WsThunk = @ptrCast(@alignCast(ud orelse return));

@@ -706,7 +706,7 @@ pub const packages = struct {
         const t = exact.allocator.create(PkgThunk) catch @trap();
         t.* = .{ .cb = on_reply, .on_drop = on_drop, .ctx = ctx };
         const arena = c.turnAllocator();
-        const cviews = arena.alloc(exact.Bytes, views.len) catch &.{};
+        const cviews = arena.alloc(exact.Bytes, views.len) catch @trap();
         for (views, 0..) |v, i| cviews[i] = exact.Bytes.fromSlice(v);
         c_fn(
             c,
@@ -732,7 +732,7 @@ pub const packages = struct {
         const t = exact.allocator.create(PkgSubThunk) catch @trap();
         t.* = .{ .cb = on_event, .on_drop = on_drop, .ctx = ctx };
         const arena = c.turnAllocator();
-        const cviews = arena.alloc(exact.Bytes, views.len) catch &.{};
+        const cviews = arena.alloc(exact.Bytes, views.len) catch @trap();
         for (views, 0..) |v, i| cviews[i] = exact.Bytes.fromSlice(v);
         return c_fn(
             c,
@@ -759,7 +759,7 @@ pub const packages = struct {
         const t = exact.allocator.create(PkgThunk) catch @trap();
         t.* = .{ .cb = on_reply, .on_drop = on_drop, .ctx = ctx };
         const arena = c.turnAllocator();
-        var cviews = arena.alloc(exact.Bytes, views.len) catch &.{};
+        const cviews = arena.alloc(exact.Bytes, views.len) catch @trap();
         for (views, 0..) |v, i| cviews[i] = exact.Bytes.fromSlice(v);
         exact_zig_package_call(
             c,
@@ -790,7 +790,7 @@ pub const packages = struct {
         const t = exact.allocator.create(PkgSubThunk) catch @trap();
         t.* = .{ .cb = on_event, .on_drop = on_drop, .ctx = ctx };
         const arena = c.turnAllocator();
-        var cviews = arena.alloc(exact.Bytes, views.len) catch &.{};
+        const cviews = arena.alloc(exact.Bytes, views.len) catch @trap();
         for (views, 0..) |v, i| cviews[i] = exact.Bytes.fromSlice(v);
         return exact_zig_package_subscribe(
             c,
