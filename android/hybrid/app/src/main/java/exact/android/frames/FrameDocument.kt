@@ -129,6 +129,8 @@ internal data class FrameDocument(
         const val FAILED = 4
         // Not a row, but the number after them.
         const val WINDOW = 5
+        // Sent as NAVIGATE with bit 3 set in the state.
+        const val FORM = 6
 
         fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }
@@ -157,6 +159,12 @@ private fun formObserver(nonce: String) = """
   const report = console.info.bind(console)
   const now = performance.now.bind(performance)
   const read = Function.call.bind(Element.prototype.getAttribute)
+  // A direct submission skips the event and can interrupt the initial load
+  // even when the content policy blocks its request. Keep local dialogs.
+  const submit = HTMLFormElement.prototype.submit
+  HTMLFormElement.prototype.submit = function() {
+    if (read(this, "method")?.toLowerCase() === "dialog") submit.call(this)
+  }
   let until = 0
   addEventListener("click", e => {
     if (e.isTrusted && e.detail > 0) until = now() + 500

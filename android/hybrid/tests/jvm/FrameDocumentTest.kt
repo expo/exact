@@ -173,6 +173,13 @@ internal object FrameDocumentTest {
         val policy = response.responseHeaders.getValue("Content-Security-Policy")
         check(reader.settings.javaScriptEnabled && "script-src 'nonce-" in policy)
         check("form-action 'none'" in policy && "allow-forms" in policy && "unsafe-inline" !in policy)
+        val nonce = policy.substringAfter("script-src 'nonce-").substringBefore("'")
+        val clientOfMessage = gate as FrameClient
+        for (ignored in listOf("other:$next", "$nonce:$address", "$nonce:mailto:reply")) {
+            clientOfMessage.console(reader, ignored)
+        }
+        clientOfMessage.console(reader, "$nonce:$next")
+        check(taken() == listOf(3 to "1\n8\nabout:blank\n$next\n\n\n\n$message"))
         command(1, url = next)
         check(reader.url == address)
         check(taken().single().second.split('\n')[5] == "NotSupportedError")

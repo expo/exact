@@ -1,0 +1,114 @@
+// Build with FrameClient.kt and FrameDocument.kt, then run
+// adb shell am instrument -w org.exact.frameforms/exact.android.FrameForms
+package exact.android
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.webkit.*
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit.SECONDS
+
+class FormPage : Activity()
+
+class FrameForms : Instrumentation() {
+    override fun onCreate(arguments: Bundle?) = start()
+
+    override fun onStart() {
+        val intent = Intent(targetContext, FormPage::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = startActivitySync(intent)
+        ServerSocket(0).use { server ->
+            val save = "http://127.0.0.1:${server.localPort}/save"
+            checkPage(activity, save, scripts = false, veto = false)
+            checkPage(activity, save, scripts = false, veto = true)
+            checkPage(activity, save, scripts = true, veto = false)
+            server.soTimeout = 500
+            try {
+                server.accept().use { error("The form contacted the server") }
+            } catch (_: SocketTimeoutException) {
+                finish(Activity.RESULT_OK, Bundle().apply { putString("result", "3 documents, no requests") })
+            }
+        }
+    }
+
+    private fun checkPage(activity: Activity, save: String, scripts: Boolean, veto: Boolean) {
+        val send = "https://example.com/send"
+        val html = """
+            <meta name="viewport" content="width=device-width">
+            <style>body{margin:0}button{display:block;width:160px;height:48px}</style>
+            <form action="$send">
+              <button>Send</button>
+              <button formmethod="post" formaction="$save">Save</button>
+              <button formtarget="_blank">Blank</button>
+              <button onclick="event.preventDefault()">Cancel</button>
+              <input name="reply" value="private">
+            </form>
+            <script>document.title="ran";document.forms[0].submit()</script>
+        """
+        val page = FrameDocument("data:text/html,$html", if (scripts) 7 else 6, policy = if (veto) 2 else 0)
+        val events = LinkedBlockingQueue<Pair<Int, String>>()
+        val client = FrameClient(page, { error("Renderer exited") }) { kind, _, _, destination ->
+            if (kind == FrameDocument.FORM || page.listens(kind)) events.add(kind to destination)
+        }
+        lateinit var web: WebView
+        runOnMainSync {
+            web = WebView(activity)
+            activity.setContentView(web)
+            web.settings.javaScriptEnabled = page.scripts || client.forms
+            web.settings.setSupportMultipleWindows(!veto)
+            web.webViewClient = client
+            web.webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                    client.console(web, message.message())
+                    return true
+                }
+            }
+            web.loadUrl(client.url)
+        }
+        fun expect(kind: Int, destination: String) {
+            val event = events.poll(30, SECONDS)
+            check(event == kind to destination) { "Expected $kind $destination, got $event" }
+        }
+        expect(FrameDocument.LOAD, "")
+        val ready = CountDownLatch(1)
+        val pos = IntArray(2)
+        runOnMainSync {
+            web.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                override fun onComplete(id: Long) {
+                    web.getLocationOnScreen(pos)
+                    ready.countDown()
+                }
+            })
+        }
+        check(ready.await(30, SECONDS))
+        fun tap(row: Int) {
+            val density = activity.resources.displayMetrics.density
+            val x = pos[0] + 80 * density
+            val y = pos[1] + (24 + row * 48) * density
+            val time = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action, x, y, 0)
+                sendPointerSync(event)
+                event.recycle()
+            }
+        }
+        tap(0)
+        expect(FrameDocument.FORM, send)
+        tap(2)
+        if (scripts) tap(3)
+        // A second destination makes a duplicate or an intervening report visible.
+        tap(1)
+        expect(FrameDocument.FORM, save)
+        runOnMainSync {
+            check(web.url == client.url && (web.title == "ran") == scripts)
+            activity.setContentView(android.view.View(activity))
+            web.destroy()
+        }
+    }
+}

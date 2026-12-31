@@ -5,6 +5,7 @@ use exact_plan::Value;
 use exact_scene::NativeEvent;
 
 /// A `FrameNavigation`. `state` says whether the page can go back, can go forward and is loading.
+#[cfg(any(exact_reader_lost, feature = "document-reader"))]
 pub(crate) fn navigation(state: [bool; 3], texts: [&str; 5]) -> Value {
     navigation_record(state, texts, "")
 }

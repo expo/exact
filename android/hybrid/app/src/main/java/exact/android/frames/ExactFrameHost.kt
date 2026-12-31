@@ -1,6 +1,5 @@
 package exact.android
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.net.Uri
@@ -14,7 +13,6 @@ import android.webkit.*
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.util.Random
-import java.util.UUID
 
 internal const val WEB_FRAMES = true
 
@@ -248,7 +246,7 @@ internal class ExactFrameHost(
                         return refuse("navigate takes an http or https address")
                     }
                     page.ask()
-                    client.leaving(web, url)
+                    client.prepareNavigation(web, url)
                     web.loadUrl(url)
                 }
                 3 -> {
@@ -270,7 +268,16 @@ internal class ExactFrameHost(
                         return send(FrameDocument.FAILED, "InvalidStateError", "no history entry at ${command.delta}")
                     }
                     page.ask()
-                    if (command.delta == 0) web.reload() else web.goBackOrForward(command.delta)
+                    if (command.delta == 0) {
+                        web.reload()
+                    } else {
+                        if (client.forms && !page.scripts && !page.veto) {
+                            val history = web.copyBackForwardList()
+                            val entry = history.getItemAtIndex(history.currentIndex + command.delta)
+                            client.prepareNavigation(web, entry.url)
+                        }
+                        web.goBackOrForward(command.delta)
+                    }
                 }
             }
         }
@@ -285,7 +292,9 @@ internal class ExactFrameHost(
         }
 
         // Eight lines that the engine reads in `input/frames.rs`.
-        private fun send(event: Int, error: String = "", message: String = "", destination: String = "") {
+        private fun send(kind: Int, error: String = "", message: String = "", destination: String = "") {
+            val form = kind == FrameDocument.FORM
+            val event = if (form) FrameDocument.NAVIGATE else kind
             if (!page.listens(event)) return
             val target = target() ?: return
             val rev = scene.revision
@@ -294,8 +303,7 @@ internal class ExactFrameHost(
             if (event == FrameDocument.CHANGED) shown = state
             val (history, url, title) = state.split('\n')
             val bits = history.toInt() or (if (page.loading) 4 else 0)
-            val form = event == FrameDocument.NAVIGATE && message == "form"
-            val lines = listOf(event, if (form) bits or 8 else bits, url, destination, title, error, if (form) "" else message, page.source)
+            val lines = listOf(event, if (form) bits or 8 else bits, url, destination, title, error, message, page.source)
             report(rev, idAtMount, target.generation, 3, lines.joinToString("\n"))
         }
 
@@ -433,108 +441,3 @@ private const val TAG = "ExactFrame"
 // The messages of one page that the app can still answer.
 private const val MESSAGES = 64
 internal const val MESSAGE_LENGTH = 65536
-
-private class FrameClient(
-    private val page: FrameDocument,
-    private val dispose: () -> Unit,
-    private val send: (Int, String, String, String) -> Unit,
-) : WebViewClient() {
-    val url = if (page.inline) "https://${UUID.randomUUID()}.exact.invalid/" else page.address
-
-    val forms = page.inline && page.partition.isEmpty() && page.listens(FrameDocument.NAVIGATE)
-    private val nonce = if (forms) UUID.randomUUID().toString() else null
-
-    fun console(view: WebView, message: String) {
-        if (nonce == null || !message.startsWith("$nonce:") || view.url?.substringBefore('#') != url) return
-        val address = message.substringAfter(':')
-        if (address.startsWith(url) || '\n' in address) return
-        val parsed = Uri.parse(address)
-        if (FrameDocument.link(parsed.scheme) && !parsed.host.isNullOrEmpty()) {
-            send(FrameDocument.NAVIGATE, "", "form", address)
-        }
-    }
-
-    fun leaving(view: WebView, destination: String) {
-        if (forms && !page.scripts) view.settings.javaScriptEnabled = destination.substringBefore('#') == url
-    }
-
-    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        if (!page.inline || !request.isForMainFrame || request.url.toString() != url) return null
-        return try {
-            // WebView skips shouldOverrideUrlLoading for POST. Stop forms before submission.
-            val headers = if (nonce == null) emptyMap() else {
-                val policy = buildString {
-                    append("form-action 'none'")
-                    if (!page.scripts) {
-                        append("; script-src 'nonce-$nonce'; frame-src 'none'; object-src 'none'")
-                        if (page.veto) append("; sandbox allow-popups allow-forms allow-scripts")
-                    }
-                }
-                mapOf("Content-Security-Policy" to policy)
-            }
-            WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, page.inlineHtml(nonce).inputStream())
-        } catch (_: IllegalArgumentException) {
-            WebResourceResponse("text/html", "UTF-8", 400, "Bad data", emptyMap(), null)
-        }
-    }
-
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        if (FrameDocument.link(request.url.scheme)) {
-            if (!request.isForMainFrame) return false
-            val destination = request.url.toString()
-            if (page.veto && destination.startsWith(url)) return !destination.startsWith("$url#")
-            if (request.hasGesture() && !request.isRedirect) {
-                send(FrameDocument.NAVIGATE, "", "", destination)
-            }
-            if (page.veto) return true
-            leaving(view, destination)
-            page.ask()
-            return false
-        }
-        Log.w(TAG, BLOCKED)
-        return true
-    }
-
-    override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) = page.start()
-
-    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-        val failure = page.commit()
-        send(FrameDocument.CHANGED, "", "", "")
-        if (failure != null) failed(failure)
-    }
-
-    override fun onPageCommitVisible(view: WebView, url: String) {
-        if (page.scripts && page.partition.isEmpty() && (!page.inline || url != this.url)) view.evaluateJavascript(LINK_POLICY, null)
-    }
-
-    override fun onPageFinished(view: WebView, url: String) {
-        val failure = page.finish(url, view.url) ?: return
-        if (failure.isNotEmpty()) return failed(failure)
-        // The document can have reached its height before it loaded.
-        if (page.fits) view.requestLayout()
-        send(FrameDocument.LOAD, "", "", "")
-        send(FrameDocument.SUCCEEDED, "", "", "")
-    }
-
-    private fun failed(reason: String) {
-        Log.w(TAG, "iframe load failed ($reason)")
-        send(FrameDocument.FAILED, "NetworkError", reason, "")
-    }
-
-    private fun failed(request: WebResourceRequest, reason: String, answered: Boolean) {
-        if (request.isForMainFrame) page.fail(request.url.toString(), reason, answered)
-    }
-
-    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
-        failed(request, error.description.toString(), answered = false)
-
-    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) =
-        failed(request, "HTTP ${response.statusCode}", answered = true)
-
-    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-        Log.w(TAG, "iframe renderer exited")
-        page.stop()
-        send(FrameDocument.FAILED, "crashed", "the page's renderer ended", "")
-        return page.rendererGone(dispose)
-    }
-}
