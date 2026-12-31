@@ -2307,7 +2307,7 @@ component App
 
 On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request. All three [report a form](#know-when-a-form-in-a-message-is-sent) without sending it.
 
-No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
+An inline or bundled document stays in place even if the action returns without calling `preventDefault()`. There is no server redirect to report. On iOS and macOS, serve the document over HTTPS if the action needs to let the original request continue. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
 **Android change.** A `data:text/html` document with `navigate=` now stays in place even if you omit `preventDefault()`. This also applies with `sandbox="allow-scripts"`. If you want Android to follow links as before, remove `navigate=`. If you keep a call to `preventDefault()`, put it before any branch. An HTTPS page follows links unless [the app decides](#decide-where-a-web-page-goes). On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
@@ -2356,7 +2356,7 @@ component App
   action went(e: FrameNavigation)
     preventDefault()
     last = e.navigationType
-    if e.destination == "https://example.com/end"
+    if e.navigationType != "form" && e.destination == "https://example.com/end"
       navigate("tab", e.destination)
   view
     column
@@ -2367,7 +2367,7 @@ component App
 | `e.navigationType` | The step |
 | --- | --- |
 | `"push"` | The person pressed a link or something else that leads to another page. |
-| `"form"` | The person sent a form. Only Linux tells it from a link. Android and Windows report `"push"`. |
+| `"form"` | Linux reports a form submission. Android reports a main-frame POST, even when a script submits it. A pressed GET form on Android and a pressed form on Windows report `"push"`. |
 | `"automatic"` | The page left by itself, as with a script or a refresh. |
 | `"redirect"` | A server sent the page on, also after the app’s own `navigate` or the first `src`. |
 
@@ -2381,7 +2381,9 @@ component App
 
 On Android, the page can have a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"` in place of `sandbox`. Omit `messageOrigins` and `newwindow=`.
 
-On Android, [WebView skips POST requests](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading(android.webkit.WebView,%20android.webkit.WebResourceRequest)). A web page there can submit a POST without asking the app. On every host a page can still send requests that open no page, so do not rely on this action to restrict network access. For a message whose forms must stay local, use the inline reader above.
+On Android, the unconditional `preventDefault()` stops a main-frame POST before it reaches the server. The action gets the destination without the request body. The example checks `e.navigationType` so that posting to `/end` keeps the form on screen without starting a GET. If the server needs the original POST, omit the veto and let the page submit directly. The action cannot approve individual POSTs that way.
+
+On every host a page can still send requests that open no page, so do not rely on this action to restrict network access. For a message whose forms must stay local, use the inline reader above.
 
 On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 

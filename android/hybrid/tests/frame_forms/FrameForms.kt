@@ -36,7 +36,7 @@ class FrameForms : Instrumentation() {
             try {
                 server.accept().use { error("The form contacted the server") }
             } catch (_: SocketTimeoutException) {
-                finish(Activity.RESULT_OK, Bundle().apply { putString("result", "inline refresh and location, network refresh, redirect, blocked link, network POST, 4 inline forms documents without requests") })
+                finish(Activity.RESULT_OK, Bundle().apply { putString("result", "inline refresh and location, network refresh, redirect, blocked link and POST, allowed POST with body, 4 inline forms documents without requests") })
             }
         }
     }
@@ -101,15 +101,15 @@ class FrameForms : Instrumentation() {
         val origin = "http://127.0.0.1:${server.localPort}"
         val page = FrameDocument("$origin/start", 6, policy = 2)
         val events = LinkedBlockingQueue<Pair<Int, String>>()
-        val client = FrameClient(page, { error("Renderer exited") }) { kind, _, _, destination ->
+        fun client(document: FrameDocument) = FrameClient(document, { error("Renderer exited") }) { kind, _, _, destination ->
             if (kind != FrameDocument.CHANGED && kind != FrameDocument.SUCCEEDED) events.add(kind to destination)
         }
         lateinit var web: WebView
         runOnMainSync {
             web = WebView(activity)
             activity.setContentView(web)
-            web.webViewClient = client
-            web.loadUrl(client.url)
+            web.webViewClient = client(page)
+            web.loadUrl(page.address)
         }
         server.soTimeout = 15000
         fun reply(path: String, body: String, status: String = "200 OK", method: String = "GET") {
@@ -118,7 +118,13 @@ class FrameForms : Instrumentation() {
                 val input = socket.getInputStream().bufferedReader()
                 val request = input.readLine()
                 check(request == "$method /$path HTTP/1.1") { request }
-                while (!input.readLine().isNullOrEmpty()) continue
+                val headersIn = generateSequence { input.readLine() }.takeWhile { it.isNotEmpty() }
+                val length = headersIn.toList().firstOrNull { it.startsWith("Content-Length:", true) }
+                if (method == "POST") {
+                    val expected = "reply=private"
+                    check(length?.substringAfter(':')?.trim()?.toInt() == expected.length)
+                    for (c in expected) check(input.read() == c.code)
+                }
                 val headers = "HTTP/1.1 $status\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: ${body.length}\r\n\r\n"
                 socket.getOutputStream().write((headers + body).toByteArray())
             }
@@ -136,19 +142,27 @@ class FrameForms : Instrumentation() {
         reply("end", """
             <link rel="icon" href="data:,"><meta name="viewport" content="width=device-width">
             <style>body{margin:0}a,button{display:block;width:160px;height:48px}</style>
-            <a href="/denied">Stay</a><form method="post" action="/post"><button>Send</button></form>
+            <a href="/denied">Stay</a><form method="post" action="/post"><button>Send</button>
+              <button formaction="/allowed">Allow</button><input name="reply" value="private"></form>
         """)
         check(events.poll(15, SECONDS) == FrameDocument.LOAD to "")
         val pos = IntArray(2)
         position(web, pos)
         tap(activity, pos, 0)
         check(events.poll(15, SECONDS) == FrameDocument.PRESS to "$origin/denied")
-        // WebView skips the policy callback for a network POST.
         tap(activity, pos, 1)
-        reply("post", """<link rel="icon" href="data:,">Done""", method = "POST")
+        val report = events.poll(15, SECONDS)
+        check(report == FrameDocument.FORM to "$origin/post") { "Expected blocked POST, got $report" }
+        position(web, pos)
+        runOnMainSync {
+            check(web.url == "$origin/end")
+            web.webViewClient = client(FrameDocument("$origin/end", 6))
+        }
+        tap(activity, pos, 2)
+        reply("allowed", """<link rel="icon" href="data:,">Done""", method = "POST")
         check(events.poll(15, SECONDS) == FrameDocument.LOAD to "")
         runOnMainSync {
-            check(web.url == "$origin/post")
+            check(web.url == "$origin/allowed" && events.isEmpty())
             activity.setContentView(android.view.View(activity))
             web.destroy()
         }
