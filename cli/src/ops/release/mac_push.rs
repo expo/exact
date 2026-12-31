@@ -62,8 +62,12 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     {
         return Err("build the Mac update from a source checkout with the original delivery.json in the app".into());
     }
-    let (_temp, resources) =
-        exact_macos::build::update_candidate(&request.cwd).map_err(|e| e.to_string())?;
+    let (_temp, resources) = exact_macos::build::update_candidate(
+        &request.cwd,
+        &against,
+        &installed.linked_capabilities,
+    )
+    .map_err(|e| e.to_string())?;
     let manifest = mac_manifest(&installed, &resources)
         .map_err(|e| format!("{e}. Remove the change or ship a new executable."))?;
     let json = serde_json::to_string(&manifest)?;

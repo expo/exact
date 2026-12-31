@@ -60,6 +60,12 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
   static func refresh(_: MotionHost, on _: SessionView, animated _: Bool) {}
 }
 "#];
+        hooks.motion && !hooks.animation_start => [r#"struct AnimationClock {
+  func attach(_: SessionView) {}
+  func detach() {}
+  func start(_: UInt32, at now: CFTimeInterval) -> CFTimeInterval { now }
+}
+"#];
         hooks.motion && !hooks.scroll_timelines => [r#"struct ScrollTimelines {
   func update(_: UInt32, _: MotionTimeline?, _: [MotionAnimSpec]) -> Bool { false }
   func drives(_: UInt32) -> Bool { false }

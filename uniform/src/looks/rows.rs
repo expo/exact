@@ -72,6 +72,9 @@ impl Look {
         if has(flag::HAS_INK) {
             add(row.ink_up, ink.map(Other::Ink));
         }
+        if has(flag::TINT_INK) {
+            add(row.ink_up, ink.map(Other::Tint));
+        }
         looks
     }
 }

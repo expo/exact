@@ -156,7 +156,13 @@ impl<'a> Instances<'a> {
             Item::Image(index) => {
                 let image = &self.page.images[*index as usize];
                 let shows = Shows::Picture(image.key);
-                return self.add(image.quad(), PICTURE, Quick::of(image.key), shows);
+                // The mask is all of its texture.
+                let mask = match image.tint {
+                    Some([.., 0]) => return,
+                    Some(_) => 0,
+                    None => PICTURE,
+                };
+                return self.add(image.quad(), mask, Quick::of(image.key), shows);
             }
             // Most items are letters. This call of its own is compiled for a box without corners.
             Item::Glyph(it) => {

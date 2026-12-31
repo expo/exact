@@ -265,11 +265,20 @@ fn only_a_fixed_label_without_worlds_or_updates_uses_the_text_session() {
     let config = super::MacosAppConfig::defaults_for("Hello");
     let hello = super::select_for_plan(&plan, &config, true);
     assert!(!hello.archive_plan.any_expression);
-    for (worlds, updates) in [(false, false), (false, true), (true, false)] {
+    for (worlds, updates) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut selected = hello.clone();
         super::finish_session(&mut selected, worlds, updates);
         let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(
+            selected
+                .core_links(&plan)
+                .unwrap()
+                .contains(exact_plan::code_links::KINDS),
+            updates,
+            "worlds={worlds}, updates={updates}"
+        );
         assert_eq!(flags.contains(&"exact_apple_world"), worlds);
+        assert_eq!(flags.contains(&"exact_check_update"), updates);
         assert_eq!(
             flags.contains(&"exact_text_root"),
             !worlds && !updates,
@@ -286,18 +295,21 @@ fn seeded_the_updates_setting_links_every_expression() {
         config.any_expression = any;
         let (selected, _) = super::preview_recipe_args(&plan, &config, true).unwrap();
         let mut archive = selected.archive_plan.clone();
+        assert!(!archive.product_rustflags().contains(&"exact_check_update"));
+        archive.mac_updates = true;
         let links = archive
             .emit_links(&plan, true, None, &mut Default::default())
             .unwrap();
         assert_eq!(links.contains("lower: exact_core_eval::lower"), any);
         assert_eq!(links.contains("update_lengths::parse"), any);
+        assert!(links.contains(exact_plan::code_links::KINDS), "any={any}");
         assert_eq!(selected.viewport, any);
         let (header, swift) = crate::links::emit_with_updates(&selected, true, false, true);
-        assert_eq!(header.contains("exact_apple_check_update("), any);
-        assert_eq!(swift.contains("exact_apple_check_update("), any);
+        assert!(header.contains("exact_apple_check_update("));
+        assert!(swift.contains("exact_apple_check_update("));
         let flags = archive.product_rustflags();
         assert!(!flags.contains(&"exact_delivery_check"));
-        assert_eq!(flags.contains(&"exact_check_update"), any);
+        assert!(flags.contains(&"exact_check_update"));
         // An update that a build with the setting signs asks for it by name.
         assert_eq!(selected.capabilities().contains("core.any_expression"), any);
     }
@@ -1240,4 +1252,49 @@ fn only_a_canvas_capture_links_the_png_writer() {
             );
         }
     }
+}
+
+#[test]
+fn mac_updates_use_the_shipped_style_cases_and_length_reader() {
+    use sha2::{Digest, Sha256};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let bootstrap = tmp.path().join("delivery.json");
+    let plan = |value: &str| {
+        let condition = if value == "24" {
+            "count == 1"
+        } else {
+            "count > 0 && count < 3"
+        };
+        contract::compile(&format!(
+            "component App:\n  state count = 1\n  view:\n    column padding-top={value}:\n      text ({condition} ? \"Today\" : \"Away\")\n"
+        )).unwrap()
+    };
+    let embedded = plan("24");
+    let (bytes, _) = crate::bundle_plan::encode(&embedded, None);
+    fs::write(tmp.path().join("plan.bin"), &bytes).unwrap();
+    let mut installed = std::collections::BTreeSet::from([format!(
+        "host.macos.v1.plan:{:x}",
+        Sha256::digest(&bytes)
+    )]);
+    let check = |caps: &std::collections::BTreeSet<String>, plan: &exact_plan::Plan| {
+        super::check_update_styles(caps, &bootstrap, plan)
+    };
+    check(&installed, &embedded).unwrap();
+    let inset = plan(r#""env(safe-area-inset-top)""#);
+    assert!(check(&installed, &inset)
+        .unwrap_err()
+        .contains("padding-top"));
+    installed.insert("host.macos.v1.core.any_expression".into());
+    check(&installed, &inset).unwrap();
+    let calc = plan(r#""calc(33.333% + 8px)""#);
+    let reason = check(&installed, &calc).unwrap_err();
+    assert!(
+        reason.contains("padding-top") && reason.contains("View"),
+        "{reason}"
+    );
+    fs::write(tmp.path().join("plan.bin"), calc.encode()).unwrap();
+    assert!(check(&installed, &calc)
+        .unwrap_err()
+        .contains("same shipped Mac app"));
 }

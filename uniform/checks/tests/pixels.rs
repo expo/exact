@@ -43,7 +43,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 17] = [
+const OWN: [Own; 18] = [
     Own {
         name: "text",
         page: "text",
@@ -73,6 +73,12 @@ const OWN: [Own; 17] = [
     scroll("scroll-end", &[[0, -103], [-60, -53]]),
     picture("picture", &[]),
     picture("picture-end", &[[0, -91]]),
+    Own {
+        name: "tint",
+        page: "tint",
+        size: [200, 116],
+        moved: &[],
+    },
     cut("cut", &[]),
     cut("cut-end", &[[0; 2], [0; 2], [0; 2], [0; 2], [0, -48]]),
     gradient("gradient", &[]),
@@ -442,7 +448,13 @@ fn every_device_covers_the_same_part_of_each_pixel() {
                     page.quads[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);
                 }
-                Item::Image(_) | Item::Gradient(_) => frames.push(vec![item]),
+                Item::Image(index) => {
+                    if let Some(tint) = &mut page.images[*index as usize].tint {
+                        *tint = [255; 4];
+                    }
+                    frames.push(vec![item]);
+                }
+                Item::Gradient(_) => frames.push(vec![item]),
                 Item::Shadow(index) => {
                     page.shadows[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);

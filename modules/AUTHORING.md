@@ -689,8 +689,12 @@ awake, that limits the uncertainty from waiting for the answer to 4 ms
 either way. Retry a slow read. You can reuse the shift for later cues
 while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
-The mobile hosts refuse a computed `animation-delay`, so this conversion
-alone cannot start keyframes on a beat.
+
+On iOS and the web, `start + shift` is also the start of the take for
+[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+animation reaches the playhead after one second takes
+`-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
+and macOS refuse it.
 
 ### Read notes from a MIDI keyboard
 
@@ -3492,6 +3496,13 @@ host builds it when the module has no provider of its own for that host:
 - Android: no Kotlin in `android/`.
 - Linux: no `linux/lib.rs`.
 - Windows: no `windows/lib.rs`.
+
+On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
+`impl Operations` to decode pictures on a worker. Check the file signature
+and return `None` for a format you do not read. The
+[Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
+shows how to return upright sRGB pixels for an `image` from a URL,
+the app's package, a file input or the provider's own folder.
 
 On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
 

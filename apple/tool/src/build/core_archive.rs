@@ -257,10 +257,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             ),
             (plan.uikit.bundled_plan, "exact_bundled_plan"),
             (plan.uikit.delivery_check, "exact_delivery_check"),
-            (
-                plan.appkit_host && plan.any_expression,
-                "exact_check_update",
-            ),
+            (plan.mac_updates, "exact_check_update"),
             (fixed && !plan.markdown_runs, "exact_no_markdown"),
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
             (product && !plan.timer_delays, "exact_literal_timers"),
@@ -668,6 +665,8 @@ pub struct CoreArchivePlan {
     pub debug_info: bool,
     /// Enable `Host::Appkit` snapshot validation in `apple/src/snapshot.rs` (`LLP 1258.001` D1).
     pub appkit_host: bool,
+    /// Inspect a staged plan with the installed Mac product's links.
+    pub mac_updates: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
@@ -971,7 +970,7 @@ impl CoreArchivePlan {
             Reach::Development
         } else if self.any_expression {
             Reach::Expressions
-        } else if self.uikit.delivery_check {
+        } else if self.uikit.delivery_check || self.mac_updates {
             Reach::Updates
         } else {
             Reach::Plan

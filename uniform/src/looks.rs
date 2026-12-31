@@ -50,6 +50,8 @@ pub enum Other {
     /// The colour of some sides of the border: a bit for each, from the top one round to the left.
     Border(u8, [u32; 2]),
     Ink([u32; 2]),
+    /// The tint of a picture.
+    Tint([u32; 2]),
     Opacity(f32),
 }
 
@@ -153,7 +155,12 @@ impl Page {
                             Item::Quad(index) => self.quads[*index as usize].colour = to,
                             Item::Glyph(glyph) => glyph.colour = to,
                             Item::Outlined(outlined) => outlined.colour = to,
-                            Item::Shadow(_) | Item::Image(_) | Item::Gradient(_) => {}
+                            Item::Image(index) => {
+                                if let Some(tint) = &mut self.images[*index as usize].tint {
+                                    *tint = to;
+                                }
+                            }
+                            Item::Shadow(_) | Item::Gradient(_) => {}
                         }
                     }
                 }
