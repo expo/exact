@@ -211,13 +211,14 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID.
+  on each ID. There, `keyframes` of one name in two apps, or in two versions of an
+  app, are one animation for both: that of the app that mounted last.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
 The app loads its own files from the folder of `index.js`: the pictures, videos,
-sounds and icons of `assets/`, its app code, and its modules with their
+sounds, icons and fonts of `assets/`, its app code, and its modules with their
 WebAssembly, workers and
 [picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
 another folder than the page's, such as one for each version, or another origin:
@@ -235,13 +236,32 @@ In this example, `image "assets/hero.png"` loads from
 as `https://photos.example/hero.png`, stays as it is, and a path such as
 `/photos/hero.png` starts at the root of the page's origin. Copy the whole output
 folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
-another folder, copy the other files there. The build refuses an app that declares
-fonts of its own. A game in `worlds` loads from the root of the page's origin, or
-from below its [`url_prefix`](AUTHORING.md).
+another folder, copy the other files there. A game in `worlds` loads from the root
+of the page's origin, or from below its [`url_prefix`](AUTHORING.md).
 
 Another origin has to send `Access-Control-Allow-Origin` with these files. A
 module that starts a worker with `new Worker` needs one that the page's own origin
 serves, because browsers refuse a worker script from another origin.
+
+An embedded app declares its [fonts](../docs/site/pages/styles.md#bundled-fonts) as any
+other app does:
+
+```contract
+font "Brand" = "assets/fonts/Brand.ttf"
+
+component App:
+  view:
+    text "Our shop" font-family="Brand, system-ui"
+```
+
+`mount()` puts the `@font-face` rules into the `<head>` of the document that holds
+`host`, because browsers ignore them in a ShadowRoot, and removes them when the last
+mount of that `index.js` there ends. The family's name in the page has a digest of
+the rules and the folder of `index.js` after it, such as
+`Brand f8638cb4 https://cdn.example/shop/v2/`. Two versions of an app thus each draw
+with their own `Brand`, and so does a page that has a font of that name. The page
+itself cannot use the app's font as `Brand`. The name of an installed font, such as
+`Georgia`, stays as it is.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
@@ -307,6 +327,13 @@ after each save. Use it to watch which files a route loads. If a route in
 does not load separately, the browser shows the reason. Tests and `exact open`
 need the ordinary development pages, and offline storage stays off.
 
+### Start the preview again
+
+If nothing changed since the last run, `exact dev` serves the site of that run
+at once and prints `from the last run`. It builds the app behind it and reloads
+the page only if the result differs. After an edit, or with another value for a
+setting in `app.json`, the first page waits for the build.
+
 ### Preview through a reverse proxy
 
 By default, `exact dev web` prints and opens a `http://127.0.0.1:<port>/`
@@ -335,6 +362,19 @@ the same computer and configure it for the server's request checks:
   instead.
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
+
+An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+has a second port, the next free one after `--port`. Forward another public
+origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
+
+```sh
+EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
+EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
+```
+
+Give the two origins the same parent domain, as here. This port also accepts a
+frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
+`cross-site`.
 
 ### Open without a connection
 
@@ -631,13 +671,35 @@ command or a module operation that can need a press, and warns in the
 console. An `async` operation of a `local/*` module needs none.
 
 Direct comparisons such as `if top(nav).name == "item":` let the build
-identify a route's view without rendering it. A derived condition can
-leave that view in the shared script. An app with fewer than eight routes
-splits only if it sends data or a request reads the route. A guard is asked
-before its page's view loads, so the browser requests no view that a guard
-refuses. The file of that view stays public. The first page of a tab loads
-when the tab first shows. A list that shows every tab at once needs all of
-them at the start.
+identify a route's view without rendering it. In a client shell a condition
+can also read the name through a `derive` and combine it with a boolean,
+equality, prefix or suffix test, as in `page == "item" && open`. The build
+can separate the view when the condition fails on every other route,
+whatever the state. An ordered comparison such as `count < 9`, an option
+test or a resource read can keep the view in the shared script.
+With a document per route, a condition that
+also tests the state can leave the view in the shared script. An app with
+fewer than eight routes splits only if it sends data or a request reads the
+route. A guard is asked before its page's view loads, so the browser requests
+no view that a guard refuses. The file of that view stays public. The first
+page of a tab loads when the tab first shows. A list that shows every tab at
+once needs all of them at the start.
+
+A route's file also holds the derives that only its view reads, with the
+derives that only those read. Here both leave the first script:
+
+```text
+derive visible = items.filter(e => e.score >= minScore)
+derive count = visible.length
+# in the view
+if page == "scores":
+  text `${count} matching`
+```
+
+A derive stays in the first script when something else reads it, such as an
+action, another route's view or a derive that stays. One that computes a
+number, such as `count * 2`, also stays, because every update checks that its
+result is finite. State always stays.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The
@@ -765,10 +827,38 @@ fetches none of those answers again until a `refresh`.
 - Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
 - An interactive page with a paginated resource holds its first page, and the browser asks for the next one when the list needs it. A `live` resource shows its answer, and the browser asks again a second later. If the reply had an `ETag`, that request sends it. In an app with `web_routes.client_shell`, a route with `render=request` starts from the shell's document, with its own markup.
 - The browser preloads up to two images that the rendered page shows with `fetchpriority="high"`. Their sources can come from the answers.
-- Serve the published files of the same build beside interactive documents. `None` also means that the app has no HTTP data, so the published page is complete.
-- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with app calls or account data even when the page does not display them, and `render_compiled` also one with persisted state, timers, viewport or clock reads.
+- Serve the published files of the same build beside interactive documents. `None` also means that the app reads neither HTTP nor `app.ts`, so the published page is complete.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with account data, package operations, or sources in `app.rs` or `modules/web` even when the page does not display them, and `render_compiled` also one with `app.ts` reads, persisted state, timers, viewport or clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
+#### Answer `app.ts` reads from the server
+
+If your server already has the data that a function of `app.ts` fetches for the browser, let it answer that
+read in its own process. Take a page with `resource item = lookup(route.params.id) when open as shape Detail else empty()`,
+as in the [public read fixture](tests/request-public/app.contract). Name the source once, at preparation, and give
+each request its own resolver:
+
+```rust
+use exact_static_web::request::{self, CallFailure, CallFailureKind};
+
+let server = request::prepare_public(app, &["lookup"])?;
+
+let answer = request::render_public(&server, url, limits, fetch, |ask| {
+    // `ask.args` holds the arguments as JSON, in declared order.
+    match ask.args[0].as_str().and_then(|id| titles.get(id)) {
+        Some(title) => Ok(serde_json::json!({ "title": title })),
+        None => Err(CallFailure::new(CallFailureKind::Unavailable, "no such detail")),
+    }
+});
+```
+
+- Name only sources whose answer any visitor may read. The server never runs `app.ts`. The browser starts with the answer in the document and calls `app.ts` on a `refresh`, for other arguments and on a later visit.
+- The document holds the declared fields of the answer and drops every other field. An answer of another shape is a failure with code `shape`. To give a failure a code of your own, use `CallFailure::with_source_code`. The page can show its `code`. Its message stays on the server, so `failure(item).message` is empty. A list marked `skip invalid` leaves out the items that do not match.
+- Each read counts against `Limits` as a GET does. Return before `ask.deadline`: the server waits for the resolver, and a later answer is a failure with code `timeout`. Independent reads can call the resolver on several threads.
+- For an app without HTTP sources, pass a `fetch` that is never called: `|_| Err::<request::Upstream<std::io::Empty>, _>(std::io::ErrorKind::Unsupported.into())`.
+- The browser asks for every `app.ts` source that you do not name, and `answer.left_out` lists those of the first view. `render_interactive` leaves all of them to the browser. A guard that reads `app.ts` keeps the published page (`None`).
+- Preparation refuses a source with `pages`, a source of `dataActor`, a function that can return an iterator, and any source of an app with `app.rs` or `modules/web`. If `app.ts` imports a stream of the app's own module, declare the function `async`.
 
 ### URL snapshots
 
@@ -1189,14 +1279,11 @@ the requests and root derives of an app with a paged resource. The count of a
 development page can be lower than theirs, since it leaves out the steps of
 `range` and starts again at each outermost list call. It is never higher.
 
-Exact evaluates a link's `href` when the view opens, before anyone presses
-the link. If a reply supplies the item ID, wait for it before building the
-path. Keep the controls that request the item outside the guard.
-
-```contract
-if id != "":
-  link "Open item" href=path("item", id)
-```
+A path argument cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL.
+A link with a refused `href` keeps its label and regains its destination when
+the value becomes valid. For a compound ID, declare `repo "/repo/:owner/:name"`
+and use `path("repo", owner, name)`. To keep the whole ID, declare
+`note "/note" ?id: string identity` and use `path("note", id="team/notes")`.
 
 ## Viewport
 

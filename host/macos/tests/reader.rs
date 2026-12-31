@@ -259,8 +259,12 @@ component App
       text last
 "#;
     let cfg = MacosAppConfig::defaults_for("reader");
-    for enabled in [true, false] {
-        let binding = if enabled { "navigate=went" } else { "" };
+    for binding in [
+        "",
+        "navigate=went",
+        r#"navigate=went -exact-navigation="all""#,
+    ] {
+        let enabled = !binding.is_empty();
         let plan = contract::compile(&source.replace("navigate=went", binding)).unwrap();
         admit_plan(&plan, dir.path(), false).unwrap();
         for release in [true, false] {
@@ -270,6 +274,10 @@ component App
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("SceneNativeEvent.navigate"), enabled);
             assert_eq!(swift.contains("ReaderLinkGate"), enabled);
+            assert_eq!(
+                swift.contains("gate.reportsAll ="),
+                binding.contains("-exact-navigation")
+            );
             assert!(!swift.contains("ReaderTapGate"));
             assert!(!swift.contains("SceneNativeEvent.message"));
             assert!(!selected.open_url);
@@ -603,6 +611,7 @@ fn seeded_a_reader_reports_only_a_clicked_link() {
     ];
     assert!(run_reader(program, &others, ("", "")));
     for fault in [
+        ("else if reportsAll &&", "else if false &&"),
         ("let pressed = takePress()", "let pressed = true"),
         ("lastPress < 0.5", "lastPress < 60"),
         ("defer { lastPress = -.infinity }", ""),
@@ -991,4 +1000,64 @@ fn dynamic_open_find_needs_a_searchable_target() {
             .any(|e| e.key.as_deref() == Some("command.openFind")
                 && e.message.contains("-exact-find"))
     );
+}
+
+#[test]
+fn a_reader_asks_before_leaving_a_web_page() {
+    let mut cfg = MacosAppConfig::defaults_for("Reader");
+    cfg.prewarm_reader = true;
+    let app = r#"component App
+  state last = ""
+  action went(e: FrameNavigation)
+    last = e.destination
+    if e.destination != "https://example.com/end"
+      preventDefault()
+  view
+    column
+      iframe src="https://example.com/" sandbox="allow-scripts" navigate=went height=200
+      text last
+"#;
+    let plan = contract::compile(app).unwrap();
+    let dir = std::path::Path::new(".");
+    admit_plan(&plan, dir, false).unwrap();
+    let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
+    assert!(swift.contains("class ReaderPageGate"));
+    assert!(!swift.contains("ExactWebViewPreparation"));
+    assert!(!swift.contains("class ReaderTapGate"));
+    for other in [
+        app.replace(" navigate=went", ""),
+        app.replace("https://example.com/", "http://example.com/"),
+        app.replace(" height=200", ""),
+        app.replace("height=200", r#"height=200 frame-sizing="content-height""#),
+        app.replace("allow-scripts", "allow-same-origin"),
+        app.replace("navigate=went", "navigate=went scrollTop=10"),
+    ] {
+        let plan = contract::compile(&other).unwrap();
+        assert!(admit_plan(&plan, dir, false).is_err(), "{other}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs a web page in an offscreen window with a loopback server"]
+fn seeded_a_reader_decides_web_navigation() {
+    let program = "tests/reader/WebPage.swift";
+    let others = ["../../apple/reader/ReaderPageGate.swift"];
+    assert!(run_reader(program, &others, ("", "")));
+    for fault in [
+        // The page cannot write into its own frames.
+        (r#"["about", "blob", "data"]"#, "[String?]()"),
+        // An approved window opens nothing, or asks a second time.
+        ("webView.load(action.request)", ""),
+        ("approved = url", ""),
+        // A full queue refuses the navigation.
+        ("self?.post(request, value)", "self?.answer(request, false)"),
+        // The dead page stays in the frame.
+        ("ended?()", "_ = ended"),
+        (".trimmingCharacters(in: .whitespacesAndNewlines)", ""),
+        // A page that cannot open leaves an empty frame.
+        ("else { return refuse(resized) }", "else { return }"),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
+    }
 }

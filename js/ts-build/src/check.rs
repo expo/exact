@@ -274,7 +274,7 @@ fn diagnostic<'a>(
                     || message.contains("AsyncGenerator<")
             }) {
                 messages.push(format!(
-                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. On Linux, Windows and the web, an app.ts that reads a module's stream can also yield values for resources without `pages` or `for`. Yield its declared shape or return one result."
+                    "Check `{name}`. Only dataActor sources used exclusively for resources without pages can return an async iterator. On iOS, macOS, Linux, Windows and the web, an app.ts that reads a module's stream can also yield values for resources without `pages` or `for`. Yield its declared shape or return one result."
                 ));
             }
             let (line, col) = export_position(source, name.map(String::as_str));
@@ -357,6 +357,11 @@ pub(super) fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
     let offset = name
         .and_then(|name| export_offset(source, name))
         .unwrap_or(0);
+    position(source, offset)
+}
+
+/// The line and the column in bytes of an offset.
+pub(super) fn position(source: &str, offset: usize) -> (u32, u32) {
     let before = &source[..offset];
     (
         before.lines().count() as u32 + u32::from(before.is_empty() || before.ends_with('\n')),

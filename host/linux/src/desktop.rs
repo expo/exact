@@ -14,7 +14,7 @@ pub fn try_headless_background() -> Result<bool, String> {
 pub mod account;
 #[cfg(any(
     feature = "desktop-app-code",
-    all(feature = "queries", feature = "app-code")
+    all(feature = "app-code", any(feature = "queries", feature = "origin"))
 ))]
 pub mod app_code;
 mod details;
@@ -32,6 +32,7 @@ pub use documents::run as run_documents;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
 mod actions;
+mod active;
 #[cfg(feature = "activities")]
 pub mod activity;
 mod announce;
@@ -210,6 +211,7 @@ struct WindowState {
     parked: Widgets,
     details: details::Details,
     actions: actions::Offered,
+    active: active::Shown,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -374,6 +376,7 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    scroll::wheel::route(&window);
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;
     #[cfg(not(all(feature = "canvas-trial", exact_canvas_draw)))]
@@ -594,6 +597,7 @@ async fn session(
         parked: Widgets::new(),
         details: Default::default(),
         actions: Default::default(),
+        active: Default::default(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,

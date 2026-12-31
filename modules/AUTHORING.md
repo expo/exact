@@ -2653,8 +2653,12 @@ and grant its root in `app.json`. For iOS, include the `group.` prefix.
 
 On macOS use `host.macos.appGroups`. A `group.` identifier needs a profile
 authorizing the group for each App ID, including for Developer ID distribution.
-If `host.macos.widgetBundle` shares a `group.` identifier, build with
-`--unsigned` and sign the widget and app externally with separate profiles.
+If `host.macos.widgetBundle` shares a `group.` identifier, build a direct
+release with `--release --sign-identity <identity>` and pass
+`--provisioning-profile` twice, once for the app and once for
+`<bundle-id>.widgets`. See
+[Your own WidgetKit extension](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
+for the command. To sign both bundles yourself, use `--release --unsigned`.
 To share a group without a profile grant, use your Team ID in place of `group` in
 both strings, such as `ABC1234567.org.example.shared` and
 `group:ABC1234567.org.example.shared/`. Sign both apps with the same team.
@@ -2962,6 +2966,9 @@ must be listed. An import used only for its type brings in no provider.
   iOS and macOS refuse it from a timer, a `focus`, a `blur` or the `input`
   of a `range` during a drag. A development build logs the refused call and
   the name of its action.
+  Android also refuses it from an event of a module's own view. There, use a
+  Contract button, or `async` for work that opens no screen, such as reading
+  the clipboard.
   Exact also refuses the call with `busy` while its window is hidden, the app
   is not active, or a sheet or another call's screen is in the way. The app's
   log says which.
@@ -3249,10 +3256,11 @@ fun appFile(app: Context, path: String): File? {
 }
 ```
 
-Pass `context.androidContext` as `app`. The file may not exist yet, so handle a
-failed read. On iOS and macOS, the path of a
-[picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/` and
-needs `withFile` instead.
+Pass `checkNotNull(context.androidContext)` as `app`. The value becomes `null`
+when the call or the screen ends, so read it before the function first suspends.
+The file may not exist yet, so handle a failed read. On iOS and macOS, the path
+of a [picked file](#read-a-picked-file-in-place) starts with `app:/tmp/picked/`
+and needs `withFile` instead.
 
 ### Read a picked file in place
 
@@ -4202,6 +4210,75 @@ export function implementation() {
 }
 ```
 
+#### Add a stream
+
+A module with a `stream` can run in Rust on the web too. The provider has no
+threads there, so it sends only while one of its calls runs: from the function
+that opens the stream, or from a later call through a `Sender` that it kept. The
+page gets the values when that call returns. This module counts, and tells each
+reader the new total:
+
+```text
+module:
+  stream total: number latest-value
+  async add(count: number) -> number
+```
+
+```rust
+use super::api::{AddArgs, Context, Operations, Sender, TotalArgs};
+
+#[derive(Default)]
+pub struct Provider {
+    total: f64,
+    readers: Vec<Sender<f64>>,
+}
+
+impl Operations for Provider {
+    fn total(&mut self, _: &Context, _: TotalArgs, sender: Sender<f64>) -> Result<(), String> {
+        sender.send(self.total)?;
+        self.readers.push(sender);
+        Ok(())
+    }
+
+    fn add(&mut self, _: &Context, args: AddArgs) -> Result<f64, String> {
+        self.total += args.count;
+        // `send` fails once the page has closed the stream.
+        self.readers.retain(|sender| sender.send(self.total).is_ok());
+        Ok(self.total)
+    }
+}
+```
+
+`send` never waits on the web. A `lossless` stream keeps all its values in the
+module's memory until the call returns. Leave room within the 256 MiB limit
+to encode them. If the module runs out of memory or a close hook panics,
+the call fails with `provider panicked` and open streams end with `provider retired`.
+
+If the values come from the browser, such as from a WebSocket, send them from the
+script and let Rust answer the other calls. For a module that also declares
+`read parse(text: string) -> string`:
+
+```ts
+import { implementation as rust } from "exact:rust";
+
+export function implementation() {
+  const module = rust();
+  return {
+    ...module,
+    async *lines({ room }, { signal }) {
+      const reply = await fetch("https://rooms.example/" + room, { signal });
+      const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let part; !(part = await reader.read()).done; ) {
+        yield await module.parse({ text: part.value }, { signal });
+      }
+    },
+  };
+}
+```
+
+The provider in Rust still needs a `lines` function, because the same source
+runs on every host. The page does not call it here.
+
 ### Decode pictures on the web
 
 A module can read a picture format that the browser cannot, such as HEIC outside
@@ -4268,7 +4345,7 @@ component App:
 - **Pictures that come back.** The page keeps up to 32 MiB of pictures that no
   image shows any more, or the newest one alone if it is larger. An image that
   returns to such an address needs no second decode.
-- **Embedded apps.** An app built with [`--embed`](../web/REFERENCE.md) loads the
+- **Embedded apps.** An app built with `exact build web --embed` loads the
   decoder from beside its `index.js`, also on a page in another folder or on
   another origin. That origin has to send `Access-Control-Allow-Origin` with the
   app's files. If the page has a `Content-Security-Policy`, allow `blob:` in its
@@ -4357,8 +4434,6 @@ script without Rust.
   alone. The console gets the text of the panic.
 - A crate must not import JavaScript. The build names such an import.
 - The decoder cannot start a thread or read a clock.
-- A module with a `stream` cannot use this import. Put the decoder into a module of
-  its own.
 
 ### Answer while other calls run
 
@@ -4393,7 +4468,8 @@ cannot use `context.later`. Send values through its `Sender` instead.
 ### Send a stream from Rust
 
 On iOS, macOS, Android, Linux and Windows, a provider in `rust/` can keep one
-connection open and send what arrives to the page. Each subscription gets its
+connection open and send what arrives to the page. On the web it has no
+connection or thread, but [its calls can send](#add-a-stream). Each subscription gets its
 own sender. When a screen leaves, use that sender’s `on_close` hook to cancel
 the subscription while other screens keep using the connection.
 
@@ -4522,9 +4598,13 @@ component App:
 
 ### Read a stream in `app.ts`
 
-On Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
+On iOS, macOS, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. This module sends binary messages:
+Contract cannot hold. On iOS and macOS, use a standalone app without collections
+or `dataActor`.
+
+Declare the packets in `modules/link/module.contract` and put the Rust provider
+in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
 
 ```text
 type Packet = { room: string, body: bytes }
@@ -4592,24 +4672,72 @@ The loop takes one value at a time, and the policy of the stream decides what
 happens to the others. Each loop opens the stream anew. Leaving the loop, a
 return from the function or closing the page closes it, and then `send` fails
 and the `on_close` hooks run. The loop ends with the stream, also when no value
-came. If the provider answers with an `Err`, the loop throws an error with that
-text.
+came. If the provider answers with an `Err`, the loop throws. On iOS and
+macOS the provider’s private error text stays in the module. On Linux and
+Windows the error carries that text.
 
 On Linux and Windows one array can have at most 48 MiB and must fit in the
 64 MiB that `app.ts` has. A longer one makes the loop throw an error that
 names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
-iOS, macOS and Android refuse to build an `app.ts` that
-imports a stream.
+Android refuses a stream import in `app.ts`. If each
+notification means “refresh this workspace”, subscribe in Contract and
+pass the revision to `app.ts`. It can ask the same provider for a binary
+snapshot. Use this when a newer snapshot can replace an older one.
+For ordered logs, keep a `lossless` stream of text or records in Contract.
+
+In `modules/workspace/module.contract`, declare both operations.
+
+```text
+module:
+  stream revisions(workspace: string): number latest-value
+  async snapshot(revision: number) -> bytes
+```
+
+In `app.ts`, read the revision from the second byte of this example frame.
+
+```ts
+import { snapshot } from "local/workspace";
+export async function readFrame(revision: number): Promise<number> {
+  const frame = await snapshot({ revision });
+  return frame[1];
+}
+```
+
+In `app.contract`, wait for the first revision before asking for a snapshot.
+
+```contract
+use revisions from "local/workspace"
+component App:
+  resource revision = revisions(workspace="notes") as shape number else empty()
+  resource latest = readFrame(revision) when current(revision) as shape number else empty()
+  view:
+    text `Revision ${latest}` testId="revision"
+```
+
+In `app.test.contract`, name the resource in `answer events` and the
+operation in `answer call`. The two snapshots contain the bytes
+`a1 29` and `a1 2a` in hexadecimal.
+
+```contract-test
+test "Read the frame for each revision":
+  answer events "revision" with [at 0 41, at 100 42]
+  answer call "snapshot" with "oSk="
+  expect text "revision" == "Revision 41"
+  answer call "snapshot" with "oSo="
+  clock +100
+  expect text "revision" == "Revision 42"
+```
 
 ### Show each value while the loop runs
 
 A function that a resource calls can be an
 [async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
-On Linux, Windows and the web, the page shows each value the function yields.
-Use the Rust provider above on Linux and Windows and the JavaScript provider
-on the web. This function counts the bytes as the packets arrive.
+On iOS, macOS, Linux, Windows and the web, the page shows each value the
+function yields. Use the Rust provider above on native hosts and the JavaScript
+provider on the web. The function below counts the bytes as the packets arrive.
+After all 13 packets the page shows `1300 bytes`.
 
 ```ts
 import { packets } from "local/link";
@@ -4628,7 +4756,7 @@ component App:
   resource size = received("birds") as shape number else empty()
   view:
     column:
-      text `${size} bytes` testId="size"
+      text `${size} ${size == 1 ? "byte" : "bytes"}` testId="size"
       if failed(size):
         text "The link is down" role="status" testId="down"
 ```
@@ -4642,9 +4770,10 @@ Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
 its `finally` block can wait until that promise settles. In the provider, pass
 `signal` to the operation that waits for the next packet so it can stop too.
 
-On Linux and Windows, cancellation stops the function at its `yield` or `await`
-without running `finally`. Use `sender.on_close` in the Rust provider to
-unsubscribe.
+On iOS, macOS, Linux and Windows, cancellation gives the generator one turn
+to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanup
+synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
+`lossless(8)` sender can queue eight more packets while the loop holds one.
 
 Only a resource without `for` or `pages` can take the values, outside the
 screens of an `outlet`. A function that an action calls with `send` answers once.

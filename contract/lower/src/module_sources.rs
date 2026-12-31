@@ -100,6 +100,27 @@ impl Lowerer<'_> {
                 sources.entry(m.name.clone()).or_insert((params, ty));
             }
         }
+        for close in file
+            .components
+            .iter()
+            .flat_map(|c| &c.mutations)
+            .filter_map(|m| m.closes.as_ref())
+        {
+            if let Some(decl) = file.sources.iter().find(|s| s.name == close.source) {
+                let ty = self
+                    .types
+                    .shapes
+                    .resolve(&decl.shape)
+                    .map_err(|e| LowerError {
+                        id: e.id,
+                        message: e.message,
+                        span: e.span,
+                    })?;
+                sources
+                    .entry(close.source.clone())
+                    .or_insert((Vec::new(), ty));
+            }
+        }
         let fetches = self.declared_sources(file, &mut sources)?;
         for (name, (params, _)) in &sources {
             self.source_params.insert(name.clone(), params.clone());
@@ -111,6 +132,7 @@ impl Lowerer<'_> {
             }
             let ty = self.ty_id(ty)?;
             let id = self.b.source(name, &ids, ty);
+            self.mark_skipped_answer(name, id);
             if let Some(f) = fetches.get(name) {
                 if let Some(secret) = &f.secret {
                     self.source_secrets.insert(name.clone(), secret.clone());

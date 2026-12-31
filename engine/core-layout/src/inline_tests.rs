@@ -694,7 +694,6 @@ fn session_glyph_lines_preserves_paint_only_text_decoration() {
 #[test]
 fn nested_text_children_form_multi_run_paragraph_and_roll_back() {
     use exact_core::layout_seam::Constraints;
-    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleSite, StyleValue};
     use exact_core::{CoreFault, CoreSession};
 
     let shaper: Rc<RefCell<dyn Shaper>> = Rc::new(RefCell::new(DeterministicShaper::default()));
@@ -834,7 +833,8 @@ fn label_session() -> (exact_core::CoreSession, SlotId) {
 
 fn label_session_with(shaper: impl Shaper + 'static) -> (exact_core::CoreSession, SlotId) {
     let mut session = exact_core::CoreSession::new(1);
-    session.set_layout_driver(Some(driver_all_with_inline(Rc::new(RefCell::new(shaper)))));
+    let driver = driver_all_with_inline(Rc::new(RefCell::new(shaper)));
+    session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
@@ -948,7 +948,6 @@ mod tier2_runs;
 
 #[test]
 fn core_layout_covered_hygiene_nan_border_modal_rollback_and_percent_lengths() {
-    use exact_core::style_ir::{StyleIr, StyleOperand, StylePropId, StyleRule, StyleValue};
     let mut driver = driver_all_without_inline();
     let root = SlotId {
         slot: 1,
@@ -1238,6 +1237,8 @@ mod every_text;
 mod fragments;
 #[path = "inline_language_tests.rs"]
 mod language;
+#[path = "inline_runs_tests.rs"]
+mod runs;
 
 /// A bold face half as tall gives its label half the height: the strut that the driver asks for
 /// is the bold one too.

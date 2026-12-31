@@ -421,6 +421,7 @@ fn swiftc(dir: &Path, args: &[&str], sources: &[PathBuf], out: &[&str]) {
         .arg(cache)
         .args(out)
         .args(sources)
+        .arg(manifest().join("../transport/RequestProof.swift"))
         .output()
         .expect("xcrun swiftc runs");
     assert!(
@@ -812,6 +813,7 @@ fn typecheck(links: &str) -> Result<(), String> {
         .arg("-module-cache-path")
         .arg(cache)
         .args(sources)
+        .arg(manifest().join("../transport/RequestProof.swift"))
         .output()
         .expect("xcrun swiftc runs");
     match run.status.success() {
@@ -995,7 +997,13 @@ heard!.release!(heard!.context)
     let request = Request {
         id: 1,
         picture: None,
-        peer: Some(peer),
+        peers: Some(
+            [
+                std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, peer.port())),
+                peer,
+            ]
+            .into(),
+        ),
         stream: None,
         method: "GET".into(),
         url: "https://account.invalid/api/me".into(),

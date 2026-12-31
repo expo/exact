@@ -1,7 +1,12 @@
 use super::*;
 use alloc::rc::Rc;
+use exact_core::keyed::instances::{Instances, LocalWrites};
+use exact_core::keyed::tree::Node;
 use exact_core::layout_seam::LayoutKind;
-use exact_plan::{asm::Asm, builder::PlanBuilder, RegionKind, SlotsId, TypeKind};
+use exact_plan::{
+    asm::Asm, builder::PlanBuilder, ArgsRange, ComponentSlotsRow, ComponentUsesRow, DerivesRange,
+    RegionKind, SlotsId, TypeKind,
+};
 
 #[derive(Default)]
 struct ListScope {
@@ -41,7 +46,7 @@ fn keyed_region_plan(field: Option<u16>) -> (Plan, u32) {
 fn lower(p: &Plan) -> template::Forest {
     template::Template::declared(
         p,
-        vec![],
+        template::component_scopes(p),
         None,
         |_, _| Some(LayoutKind::Container),
         |_, _| Ok(None),
@@ -323,4 +328,95 @@ fn static_children_need_only_their_own_row_slots() {
         assert_eq!(row.children.len(), count);
         assert_eq!(row.children.capacity(), count);
     }
+}
+
+/// A hook that keeps no window. Its rows are those of the node, so it renders none.
+struct Windowless;
+impl template::Sole for Windowless {
+    fn keeps(&self, _: &Plan, _: u32, _: bool) -> bool {
+        false
+    }
+    fn keeps_window(&self, region: u32) -> bool {
+        panic!("a render without windows asked about loop {region}")
+    }
+    fn windows(&self) -> bool {
+        false
+    }
+    fn tracks_owned(&self) -> bool {
+        false
+    }
+    fn entered_fill(&self) {}
+    fn panel_facts(&mut self, _: Box<dyn core::any::Any>) {}
+    fn collects_panel_facts(&self) -> bool {
+        false
+    }
+    fn selects_panels(&self) -> bool {
+        true
+    }
+    fn begin(&mut self) {}
+    fn charge_outer(&mut self, _: &Plan, _: usize) -> Result<(), Trap> {
+        Ok(())
+    }
+    fn release_outer(&mut self, _: usize) {}
+    fn render(
+        &mut self,
+        _: &template::Forest,
+        _: template::SoleSite,
+        _: &Plan,
+        _: &mut dyn Scope,
+        _: &LocalWrites<Value>,
+        _: &mut Instances<Value>,
+    ) -> Result<(Vec<Node<Value>>, usize), Trap> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn a_render_without_windows_does_not_look_for_one_in_children() {
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let ty = b.primitive(TypeKind::Unit);
+    let unit = b.constant(&Value::Unit);
+    let slot = b.slot("items", ty, unit);
+    let (_, body) = b.region(RegionKind::When, None, None, 0, unit, unit, 2);
+    let (_, fill) = b.region(RegionKind::When, None, None, 0, unit, unit, 2);
+    let def = b.component_def("Card", body[0], DerivesRange { start: 0, len: 0 });
+    let card = b.node(0, None, Some(body[0]), 0, &[], &[], None);
+    b.component_slot(ComponentSlotsRow {
+        def,
+        parent: Some(card),
+        arm: Some(body[0]),
+        order: 0,
+    });
+    let args = ArgsRange { start: 0, len: 0 };
+    let call = ComponentUsesRow {
+        def,
+        parent: Some(root),
+        arm: None,
+        order: 0,
+        args,
+    };
+    let call = b.component_use(call, &[]);
+    b.component_use_frame(call, &[], Some(fill[0]));
+    let mut items = Asm::new();
+    items.load_slot(slot);
+    let items = b.code(items);
+    let mut key = Asm::new();
+    key.load_item(0);
+    let key = b.code(key);
+    let (_, row) = b.region(RegionKind::Each, None, Some(fill[0]), 0, items, key, 1);
+    b.node(0, None, Some(row[0]), 0, &[], &[], None);
+    let p = b.finish().unwrap();
+
+    let list = Value::list(vec![Value::Number(1.), Value::Number(2.)]);
+    let (rows, _) = lower(&p)
+        .render(
+            &p,
+            &mut ListScope { list },
+            &Instances::default(),
+            &LocalWrites::default(),
+            &mut Some(&mut Windowless),
+        )
+        .unwrap();
+    assert_eq!(rows[0].children.len(), 2);
 }

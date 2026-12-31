@@ -2,6 +2,11 @@
 fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
     let cases = [
         (
+            "component App\n  view\n    video \"assets/demo.mp4\" -exact-video-cuts=\"0:2,5:6,9:10\"\n",
+            true,
+            false,
+        ),
+        (
             "component App\n  view\n    video \"https://example.com/master.m3u8\" -exact-video-start=\"best\" width=960 height=540\n",
             true,
             false,
@@ -60,6 +65,7 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
                 "--has-video",
                 "--has-video-controls",
                 "--has-audio",
+                "--has-video-cuts",
                 "--has-video-start",
             ])
             .arg(&path)
@@ -71,6 +77,7 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
             *want_video,
             *want_controls,
             sound,
+            src.contains("-exact-video-cuts"),
             src.contains("-exact-video-start"),
         ]
         .map(|on| if on { "1" } else { "0" });

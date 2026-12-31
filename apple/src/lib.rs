@@ -73,8 +73,12 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_mac_combobox)]
+mod combobox;
 #[cfg(exact_focus_look)]
 mod focus_look;
+#[cfg(all(exact_native, exact_glass_unions))]
+mod glass_unions;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]
@@ -971,6 +975,8 @@ pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
 
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(all(test, exact_app_library, any(exact_app_http, exact_app_sockets)))]
+mod swift_test_library;
 /// Held by a test that opens hundreds of connections, and by one that a late network event would
 /// fail: Network.framework starts every connection of a process on one thread.
 #[cfg(all(test, target_os = "macos", any(exact_app_http, exact_app_sockets)))]

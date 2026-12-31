@@ -1035,7 +1035,7 @@ impl Rows {
         expect(await read(page, 'mutation-message')).toContain('saved: list length 3 exceeds the declared maximum 2');
         const before = dev ? await comparisons(page) : 0;
         await page.getByTestId('save').click();
-        await settled(page, 'mutation', 'offline');
+        await settled(page, 'mutation', 'unknown');
         expect(await read(page, 'saved')).toBe('2');
         expect(calls).toBe(3);
         if (dev) expect(await comparisons(page) - before).toBe(0);

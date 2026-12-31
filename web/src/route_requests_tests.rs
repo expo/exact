@@ -29,11 +29,12 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         "/*reply{*/",
         "/*keep-headers{*/",
         "/*picture{*/",
+        "/*request.received*/",
         "/*}else{*/",
     ] {
         for seed in ["".to_owned(), anchor.repeat(2)] {
             let seeded = template.replacen(anchor, &seed, 1);
-            assert!(response_body(&seeded, true, false, false).is_err());
+            assert!(response_body(&seeded, true, false, false, None).is_err());
         }
     }
     let template = include_str!("route-request-launch.js");
@@ -718,4 +719,130 @@ component App:
         .map(|id| plan.str(plan.resources[id].name))
         .collect();
     assert_eq!(admitted, ["plain", "query"]);
+}
+
+#[test]
+fn seeded_direct_and_eager_writes_only_prove_a_fetch_rejection_unsent() {
+    use std::io::Write;
+    let compiled = contract::compile(include_str!(
+        "../../engine/core-engine/tests/timeouts/write-failures.contract"
+    ))
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let template = sources::request_mount(include_str!("mutation.js"), &plan).unwrap();
+    let function = |source: &str, name: &str| {
+        let start = source.find(&format!("function {name}(")).unwrap();
+        let tail = &source[start..];
+        tail[..tail.find("/*}else{*/").unwrap()].to_owned()
+    };
+    let mut rows = Vec::new();
+    for eager in [false, true] {
+        for account in [false, true] {
+            let wired = wire_transport(
+                &template,
+                eager,
+                Transport {
+                    mutations: true,
+                    eager,
+                    account,
+                    ..Default::default()
+                },
+                false,
+                false,
+            )
+            .unwrap();
+            let carry = function(&wired, "carry").replace(
+                "fetch(request.url,options)",
+                "accountFetch(request,options)",
+            );
+            let source =
+                include_str!("../../engine/core-engine/tests/timeouts/write-failures.contract");
+            let source = if account {
+                "type Account = { state: string, subject: string, error: string }\n".to_owned()
+                    + &source.replace(
+                        "component App:\n",
+                        "component App:\n  resource account = exactAccount() as shape Account\n",
+                    )
+            } else {
+                source.to_owned()
+            };
+            let source = "routes nav:\n  tab home \"/\"\n  tab other \"/other\"\n".to_owned()
+                + &source.replace("component App:\n", "component App:\n  derive route = top(nav)\n  action follow(url: string):\n    nav = go(nav, url)\n")
+                    .replace("    column:", "    main navigationKey=`${route.id}` navigate=follow:")
+                + &"      text \"pad\"\n".repeat(1200);
+            let mut page = contract::compile(&source).unwrap();
+            if account {
+                let manifest =
+                    serde_json::from_str(include_str!("../tests/auth-cookie/app.json")).unwrap();
+                crate::admission::auth::lower(&mut page, &manifest);
+            }
+            let page_plan = Plan::new(&page);
+            let runner = crate::projection::boot(page.clone(), "/").unwrap();
+            let emitted = document(
+                &page_plan,
+                &runner,
+                &LaunchSet::derive(&page_plan),
+                false,
+                false,
+            )
+            .unwrap();
+            assert!(emitted.eager);
+            let helper = emitted.html.split_once("function fetchRequest(").unwrap().1;
+            let helper = "function fetchRequest(".to_owned()
+                + helper.split_once("const formatters=").unwrap().0;
+            let helper = helper.replace(
+                "fetch(request.url,options)",
+                "accountFetch(request,options)",
+            );
+            let decode = function(&wired, "decodeReply");
+            assert_eq!(carry.contains("navigator.onLine"), !account && !eager);
+            rows.push(serde_json::json!({"eager":eager,"account":account,"carry":carry,"helper":helper,"decode":decode}));
+        }
+    }
+    let script = r#"
+const rows=JSON.parse(await Bun.stdin.text());
+for(const row of rows){
+ const results=[];
+ for(const seed of ['none','forced','snapshot']){
+  const source=row.carry+row.helper;
+  const fault=seed==='forced'?source.replaceAll('u&&','true&&'):seed==='snapshot'?source.replaceAll('let u=navigator.onLine===false;','let u=false;'):source;
+  for(const before of [false,true])for(const failAt of ['fetch','body','typed-body']){
+   const run=new Function('before','failAt',`
+    const navigator={onLine:before},capability={},controller=new AbortController(),request={url:'https://fixture.example/save',headers:[]};
+    const entry={mutation:0,source:0,request},book=new Map([[capability,entry]]),launch=null,resources=[],mutations=[{}],sourceNames=['save'],origins=['https://fixture.example'];
+    let finish;const done=new Promise(resolve=>finish=resolve);
+    function complete(c,reply){finish(decodeReply(entry,reply).failure[0]);}
+    async function fetch(){navigator.onLine=!before;if(failAt==='fetch')throw TypeError('lost');return {status:200,text:async()=>{throw Object.assign(TypeError('body lost'),{kind:failAt==='typed-body'?'Unsent':undefined})}};}
+    async function accountFetch(request,options){${row.account?'await Promise.resolve();navigator.onLine=!before;':''}return fetch(request.url,options);}
+    ${row.decode}${fault}
+    carry(capability,request,controller,false);return done;`);
+   const actual=await run(before,failAt);
+   const expected=!row.account&&!before&&failAt==='fetch'?'offline':'unknown';
+   if(seed==='none'&&actual!==expected)throw Error(JSON.stringify({row,before,failAt,actual,expected}));
+   results.push([seed,actual===expected]);
+  }
+ }
+ if(!row.account)for(const fault of ['forced','snapshot'])if(!results.some(([seed,same])=>seed===fault&&!same))throw Error(fault+' seed escaped');
+}
+console.log('direct, eager, body and deferred auth cases passed');
+"#;
+    let mut child = std::process::Command::new("bun")
+        .args(["-e", script])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(serde_json::to_string(&rows).unwrap().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

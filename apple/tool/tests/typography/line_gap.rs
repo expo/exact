@@ -47,11 +47,15 @@ fn line_sources(entry: &str) -> [String; 8] {
         ]
         .concat(),
         read("swift/TextStyle.swift"),
-        ["GrowingTextArea", "InsetTextField"]
+        ["GrowingTextArea", "Field", "InsetTextField"]
             .map(|name| {
                 let source = read(&format!("swift/{name}.swift"));
-                let (control, _) = source.split_once("extension SessionView").unwrap();
-                control.to_owned()
+                let end = if name == "Field" {
+                    "/// Fields and text areas"
+                } else {
+                    "extension SessionView"
+                };
+                source.split_once(end).unwrap().0.to_owned()
             })
             .join("\n"),
         [
@@ -304,16 +308,28 @@ fn every_line_has_the_height_that_its_fonts_give() {
 
     for (at, find, replace, expected) in [
         (
+            MEASURE,
+            "if minimum { metrics.width = width }",
+            "",
+            "FAIL: editor width",
+        ),
+        (
             LABELS,
-            "box.above + box.below <= available",
-            "true",
-            "FAIL: fixed text area ignored padding",
+            "if font.leading > 0 { editor.textLayoutManager?",
+            "if true { editor.textLayoutManager?",
+            "FAIL: editor fit",
+        ),
+        (
+            LABELS,
+            "ceil(ink.maxY) + headroom",
+            "box.above",
+            "FAIL: editor ink",
         ),
         (
             EDITOR,
-            " - textContainerInset.top - textContainerInset.bottom",
-            "",
-            "FAIL: fixed text area ignored padding",
+            "editorFallback(textLayoutManager, fallback)",
+            "editorFallback(textLayoutManager, fallback && hints?.content_sizing == 1)",
+            "FAIL: fixed text area lost a tall line under padding",
         ),
         (
             EDITOR,
@@ -329,26 +345,20 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             EDITOR,
-            "- adjustedContentInset.top - adjustedContentInset.bottom)",
-            ")",
-            "FAIL: fixed text area ignored scroll insets",
-        ),
-        (
-            EDITOR,
             "editorFallback(",
             "ignoreFallback(",
             "FAIL: text area",
         ),
         (
             LABELS,
-            "guard box != own else { continue }",
-            "guard box != own, row.length == text.length else { continue }",
+            "guard box != own else { return }",
+            "guard box != own, row.length == text.length else { return }",
             "FAIL: text area wrapped",
         ),
         (
             LABELS,
-            "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
-            "text.length : text.length",
+            "CTTypesetterSuggestLineBreak(typesetter, start, limit)",
+            "text.length - start",
             "FAIL: text area wrapped",
         ),
         (MEASURE, " && p.field < 2", "", "FAIL: text area breaks"),
@@ -360,8 +370,56 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             EDITOR,
-            "var contentInsets = UIEdgeInsets.zero",
-            "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true } }",
+            "height = ceil(ink.maxY) - font.descender",
+            "height = 0",
+            "FAIL: input cuts",
+        ),
+        (
+            EDITOR,
+            "if rise > 0 { size.height = normalHeight }",
+            "",
+            "FAIL: input resized",
+        ),
+        (
+            EDITOR,
+            ".offsetBy(dx: 0, dy: -rise)",
+            "",
+            "FAIL: input baseline moved",
+        ),
+        (
+            EDITOR,
+            ".offsetBy(dx: 0, dy: -rise / 2)",
+            "",
+            "FAIL: input baseline moved",
+        ),
+        (
+            EDITOR,
+            "guard markedTextRange == nil, let font else",
+            "guard let font else",
+            "FAIL: input changed marked text",
+        ),
+        (
+            EDITOR,
+            "empty ? placeholder :",
+            "empty ? (isSecureTextEntry ? nil : placeholder) :",
+            "FAIL: password placeholder",
+        ),
+        (
+            EDITOR,
+            "(self as? LineTextField)?.resetLine()",
+            "",
+            "FAIL: recycled input kept tall marks",
+        ),
+        (
+            EDITOR,
+            "if update == .deferred { resetLine() }",
+            "",
+            "FAIL: input reused the old font or padding",
+        ),
+        (
+            EDITOR,
+            "var contentInsets = UIEdgeInsets.zero {",
+            "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true }",
             "FAIL: input cuts",
         ),
         (
@@ -414,8 +472,8 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "height == 0 || font.leading <= 0",
-            "true",
+            "usesFontLeading = height == 0",
+            "usesFontLeading = true",
             "FAIL: text area",
         ),
         (

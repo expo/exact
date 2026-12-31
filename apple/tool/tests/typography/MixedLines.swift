@@ -374,7 +374,9 @@ extension MultilineLineHeightMain {
       emoji.layoutIfNeeded()
       host.snapshot!.hints.content_sizing = 0
       style(font)
-      check(emoji.sizeThatFits(offer).height == 3 * line + 16, "fixed text area ignored padding")
+      check(
+        emoji.sizeThatFits(offer).height == whole.height + 16,
+        "fixed text area lost a tall line under padding")
       host.snapshot!.omitHints = true
       emoji.frame = area.frame
       emoji.textContainerInset = .zero
@@ -393,8 +395,8 @@ extension MultilineLineHeightMain {
       let layout = emoji.textLayoutManager!
       layout.ensureLayout(for: layout.documentRange)
       check(
-        ceil(layout.usageBoundsForTextContainer.height) == 3 * line,
-        "fixed text area ignored scroll insets")
+        ceil(layout.usageBoundsForTextContainer.height) == whole.height,
+        "fixed text area lost a tall line under scroll insets")
       emoji.contentInset = .zero
       emoji.frame = area.frame
       emoji.layoutIfNeeded()
@@ -409,8 +411,9 @@ extension MultilineLineHeightMain {
       for height in [line, fixedFrame.height] {
         emoji.frame.size.height = height
         emoji.layoutIfNeeded()
-        let expected = height == line ? 3 * line : whole.height
-        check(emoji.sizeThatFits(offer).height == expected, "fixed text area ignored a resize")
+        check(
+          emoji.sizeThatFits(offer).height == whole.height,
+          "fixed text area lost a tall line on resize")
       }
       host.snapshot!.omitHints = false
       host.snapshot!.style.line_height_set = 1
@@ -427,7 +430,7 @@ extension MultilineLineHeightMain {
       host.snapshot!.style.line_height = -Float(bitPattern: 4 * 64)
       emoji.text = "Hส"
       style(.systemFont(ofSize: CGFloat(size)))
-      check(content.delegate == nil, "system font with a gap uses a fallback delegate")
+      check(content.delegate != nil, "system font with extra line spacing lost its marks")
       host.snapshot!.style.line_height_set = 0
       host.snapshot!.hints.markdown = 1
       emoji.text = "# Café"
@@ -458,61 +461,170 @@ extension MultilineLineHeightMain {
     }
   }
 
-  /// An input keeps the height of its font and shows the ink of a taller script past its line.
-  static func inputs() {
-    let scale = UIScreen.main.scale
+  private static func pixels(_ view: UIView) -> [Int] {
+    raster(view, extra: 0).pixels
+  }
+
+  private static func raster(_ view: UIView, extra: CGFloat) -> (pixels: [Int], bottom: Int) {
     let format = UIGraphicsImageRendererFormat()
-    (format.scale, format.preferredRange) = (scale, .standard)
-    func ink(_ view: UIView) -> Int {
-      let area = view.frame.insetBy(dx: -20, dy: -40)
-      let image = UIGraphicsImageRenderer(bounds: area, format: format).image {
-        $0.cgContext.translateBy(x: view.frame.minX, y: view.frame.minY)
-        view.layer.render(in: $0.cgContext)
-      }.cgImage!
-      let bytes = CFDataGetBytePtr(image.dataProvider!.data!)!
-      return (0..<image.height).reduce(0) { sum, y in
-        sum
-          + (0..<image.width).filter { bytes[y * image.bytesPerRow + $0 * 4 + 3] >= 128 }.count
+    (format.scale, format.preferredRange) = (UIScreen.main.scale, .standard)
+
+    view.layoutIfNeeded()
+    let image = UIGraphicsImageRenderer(
+      bounds: view.bounds.insetBy(dx: 0, dy: -extra),
+      format: format
+    ).image {
+      view.layer.render(in: $0.cgContext)
+    }.cgImage!
+    let bytes = CFDataGetBytePtr(image.dataProvider!.data!)!
+    var points = [Int]()
+    for y in 0..<image.height {
+      let row = bytes + y * image.bytesPerRow
+      for x in 0..<image.width where row[x * 4 + 3] >= 128 {
+        points.append(y * image.width + x)
       }
     }
+    // Compare every covered pixel independently of the line's position in the view.
+    guard let first = points.first, let last = points.last else { return ([], -1) }
+    return (points.map { $0 - first }, last / image.width)
+  }
+
+  /// An input keeps the height of its font and shows the ink of a taller script past its line.
+  static func inputs() {
     let window = UIWindow(frame: UIScreen.main.bounds)
     window.rootViewController = UIViewController()
     window.makeKeyAndVisible()
     defer { window.isHidden = true }
-    for font in [UIFont.systemFont(ofSize: 32), gapFont(8, 32)] {
-      for text in ["Hg", "ปู่ฎุ๋", "བརྒྱུད་སྤྱིཧཱུྃ"] {
-        for pad: CGFloat in [0, 8] {
-          let field = InsetTextField()
-          (field.font, field.text) = (font, "Hg")
-          let line = field.intrinsicContentSize.height
-          field.text = text
-          check(field.intrinsicContentSize.height == line, "input of \(text) is not one line high")
-          field.frame = CGRect(x: 100, y: 100, width: 300, height: line + 2 * pad)
-          field.contentInsets = UIEdgeInsets(top: pad, left: pad, bottom: pad, right: pad)
-          field.layoutIfNeeded()
-          let label = UILabel(frame: CGRect(x: 100, y: 100, width: 300, height: 200))
+    for size: CGFloat in [12, 16, 32, 40] {
+      for font in [UIFont.systemFont(ofSize: size), gapFont(8, size)] {
+        let samples = size == 32 ? ["Hg", "ปู่ฎุ๋", "བརྒྱུད་སྤྱིཧཱུྃ"] : ["Hg", "ปู่ฎุ๋", "بَّْٰٓ", "Tiếng Việt", "🧩"]
+        for text in samples {
+          let label = UILabel()
           (label.font, label.text) = (font, text)
-          let whole = ink(label)
-          field.tintColor = .clear
-          window.rootViewController!.view.addSubview(field)
-          func verify(_ state: String) {
+          let width = ceil(label.intrinsicContentSize.width) + 40
+          label.frame.size = CGSize(width: width, height: 4 * size)
+          let whole = pixels(label)
+          var bitmap: [Int]?
+          for pad: CGFloat in [8, 0] {
+            let field = InsetTextField()
+            (field.font, field.text, field.tintColor) = (font, "Hg", .clear)
+            let line = field.intrinsicContentSize.height
+            field.frame = CGRect(x: 20, y: 100, width: width, height: line + 2 * pad)
+            let frame = field.frame
+            field.contentInsets = UIEdgeInsets(top: pad, left: pad, bottom: pad, right: pad)
+            window.rootViewController!.view.addSubview(field)
             field.layoutIfNeeded()
-            let shown = ink(field)
-            check(
-              whole > 0 && abs(shown - whole) <= whole / 200,
-              "input cuts \(state) \(text) at \(pad): \(shown) of \(whole) pixels")
+            let latin = field.intrinsicContentSize.height
+            let plainRect = field.textRect(forBounds: field.bounds)
+            var dot: Int?
+            if text == "بَّْٰٓ" {
+              // The dot below the same letter locates its baseline even when marks stack above.
+              field.text = "ب"
+              dot = raster(field, extra: size).bottom
+            }
+            func verify(_ state: String) {
+              let (shown, bottom) = raster(field, extra: size)
+              let name = "\(state) \(font.fontName) \(size) \(text) at \(pad)"
+              // TextKit positions a colour bitmap at a different pixel phase than UILabel.
+              // Require the exact pixels of the padded field as well as the label's coverage.
+              let matches: Bool
+              if text == "🧩", field.hasText {
+                if bitmap == nil { bitmap = shown }
+                matches = shown == bitmap && abs(shown.count - whole.count) * 200 <= whole.count
+              } else {
+                matches = shown == whole
+              }
+              check(
+                !whole.isEmpty && matches,
+                "input cuts \(name): \(shown.count) of \(whole.count) pixels")
+              check(field.frame == frame, "input moved \(name)")
+              check(field.intrinsicContentSize.height == latin, "input resized \(name)")
+              if let dot, field.hasText {
+                check(
+                  abs(dot - bottom) <= 1, "input baseline moved \(name) from \(dot) to \(bottom)")
+              }
+            }
+            field.text = text
+            verify("text")
+            check(field.becomeFirstResponder(), "focus input")
+            verify("focused")
+            field.text = ""
+            field.attributedPlaceholder = NSAttributedString(
+              string: text, attributes: [.font: font, .foregroundColor: UIColor.black])
+            verify("focused placeholder")
+            field.resignFirstResponder()
+            verify("placeholder")
+            check(field.becomeFirstResponder(), "focus empty input")
+            field.insertText(text)
+            verify("editing")
+            field.resignFirstResponder()
+            verify("after editing")
+            if text == "بَّْٰٓ" {
+              field.isSecureTextEntry = true
+              field.layoutIfNeeded()
+              check(
+                field.textRect(forBounds: field.bounds) == plainRect,
+                "password layout changed with hidden marks at \(size) in \(font.fontName)")
+              field.text = ""
+              let hint = field.attributedPlaceholder
+              field.placeholder = "Hg"
+              field.layoutIfNeeded()
+              let secureHeight = field.intrinsicContentSize.height
+              field.attributedPlaceholder = hint
+              check(
+                raster(field, extra: size).pixels == whole
+                  && field.intrinsicContentSize.height == secureHeight && field.frame == frame,
+                "password placeholder changed ink or height")
+              check(
+                field.placeholderRect(forBounds: field.bounds).height > plainRect.height,
+                "password placeholder lacks room")
+              if size == 40 && pad == 0 {
+                field.placeholder = nil
+                field.isSecureTextEntry = false
+                check(field.becomeFirstResponder(), "focus for marked input")
+                field.setMarkedText(
+                  text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+                field.layoutIfNeeded()
+                check(
+                  field.markedTextRange.flatMap(field.text) == text
+                    && field.textRect(forBounds: field.bounds) == plainRect,
+                  "input changed marked text")
+                field.unmarkText()
+                verify("committed")
+                field.resignFirstResponder()
+                field.textInputResetRecycled()
+                let style = field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle
+                check(
+                  field.textRect(forBounds: field.bounds) == plainRect
+                    && (style?.minimumLineHeight ?? 0) == 0,
+                  "recycled input kept tall marks")
+                field.text = text
+                field.setNeedsLayout()
+                field.layoutIfNeeded()
+                check(field.becomeFirstResponder(), "focus before reuse")
+                field.selectedTextRange = field.textRange(
+                  from: field.endOfDocument, to: field.endOfDocument)
+                field.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+                field.textInputResetRecycled()
+                field.font = font.withSize(16)
+                field.contentInsets = UIEdgeInsets(top: 3, left: 0, bottom: 5, right: 0)
+                field.layoutIfNeeded()
+                check(field.markedTextRange.flatMap(field.text) == "あ", "reuse lost marked text")
+                field.unmarkText()
+                field.layoutIfNeeded()
+                let resized = field.intrinsicContentSize.height
+                field.text = "Hg"
+                field.layoutIfNeeded()
+                check(
+                  field.intrinsicContentSize.height == resized
+                    && (field.defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle)?
+                      .minimumLineHeight == 0,
+                  "input reused the old font or padding")
+                field.resignFirstResponder()
+              }
+            }
+            field.removeFromSuperview()
           }
-          verify("text")
-          field.text = ""
-          field.attributedPlaceholder = NSAttributedString(
-            string: text, attributes: [.font: font, .foregroundColor: UIColor.black])
-          verify("placeholder")
-          check(field.becomeFirstResponder() && field.isEditing, "input did not begin editing")
-          verify("focused placeholder")
-          field.insertText(text)
-          verify("editing")
-          field.resignFirstResponder()
-          field.removeFromSuperview()
         }
       }
     }
@@ -536,5 +648,172 @@ extension MultilineLineHeightMain {
       }
     }
     return 0
+  }
+}
+
+extension MultilineLineHeightMain {
+  static func editorFitting() {
+    let host = SessionView()
+    let offer = CGSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+    let area = GrowingTextArea(frame: CGRect(x: 0, y: 0, width: 240, height: 120))
+    area.textInputHost = host
+    area.textContainerInset = .zero
+    area.textContainer.lineFragmentPadding = 0
+    var p = ExactSceneMeasureParagraph()
+    (p.field, p.whitespace) = (2, SceneKernelWhiteSpace.prewrap.rawValue)
+    for family: UInt32 in [8, 0] {
+      let font = gapFont(family, 16)
+      for value in ["café ", "ปู่ฎุ๋ "] {
+        let run = GapRun(text: value, family: family, size: 16)
+        let words = NSAttributedString(string: value, attributes: [.font: font])
+        var breaks: CFStringTokenizer?
+        let minimum = fittingWidth(-0.0, words, p.wrap, &breaks)
+        let advance = CTLineGetTypographicBounds(
+          CTLineCreateWithAttributedString(words), nil, nil, nil)
+        for worker in [false, true] {
+          let narrow = gapMeasure([run], p, worker: worker, width: -0.0)
+          let wide = gapMeasure([run], p, worker: worker, width: .infinity)
+          check(
+            narrow.width == minimum && wide.width == layoutAdvance(advance),
+            "editor width \(value) worker \(worker) minimum \(narrow.width) natural \(wide.width)")
+        }
+      }
+
+      host.snapshot!.hints.content_sizing = 1
+      host.snapshot!.style.line_height_set = 1
+      host.snapshot!.style.line_height = 32
+      area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+      area.textInputResetRecycled()
+      host.snapshot!.style.line_height_set = 0
+      // An app write after styling reapplies the editor attributes when letter spacing is set.
+      for (value, size): (String, CGFloat) in [
+        ("café", 16), ("One\nปู่ฎุ๋  بَّْٰٓ\nthree", 16), ("One\nปู่ฎุ๋\nthree", 16), ("ปู่ฎุ๋\n\nthree", 16),
+        ("ปู่ฎุ๋\n", 16), ("🧩", 16),
+        // The first paragraph reaches past Arial's rounded descent.
+        ("gj|\ncafé", 11),
+      ] {
+        let font = gapFont(family, size)
+        host.snapshot!.style.spacing = value == "🧩" ? 2 : 0
+        area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+        area.text = value
+        area.layoutIfNeeded()
+        let fitted = Float(area.sizeThatFits(offer).height)
+        // Layout reserves a caret line after a final newline.
+        let text = value.hasSuffix("\n") ? value + "\u{200b}" : value
+        let run = GapRun(text: text, family: family, size: Float(size))
+        for worker in [false, true] {
+          let m = gapMeasure([run], p, worker: worker, width: Float(offer.width))
+          check(
+            m.height.isFinite && m.height == fitted,
+            "editor fit \(value.debugDescription) worker \(worker) measured \(m.height) fitted \(fitted)"
+          )
+        }
+      }
+    }
+  }
+
+  static func editorMarks() {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.rootViewController = UIViewController()
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    let host = SessionView()
+    let scale = UIScreen.main.scale
+    var p = ExactSceneMeasureParagraph()
+    (p.field, p.whitespace) = (2, SceneKernelWhiteSpace.prewrap.rawValue)
+    for family: UInt32 in [0, 8] {
+      for size: CGFloat in [12, 16, 40] {
+        let font = gapFont(family, size)
+        for text in ["ปู่ฎุ๋", "بَّْٰٓ", "Tiếng Việt", "🧩"] {
+          let label = UILabel(frame: CGRect(x: 0, y: 0, width: 240, height: 140))
+          (label.font, label.text) = (font, text)
+          let whole = pixels(label)
+          let run = GapRun(text: text, family: family, size: Float(size))
+          let main = gapMeasure([run], p, width: 240)
+          let worker = gapMeasure([run], p, worker: true, width: 240)
+          for grows in [true, false] {
+            host.snapshot!.hints.content_sizing = grows ? 1 : 0
+            let rect = CGRect(x: 20, y: 100, width: 240, height: grows ? CGFloat(main.height) : 100)
+            let area = GrowingTextArea(frame: rect)
+            area.textInputHost = host
+            area.textContainer.lineFragmentPadding = 0
+            (area.textContainerInset, area.tintColor, area.backgroundColor) = (
+              .zero, .clear, .clear
+            )
+            area.text = text
+            window.rootViewController!.view.addSubview(area)
+            area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
+            area.selectedRange = NSRange()
+            let layout = area.textLayoutManager!
+            let name = "\(font.fontName) \(size) \(text) grows \(grows)"
+            check(
+              main.height == worker.height && main.baseline == worker.baseline,
+              "editor measurement \(name)")
+            var resting: [Int] = []
+            for focused in [false, true] {
+              if focused { check(area.becomeFirstResponder(), "focus text area") }
+              let shown = pixels(area)
+              let caret = area.caretRect(for: area.beginningOfDocument)
+              let height = layout.usageBoundsForTextContainer.height
+              var selection = CGRect.null
+              layout.enumerateTextSegments(in: layout.documentRange, type: .selection, options: [])
+              {
+                _, rect, _, _ in
+                selection = selection.union(rect)
+                return true
+              }
+              let error = abs(shown.count - whole.count)
+              // A colour bitmap can land between pixels. Also compare it with a padded copy below.
+              let matches = text == "🧩" ? error * 200 <= whole.count : shown == whole
+              check(
+                !whole.isEmpty && matches,
+                "editor ink \(name) focused \(focused) \(shown.count) vs \(whole.count)")
+              if !focused { resting = shown }
+              check(
+                area.frame == rect && area.contentOffset == .zero && shown == resting,
+                "editor moved \(name)")
+              check(
+                Float(area.sizeThatFits(rect.size).height) == main.height
+                  && Float(ceil(height * scale) / scale) == main.height,
+                "editor height \(name) \(height) vs \(main.height)")
+              check(
+                caret.minY <= 0 && caret.maxY >= height && selection.height >= height - 0.01,
+                "editor caret \(name) \(caret) selection \(selection) height \(height)")
+            }
+            area.resignFirstResponder()
+            if text == "🧩" {
+              area.frame.size.height = 140
+              area.textContainerInset.top = 40
+              check(pixels(area) == resting, "editor clips bitmap \(name)")
+            }
+            if !grows {
+              area.textContainerInset = UIEdgeInsets(top: 4, left: 0, bottom: 6, right: 0)
+              area.frame.size.height = ceil(CGFloat(main.height) * 0.7) + 5
+              let frame = area.frame
+              check(area.becomeFirstResponder(), "focus short editor")
+              area.layoutIfNeeded()
+              let end = area.contentSize.height - frame.height
+              let caret = area.caretRect(for: area.beginningOfDocument)
+              check(
+                end > 0 && area.isScrollEnabled && area.bounds.intersects(caret),
+                "short editor hid caret \(name)")
+              area.contentOffset.y = 0
+              let top = pixels(area)
+              area.contentOffset.y = end
+              let bottom = pixels(area)
+              let tail = resting.suffix(bottom.count)
+              check(
+                area.frame == frame && area.bounds.intersects(caret)
+                  && !top.isEmpty && !bottom.isEmpty && resting.starts(with: top)
+                  && tail.map { $0 - tail.first! } == bottom
+                  && top.count + bottom.count >= resting.count,
+                "short editor cuts \(name) \(top.count) + \(bottom.count) of \(resting.count)")
+              area.resignFirstResponder()
+            }
+            area.removeFromSuperview()
+          }
+        }
+      }
+    }
   }
 }

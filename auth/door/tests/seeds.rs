@@ -209,7 +209,10 @@ fn carrier_failure_scrubbed(world: &World, token: &str, seed: bool) {
     );
     host.settle();
     let failures = format!("{:?}", host.engine().failed_resources());
-    assert!(failures.contains("did not reach its server"), "{failures}");
+    assert!(
+        failures.contains("the server may have the request"),
+        "{failures}"
+    );
     assert!(exposures(&mut host, &token).is_empty());
     drop(host);
     if !seed {

@@ -480,8 +480,19 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
         window.layers, before,
         "the tile that shows, until the GPU is done"
     );
+    // The last colour arrives while the GPU is still drawing the one before it.
+    page.quads[index as usize].colour = [0, 0, 255, 255];
+    window.tiles.show(&page).unwrap();
+    assert!(window.plan(0).0.is_empty());
+    assert!(window.busy);
+    window.done();
+    assert_eq!(window.plan(0).0.len(), 1);
+    let last = Shows::Drawn(Handle::new(window.next, 1));
+    assert!(window.busy);
     window.done();
     window.plan(0);
+    assert_eq!(window.layers[0].tiles[1].shows, last);
+    assert!(!window.busy);
     let changed = |at: usize| window.layers[0].tiles[at].shows != before[0].tiles[at].shows;
     assert_eq!(
         (0..before[0].tiles.len()).map(changed).collect::<Vec<_>>(),

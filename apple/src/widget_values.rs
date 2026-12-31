@@ -70,3 +70,61 @@ pub unsafe extern "C" fn exact_session_placed_widgets(
 #[cfg(test)]
 #[path = "widget_values_tests.rs"]
 mod tests;
+
+/// A module wake has the source's typed reply but no engine or window.
+fn wake_values(plan: &[u8], handler: &str, reply: &[u8]) -> Option<String> {
+    let plan = exact_plan::Plan::decode(plan).ok()?;
+    let source = plan.app_sources().find(|s| plan.str(s.name) == handler)?;
+    let value = exact_plan::Value::from_bytes(reply).ok()?;
+    if !value.conforms(&plan, source.ty) {
+        return None;
+    }
+    let entry = plan.type_(plan.type_(source.ty).elem?);
+    let props = entry
+        .fields
+        .iter()
+        .map(|id| plan.field(id))
+        .find(|f| plan.str(f.name) == "props")?;
+    exact_plan_observe::save_entries(&plan, props.ty, &value)
+}
+
+/// Write a timeline in the same format as the foreground session. Zero clears it.
+/// A short buffer returns -1. Invalid input returns -2 and keeps the previous file.
+///
+/// # Safety
+/// The three inputs are readable for their lengths and output is writable for capacity bytes.
+#[no_mangle]
+pub unsafe extern "C" fn exact_widget_wake_values(
+    plan: *const u8,
+    plan_len: usize,
+    name: *const u8,
+    name_len: usize,
+    reply: *const u8,
+    reply_len: usize,
+    output: *mut u8,
+    capacity: usize,
+) -> isize {
+    if plan.is_null()
+        || plan_len == 0
+        || name.is_null()
+        || name_len == 0
+        || reply.is_null()
+        || reply_len == 0
+        || output.is_null()
+    {
+        return -2;
+    }
+    let Ok(handler) = crate::read(name, name_len) else {
+        return -2;
+    };
+    let plan = std::slice::from_raw_parts(plan, plan_len);
+    let reply = std::slice::from_raw_parts(reply, reply_len);
+    let Some(text) = wake_values(plan, handler, reply) else {
+        return -2;
+    };
+    if text.len() > capacity {
+        return -1;
+    }
+    std::ptr::copy_nonoverlapping(text.as_ptr(), output, text.len());
+    text.len() as isize
+}

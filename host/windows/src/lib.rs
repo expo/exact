@@ -310,189 +310,18 @@ impl<C: Sources> Animation<C> {
     }
 }
 
-const fn forms<C: Sources>() -> bool {
-    #[cfg(feature = "forms")]
-    {
-        C::FORMS
-    }
-    #[cfg(not(feature = "forms"))]
-    {
-        false
-    }
-}
-
-#[cfg(feature = "pointers")]
-const fn cursor_columns(base: Links) -> exact_core_plan::ColumnLink {
-    exact_core_plan::ColumnLink {
-        windows_cursor: true,
-        ..base.columns.unwrap().with_visibility()
-    }
-}
-
-const LINKS: Links = Links {
-    #[cfg(feature = "pointers")]
-    columns: Some(&cursor_columns(exact_core_link::dynamic(
-        StyleColumn::Neutral,
-    ))),
-    data: None,
-    fetches: None,
-    ..exact_core_link::dynamic(StyleColumn::Neutral)
-};
-
-const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
-    tables
-        .with_windows_display(forms::<C>())
-        .with_uniform_renderer(cfg!(feature = "uniform"))
-}
-
-#[cfg(any(
-    feature = "range-text",
-    all(feature = "text-export", not(feature = "outside")),
-    feature = "before-unload"
-))]
-const fn display_tables<C: Sources>() -> NativeTables {
-    let tables = window_tables::<C>(NativeTables::DYNAMIC);
-    #[cfg(feature = "before-unload")]
-    let tables = tables.with_before_unload();
-    #[cfg(feature = "range-text")]
-    let tables = tables.with_range_text();
-    tables
-}
-
-#[cfg(feature = "player")]
-const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
-    #[cfg(feature = "before-unload")]
-    let tables = tables.with_before_unload();
-    let tables = window_tables::<C>(tables)
-        .with_pointer_events()
-        .with_media_time(C::MEDIA_TIME)
-        .with_media_seek(C::MEDIA_SEEK)
-        .with_media_rate(C::MEDIA_RATE)
-        .with_media_volume(C::MEDIA_VOLUME);
-    if C::TEXT_EXPORT {
-        tables.with_text_export()
-    } else {
-        tables
-    }
-}
-
+mod links;
+use links::*;
 #[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
-fn open_selection(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    #[cfg(not(windows))]
-    return std::fs::File::open(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::{fs::*, io::*};
-        use windows::Win32::{
-            Foundation::{GENERIC_READ, HANDLE},
-            Storage::FileSystem::*,
-        };
-        let mut options = std::fs::File::options();
-        options.read(true);
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-        let file = options.open(path)?;
-        let metadata = file.metadata()?;
-        let elsewhere = FILE_ATTRIBUTE_REPARSE_POINT
-            | FILE_ATTRIBUTE_OFFLINE
-            | FILE_ATTRIBUTE_RECALL_ON_OPEN
-            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-        if !metadata.is_file() || metadata.file_attributes() & elsewhere.0 == 0 {
-            return Ok(file);
-        }
-        // This is a file, not a link. The flag above also turns off the filter that downloads its
-        // contents, so open the same file again without the flag.
-        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-        let flags = FILE_FLAGS_AND_ATTRIBUTES(0);
-        let again =
-            unsafe { ReOpenFile(HANDLE(file.as_raw_handle()), GENERIC_READ.0, share, flags) };
-        let again =
-            again.map_err(|why| std::io::Error::from_raw_os_error(why.code().0 & 0xffff))?;
-        Ok(unsafe { std::fs::File::from_raw_handle(again.0) })
-    }
-}
-
-/// Read the selected regular file once, including a bound on concurrent growth.
-#[cfg(any(feature = "script-file", feature = "player"))]
-pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
-    bounded_snapshot(path, limit)?.ok_or_else(|| too_large.to_owned())
-}
-
-/// Return None only when the regular file exceeds the snapshot budget.
-#[cfg(any(feature = "script-file", feature = "player"))]
-pub fn bounded_snapshot(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
-    use std::io::Read;
-    let file = open_selection(path).map_err(|e| e.to_string())?;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() {
-        return Err("Choose a regular file.".into());
-    }
-    if metadata.len() > limit {
-        return Ok(None);
-    }
-    let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > limit {
-        return Ok(None);
-    }
-    Ok(Some(bytes))
-}
-
-#[cfg(feature = "player")]
-pub struct AudioFile {
-    pub mime: &'static str,
-    pub bytes: Box<[u8]>,
-}
-
-/// A window can play only these snapshots, addressed by opaque source IDs.
-#[cfg(feature = "player")]
-pub type AudioFiles = Arc<HashMap<String, AudioFile>>;
+mod selection;
+#[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
+pub use selection::*;
 
 #[cfg(all(windows, feature = "player"))]
 #[path = "win32/stream.rs"]
 mod stream;
 #[cfg(all(windows, feature = "player"))]
 pub use stream::LocalTrack;
-
-/// The player can open only the snapshots, handles or network addresses the window grants.
-#[cfg(feature = "player")]
-#[derive(Clone)]
-pub enum MediaFiles {
-    Snapshots(AudioFiles),
-    #[cfg(feature = "video-feed")]
-    Online(
-        AudioFiles,
-        Arc<dyn Fn(&str) -> bool + Send + Sync + std::panic::RefUnwindSafe>,
-    ),
-    #[cfg(windows)]
-    Selected(Arc<HashMap<String, LocalTrack>>),
-}
-
-#[cfg(feature = "player")]
-impl MediaFiles {
-    /// Whether the player supplies the pictures of `key`.
-    #[cfg(feature = "video-feed")]
-    pub fn movie(&self, key: &str) -> bool {
-        key.starts_with("\0video/")
-    }
-
-    #[cfg(not(feature = "video-feed"))]
-    pub fn movie(&self, key: &str) -> bool {
-        let mime = match self {
-            Self::Snapshots(files) => files.get(key).map(|file| file.mime),
-            #[cfg(windows)]
-            Self::Selected(files) => files.get(key).map(|file| file.mime),
-        };
-        mime == Some("video/mp4")
-    }
-
-    /// Whether the window may open `source` as a network address.
-    #[cfg(feature = "video-feed")]
-    pub fn remote(&self, source: &str) -> bool {
-        matches!(self, Self::Online(_, permit) if permit(source))
-    }
-}
 
 #[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
 fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String> {
@@ -672,12 +501,10 @@ impl Program {
                     "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
                 );
             }
-            #[cfg(not(feature = "outside"))]
-            let links = Links {
+            Links {
                 native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
-            };
-            links
+            }
         } else {
             links
         };
@@ -721,6 +548,9 @@ impl Program {
         }
         if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
+        }
+        if !cfg!(feature = "shell") && exact_core_plan::snap_changes(&plan) {
+            return Err("This display does not rest on elements. Build exact-windows with --features shell, or remove scrollsnapchange from the scroll.".into());
         }
         let mut caption = false;
         for node in plan.nodes.iter() {
@@ -817,6 +647,8 @@ impl Program {
             ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
+            #[cfg(feature = "tray")]
+            ("showPopover" | "togglePopover", 2) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
@@ -827,8 +659,11 @@ impl Program {
             (name, 1) if writer && exact_core_plan::clipboard_command(&plan, name) => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
+            #[cfg(feature = "share")]
+            // Admission refuses a `preview=`, the sixth argument, that this window could reach.
+            ("share", 4..=6) if C::OUTSIDE => false,
             #[cfg(feature = "outside")]
-            ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
+            ("openURL" | "setScheme", 1) | ("blur", 0 | 1) if C::OUTSIDE => false,
             #[cfg(feature = "player")]
             ("fastSeek", 2) if C::MEDIA_SEEK && C::MEDIA_TIME => false,
             #[cfg(feature = "text-export")]
@@ -991,6 +826,8 @@ pub struct Targets {
     cursor: Arc<std::sync::atomic::AtomicU8>,
     #[cfg(all(windows, feature = "copy-text"))]
     copies: Arc<std::sync::Mutex<win32::copies::Pending>>,
+    #[cfg(all(windows, feature = "share"))]
+    share: Arc<win32::share::Panel>,
     #[cfg(all(windows, feature = "controls"))]
     options: Arc<std::sync::Mutex<win32::options::Pending>>,
     #[cfg(all(windows, feature = "hints"))]
@@ -1041,6 +878,9 @@ pub struct Message {
     popover: Option<win32::popover::Closed>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
+    /// How fast the pointer was at a release.
+    #[cfg(feature = "pointers")]
+    speed: [f32; 2],
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1220,6 +1060,18 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        #[cfg(feature = "share")]
+        let prepare = {
+            let share = exact_core_plan::share_required(program.app.plan());
+            let files = calls.preview_files();
+            let files = files.is_some_and(|(_, grants)| !grants.is_empty());
+            move |engine: &mut _| {
+                prepare(engine);
+                if share {
+                    display::host::can_share(engine, files);
+                }
+            }
+        };
         // The first requests of the page can depend on the turn of the display, and on the
         // person's wish for less motion.
         #[cfg(all(windows, feature = "appearance"))]
@@ -1420,6 +1272,10 @@ impl<C: Sources> Display<C> {
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept_for::<C>(&message);
+        #[cfg(feature = "pointers")]
+        if matches!(input, Some(Input::MouseUp(..) | Input::Lift(..))) {
+            self.host.pointer_speed(message.speed);
+        }
         #[cfg(feature = "motion")]
         if let Some(motion) = &mut self.view.motion {
             motion.seen = message.frame;
@@ -1470,5 +1326,7 @@ impl<C: Sources> Display<C> {
     }
 }
 
+#[cfg(all(feature = "share", any(windows, test)))]
+mod share;
 #[cfg(all(feature = "outside", any(windows, test)))]
 mod shown_file;

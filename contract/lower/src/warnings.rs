@@ -177,7 +177,10 @@ pub(crate) fn with_text_styles(
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| {
                     !matches!(lowered.get(&(span, *instance, tag.clone())), Some(Some(style)) if style.implicit_heading)
                 }));
-                out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
+                out.extend(
+                    roles::keys(attrs, children, span, &controlled, cx.named_host)
+                        .filter(|_| fresh),
+                );
                 if fresh {
                     line_height::multiplier(attrs, &mut out);
                 }
@@ -209,7 +212,7 @@ pub(crate) fn with_text_styles(
                 if ios && route && !no_bar {
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);
-                    nested_header::nested_header(children, &mut out);
+                    nested_header::nested_header(children, "", &mut out);
                     fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
                 }
                 if let (true, Some(name)) = (ios && route, back) {

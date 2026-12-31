@@ -20,10 +20,12 @@ import android.provider.DocumentsProvider
 import exact.android.ExactActivityResult
 import exact.android.ExactModuleContext
 import java.io.File
-import java.io.FileInputStream
+import java.io.FileDescriptor
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
+import java.nio.channels.Channels
+import java.nio.channels.Pipe
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -50,6 +52,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowParcelFileDescriptor
+import org.robolectric.util.ReflectionHelpers
 
 // The build generates these from module.contract.
 data class ChosenDocument(val id: String, val name: String, val mime: String, val folder: Boolean,
@@ -64,10 +67,9 @@ class Shelf : DocumentsProvider() {
     var loading = false
     /** What this provider answers instead of the columns that a query asks for. */
     var columns: Array<String>? = null
-    private var pipes = 0
     /** The bytes of this file go through a pipe, as from a cloud provider. `send` fills the pipe of a read. */
     var piped: String? = null
-    var send: (File) -> Unit = {}
+    var send: (OutputStream) -> Unit = {}
     val received = LinkedBlockingQueue<String>()
     /** What the provider knows of the size before it sends anything. */
     var size = -1L
@@ -119,20 +121,24 @@ class Shelf : DocumentsProvider() {
     override fun isChildDocument(parent: String, child: String) = file(child).startsWith(file(parent))
     override fun openDocument(id: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         if (file(id).name != piped) return ParcelFileDescriptor.open(file(id), ParcelFileDescriptor.parseMode(mode))
-        // Robolectric makes a plain file of createPipe(), whose reader never waits.
-        val pipe = File(root.parentFile, "pipe${pipes++}")
-        check(ProcessBuilder("mkfifo", pipe.path).start().waitFor() == 0)
+        // Robolectric backs createPipe() with a regular file. A real pipe blocks
+        // until the provider sends bytes and reports EOF when its writer closes.
+        val pipe = Pipe.open()
         val near = if (mode == "r") {
-            thread { send(pipe) }
-            ParcelFileDescriptor.open(pipe, ParcelFileDescriptor.MODE_READ_ONLY)
+            thread { Channels.newOutputStream(pipe.sink()).use(send) }
+            pipe.source()
         } else {
             check(mode == "wt")
-            ParcelFileDescriptor.open(pipe, ParcelFileDescriptor.MODE_READ_WRITE).also {
-                val far = FileInputStream(pipe)
-                thread { received.add(far.use { it.readBytes().decodeToString() }) }
-            }
+            thread { Channels.newInputStream(pipe.source()).use { received.add(it.readBytes().decodeToString()) } }
+            pipe.sink()
         }
-        return object : ParcelFileDescriptor(near) {
+        val fd = ReflectionHelpers.callInstanceMethod<FileDescriptor>(near, "getFD")
+        val parcel = ParcelFileDescriptor::class.java.getConstructor(FileDescriptor::class.java).newInstance(fd)
+        return object : ParcelFileDescriptor(parcel) {
+            override fun close() {
+                near.close()
+                super.close()
+            }
             override fun getStatSize() = size
             override fun canDetectErrors() = true
             override fun checkError() { failure?.let { throw IOException(it) } }
@@ -334,7 +340,7 @@ class DocumentsTest {
         val chosen = pick("cloud.md")
         assertNull(chosen.size)
         val long = "x".repeat(300_000)
-        shelf.send = { it.writeText(long) }
+        shelf.send = { it.write(long.toByteArray()) }
         assertEquals(long, call { readText(it, chosen.id) })
         shelf.failure = "offline"
         assertEquals("offline", refused { readText(it, chosen.id) }.message)
@@ -359,7 +365,7 @@ class DocumentsTest {
         val chosen = pick(file("cloud.md").name)
         shelf.piped = "cloud.md"
         shelf.size = (16L shl 20) + 1
-        shelf.send = { it.writeText("x") }
+        shelf.send = { it.write(120) }
         assertEquals("The document is longer than 16 MiB", refused { readBytes(it, chosen.id) }.message)
     }
 
@@ -385,7 +391,7 @@ class DocumentsTest {
         val kept = File(activity.filesDir, "data/cloud.md").apply { parentFile!!.mkdirs(); writeText("kept") }
         val chosen = pick(file("cloud.md").name)
         shelf.piped = "cloud.md"
-        shelf.send = { it.writeText("x".repeat(300_000)) }
+        shelf.send = { it.write(ByteArray(300_000) { 120 }) }
         shelf.failure = "offline"
         fun copies() = File(activity.filesDir, "exact-documents").listFiles()!!.toList()
         assertEquals("offline", refused { importDocument(it, chosen.id, "app:/data/cloud.md") }.message)
@@ -396,10 +402,8 @@ class DocumentsTest {
         // Nobody waits for the rest of a copy once its page has closed.
         shelf.failure = null
         val begun = CountDownLatch(1)
-        shelf.send = {
-            FileOutputStream(it).use { out ->
-                runCatching { while (true) { out.write(65); begun.countDown(); Thread.sleep(20) } }
-            }
+        shelf.send = { out ->
+            runCatching { while (true) { out.write(65); begun.countDown(); Thread.sleep(20) } }
         }
         val page = lease()
         val copied = start(page) { importDocument(it, chosen.id, "app:/data/cloud.md") }
@@ -416,15 +420,13 @@ class DocumentsTest {
         val chosen = pick(file("cloud.md").name)
         shelf.piped = "cloud.md"
         // Android can clear the cache at any time, and can count it as storage that no rename leaves.
-        shelf.send = { pipe ->
-            FileOutputStream(pipe).use { out ->
-                out.write(65)
-                val part = { activity.dataDir.walk().any { it.isFile && it.name.startsWith("document") } }
-                repeat(500) { if (!part()) Thread.sleep(10) }
-                assertTrue(part())
-                activity.cacheDir.walk().filter { it.name.startsWith("document") }.forEach { it.delete() }
-                out.write(66)
-            }
+        shelf.send = { out ->
+            out.write(65)
+            val part = { activity.dataDir.walk().any { it.isFile && it.name.startsWith("document") } }
+            repeat(500) { if (!part()) Thread.sleep(10) }
+            assertTrue(part())
+            activity.cacheDir.walk().filter { it.name.startsWith("document") }.forEach { it.delete() }
+            out.write(66)
         }
         val left = File(activity.filesDir, "exact-documents/left.tmp").apply { parentFile!!.mkdirs(); writeText("x") }
         assertTrue(call { importDocument(it, chosen.id, "app:/data/cloud.md") })
@@ -438,7 +440,7 @@ class DocumentsTest {
         shelf.piped = "cloud.md"
         val opened = CountDownLatch(1)
         val send = CountDownLatch(1)
-        shelf.send = { FileOutputStream(it).use { out -> opened.countDown(); send.await(); out.write(65) } }
+        shelf.send = { out -> opened.countDown(); send.await(); out.write(65) }
         val first = start { importDocument(it, chosen.id, "app:/data/cloud.md") }
         assertTrue(opened.await(20, SECONDS))
         val second = start { exportDocument(it, chosen.id, "app:/data/cloud.md") }
@@ -487,7 +489,7 @@ class DocumentsTest {
         val near = pick("near.md")
         val opened = CountDownLatch(1)
         val send = CountDownLatch(1)
-        shelf.send = { FileOutputStream(it).use { out -> opened.countDown(); send.await(); out.write(65) } }
+        shelf.send = { out -> opened.countDown(); send.await(); out.write(65) }
         val first = start { readText(it, slow.id) }
         assertTrue(opened.await(20, SECONDS))
         val second = start { describeDocument(it, slow.id).name + "!" }
@@ -655,10 +657,8 @@ class DocumentsTest {
         val near = pick("near.md")
         val opened = CountDownLatch(1)
         // It has no end. On macOS a pipe closes only once a byte has woken the read that waits on it.
-        shelf.send = {
-            FileOutputStream(it).use { out ->
-                runCatching { while (true) { out.write(65); opened.countDown(); Thread.sleep(20) } }
-            }
+        shelf.send = { out ->
+            runCatching { while (true) { out.write(65); opened.countDown(); Thread.sleep(20) } }
         }
         val reading = lease()
         val read = start(reading) { readBytes(it, slow.id) }

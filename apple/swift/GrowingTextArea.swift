@@ -1,8 +1,6 @@
 import UIKit
 
-@inline(__always) private func resizeEditorLines<T>(
-  _: @autoclosure () -> T, available: @autoclosure () -> CGFloat
-) {}
+@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
 @inline(__always) private func needsDismissalPan(_: some UITextView) -> Bool { false }
 
 class GrowingTextArea: SceneTextArea {
@@ -37,10 +35,9 @@ class GrowingTextArea: SceneTextArea {
         return style.line_height_set == 0
           || (hints?.content_sizing == 1 && lineRoom(height) > 0 && fixedLine(height) == nil)
       }
-      editorFallback(
-        textLayoutManager,
-        (hints?.markdown ?? 0) == 0 && normal == true && normalLineHeight(font) != nil)
-      resizeLinesToViewport(hints)
+      let fallback = (hints?.markdown ?? 0) == 0 && (normal ?? true)
+      editorFallback(textLayoutManager, fallback)
+      resizeEditorLines(textLayoutManager)
       if line != next {
         // TextKit places the caret and glyphs together when the first line moves by an inset.
         let leading = fontLine(next?.height, font)
@@ -52,6 +49,11 @@ class GrowingTextArea: SceneTextArea {
         let value = placeholderLabel.text ?? ""
         if next == nil { placeholderLabel.attributedText = nil }
         textInputSetPlaceholder(value, colour: placeholderLabel.textColor)
+      }
+      // With font leading enabled, TextKit shortens a line by its positive baseline offset.
+      let leadingEnabled = !fallback && (next?.height == nil || font.leading <= 0)
+      if textLayoutManager?.usesFontLeading != leadingEnabled {
+        textLayoutManager?.usesFontLeading = leadingEnabled
       }
     }
 
@@ -135,18 +137,9 @@ class GrowingTextArea: SceneTextArea {
     return abs(height - laidOutHeight) > pixel
   }
 
-  private func resizeLinesToViewport(_ hints: ExactSceneFieldHints?) {
-    resizeEditorLines(
-      textLayoutManager,
-      available: hints?.content_sizing == 1
-        ? .infinity
-        : bounds.height - textContainerInset.top - textContainerInset.bottom
-          - adjustedContentInset.top - adjustedContentInset.bottom)
-  }
-
   override func sizeThatFits(_ size: CGSize) -> CGSize {
     // The first measurement can follow a frame change before layout runs.
-    resizeLinesToViewport(textInputHost?.snapshot?.row(UInt32(clamping: tag), .fieldhints))
+    resizeEditorLines(textLayoutManager)
     return super.sizeThatFits(size)
   }
 
@@ -154,7 +147,7 @@ class GrowingTextArea: SceneTextArea {
     super.layoutSubviews()
     let hints: ExactSceneFieldHints? = textInputHost?.snapshot?.row(
       UInt32(clamping: tag), .fieldhints)
-    resizeLinesToViewport(hints)
+    resizeEditorLines(textLayoutManager)
     // A non-scrolling UITextView can retain its old contentSize after an assignment.
     laidOutHeight = hints?.content_sizing == 1 ? textHeight : nil
     guard let height = laidOutHeight else {

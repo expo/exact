@@ -18,17 +18,22 @@ use std::{ffi::OsString, path::PathBuf};
 pub const PACKAGE: &str = "app.exact";
 
 /// What the command line asks of a packaged app.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(feature = "app-code-background"), derive(Copy))]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Request {
     Protocol,
+    #[cfg(feature = "toast-activation")]
+    Toast,
+    #[cfg(feature = "toast-activation")]
+    ToastManifest,
+    #[cfg(feature = "toast-activation")]
+    UnregisterToasts,
     /// Check the package without opening a window.
     Verify,
     /// Report the first frame to the parent, and close when it does.
     Dev,
-    /// Run a single background source headlessly without opening a window.
+    /// Run one background source without opening a window. Its name lives as long as the program.
     #[cfg(feature = "app-code-background")]
-    Background(String),
+    Background(&'static str),
     /// Remove all persisted Windows Task Scheduler entries for this app without opening a window.
     #[cfg(feature = "app-code-background")]
     CleanBackground,
@@ -38,11 +43,6 @@ pub enum Request {
 /// `--verify` and `--dev` can name a package. Windows can hold a new copy of an
 /// unsigned program for a virus scan, so `exact dev` runs the installed one.
 pub type Asked = (Request, Option<PathBuf>);
-
-#[cfg(feature = "app-code-background")]
-type RequestRef<'a> = &'a Request;
-#[cfg(not(feature = "app-code-background"))]
-type RequestRef<'a> = Request;
 
 pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String> {
     #[cfg(feature = "app-code-background")]
@@ -62,7 +62,7 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
             if args.next().is_some() {
                 return Err("too many arguments".into());
             }
-            return Ok((Request::Background(src), package));
+            return Ok((Request::Background(src.leak()), package));
         }
         (first, second.map(PathBuf::from))
     };
@@ -72,6 +72,21 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
         None => Request::Open,
         #[cfg(feature = "login-item")]
         Some(arg) if arg == exact_windows::LOGIN_ARGUMENT => Request::Open,
+        #[cfg(feature = "toast-activation")]
+        Some(arg) if arg == exact_windows::reminders::LAUNCH => {
+            if package
+                .as_deref()
+                .is_some_and(|arg| arg.as_os_str() == "-Embedding")
+                && args.next().is_none()
+            {
+                return Ok((Request::Toast, None));
+            }
+            Request::Toast
+        }
+        #[cfg(feature = "toast-activation")]
+        Some(arg) if arg == "--toast-manifest" => Request::ToastManifest,
+        #[cfg(feature = "toast-activation")]
+        Some(arg) if arg == "--unregister-toasts" => Request::UnregisterToasts,
         Some(arg) if arg == "--protocol" => Request::Protocol,
         Some(arg) if arg == "--verify" => Request::Verify,
         Some(arg) if arg == "--dev" => Request::Dev,
@@ -133,6 +148,8 @@ pub struct Standard {
     pub app_code: Option<exact_windows::AppCode>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
+    #[cfg(feature = "toast-activation")]
+    pub activation: Option<exact_windows::reminders::Activation>,
     #[cfg(feature = "queries")]
     queries: Option<Box<modules::Provider>>,
     #[cfg(feature = "web-only")]
@@ -232,6 +249,13 @@ impl Calls for Standard {
         if let Some(script) = &mut self.script {
             script.cancel(key);
         }
+    }
+
+    #[cfg(feature = "toast-activation")]
+    fn connect_reminders(&mut self, window: exact_windows::modules::Opener) -> usize {
+        self.activation
+            .as_ref()
+            .map_or(0, |active| active.connect(window))
     }
 
     #[cfg(feature = "reminders")]
@@ -462,29 +486,34 @@ impl Sources for Standard {
         plan: &Plan,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<Box<dyn exact_windows::Http>>, String> {
-        #[cfg(feature = "picture-cache")]
-        if let Some(cache) = self
-            .app
-            .as_ref()
-            .and_then(|app| app.picture_cache.as_deref())
-        {
-            let kept = self.kept.as_ref().ok_or("the app has no folder")?;
-            let root = kept.folder.path.join("pictures");
-            return Ok(Some(Box::new(exact_windows::Reads::cached(
-                root,
-                cache.clone(),
-            )?)));
-        }
         let local = self.app.as_ref().and_then(|app| app.local.clone());
-        if local.is_none() && !writes(plan) {
+        #[cfg(feature = "picture-cache")]
+        let pictures = self.app.as_ref().and_then(|a| a.picture_cache.as_deref());
+        #[cfg(feature = "picture-cache")]
+        let stored = pictures.is_some();
+        #[cfg(not(feature = "picture-cache"))]
+        let stored = false;
+        if local.is_none() && !stored && !writes(plan) {
             return Ok(None);
         }
         let kept = self.kept.as_ref().ok_or("the app has no folder")?;
+        #[cfg(feature = "picture-cache")]
+        let pictures = pictures.map(|policy| (kept.folder.path.join("pictures"), policy.clone()));
+        #[cfg(feature = "picture-cache")]
+        if let Some((root, policy)) = pictures.clone().filter(|_| !writes(plan)) {
+            let reads = exact_windows::Reads::cached(root, policy)?;
+            return Ok(Some(Box::new(reads)));
+        }
         if let Some(local) = local {
             let rows = Box::new(kept.folder.entry("rows"));
             return Ok(Some(Box::new(exact_windows::Local::over(rows, local)?)));
         }
-        let service = exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
+        #[cfg_attr(not(feature = "picture-cache"), allow(unused_mut))]
+        let mut service = exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
+        #[cfg(feature = "picture-cache")]
+        if let Some((root, policy)) = pictures {
+            service.keep_pictures(root, policy)?;
+        }
         let (notify, answered) = (kept.notify, wake.clone());
         let notice = move |notice: exact_windows::Notice| {
             let answered = answered.clone();
@@ -507,7 +536,7 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
 #[cfg(any(windows, test))]
 fn load(
     runner: Runner,
-    _request: RequestRef<'_>,
+    _request: Request,
     embedded: Option<&[u8]>,
     _embedded_app_code: Option<&[u8]>,
     named: Option<PathBuf>,
@@ -532,18 +561,12 @@ fn load(
             );
         }
         #[cfg(not(feature = "app-code"))]
-        return check_linked(bytes, runner, link);
+        return check_linked_for(bytes, runner, _request, None, None, link);
     }
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    #[cfg(feature = "app-code")]
-    {
-        let dir = path.parent().map(PathBuf::from);
-        check_linked_for(&bytes, runner, _request, dir.as_deref(), None, link)
-    }
-    #[cfg(not(feature = "app-code"))]
-    check_linked(&bytes, runner, link)
+    check_linked_for(&bytes, runner, _request, path.parent(), None, link)
 }
 
 #[test]
@@ -555,13 +578,24 @@ fn portable_load_uses_only_the_embedded_package() {
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
     let read = |named| {
-        #[cfg(feature = "app-code-background")]
-        let req = &Request::Verify;
-        #[cfg(not(feature = "app-code-background"))]
-        let req = Request::Verify;
-        load(runner, req, Some(&bytes), None, named, |_, _, _| Ok(()))
+        load(
+            runner,
+            Request::Verify,
+            Some(&bytes),
+            None,
+            named,
+            |_, _, _| Ok(()),
+        )
     };
     assert_eq!(read(None).unwrap().0.id, app.id);
+    #[cfg(feature = "toast-activation")]
+    for request in [Request::ToastManifest, Request::UnregisterToasts] {
+        let (identity, _, _) = load(runner, request, Some(&bytes), None, None, |_, _, _| {
+            panic!("{request:?} linked the app's providers")
+        })
+        .unwrap();
+        assert_eq!(identity.id, app.id);
+    }
     assert!(read(Some("other.exact".into()))
         .err()
         .unwrap()
@@ -591,13 +625,18 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     let runner = admit(&plan, &app).unwrap();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
 
-    #[cfg(feature = "app-code-background")]
-    let req = &Request::Verify;
-    #[cfg(not(feature = "app-code-background"))]
-    let req = Request::Verify;
+    #[cfg(feature = "toast-activation")]
+    for request in [Request::ToastManifest, Request::UnregisterToasts] {
+        let (identity, _, _) = load(runner, request, Some(&bytes), None, None, |_, _, _| {
+            panic!("{request:?} started the app")
+        })
+        .unwrap();
+        assert_eq!(identity.id, app.id);
+    }
+
     load(
         runner,
-        req,
+        Request::Verify,
         Some(&bytes),
         Some(b"fake-dll-bytes"),
         None,
@@ -606,7 +645,7 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     .unwrap();
     let bad = load(
         runner,
-        req,
+        Request::Verify,
         Some(&bytes),
         Some(b"tampered-bytes"),
         None,
@@ -643,7 +682,7 @@ fn clean_background_request_short_circuits_without_linking_or_opening_ui_resourc
         let mut linked_called = false;
         let (loaded, _, page) = load(
             runner,
-            &Request::CleanBackground,
+            Request::CleanBackground,
             Some(&bytes),
             Some(b"fake-dll-bytes"),
             None,
@@ -668,7 +707,7 @@ fn clean_background_request_short_circuits_without_linking_or_opening_ui_resourc
     );
     assert_eq!(
         request([OsString::from("--background"), OsString::from("bgSync")].into_iter()).unwrap(),
-        (Request::Background("bgSync".into()), None)
+        (Request::Background("bgSync"), None)
     );
 }
 
@@ -678,16 +717,13 @@ pub fn check_linked(
     runner: Runner,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
-    #[cfg(feature = "app-code-background")]
-    return check_linked_for(bytes, runner, &Request::Open, None, None, link);
-    #[cfg(not(feature = "app-code-background"))]
     check_linked_for(bytes, runner, Request::Open, None, None, link)
 }
 
 fn check_linked_for(
     bytes: &[u8],
     runner: Runner,
-    _request: RequestRef<'_>,
+    _request: Request,
     _package_dir: Option<&std::path::Path>,
     _embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
@@ -701,6 +737,11 @@ fn check_linked_for(
     let headless_bg = matches!(_request, Request::Background(_));
     #[cfg(not(feature = "app-code-background"))]
     let headless_bg = false;
+    #[cfg(feature = "toast-activation")]
+    if matches!(_request, Request::ToastManifest | Request::UnregisterToasts) {
+        // Both commands need only the package identity. Leave app libraries and workers alone.
+        return Ok((app, plan, Standard::default()));
+    }
     #[cfg(feature = "app-code")]
     let _has_app_code = app.app_code.is_some();
     #[cfg(not(feature = "app-code"))]
@@ -717,32 +758,25 @@ fn check_linked_for(
     let joined = false;
     let mut page = Standard {
         #[cfg(feature = "video")]
-        video: (!headless_bg)
-            .then(|| {
-                exact_windows_api::Videos::read(&plan, &app)
-                    .map_err(|e| e.message)
-                    .map(|opt| {
-                        opt.map(|videos| {
-                            let mut snapshots = std::collections::HashMap::new();
-                            if let Some(key) = &videos.bundled {
-                                snapshots.insert(
-                                    key.clone(),
-                                    exact_windows::AudioFile {
-                                        mime: "video/mp4",
-                                        bytes: _art.video.into_boxed_slice(),
-                                    },
-                                );
-                            }
-                            let files = std::sync::Arc::new(snapshots);
-                            exact_windows::MediaFiles::Online(
-                                files,
-                                std::sync::Arc::new(move |url| videos.permits(url)),
-                            )
-                        })
-                    })
-            })
-            .transpose()?
-            .flatten(),
+        video: match headless_bg {
+            true => None,
+            false => exact_windows_api::Videos::read(&plan, &app)
+                .map_err(|e| e.message)?
+                .map(|videos| {
+                    let snapshot = |(key, bytes): (String, Vec<u8>)| {
+                        let file = exact_windows::AudioFile {
+                            mime: "video/mp4",
+                            bytes: bytes.into_boxed_slice(),
+                        };
+                        (key, file)
+                    };
+                    let files = _art.videos.into_iter().map(snapshot).collect();
+                    exact_windows::MediaFiles::Online(
+                        std::sync::Arc::new(files),
+                        std::sync::Arc::new(move |url| videos.permits(url)),
+                    )
+                }),
+        },
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
@@ -779,6 +813,8 @@ fn check_linked_for(
         app_code: None,
         #[cfg(feature = "modules")]
         modules: None,
+        #[cfg(feature = "toast-activation")]
+        activation: None,
         #[cfg(feature = "queries")]
         queries: None,
         #[cfg(feature = "web-only")]
@@ -798,8 +834,7 @@ fn check_linked_for(
                 ));
             }
         }
-        let verify_only = matches!(_request, Request::Verify);
-        if verify_only {
+        if _request == Request::Verify {
             if _embedded_app_code.is_none() {
                 let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
                 code.check(&dir.join(exact_windows_api::APP_CODE_FILE))?;
@@ -842,10 +877,10 @@ fn check_linked_for(
                 code.http,
                 exact_windows::app_code::AppIdentity::new(
                     &app.id,
-                    matches!(_request, Request::Dev) || app.dev,
+                    _request == Request::Dev || app.dev,
                 ),
             )?;
-            if matches!(_request, Request::Dev) && plan.router.is_some() {
+            if _request == Request::Dev && plan.router.is_some() {
                 app_code = app_code.with_dev_nav(folder(&app).ok());
             }
             #[cfg(feature = "script-app-code")]
@@ -955,4 +990,29 @@ fn capture_files_keeps_only_app_writes() {
     assert!(tmp.ends_with("Exact/apps/tmp/org.example.ink"));
     exact_grants::GrantSet::parse(&lines).unwrap();
     assert_eq!(lines, "fs.write app:/data/meter.png");
+}
+
+#[cfg(all(feature = "toast-activation", any(windows, test)))]
+fn lock_for_removal(data: &std::path::Path) -> Result<Option<saved::Folder>, String> {
+    let state = data.join("state");
+    if !state.try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    saved::Folder::open(state)?
+        .map(Some)
+        .ok_or_else(|| "Close the app before removing its reminders.".into())
+}
+
+#[cfg(feature = "toast-activation")]
+#[test]
+fn removal_leaves_a_new_profile_alone_and_respects_the_running_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    assert!(lock_for_removal(data).unwrap().is_none());
+    let state = data.join("state");
+    assert!(!state.exists());
+    let owner = saved::Folder::open(state).unwrap().unwrap();
+    assert!(lock_for_removal(data).is_err());
+    drop(owner);
+    assert!(lock_for_removal(data).unwrap().is_some());
 }

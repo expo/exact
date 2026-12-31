@@ -956,6 +956,10 @@ impl LayoutJob {
             self.leaves_containing_blocks(key);
         }
         let shown = self.tree.style(key).display == Display::None && style.display != Display::None;
+        let holds = |s: &BoxStyle| (s.display.child_solver(), s.display == Display::Contents);
+        if holds(self.tree.style(key)) != holds(&style) {
+            self.forget_spans(self.tree.children(key).to_vec());
+        }
         self.save_fields(key, true);
         let txn = &mut self.state.txn;
         let change = self.tree.set_shared_style_inner(
@@ -970,11 +974,8 @@ impl LayoutJob {
         }
         // Nothing asks a span again, but its parent or its old containing block can go on under the
         // number of the run in its record.
-        if self.tree.parent(key).is_some_and(|parent| {
-            let solver = self.tree.style(parent).display.child_solver();
-            observe::has_no_record(solver, self.tree.style(key))
-        }) {
-            self.forget_parent_run(key, placed_by);
+        if children::is_in_lines(&self.tree, key) {
+            self.forget_parent_run(key);
         }
         if change != crate::style::StyleChangeKind::PlacementOnly {
             self.state.txn.mark_dirty(key);
@@ -1161,7 +1162,8 @@ impl LayoutJob {
             if !self.state.deferred.roots.is_empty() {
                 self.drop_answers_below(key, true);
             }
-            self.forget_parent_run(key, old_parent);
+            self.forget_parent_run(key);
+            self.forget_spans(alloc::vec![key]);
             self.leaves_containing_blocks(key);
             if let Some(mark) = self.state.bookmarks.get_mut(&parent) {
                 mark.changed(index, usize::MAX);
@@ -1226,6 +1228,10 @@ impl LayoutJob {
     }
 
     fn detach_for_removal(&mut self, key: NodeKey) -> Box<RemoveUndo> {
+        // A box inside can go on elsewhere.
+        if !self.tree.children(key).is_empty() {
+            self.leaves_containing_blocks(key);
+        }
         self.use_calculations(|tree, count| {
             count(Use::Detached, Lengths::Box(tree.style(key)));
             count(Use::Detached, Lengths::Text(tree.text_style(key)));

@@ -52,6 +52,9 @@ impl SwiftHooks {
         if self.list_rotors {
             CoreArchivePlan::emit_list_rotor(companion, header, registry);
         }
+        if self.glass_unions {
+            CoreArchivePlan::emit_glass_union(companion, header, registry);
+        }
         for (selected, symbol, function) in [
             (self.route_motion, "route_motion", "routeMotionWire"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
@@ -90,6 +93,8 @@ impl SwiftHooks {
             "accent/CaretColour",
         );
         let textarea = self.field && enabled(selection::textarea);
+        config.hint_size = self.field && enabled(exact_core_plan::native_tables::hint_size);
+        sources.swift(config.hint_size, "controls/HintSize");
         config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
         if config.editor_find {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
@@ -120,7 +125,7 @@ impl SwiftHooks {
         );
         config.vertical_input = enabled(exact_core_link::plan_uses_vertical_input);
         self.vertical_input = self.field && config.vertical_input;
-        self.growing_textarea = textarea && enabled(selection::growing_textarea);
+        self.growing_textarea = textarea && enabled(selection::editor_lines);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
             "swift/TextAreaDismissal",
@@ -219,6 +224,43 @@ fn inline_search_links_cancel_only_for_a_handler_or_reload() {
                 .any(|path| path.ends_with("InlineSearch.swift")),
             expected
         );
+    }
+}
+
+#[test]
+fn only_a_sized_hint_or_reload_links_the_placeholder_font() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    for tag in ["input", "textarea"] {
+        for sized in [false, true] {
+            let part = if sized {
+                ":\n      ::placeholder:\n        font-size=16\n"
+            } else {
+                ""
+            };
+            std::fs::write(&path, format!("component App:\n  view:\n    {tag} placeholder=\"Find\" aria-label=\"Search\"{part}\n")).unwrap();
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&path, "ios").unwrap()
+            else {
+                unreachable!()
+            };
+            let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("HintSize.swift"));
+            for reload in [false, true] {
+                let (config, files, _) = field_sources(&plan, false, reload);
+                assert_eq!(config.hint_size, sized || reload);
+                assert_eq!(linked(&files), sized || reload);
+            }
+            let host = crate::build::native_session::Host::default()
+                .field()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .emit(&plan)
+                .unwrap();
+            assert_eq!(linked(&host.required_sources), sized);
+            assert_eq!(host.required_cfgs.contains(&"exact_apple_hint_size"), sized);
+        }
     }
 }
 
@@ -462,6 +504,23 @@ impl CoreArchivePlan {
     pub fn emit_list_rotor(images: bool, header: &mut String, swift: &mut String) {
         let prefix = if images { "exact_images_" } else { "exact_" };
         emit_string(prefix, "list_rotor", "listRotorName", header, swift);
+    }
+
+    pub fn emit_glass_union(images: bool, header: &mut String, swift: &mut String) {
+        let prefix = if images { "exact_images_" } else { "exact_" };
+        emit_string(prefix, "glass_union", "glassUnionName", header, swift);
+        *header += &format!(
+            "typedef struct {{ uint32_t node, name_offset, name_count; }} ExactGlassUnion;\n\
+             const ExactGlassUnion *{prefix}revision_glass_unions(const void *, size_t *);\n"
+        );
+        *swift += &format!(
+            "/// The regular scan of a revision leaves out sparse rows.\n\
+             func glassUnionChanges(_ revision: Revision) -> [UInt32] {{\n  \
+               var count = 0\n  \
+               let rows = {prefix}revision_glass_unions(revision.raw, &count)\n  \
+               return UnsafeBufferPointer(start: rows, count: count).map(\\.node)\n\
+             }}\n"
+        );
     }
 }
 

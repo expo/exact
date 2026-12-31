@@ -150,6 +150,7 @@ fn later(event: EventKind) -> bool {
             | Heightrelease
             | Reorderdrop
             | Hover
+            | Pointerdowncapture
             | Pointerdown
             | Pointermove
             | Pointerup
@@ -528,14 +529,14 @@ pub(super) fn deliver(picks: super::Picks, cold: ColdControls) -> String {
 }
 
 /// What a page outside admission does with a press before its script runs.
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub(crate) struct Report {
     kept: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     waiting: Vec<Waiting>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct Waiting {
     site: usize,
     why: &'static str,

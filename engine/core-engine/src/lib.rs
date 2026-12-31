@@ -147,6 +147,8 @@ mod later;
 mod lifecycle;
 #[cfg(any(exact_geometry_observers, feature = "intersections"))]
 mod root_margin;
+#[cfg(any(all(exact_native, exact_snap_changes), feature = "scroll-rests"))]
+mod scroll_rests;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
@@ -274,8 +276,8 @@ pub use publication::HeldLooks;
 pub use terminal_companion::VideoFacts;
 #[cfg(not(exact_core_no_std))]
 pub use terminal_companion::{
-    fit_field, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts, SnapFacts,
-    TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
+    fit_field, ActiveDescendant, DesktopCommand, FieldDecoration, FieldPreferences, ParagraphFacts,
+    SnapFacts, TerminalCompanion, TerminalNodeMeta, TerminalSurfaceSample,
 };
 #[cfg(all(feature = "desktop-audio", not(exact_core_no_std)))]
 pub use terminal_companion::{AudioEvent, AudioTrack, VideoPart};
@@ -384,6 +386,8 @@ pub struct CoreEngine<
     /// The plan as construction admitted it, with the links of the product. Open boots it.
     admitted: Admitted<DATA, SELECT>,
     session: Option<Session<DATA, SELECT>>,
+    #[cfg(exact_list_text)]
+    held_rows: Option<exact_core_plan::HeldRows>,
     /// This window's handle on the store its app shares.
     #[cfg(all(
         not(exact_core_no_std),
@@ -842,6 +846,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             plan: shared.clone(),
             admitted,
             session: None,
+            #[cfg(exact_list_text)]
+            held_rows: None,
             #[cfg(all(
                 not(exact_core_no_std),
                 any(not(exact_core_product), exact_shared_settings)

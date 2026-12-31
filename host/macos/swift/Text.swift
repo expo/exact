@@ -78,6 +78,12 @@ func measurePlainTextMac(
   }
 }
 
+@inline(__always) private func editorMetrics<T>(
+  _: T, _: @autoclosure () -> CTFont, _: Float, _: CGFloat
+)
+  -> ExactSceneMetrics?
+{ nil }
+
 @inline(__always) private func verticalMetrics<T>(
   _: T, _: NSAttributedString, _: @autoclosure () -> CTFont, _: CGFloat?, _: Float
 ) -> ExactSceneMetrics? { nil }
@@ -148,6 +154,11 @@ func measureStyledTextMac(
         return
       }
       let width = fittingWidth(offer, label, p.wrap, &breaks)
+      if p.field >= 2, fixedLine(lineHeight) == nil,
+        let metrics = editorMetrics(label, font as CTFont, width, lineRoom(lineHeight))
+      {
+        return answer(withFieldBorder(metrics, p, font), width)
+      }
       let measured = measureMacLabel(
         text, label, font: font, spacing: run.style.spacing,
         width: CGFloat(width), clamp: clamp, lineHeight: lineHeight,
@@ -670,6 +681,7 @@ struct MacLabelText: Hashable {
 struct MacLabel: Hashable {
   // Synthesized equality compares inexpensive style fields before the text and runs.
   let alignment: NSTextAlignment
+  let direction: NSWritingDirection
   let decoration: UInt32
   let spacing: Float
   let lineHeight: CGFloat?
@@ -731,6 +743,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   private var lightInk: UInt32 = 0, darkInk: UInt32 = 0
   private var hasAuthoredInk = false, paintedBox = false
   var axHidden = false
+  var painted = MacPaintedSelection()
 
   // Only a painted label retains a scene paint row. A color or edge
   // change can reuse the glyphs while the label stays a painted box.
@@ -746,6 +759,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     clearMacCollection()
     let reader = MacParagraph.reader(self)
     reader?.removeFromSuperview()
+    withdrawSelection()
     bindMacNumber(self, 0)
     backgroundTransition.reset()
     axHidden = false
@@ -765,9 +779,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
-    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, keepsEnd: Bool = false, tightening: Bool? = nil,
-    whitespace: UInt32,
+    alignment: NSTextAlignment, direction: NSWritingDirection = .natural, decoration: UInt32,
+    spacing: Float, lineHeight: CGFloat?, clamp: Int, ellipsis: Bool, keepsEnd: Bool = false,
+    tightening: Bool? = nil, whitespace: UInt32,
     paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets(),
     smoothing: MacSmoothing = MacSmoothing(), lineInk: TextLineInk = TextLineInk(),
@@ -776,8 +790,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
     let next = MacLabel(
-      alignment: alignment, decoration: decoration, spacing: spacing, lineHeight: lineHeight,
-      clamp: effectiveClamp,
+      alignment: alignment, direction: direction, decoration: decoration, spacing: spacing,
+      lineHeight: lineHeight, clamp: effectiveClamp,
       clips: !macWhitespaceWraps(whitespace) && !(ellipsis && effectiveClamp == 1),
       ellipsis: ellipsis, keepsEnd: keepsEnd, tightening: tightening,
       inset: CGPoint(x: insets.left, y: insets.top),
@@ -825,7 +839,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       (style.minimumLineHeight, style.maximumLineHeight) = (leading.line, leading.line)
       style.lineSpacing = leading.spacing
     }
-    style.alignment = label.alignment
+    (style.alignment, style.baseWritingDirection) = (label.alignment, label.direction)
     if label.ellipsis {
       style.allowsDefaultTighteningForTruncation =
         label.tightening ?? (label.spacing == 0 && !hasSpacedRun(label.runs))
@@ -851,6 +865,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if let pill = atomHit(self, point) { return pill }
     if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else {
+      if takesSelection(point) { return self }
       return appContextTextHit(self, point) || hoverHit(self, point) ? self : padHit(point)
     }
     let hit = super.hitTest(point)
@@ -898,7 +913,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let ink =
         macSelectionColour(self, lightInk, darkInk)
         ?? (hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing))
-      if trimInk != nil || reader != nil || waitsForAtoms(label.runs) {
+      if trimInk != nil || reader != nil || paintsSelection || waitsForAtoms(label.runs) {
         return self.drawText(label, ink, scale, space)
       }
       return appRowImage(
@@ -955,12 +970,23 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
           > Double(label.contentRect(bounds).width))
   }
 
+  private func isPlain(_ label: MacLabel) -> Bool {
+    boxPaint == nil && label.decoration == 0 && label.runs.joined == nil
+      && label.text.utf8.allSatisfy { (32...126).contains($0) }
+  }
+
+  /// The only line of a text that is drawn without a frame, and its baseline.
+  func singleLine(_ label: MacLabel, _ ink: CGColor, ascii: Bool? = nil) -> (CTLine, CGPoint)? {
+    trimInk == nil ? singleLineFit(label, ink, ascii: ascii ?? isPlain(label)) : nil
+  }
+
   // Avoid shaping a long clamped paragraph just to discover that it wraps.
   private func singleLineFit(_ label: MacLabel, _ ink: CGColor, ascii: Bool) -> (
     CTLine, CGPoint
   )? {
     guard macosHasScroll || macosHasTypography, label.runs.joined == nil,
       label.lineHeight == nil, label.decoration == 0,
+      label.direction == .natural || ascii && label.direction == .leftToRight,
       label.text.utf8.count <= 256, ascii || !macNeedsTextFrame(label.text)
     else { return nil }
     let attrs: CFDictionary =
@@ -1001,7 +1027,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let rect = label.contentRect(bounds)
       guard !rect.isEmpty else { return nil }
       func bitmap(_ right: CGFloat) -> CGContext? {
-        let ctx = textBitmap(right, scale, colorSpace)
+        let ctx = textBitmap(paintsSelection ? bounds.width : right, scale, colorSpace)
         label.smoothing.apply(to: ctx)
         if label.insetSize != .zero {
           // Core Text gives us the entire unwrapped line. The bitmap counts up from the bottom.
@@ -1019,15 +1045,14 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         drawColumns(label, makeAttributed(label, ink), area, ctx)
         return ctx.makeImage()
       }
-      let ascii =
-        boxPaint == nil && label.decoration == 0 && label.runs.joined == nil
-        && label.text.utf8.allSatisfy { (32...126).contains($0) }
-      if trimInk == nil, let (line, origin) = singleLineFit(label, ink, ascii: ascii) {
+      let ascii = isPlain(label)
+      if let (line, origin) = singleLine(label, ink, ascii: ascii) {
         let right = ascii && origin.x == 0 ? CTLineGetImageBounds(line, nil).maxX : bounds.width
         guard let ctx = bitmap(right) else { return nil }
         (ctx.textMatrix, ctx.textPosition) = (
           .identity, CGPoint(x: origin.x, y: bounds.height - origin.y)
         )
+        fillSelection(in: ctx)
         CTLineDraw(line, ctx)
         return ctx.makeImage()
       }
@@ -1050,6 +1075,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
           in: ctx)
         if MacParagraph.reader(self) != nil { return ctx.makeImage() }
       }
+      fillSelection(in: ctx)
       ctx.textMatrix = .identity
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)
@@ -1080,6 +1106,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       attributedString: text.attributedSubstring(
         from: NSRange(location: start, length: end - start)))
     let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = label.direction
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
       (label.alignment, .byTruncatingTail, label.tightens)
     // AppKit positions the baseline using every font before the first
@@ -1123,6 +1150,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       return
     }
     let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = label.direction
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
       (
         label.alignment, label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail,

@@ -583,7 +583,7 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
                 "{view}"
             );
             assert_eq!(
-                links.contains("class MacSelectionGroup"),
+                links.contains("class MacGroupReader"),
                 view.starts_with("row "),
                 "{view}"
             );
@@ -1479,5 +1479,21 @@ fn only_named_surfaces_and_drawings_link_system_colours() {
             (selection.system_backgrounds, selection.vector_colours),
             (panel, drawing)
         );
+    }
+}
+
+#[test]
+fn combobox_links_the_reader_only_for_a_combobox() {
+    let config = MacosAppConfig::defaults_for("Fruit");
+    for (attr, linked) in [("", false), (r#"role="combobox""#, true)] {
+        let source = format!("component App:\n  view:\n    input aria-label=\"Fruit\" {attr}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (selection, args) =
+            exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, swift) = emit_links(&selection);
+        let compiled = args.iter().any(|s| s.contains("exact_mac_combobox"));
+        assert_eq!(compiled, linked);
+        assert_eq!(header.contains("exact_snapshot_combo_reference"), linked);
+        assert_eq!(swift.contains("exact_snapshot_combo_reference"), linked);
     }
 }

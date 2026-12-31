@@ -32,13 +32,15 @@ pub(super) enum Members {
     Pane,
     /// A node with an `id`, which a command can name.
     Named,
+    /// A node with a `testId`.
+    Tested,
 }
 
 #[derive(Clone, Default)]
 struct Dir {
     pages: [Option<Handle<Page>>; SET_PAGES],
     /// In the root, which is the directory of the directed slots, those of the other sets.
-    others: [Option<Handle<Dir>>; 2],
+    others: [Option<Handle<Dir>>; 3],
 }
 
 fn place(slot: u32) -> (usize, usize) {
@@ -71,6 +73,7 @@ impl NodeSets {
             Members::Directed => Some(read(root)),
             Members::Pane => Some(root.others[0].as_ref()?.read(read)),
             Members::Named => Some(root.others[1].as_ref()?.read(read)),
+            Members::Tested => Some(root.others[2].as_ref()?.read(read)),
         })
     }
 
@@ -88,6 +91,7 @@ impl NodeSets {
             }
             Members::Pane => 0,
             Members::Named => 1,
+            Members::Tested => 2,
         };
         // Take the directory out of a private root: another handle would make it look shared.
         let sole = self.root.as_ref().filter(|root| root.sole());

@@ -25,7 +25,7 @@ component Card:
 - **Properties:** `translate`, `scale`, `rotate`, `transform`, `opacity`, [`visibility`](#hide-a-panel-after-it-has-closed), `color`, `background-color`, `border-color` and each side, `-exact-tint-color`, `box-shadow`, a numeric `height`, and the SVG properties `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and `d`. Layout properties such as `width`, `margin` and `gap` are refused with `lower-attr-value`: use `-exact-layout-transition` for them.
 - **Easings:** `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `step-start`, `step-end`, `cubic-bezier()`, `steps()`, `linear()` and `-exact-spring()`.
 - A node takes at most 8 transitions, each with its own duration, easing and delay. Interrupting and reversing one follow the CSS Transitions rules.
-- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off.
+- A bound value, such as `transition=(still ? "none" : "opacity 200ms ease")`, turns a transition on and off. The keyword `none` is case-insensitive.
 - Duration and easing tokens from `app.forma` can stand in for durations and easings here and in `animation` (see [Design tokens with Forma](forma.md)).
 
 | Transition | Web | iOS | macOS | Android | Linux | Windows |
@@ -51,6 +51,7 @@ component Card:
 - [Windows](./platforms/windows.md#move-an-awning) plays a `transition` that is a literal or a choice of literals, except on a text field. `exact check windows` refuses transforms, and keyframes that move a box, on or around a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or an element with a sticky or fixed `position`. A `dialog` cannot have a transform. A transform on an outer box leaves the dialog and its contents unchanged.
 - `transform` takes a CSS list of 2D functions. For example, `transform="skewX(-3deg) scaleY(1.06)"` combines a shear with a vertical stretch. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. For a transition that works across hosts, give both ends the same functions in the same order, or use `none` at one end. For a percentage, a viewport unit or a calculation, use the `translate` property.
 - Exact splits a list of `translate()`, `rotate()` and `scale()` into individual properties if each appears at most once and in that order. It keeps the list if the box has its own `translate`, `rotate` or `scale` or a transition or animation of `transform`. The web, iOS, macOS, Android canvas boxes, Linux and Windows draw these lists at rest, in `keyframes` and in transitions.
+- On the web, iOS and macOS, a box can also [tilt during a pan](interactions.md#gestures-and-pointer-events). Use `transform="perspective(800px) rotateY(6deg)"` for a horizontal drag or `transform="perspective(800px) rotateX(6deg)"` for a vertical drag. Reverse the angle as the drag crosses the starting point. These turns work as literal choices without a `transform` transition or keyframes.
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
 - On iOS and macOS, a row directly below a box in the same container keeps its gap as the box changes `height`. On iOS the row may move to its new place at once if its own height changes too or if two boxes above it grow together. On macOS a box around them also grows with them.
@@ -106,7 +107,7 @@ On iOS and macOS, set `visibility` on a page box, an image, a whole paragraph or
 
 Keep fields, switches, checkboxes, progress bars, scrollers, dialogs, popovers, native bars and menu commands outside the box. To hide a tab or its icon on iOS, set `appearance="none"` on the `row role="tablist"` so the page draws the tabs itself.
 
-On the web, iOS, macOS, Linux and Windows, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
+On the web, iOS, macOS, Android, Linux and Windows, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
 
 ```contract
 component Drawer:
@@ -148,7 +149,7 @@ component Drawer:
           button "Settings" press=toggle
 ```
 
-On iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. It leaves the screen and the accessibility tree after 600 ms. With Reduce Motion it starts hidden.
+On Android, iOS and macOS, a tooltip can fade out once when it appears. The label keeps its place. At 600 ms it leaves the screen and the accessibility tree. With animations disabled it starts hidden.
 
 ```contract
 keyframes fadeAway:
@@ -161,7 +162,26 @@ component Repro:
       text "x" animation="fadeAway 600ms both"
 ```
 
-Use one literal animation with `from` visible, `to` hidden and `both` fill. You can omit the opacity stops. Use a positive duration and an optional delay of zero or more. Keep `visibility` off the element itself. For a panel that can open again, use the transition above.
+To combine opacity and visibility on Android, iOS and macOS, use just two stops and play one forward fade from visible to hidden with `both` fill. With `animation="fadeAway 600ms 100ms both"`, a button takes presses through 699 ms and hides at 700 ms. For a panel that can open again, use the transition above.
+
+With visibility alone you can delay a reveal, hide a label partway through and play the sequence backwards. This label stays hidden for the 250 ms delay and the first quarter of the animation. It appears just after 500 ms. The second play runs backwards.
+
+```contract
+keyframes blink:
+  from visibility="hidden"
+  25% visibility="hidden"
+  50% visibility="visible"
+  75% visibility="hidden"
+  to visibility="visible"
+component App:
+  view:
+    column:
+      text "x" animation="blink 1s linear 250ms 2 alternate both"
+```
+
+Set visibility at both ends and at every stop between them. A hidden stop hides the label at that instant. To keep it hidden for an interval, use two consecutive hidden stops.
+
+Use one literal animation with a positive duration, a nonnegative delay and a positive whole number of plays. Choose any direction or fill mode. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out` on the animation. Leave easing off individual stops. Outside the filled interval, the latest `visibility` on the box applies, including a value bound to state. Reduce Motion skips to the end.
 
 On Android, put the delay in the list for closing. Settings takes presses until the slide ends. Pressing it during the slide opens the drawer again and cancels the hide. If you turn off animations during the slide, the drawer finishes closing immediately. Keep the same slide timing in both lists. Use a keyword easing such as `ease` or `linear`.
 
@@ -177,7 +197,7 @@ component Drawer:
         button "Settings" press=toggle
 ```
 
-Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses `visibility` in keyframes.
+Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Once the panel hides, Tab can reach Menu even if it is the only button left.
 
 Keyframes can hold a popover back after it opens. This menu shows 300 ms after the press, on the web and on Linux:
 
@@ -298,6 +318,21 @@ component Ring:
 - On iOS `d` moves between two paths with the same kinds of segments in the same order. Any other change shows at once. The handles of a curve turn on their way instead of moving in a line.
 - On iOS a shape with both dashes and `pathLength` changes its geometry at once. `exact check ios` refuses a transition of it, because the length of a dash would change in every frame.
 
+To animate a colour on iOS, put the transition on the shape that binds `fill`. This also works with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Press Turn once. After three seconds the left rectangle matches the blue one on the right. Press again to turn it back to red.
+
+```contract
+component App:
+  state blue = false
+  action turn:
+    blue = !blue
+  view:
+    column padding=24 gap=16:
+      svg width=300 height=100 viewBox="0 0 300 100":
+        rect width=140 height=100 fill=(blue ? "#0000ff" : "#ff0000") transition="fill 3s linear"
+        rect x=160 width=140 height=100 fill="#0000ff"
+      button "Turn" press=turn
+```
+
 `pathLength` states how long the outline is in the unit of its dashes. With a length of 1, one dash of 1 covers any outline, also one that comes from data, and the offset says how much of it is still missing. This line is drawn up to `progress` on iOS, macOS, Android, Linux and Windows:
 
 ```contract
@@ -386,11 +421,12 @@ component App:
 - On Android, `rotate` and `scale` keyframes share the list's `transform-origin` when the box has a list at rest or in every choice of `animation`. You can also animate `translate` on that box. A choice of `"none"` supplies no list, and neither does a `transform` that Exact splits into individual properties. Without a list to carry the origin, use `transform-origin` for `scale` alone. Put `rotate` or `translate` keyframes and `translate` transitions on a surrounding box.
 - On iOS, `animation="spinStep 900ms steps(9) infinite"` with `from rotate=0` and `to rotate=360` holds each angle for 100 ms. It starts at 0°, jumps to 40° at 100 ms and starts over at 900 ms. The default is `jump-end` (`end`). Use `jump-start` (`start`) for a jump at the beginning, `jump-both` for both ends or `jump-none` for neither. Native keyframes take 1 to 1,024 steps, with at least 2 for `jump-none`.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host. On iOS, Android and the web, give each row [a start time](#start-with-a-sound) instead.
-- Android plays `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
+- Android plays `opacity`, `visibility`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. Use [visibility stops](#hide-a-panel-after-it-has-closed) on a box around an SVG drawing to hide the whole drawing. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
+- iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed) in one fade from visible to hidden with `both` fill. Those keyframes cannot set any other property.
 - macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
 - Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
-- Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property and an `animation` on a text field.
+- Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property, `opacity` keyframes on an `iframe` and an `animation` on a text field.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
@@ -419,7 +455,7 @@ Write a duration, such as `1s`, even though the scroll position sets the pace. W
 
 ### Start with a sound
 
-On iOS, macOS, Android and the web, `-exact-animation-start-time` starts the animations of an element at a time of `performanceNow()`, in milliseconds. In this take, each note reaches the line in the middle at its own time:
+`-exact-animation-start-time` starts the animations of an element at a time of `performanceNow()`, in milliseconds. Each note in this example reaches the line at its own time.
 
 ```contract
 type Note = { atMs: number, name: string }
@@ -450,13 +486,13 @@ A note is halfway through its two seconds when it reaches the line, so its anima
 
 - A start in the past begins part way through. A note that mounts late, such as a row that scrolls into view, is where it would have been.
 - A start in the future waits. Until then the note shows its first keyframe with a fill of `both` or `backwards`, and its own style otherwise.
-- A new start plays the animations again from there. With `none`, they start when the element appears. Clearing a start lets a running animation continue. An `animation-delay` counts from the start. Before a start in the future, a negative delay already moves the note on iOS, macOS and Android, and on the web the note waits for its start.
+- A new start plays the animations again from there. With `none`, they start when the element appears. Clearing a start lets a running animation continue. An `animation-delay` counts from the start. Before a start in the future, a negative delay already moves the note on the native hosts, and on the web the note waits for its start.
 - With `animation-play-state="paused"`, a note holds the position it had when it paused or first appeared. It catches up with the clock when it resumes.
 - Loops with the same start stay in step, whenever they appear.
-- The clock of `playSound(at=)` is the same one. For a backing track from the audio module, [convert its start](../../@main/modules/AUTHORING.md#schedule-short-sounds) first. In the keyboard drill, save `takeAt = some(start + shift)` in the `some(start)` arm of `match p.startClockMs` and use `match takeAt` in the view above. On Android, iOS and macOS, measure the shift again on resume because the session clock includes sleep and the audio clock does not.
-- The browser, Core Animation or the Android canvas moves the note. The app needs no frame task.
-- With Reduce Motion on iOS or macOS, or Remove animations on Android, a finite animation finishes at once. On the web, turn it off as [`Progress`](#follow-one-scroller-or-one-element) does.
-- Linux and Windows refuse it. On those hosts, put the element under an `if` that becomes true when its animation should start.
+- On the web, iOS, macOS and Android, `playSound(at=)` uses the same clock. Linux and Windows support the animation start but do not play declared sounds. For a backing track from the audio module, [convert its start](../../@main/modules/AUTHORING.md#schedule-short-sounds) first. In the keyboard drill, save `takeAt = some(start + shift)` in the `some(start)` arm of `match p.startClockMs` and use `match takeAt` in the view above. On Android, iOS and macOS, measure the shift again on resume because the session clock includes sleep and the audio clock does not.
+- The browser, Core Animation or the app's window moves the note. The app needs no frame task. A frame that comes late shows the note where it is by then.
+- With Reduce Motion on iOS or macOS, Remove animations on Android, or animations turned off on Linux or Windows, a finite animation finishes at once. On the web, turn it off as [`Progress`](#follow-one-scroller-or-one-element) does.
+- On Linux, a window without a motion player, such as a game window, refuses both `animation` and `-exact-animation-start-time`.
 
 ### Follow one scroller or one element
 
@@ -711,9 +747,9 @@ component App:
               text p.title padding=16
 ```
 
-| Attribute | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| `sharedElement` | While pages slide | Between screens and for labels and photos on one screen | Labels and photos on one screen | Yes | Refused |
+| Attribute | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sharedElement` | While pages slide | Between screens and for labels and photos on one screen | Labels and photos on one screen | Yes | Refused | Refused |
 
 - On macOS [photos](#open-a-photo-over-its-grid) and [labels](#move-a-label-between-two-layouts) move with a layout transition. For other elements, `exact check` warns and the element appears in its new place at once.
 - iOS moves an element between a screen and the one beneath it in the same stack, for as long as the screen slides. Cancelling a Back swipe returns the element to its place. A sheet never pairs with the screen that presents it. Two screens in the same sheet can pair. If either element has a transform, it stays on its own screen.
@@ -952,7 +988,7 @@ For the web, put video, canvas, embedded frames and custom views outside the dep
 
 ### Bring an element back during its exit
 
-On macOS and the web, press Toggle twice within two seconds. If Tooltip has faded to half opacity, it takes one second to fade back to full opacity. Only one copy shows.
+On iOS, macOS and the web, press Toggle twice within two seconds. If Tooltip has faded to half opacity, it takes one second to fade back to full opacity. Only one copy shows.
 
 ```contract
 keyframes leave:
@@ -969,9 +1005,15 @@ component App:
         text "Tooltip" -exact-exit-animation="leave 2s linear both"
 ```
 
-On macOS, keep the parent mounted and keep `-exact-exit-animation` on the returning element. For a fade, leave opacity out of the entrance. If you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example. An entrance that sets opacity starts at its own first frame. Transforms also keep their authored start.
+On iOS and macOS, keep the parent mounted and keep `-exact-exit-animation` on the returning element.
 
-On the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way.
+On iOS, try `to opacity=0 translate="100px 0"` in `leave`. Press Toggle again after 800 ms. Tooltip has moved 40 pixels and reached 60% opacity. It slides and fades back from there over 800 ms. Use the individual `translate`, `scale` and `rotate` properties for transforms. A row in a `for` loop picks up its own exit when it returns with the same key.
+
+For a fade on macOS, leave opacity out of the entrance. An entrance that sets opacity starts at its own first frame. Transforms also keep their authored start.
+
+On iOS and macOS, if you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example.
+
+On iOS and the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way. On iOS, try `animation="appear 300ms linear 100ms"`. The returning hint holds its opacity for the 100 ms delay, then fades in over 300 ms. The slide has no first frame during the delay, so it starts after it. Add `both` to hold that frame too.
 
 ```contract
 keyframes appear:
@@ -991,8 +1033,8 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An entrance that plays once in the normal direction picks up the current opacity, transforms and any other properties the exit animates. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
-- Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
+- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On iOS these are opacity, background color, `translate`, `scale` and `rotate`. A `transform` list and an entrance driven by a timeline start from their first keyframe there. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
+- Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame of that property during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
 - The returning element is new. State inside it, such as typed text, starts again.
 
 ### Close a dialog or a popover on the web
@@ -1155,11 +1197,11 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `pinch(min-delta=0.05)` | `pinch`, `pinchrelease` on [the web, Android, iOS and macOS](#pinch-a-grid-or-a-map) | Scale, x, y |
 | `rotate(min-deg=5)` | None yet | |
 
-On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. On the web, a gesture inside a button does not run when the button has a `gesture` of its own, so put the `long-press` on the button.
+On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. The button can also be inside an element with a `swipe` or a `pan`: a hold runs `longpress`, and a drag moves the element.
 
 On Linux, put a sequence such as `gesture="long-press(duration=0.3); pan; sequence(0, 1)"` and the `longpress` handler on a container inside the button, such as a `column`. A hold there runs `longpress` without pressing the button, and a tap still presses it. Linux refuses a `gesture` on the button itself, and a `long-press` without the `pan` and `sequence(0, 1)`.
 
-With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. That is the position its `translate` gives it: a card with `translate="40px 0px"` starts at 40 and returns to 40. On iOS, macOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe.
+With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. That is the position its `translate` gives it: a card with `translate="40px 0px"` starts at 40 and returns to 40. On iOS, macOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe. For two directions write one `swipe(both)`. The check refuses `swipe(left); swipe(right)`, because only the first would run.
 
 To let the distance follow the width of the element, write it as a percentage: with `swipe(both, knee=25%)`, it is 80 on a card 320 wide and 150 on a card 600 wide. The share is over 0% and at most 100% of the element's laid-out width with its padding and border, before any `scale`. The width at the start of the drag counts for the whole drag. `commit` stays a number. Write the percentage in the app's source: a gesture whose text arrives with data takes a number.
 
@@ -1380,11 +1422,11 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 - **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `manipulation` leaves every scroll, and `pinch-zoom` alone leaves none. A [`scroll` that zooms](interactions.md#zoom-a-photo) keeps its pinch with either value, on the `scroll` or inside it, and an enlarged photo still moves under one finger. As in browsers, the value counts up to the nearest scroller around the finger. A `list` with `refresh` inside the element can be pulled whatever the element's value is, also when the list is too short to scroll.
 - **macOS** uses `none` and the `pan-` values to choose which mouse drags reach `pan=`. A mouse drag never scrolls the page. On a `canvas`, the value decides which wheel and trackpad scrolls reach the page. Keep `pinch-zoom` separate from the individual directions.
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
-- **Windows:** refuses it.
+- **Windows** takes a literal value on an element with `pan`. As on macOS, it chooses which mouse drags reach `pan=`, and a mouse drag never scrolls the page. The canvases below take it too.
 
 On the web, iOS and Android, `pan-left`, `pan-right`, `pan-up` and `pan-down` each allow one scroll direction. The finger moves the other way. For example, `pan-left` lets the page scroll left when a finger moves right. You can combine one horizontal value and one vertical value. The direction at the start of the drag decides who keeps it, even if the finger turns back. Right-to-left text leaves the directions unchanged.
 
-This row takes a drag to the left and leaves a drag to the right to the pager around it. A vertical drag can scroll the feed. On macOS the row also takes a mouse drag to the left.
+This row takes a drag to the left and leaves a drag to the right to the pager around it. A vertical drag can scroll the feed. On macOS and Windows the row also takes a mouse drag to the left.
 
 ```contract
 component App:

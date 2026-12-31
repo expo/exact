@@ -125,10 +125,6 @@ impl Open {
             back,
             forward,
         } = self.tale.last.borrow().clone();
-        #[cfg(feature = "copy-text")]
-        let press = (event == Navigate).then(|| engine.targets.copies.lock().unwrap().interval());
-        #[cfg(not(feature = "copy-text"))]
-        let press = None;
         let (error, message) = why;
         let told = Told {
             event,
@@ -141,6 +137,10 @@ impl Open {
             error,
             message,
         };
+        #[cfg(feature = "copy-text")]
+        let press = (told.pressed()).then(|| engine.targets.copies.lock().unwrap().interval());
+        #[cfg(not(feature = "copy-text"))]
+        let press = None;
         if let Some(message) = engine.targets.told(document, press, told) {
             let _ = engine.tx.try_send(message);
         }
@@ -161,15 +161,56 @@ impl Open {
         }
     }
 
-    /// A link or submission that the window has already refused.
-    pub(super) unsafe fn presses(&self, uri: String, forms: Option<Forms>) {
-        let Some(forms) = forms else { return };
-        if uri.starts_with("https://") || uri.starts_with("http://") {
-            self.tell(
-                Navigate,
-                forms.sent(&uri).unwrap_or(uri),
-                Default::default(),
-            );
+    /// A step that the document cannot take. Only a press can open a new window.
+    pub(super) unsafe fn attempted(&self, uri: String, forms: Option<Forms>, pressed: bool) {
+        if let Some(to) = forms.and_then(|f| f.navigation(uri, pressed, self.asks())) {
+            self.tell(Navigate, to, Default::default());
+        }
+    }
+
+    pub(super) fn asks(&self) -> bool {
+        self.shown.borrow().asks
+    }
+
+    /// The `navigationType` of a step that the app decides about.
+    pub(super) unsafe fn turns(
+        &self,
+        args: &ICoreWebView2NavigationStartingEventArgs,
+        to: &str,
+    ) -> Result<Option<&'static str>> {
+        let (mut pressed, mut redirected) = Default::default();
+        args.IsUserInitiated(&mut pressed)?;
+        args.IsRedirected(&mut redirected)?;
+        // An older runtime does not say what kind it is. The app then decides about a reload too.
+        let mut kind = COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+        if let Ok(args) = args.cast::<ICoreWebView2NavigationStartingEventArgs3>() {
+            args.NavigationKind(&mut kind)?;
+        }
+        let place = self.view().is_some_and(|(_, view)| within(&view, to));
+        let app = self.tale.ours.get().then(|| self.address.borrow().clone());
+        let app = app.map(|named| {
+            named.unwrap_or_else(|| match &self.shown.borrow().content {
+                Content::Web(first) => first.to_string(),
+                _ => String::new(),
+            })
+        });
+        let start = Start {
+            to,
+            app: app.as_deref(),
+            stays: place || kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT,
+            redirected: redirected.as_bool(),
+            pressed: pressed.as_bool(),
+        };
+        if start.ours() {
+            self.tale.ours.set(false);
+        }
+        Ok(start.asks())
+    }
+
+    /// The page stays, and the app gets the address. One without a server has nothing to tell.
+    pub(super) unsafe fn decides(&self, kind: &str, to: &str) {
+        if to.starts_with("https://") || to.starts_with("http://") {
+            self.tell(Navigate, format!("{kind}\n{to}"), Default::default());
         }
     }
 
@@ -193,7 +234,8 @@ impl Open {
         let step = kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD;
         self.tale.step.set(step);
         // WebView2 counts what the app asks for as a person's wish too.
-        if again.as_bool() || self.tale.ours.take() {
+        // An app that decides has heard of each step of the page before it starts.
+        if again.as_bool() || self.asks() || self.tale.ours.take() {
             return Ok(());
         }
         if pressed.as_bool() && goes && !place {

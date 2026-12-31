@@ -4,8 +4,8 @@
 //! tree, the boot record, the origin's requests and the app's log.
 //!
 //! Sequence 2 replaces the embedded release and survives a forged signature and a
-//! signed rollback. When sequence 3 fails to decode, that same launch must show
-//! sequence 2 and refuse another offer of sequence 3 without fetching its bytes.
+//! signed rollback. A plan that fails to decode stays out of the active slot.
+//! A second offer must fail without fetching its bytes.
 //! The bundle and link map checks keep delivery out of plain Hello.
 #[allow(dead_code)]
 #[path = "account_origin/link.rs"]
@@ -522,6 +522,13 @@ impl Journey {
         written.duration_since(since).unwrap().as_millis()
     }
 
+    fn refused(&self, count: u64, active: Option<u64>) {
+        let record = self.until("update quarantined", 30, |r| {
+            r["q"] == count || sequence(&r["a"]) != active
+        });
+        assert_eq!(sequence(&record["a"]), active, "{record}");
+    }
+
     /// Waits until the boot record satisfies `holds`, or panics with the record.
     fn until(&self, what: &str, seconds: u64, holds: impl Fn(&Value) -> bool) -> Value {
         let until = Instant::now() + Duration::from_secs(seconds);
@@ -601,7 +608,7 @@ fn blessed(record: &Value) -> bool {
 const SEED: &str = "EXACT_DELIVERY_SIMULATOR_SEED";
 
 /// The store's refusal of a release in its quarantine, as the host logs it.
-const QUARANTINED: &str = "release was quarantined";
+const QUARANTINED: &str = "incompatible release quarantined before activation";
 
 /// A copy of `app` whose bundled `delivery.json` names an origin nobody serves, so no launch
 /// finds an update: as if the host never checked after first pixel.
@@ -629,7 +636,7 @@ fn dead_origin(app: Product, dir: &Path) -> Product {
 }
 
 /// A dead origin prevents the embedded release from checking for updates.
-/// A valid sequence 3 runs in place of the expected fallback.
+/// A valid sequence 3 takes the active slot.
 #[test]
 #[ignore = "runs the Simulator journey once per seed; the hourly row runs it"]
 fn seeded_simulator_journeys_are_refused() {
@@ -639,7 +646,7 @@ fn seeded_simulator_journeys_are_refused() {
             "dead-origin",
             "the embedded release checks for an update after first pixel",
         ),
-        ("valid-plan", "the first launch recovers sequence 2"),
+        ("valid-plan", "sequence 3 must never be selected"),
     ] {
         let out = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -878,25 +885,26 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     assert_eq!(sequence(&journey.record()["a"]), Some(2));
     journey.stop(&third);
 
-    eprintln!("5. sequence 3 is staged and activated");
     origin.serve(v3.json());
     let fourth = journey.launch();
     assert_eq!(fourth.texts(), ["Hello sequence 2"], "{}", fourth.tree);
-    journey.until("sequence 3 activated", 30, |r| sequence(&r["a"]) == Some(3));
-    let activated = journey.written_ms(origin.checked_at());
-    eprintln!("reading: sequence 3 fetched, staged and activated in {activated} ms");
+    let record = journey.until("sequence 3 checked", 30, |r| {
+        r["q"] == 1 || sequence(&r["a"]) == Some(3)
+    });
+    assert_eq!(
+        sequence(&record["a"]),
+        Some(2),
+        "sequence 3 must never be selected"
+    );
     journey.stop(&fourth);
 
-    eprintln!("6. the first launch recovers sequence 2 and refuses sequence 3 on its next check");
-    // Sequence 3 stays on offer, so the recovered launch's check offers it again.
     origin.serve(v3.json());
     let recovered = journey.launch();
     assert_eq!(
         recovered.texts(),
         ["Hello sequence 2"],
-        "the first launch recovers sequence 2, refusal {:?}, tree {}",
-        recovered.refusal(),
-        recovered.tree
+        "{}",
+        recovered.refusal()
     );
     let record = journey.until("sequence 2 blessed again", 45, |r| {
         sequence(&r["a"]) == Some(2) && blessed(r)
@@ -913,7 +921,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
         entry,
         json!({
             "release": {"sequence": 3, "manifest_sha256": v3.manifest_sha},
-            "reason": "session-creation",
+            "reason": "incompatible",
         }),
         "the quarantine names sequence 3's release"
     );
@@ -980,8 +988,24 @@ component App:
     let forged = keys
         .release(3, base + 30, &plan("Forged"))
         .forged(&keys, 3, base + 30);
-    let broken = keys.release(5, base + 50, b"a plan that does not decode");
-    let origin = Origin::start(BTreeMap::from([release.blob.clone(), broken.blob.clone()]));
+    let bad = screen("Unsupported").replace("padding=32", r#"padding-top="calc(33.333% + 8px)""#);
+    fs::write(&source, bad).unwrap();
+    let broken = keys.release(
+        5,
+        base + 50,
+        &contract::compile_path(&source).unwrap().encode(),
+    );
+    fs::write(&source, screen("Corrected")).unwrap();
+    let corrected = keys.release(
+        6,
+        base + 60,
+        &contract::compile_path(&source).unwrap().encode(),
+    );
+    let origin = Origin::start(BTreeMap::from([
+        release.blob.clone(),
+        broken.blob.clone(),
+        corrected.blob.clone(),
+    ]));
     write_bootstrap(
         dir.path(),
         &keys.root(base),
@@ -990,7 +1014,7 @@ component App:
     );
     fs::write(&source, screen("Embedded")).unwrap();
     let app = build::build_app_core_from(OPTIONS, "scene-admission", &source).unwrap();
-    let device = Simulator::fresh_named("d2b-delivery-refusal-rest").unwrap();
+    let device = Simulator::fresh_named("delivery-scene-admission").unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
         device,
@@ -1069,22 +1093,40 @@ component App:
         failed.iter().any(|t| t == "Refused incompatible 4"),
         "{failed:?}"
     );
-    origin.serve(broken.json());
+    for tap in [3, 4] {
+        origin.serve(broken.json());
+        next.press();
+        let refused = next.screen(&format!("Check failed after {tap}"));
+        assert!(
+            refused.iter().any(|t| t == "Refused incompatible 5"),
+            "{refused:?}"
+        );
+        assert!(refused.iter().any(|t| t == "Successor"));
+        assert_eq!(sequence(&journey.record()["a"]), Some(2));
+        assert_eq!(journey.record()["q"], 1);
+        if tap == 3 {
+            let log = journey.logged(&next, "refused the update");
+            eprintln!("{log}");
+            assert!(
+                log.contains("ScrollView element 0, padding-top at offset"),
+                "{log}"
+            );
+        } else {
+            assert_eq!(origin.requests(), ["/metadata.json"]);
+        }
+    }
+    origin.serve(corrected.json());
     next.press();
-    let cleared = next.screen("Check selected after 3");
+    let cleared = next.screen("Check selected after 5");
     assert!(
         !cleared.iter().any(|t| t.starts_with("Refused ")),
         "{cleared:?}"
     );
     journey.stop(&next);
-
-    // Observe recovery before the next automatic check can replace the refusal.
-    let pending = origin.metadata.lock().unwrap();
-    let recovered = journey.launch();
-    let running = recovered.screen("Check checking after 0");
-    assert!(running.iter().any(|t| t == "Refused boot 5"), "{running:?}");
-    drop(pending);
-    journey.stop(&recovered);
+    origin.serve(Vec::new());
+    let updated = journey.launch();
+    updated.screen("Corrected");
+    journey.stop(&updated);
 }
 
 #[test]
@@ -1140,7 +1182,7 @@ fn fixed_select_refuses_an_update_that_mounts_options() {
         "{}",
         first.tree
     );
-    journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.refused(1, None);
     journey.stop(&first);
     origin.serve(Vec::new());
     let second = journey.launch();
@@ -1340,7 +1382,11 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
         origin.serve(release.json());
         let first = journey.launch();
         first.screen("Embedded");
-        journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+        if any {
+            journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+        } else {
+            journey.refused(1, None);
+        }
         journey.stop(&first);
         origin.serve(Vec::new());
         let second = journey.launch();
@@ -1362,18 +1408,12 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
             origin.serve(release.json());
             let running = journey.launch();
             running.screen("4.2 MB 1 hr 1 min");
-            journey.until("the next sequence activated", 30, |r| {
-                sequence(&r["a"]) == Some(*next)
-            });
-            journey.stop(&running);
-            origin.serve(Vec::new());
-            let kept = journey.launch();
-            kept.screen("4.2 MB 1 hr 1 min");
-            let refusal = journey.logged(&kept, "refused the update");
+            journey.refused(*next - 2, Some(2));
+            let refusal = journey.logged(&running, "refused the update");
             eprintln!("{refusal}");
             assert!(refusal.contains(kind), "{refusal}");
             assert_eq!(sequence(&journey.record()["a"]), Some(2));
-            journey.stop(&kept);
+            journey.stop(&running);
         }
     }
 }

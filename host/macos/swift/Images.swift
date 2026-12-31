@@ -9,13 +9,14 @@ import UniformTypeIdentifiers
 // Each loader owns one session. Its delegate limits encoded bytes before decode (LLP 1240.003).
 final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   private let lock = NSLock()
-  typealias Completion = (Data?, HTTPURLResponse?, Error?) -> Void
+  typealias Completion = (Data?, HTTPURLResponse?, Error?, Bool) -> Void
 
   private struct Transfer {
     let done: Completion
     var data = Data()
     var response: HTTPURLResponse?
     var refusal: Error?
+    var hops = 0
   }
   private var transfers: [Int: Transfer] = [:]
 
@@ -28,11 +29,18 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
-    lock.withLock {
-      transfers[task.taskIdentifier]?.refusal = NSError(
-        domain: "redirect-admission: image redirect refused", code: response.statusCode)
+    let next = lock.withLock { () -> URLRequest? in
+      guard var transfer = transfers[task.taskIdentifier] else { return nil }
+      defer { transfers[task.taskIdentifier] = transfer }
+      transfer.hops += 1
+      let next = ImagePixels.redirect(request, hop: transfer.hops)
+      if next == nil {
+        transfer.refusal = NSError(
+          domain: "redirect-admission: image redirect refused", code: response.statusCode)
+      }
+      return next
     }
-    completionHandler(nil)
+    completionHandler(next)
   }
 
   func urlSession(
@@ -72,7 +80,8 @@ final class MacImageSessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
     }
     guard let transfer else { return }
     let failure = transfer.refusal ?? error
-    transfer.done(failure == nil ? transfer.data : nil, transfer.response, failure)
+    transfer.done(
+      failure == nil ? transfer.data : nil, transfer.response, failure, transfer.hops > 0)
   }
 }
 
@@ -612,15 +621,17 @@ final class MacImageLoader {
       req.setValue(
         "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8", forHTTPHeaderField: "Accept")
       let task = self.remoteSession().dataTask(with: req)
-      self.delegate.register(task) { [weak self, weak flight] data, resp, err in
+      self.delegate.register(task) { [weak self, weak flight] data, resp, err, redirected in
         guard let self, let flight else { return }
         let code = resp?.statusCode ?? 0
         if err == nil, let data, !data.isEmpty, (200..<300).contains(code) {
           // Defer EXIC disk persistence until decoding succeeds so corrupt HTTP 200 bytes
           // can never poison `ImageDiskCache` across relaunches (`LLP 1240.003`, `Wave 6b Bug #1`).
+          // The first address can lead to another picture next time (LLP 1240.003 D1).
           let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-          if let meta = Self.parseDiskMeta(
-            url: url.absoluteString, response: resp, nowWallMs: nowMs)
+          if !redirected,
+            let meta = Self.parseDiskMeta(
+              url: url.absoluteString, response: resp, nowWallMs: nowMs)
           {
             flight.lock.withLock { (flight.pendingMeta, flight.diskFile) = (meta, file) }
           }
@@ -971,7 +982,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     generation: UInt32 = 0, label: String, symbolPointSize: CGFloat? = nil,
     symbolWeight: NSFont.Weight = .regular, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,
     replace: Bool = false,
-    hintSize: CGSize = .zero, scale: CGFloat, loader: MacImageLoader,
+    hintSize: CGSize = .zero, scale: CGFloat, held: MacLoadedImage? = nil, loader: MacImageLoader,
     onNatural: ((CGSize?) -> Void)?
   ) {
     (self.onNatural, self.tintColor, symbolAppearance) = (
@@ -1011,7 +1022,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
         source, tint: tint, hintSize: hintSize, symbolKey: symbolValue | symbolScale << 30,
         replace: replace)
     }
-    if !changed { displayImage(natural) }
+    if !changed { displayImage(natural) } else if let held { show(held, fit: 4) }
     // The scene configures a recycled view before placing its new frame.
     sizeRaster(
       CGSize(
@@ -1059,10 +1070,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       switch result {
       case .success(let loaded):
         pictureArrived(self)
-        self.vectorFit = loaded.vector ? target.fit : nil
-        self.original = loaded.original
-        self.currentImage = loaded.cgImage
-        self.displayImage(loaded.natural)
+        self.show(loaded, fit: target.fit)
         // Collapse intervening resizes into at most one follow-up request.
         if self.incarnation == expected && self.rasterTarget != target { self.loadRaster() }
       case .failure:
@@ -1085,6 +1093,13 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       loadingRaster = false
       if currentImage == nil { onNatural?(nil) }
     }
+  }
+
+  private func show(_ loaded: MacLoadedImage, fit: UInt32) {
+    vectorFit = loaded.vector ? fit : nil
+    original = loaded.original
+    currentImage = loaded.cgImage
+    displayImage(loaded.natural)
   }
 
   private func updateDisplayScale() {

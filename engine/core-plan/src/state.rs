@@ -21,11 +21,13 @@ use support::Field;
 
 mod append;
 mod event_facts;
-pub use event_facts::{with_facts, CAPS_LOCK, NUM_LOCK};
+pub use event_facts::{with_facts, CAPS_LOCK, NUM_LOCK, POINTER_SCROLL_LOCK};
 mod host_reads;
 mod image;
 mod list;
 use list::forest::Payload;
+#[cfg(exact_list_text)]
+pub use list::{HeldRows, RowText};
 pub use list::{ListName, WindowFeedback};
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};

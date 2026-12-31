@@ -6,8 +6,8 @@ use crate::app_files::AppFiles;
 use crate::event_streams::socket::{Route, GOODBYE};
 use crate::worker::Worker;
 use crate::{Calls, Host, Http};
-use exact_core_engine::{Capability, CoreEngine};
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
+use exact_core_engine::Capability;
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply, Verdict};
 use exact_js_ibex::actor::{http::FetchReply, sockets::SocketEvent, ActorRead, ActorTicket};
 use exact_js_ibex::IbexAppCarrier;
 use exact_plan::{Plan, Value};
@@ -19,15 +19,66 @@ use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Weak};
 
+mod owner;
 mod secrets;
 mod work;
+pub(crate) use owner::Owner;
 pub use secrets::Kept;
 
-/// The calls of a window whose app.ts keeps a client. The sources that `dataActor` does not name
-/// run as they do without it.
-pub struct Script {
-    worker: Worker<false, Arc<AppFiles>>,
-    actor: Actor,
+/// The worker of the sources that `dataActor` does not name.
+pub type Plain = Worker<false, Arc<AppFiles>>;
+
+/// The calls of a window whose app.ts keeps a client. `rest` answers the sources that `dataActor`
+/// does not name, as it does without the client.
+pub struct Script<W = Plain> {
+    pub(crate) rest: W,
+    pub(crate) actor: Actor,
+}
+
+impl<W> std::panic::UnwindSafe for Script<W> {}
+
+/// The packages that app.ts can call, in a program that links any.
+#[cfg(feature = "services")]
+pub(crate) type Linked = Option<Arc<crate::providers::Gate>>;
+#[cfg(not(feature = "services"))]
+pub(crate) type Linked = ();
+
+/// What each interpreter of the module gets beside its transport.
+pub trait Keep:
+    Fn(IbexAppCarrier) -> Result<IbexAppCarrier, String> + Clone + Send + 'static
+{
+}
+impl<F: Fn(IbexAppCarrier) -> Result<IbexAppCarrier, String> + Clone + Send + 'static> Keep for F {}
+
+/// `secrets` serves the names that the module keeps.
+pub fn keeping(secrets: Option<Arc<dyn SecretStore>>) -> impl Keep {
+    move |app: IbexAppCarrier| match &secrets {
+        Some(store) => app.with_secret_store(store.clone()),
+        None => Ok(app),
+    }
+}
+
+/// Start the realm of `sources`, and the worker of the module's other sources.
+pub(crate) fn open<C>(
+    plan: &Plan,
+    module: Vec<u8>,
+    sources: Vec<String>,
+    files: Arc<AppFiles>,
+    keep: impl Keep,
+    network: Network,
+) -> Result<(Plain, Actor<C>), String> {
+    let linked = Linked::default();
+    let actor = Actor::open(
+        plan,
+        &module,
+        sources,
+        files.clone(),
+        keep.clone(),
+        network,
+        linked,
+    )?;
+    let worker = Worker::open_with(plan.clone(), module, None, files, keep)?;
+    Ok((worker, actor))
 }
 
 /// How the WebSockets of the client reach the network.
@@ -72,39 +123,60 @@ impl Script {
         secrets: Option<Arc<dyn SecretStore>>,
         network: Network,
     ) -> Result<Self, String> {
-        let kept = secrets.clone();
-        let actor = Actor::open(plan, &module, sources, files.clone(), kept, network)?;
-        // The module names its secrets, so each realm of it needs their store.
-        let keep = move |app: IbexAppCarrier| match secrets {
-            Some(store) => app.with_secret_store(store),
-            None => Ok(app),
-        };
-        Ok(Self {
-            worker: Worker::open_with(plan.clone(), module, None, files, keep)?,
-            actor,
-        })
+        let (rest, actor) = open(plan, module, sources, files, keeping(secrets), network)?;
+        Ok(Self { rest, actor })
     }
 }
 
-impl Calls for Script {
+impl<W: Calls> Calls for Script<W> {
     fn cancellable() -> bool {
-        true
+        W::cancellable()
     }
 
     fn cancel(&mut self, key: u64) {
-        self.worker.cancel(key);
+        self.rest.cancel(key);
+    }
+
+    #[cfg(feature = "app-code")]
+    fn call_bytes(&mut self, source: &str, args: &[u8], answer: Answer) -> Option<Answer> {
+        self.rest.call_bytes(source, args, answer)
+    }
+
+    #[cfg(feature = "app-code")]
+    fn poll(&mut self) {
+        self.rest.poll();
+    }
+
+    #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {
+        self.rest.poll_frame();
+    }
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        self.rest.has_pending_latest_streams()
+    }
+
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
+        self.rest.attach_platform_main(hook);
+    }
+
+    #[cfg(feature = "app-code")]
+    fn dev_nav_dir(&self) -> Option<&std::path::Path> {
+        self.rest.dev_nav_dir()
     }
 
     fn picked(&self, name: &str, copy: &Arc<std::fs::File>, bytes: std::ops::Range<u64>) {
-        self.worker.picked(name, copy, bytes);
+        self.rest.picked(name, copy, bytes);
     }
 
     fn revoke_files(&self) {
-        self.worker.revoke_files();
+        self.rest.revoke_files();
     }
 
     fn call(&mut self, source: &str, arguments: &[Value], answer: Answer) {
-        self.worker.call(source, arguments, answer);
+        self.rest.call(source, arguments, answer);
     }
 
     fn actor(&mut self) -> Option<&mut Actor> {
@@ -112,14 +184,29 @@ impl Calls for Script {
     }
 }
 
+/// A call of one of the actor's sources.
+pub(crate) struct Started {
+    /// The engine's ticket.
+    id: u64,
+    session: u64,
+    generation: u64,
+    source: String,
+    args: Vec<u8>,
+    /// Whether a press started it.
+    activated: bool,
+}
+
 enum Job {
     /// Start over in this scope, and answer here.
     Reset(Arc<Scope>, mpsc::Sender<Event>),
-    Call(Call<Capability>),
+    Call(Started),
     /// Ask an iterator for its next value, or end it.
     Pull(ActorTicket, bool),
     Socket(u64, SocketEvent),
     Fetched(FetchReply),
+    /// A package has answered.
+    #[cfg(feature = "services")]
+    Replied,
     /// Close the sockets, drop this and stop.
     End(mpsc::Sender<()>),
 }
@@ -134,6 +221,10 @@ enum Event {
 struct Scope {
     over: AtomicBool,
     requests: Mutex<Vec<Weak<HttpCalls<()>>>>,
+    /// The calls of packages that have yet to answer.
+    #[cfg(feature = "services")]
+    packages: Mutex<Vec<u64>>,
+    linked: Linked,
 }
 
 impl Scope {
@@ -144,6 +235,39 @@ impl Scope {
         for request in requests.drain(..).filter_map(|r| r.upgrade()) {
             request.retain(|_| false);
         }
+        drop(requests);
+        #[cfg(feature = "services")]
+        self.cancel_packages();
+    }
+
+    /// Cancel what the client has asked of packages.
+    #[cfg(feature = "services")]
+    fn cancel_packages(&self) {
+        if let Some(gate) = &self.linked {
+            let asked = std::mem::take(&mut *self.packages.lock().unwrap());
+            asked.into_iter().for_each(|package| gate.cancel(package));
+        }
+    }
+
+    /// The scope after this one.
+    fn next(&self) -> Self {
+        Self {
+            linked: self.linked.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Let `send` give the package a call, unless the scope is over. The end of the scope finds
+    /// the call, or comes first.
+    #[cfg(feature = "services")]
+    fn ask(&self, package: u64, send: &mut dyn FnMut()) -> bool {
+        let mut packages = self.packages.lock().unwrap();
+        if self.over() {
+            return false;
+        }
+        packages.push(package);
+        send();
+        true
     }
 
     fn over(&self) -> bool {
@@ -165,15 +289,16 @@ impl Scope {
 }
 
 /// A call that the window waits for.
-struct Pending {
-    cap: Capability,
+struct Pending<C> {
+    cap: C,
     reader: Option<ActorTicket>,
     /// The number of its last value.
     sequence: u64,
 }
 
-/// The window's end of the worker. Dropping it ends the client.
-pub struct Actor {
+/// The window's end of the worker. Dropping it ends the client. `C` is what the window's engine
+/// knows a call by.
+pub struct Actor<C = Capability> {
     sources: Vec<String>,
     epoch: u64,
     scope: Arc<Scope>,
@@ -181,10 +306,10 @@ pub struct Actor {
     events: mpsc::Receiver<Event>,
     /// The window's mail, whose wake follows each answer.
     mailbox: Arc<Mutex<Weak<Mailbox>>>,
-    pending: BTreeMap<u64, Pending>,
+    pending: BTreeMap<u64, Pending<C>>,
 }
 
-impl Drop for Actor {
+impl<C> Drop for Actor<C> {
     fn drop(&mut self) {
         self.scope.end();
         let (closing, closed) = mpsc::channel();
@@ -199,19 +324,21 @@ fn failed(message: &str) -> Reply {
     Reply::Called(Err(CallFailure::new(kind, message)))
 }
 
-impl Actor {
+impl<C: Clone> Actor<C> {
     /// Issue the calls of the actor's sources, and give the engine what arrived. A stream can send
-    /// faster than the page settles, so only a turn with `streams` takes what waits. Returns
+    /// faster than the page settles, so only a turn with `streams` takes what waits. With `press`
+    /// the calls can ask a package for what needs a press of the person. Returns
     /// whether the engine has something new.
-    pub(crate) fn turn<const D: bool, const E: bool, const R: bool, const S: u32>(
+    pub(crate) fn turn(
         &mut self,
-        engine: &mut CoreEngine<D, E, R, S>,
+        engine: &mut impl Owner<Capability = C>,
         mailbox: &Arc<Mailbox>,
-        calls: &mut Vec<Call<Capability>>,
+        calls: &mut Vec<Call<C>>,
+        press: bool,
         streams: bool,
     ) -> bool {
         // Another window of the app can have signed the person out.
-        let mut acted = engine.sync_auth_fence();
+        let mut acted = engine.sync();
         acted |= self.reset(engine);
         self.cancel_left(engine);
         let mut rest = Vec::new();
@@ -221,18 +348,21 @@ impl Actor {
                 continue;
             }
             acted = true;
-            let cap = call.capability.clone();
+            let cap = call.capability;
+            let mut job = engine.started(&cap, call.source, call.args);
+            job.activated = press;
+            let id = job.id;
             *self.mailbox.lock().unwrap() = Arc::downgrade(mailbox);
-            if self.jobs.send(Job::Call(call)).is_err() {
+            if self.jobs.send(Job::Call(job)).is_err() {
                 engine.deliver(&cap, failed("The dataActor worker stopped"));
                 continue;
             }
             let pending = Pending {
-                cap: cap.clone(),
+                cap,
                 reader: None,
                 sequence: 0,
             };
-            self.pending.insert(cap.ticket(), pending);
+            self.pending.insert(id, pending);
         }
         *calls = rest;
         // Each pull can bring one more at once. The wake of what comes later is still to come.
@@ -248,22 +378,19 @@ impl Actor {
         acted
     }
 
-    fn reset<const D: bool, const E: bool, const R: bool, const S: u32>(
-        &mut self,
-        engine: &mut CoreEngine<D, E, R, S>,
-    ) -> bool {
-        if self.epoch == engine.navigation_epoch() {
+    fn reset(&mut self, engine: &mut impl Owner<Capability = C>) -> bool {
+        if self.epoch == engine.epoch() {
             return false;
         }
-        self.epoch = engine.navigation_epoch();
+        self.epoch = engine.epoch();
         self.scope.end();
-        self.scope = Arc::default();
+        self.scope = Arc::new(self.scope.next());
         let (answers, events) = mpsc::channel();
         self.events = events;
         let _ = self.jobs.send(Job::Reset(self.scope.clone(), answers));
         for Pending { cap, .. } in std::mem::take(&mut self.pending).into_values() {
             // The new client answers what is still on screen. A write may have reached the server.
-            if !engine.retry_actor_read(&cap) {
+            if !engine.retry(&cap) {
                 engine.deliver(&cap, failed("[js:retired]"));
             }
         }
@@ -271,12 +398,9 @@ impl Actor {
     }
 
     /// End the iterators whose readers have left.
-    fn cancel_left<const D: bool, const E: bool, const R: bool, const S: u32>(
-        &mut self,
-        engine: &CoreEngine<D, E, R, S>,
-    ) {
+    fn cancel_left(&mut self, engine: &impl Owner<Capability = C>) {
         self.pending.retain(|_, pending| {
-            let waits = engine.accepts_reply(&pending.cap);
+            let waits = engine.accepts(&pending.cap);
             if let Some(reader) = pending.reader.take_if(|_| !waits) {
                 let _ = self.jobs.send(Job::Pull(reader, true));
             }
@@ -284,11 +408,7 @@ impl Actor {
         });
     }
 
-    fn hear<const D: bool, const E: bool, const R: bool, const S: u32>(
-        &mut self,
-        engine: &mut CoreEngine<D, E, R, S>,
-        event: Event,
-    ) {
+    fn hear(&mut self, engine: &mut impl Owner<Capability = C>, event: Event) {
         let (id, ticket, read) = match event {
             Event::Answer(id, reply) => {
                 if let Some(pending) = self.pending.remove(&id) {
@@ -310,30 +430,30 @@ impl Actor {
         let verdict = match read {
             ActorRead::Open => {
                 pending.reader = Some(ticket.clone());
-                engine.open_actor_read(cap)
+                engine.open(cap)
             }
             ActorRead::Value(bytes) => {
                 pending.sequence += 1;
                 match Value::from_bytes(&bytes) {
-                    Ok(value) => engine.publish_module_value(cap, pending.sequence, value),
+                    Ok(value) => engine.publish(cap, pending.sequence, value),
                     Err(_) => Verdict::AppRefused,
                 }
             }
             ActorRead::End => {
-                engine.finish_actor_read(cap);
+                engine.finish(cap);
                 self.pending.remove(&id);
                 return;
             }
         };
-        if verdict != Verdict::Accepted && engine.accepts_reply(cap) {
+        if verdict != Verdict::Accepted && engine.accepts(cap) {
             engine.deliver(cap, failed("Invalid dataActor iterator result"));
         }
-        let ends = verdict != Verdict::Accepted || !engine.accepts_reply(cap);
+        let ends = verdict != Verdict::Accepted || !engine.accepts(cap);
         if ends {
             self.pending.remove(&id);
         }
         // A value that resets the page is the last one of its client.
-        if self.epoch == engine.navigation_epoch() {
+        if self.epoch == engine.epoch() {
             let _ = self.jobs.send(Job::Pull(ticket, ends));
         }
     }
@@ -349,15 +469,20 @@ impl<
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
     /// Let the actor take its own calls out of `calls`.
-    pub(crate) fn run_actor(&mut self, calls: &mut Vec<Call<Capability>>, streams: bool) -> bool {
+    pub(crate) fn run_actor(
+        &mut self,
+        calls: &mut Vec<Call<Capability>>,
+        press: bool,
+        streams: bool,
+    ) -> bool {
         let Some(actor) = self.calls.actor() else {
             return false;
         };
-        let acted = actor.turn(&mut self.engine, &self.mailbox, calls, streams);
+        let acted = actor.turn(&mut self.engine, &self.mailbox, calls, press, streams);
         self.deliveries += u64::from(acted);
         acted
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

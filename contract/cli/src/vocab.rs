@@ -438,7 +438,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
         if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
-            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID or `none`.\n  On iOS, Android and Linux, only text fields send these events. On macOS, buttons and other focusable controls send them too. Windows refuses these events.");
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID or `none`.\n  On iOS, Android, Linux and Windows, only text fields send these events. On macOS, buttons and other focusable controls send them too. Windows refuses `focusin` and `focusout`.");
         }
         if name == "accessibilityfocuschange" {
             println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");
@@ -456,7 +456,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  Android and standalone iOS apps report a finger dragging a `scroll` or `list`. Each `scrolldragstart` has one `scrolldragend` on release or cancellation while the scroller stays on the page. Its action may take `ScrollDragEvent(velocityX: number, velocityY: number, targetLeft: option<number>, targetTop: option<number>, settling: bool)`. Velocity is in CSS pixels per millisecond, positive as the offset grows. The targets give the projected stop. When momentum or a snap continues, `settling` is true and `scrollend` follows at rest. If you hold the list still after moving it, `settling` is false and `scrollend` can follow immediately. Cancellation has zero velocity and `settling` false. On iOS and iPadOS, wheel pans and keyboard gestures recognized by the scroll view start on the first movement in range. Key release reports zero velocity, the current position and `settling` false. Use `scrollend` for the final position. macOS also reports both events for trackpad gestures, wheel turns, scrollbar drags and keyboard paging. It reports zero velocity and uses the release position when the destination is unknown. Programmatic scrolling sends neither event.");
         }
         if name == "scrollsnapchange" {
-            println!("  on a scroller with `scroll-snap-type`: runs once when scrolling comes to rest on another element, before `scrollend`. Its action may take `SnapEvent(snapTargetBlock: option<SnapTarget>, snapTargetInline: option<SnapTarget>)`: the vertical and the horizontal axis, `none` where the scroller does not snap. A `SnapTarget(id: string, key: option<string>)` has the element's own `id`, empty without one, and the key of the innermost `for` around it. Web, standalone iOS apps, macOS and Android");
+            println!("  on a scroller with `scroll-snap-type`: runs once when scrolling comes to rest on another element, before `scrollend`. Its action may take `SnapEvent(snapTargetBlock: option<SnapTarget>, snapTargetInline: option<SnapTarget>)`: the vertical and the horizontal axis, `none` where the scroller does not snap. A `SnapTarget(id: string, key: option<string>)` has the element's own `id`, empty without one, and the key of the innermost `for` around it. Web, standalone iOS apps, macOS, Android and Windows");
         }
         if name == "type" {
             println!("  {SEARCH_TYPE}");
@@ -730,13 +730,13 @@ const NOTIFICATIONS: &str = "On the web, Linux and Windows, and in standalone iO
 fn command_text(name: &str) -> String {
     let what = match name {
         "cancelClose" => ". On macOS, `cancelClose()` declines a quit held by `beforeunload`. Use `close()` to approve it.",
-        "blur" => "; `blur()` or `blur(id)` removes focus. Windows takes `blur()` alone",
+        "blur" => "; `blur()` or `blur(id)` removes focus. On the web, Android and Windows, `blur(id)` does nothing while another element has the focus",
         "focus" => "; `focus(id)` focuses an element. In a native app `focus()` brings the window forward",
         "selectText" => "; `selectText(id)` focuses a field and selects its text on every host except Windows",
         "setSelectionRange" => r#"; `setSelectionRange(id, start, end[, direction])` selects a range in a field. Focus the field first on iOS, Android and Windows. iOS refuses the direction. For a textarea caret on iOS and macOS, use equal offsets and replace the direction with `affinity="upstream"` or `affinity="downstream"` to choose a line at a soft wrap"#,
         "removeAllRanges" => "; `removeAllRanges()` clears the document selection on the web, macOS and Linux",
         "showModal" => "; `showModal(id)` opens a `dialog` and `close(id)` closes it",
-        "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS and macOS. `togglePopover(id)` does either. On iOS, iPadOS and macOS, show and toggle take `source=\"page\", sourceRect=DOMRect(x=20, y=32, width=64, height=18)`",
+        "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS, macOS and Windows. `togglePopover(id)` does either. On iOS, iPadOS and macOS, show and toggle take `source=\"page\", sourceRect=DOMRect(x=20, y=32, width=64, height=18)`",
         "openWindow" => "; `openWindow(location)` opens a route in a window. The app needs `routes`",
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
         "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,

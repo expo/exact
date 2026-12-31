@@ -271,6 +271,7 @@ pub struct TerminalNodeMeta {
     pub translation: Option<[f32; 2]>,
     pub scale: Option<f32>,
     pub controls: Option<String>,
+    pub active_descendant: Option<String>,
     /// The id of the hint that hover or keyboard focus opens.
     pub interest: Option<String>,
     /// The ids of the elements whose text describes this one.
@@ -363,6 +364,11 @@ pub struct PointerHandlers {
     pub keeps_touch: bool,
     /// Its `hover` action takes a `PointerEvent`.
     pub crosses: bool,
+    /// It handles `pan`, which no condition has turned off.
+    pub pan: bool,
+    /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a
+    /// `pan` stays away.
+    pub scrolls: u8,
 }
 
 #[cfg(feature = "pointer-events")]
@@ -373,6 +379,11 @@ impl PointerHandlers {
     }
 
     pub fn any(self) -> bool {
+        self.listens() || self.pan
+    }
+
+    /// Whether it handles one of the four pointer events.
+    pub fn listens(self) -> bool {
         self.down || self.moves || self.up || self.cancel
     }
 }
@@ -760,11 +771,11 @@ pub(super) fn popover(
         });
     Some(Box::new(terminal_menus::Popover {
         system_menu: menu,
+        anchored: root
+            && columns.is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
         panel: (root && !menu && !row.properties.has_role_token("tooltip")).then(|| {
             terminal_menus::Panel {
                 manual: text(columns, PropId::Popover).as_deref() == Some("manual"),
-                anchored: columns
-                    .is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
                 default_surface: carried_bool(columns, PropId::DefaultSurface),
             }
         }),
@@ -872,6 +883,7 @@ pub(super) fn carried_metadata(
         return false;
     }
     meta.controls = text(columns, PropId::AccessibilityControls);
+    meta.active_descendant = text(columns, PropId::AccessibilityActiveDescendant);
     meta.interest = text(columns, PropId::Interestfor);
     meta.described_by = text(columns, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]

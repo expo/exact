@@ -142,7 +142,8 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
     };
     const CFG: &str = "exact_apple_backdrop";
     const DEVICE: &str = "aarch64-apple-ios";
-    let named = |args: &[String]| args.iter().any(|arg| arg.contains(CFG));
+    const COLOUR: &str = "exact_backdrop_colour";
+    let flags = |args: &str| [args.contains(CFG), args.contains(COLOUR)];
     let dir = tempfile::tempdir().unwrap();
     let notes = crate::root().join("apps/notes/release");
     let source = notes.join("app.contract");
@@ -161,11 +162,15 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
         app_download: false,
         app_secrets: false,
     };
-    for (rows, declared) in [
-        ("", false),
+    for (rows, declared, colour) in [
+        ("", false, false),
         (
             "      ::backdrop:\n        background-color=\"red\"\n",
-            true,
+            true, false,
+        ),
+        (
+            "      ::backdrop:\n        background-color=\"-exact-platform-color(ios tintColor, #0006)\"\n",
+            true, true,
         ),
     ] {
         let plan = contract::compile(&format!(
@@ -196,22 +201,31 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
             let mut bridge = String::new();
             hooks.link_dialog_fields(&mut bridge, &mut sources);
             (
-                bridge.contains("#define EXACT_APPLE_BACKDROP 1"),
+                [bridge.contains("#define EXACT_APPLE_BACKDROP 1"), hooks.backdrop_colour],
                 hooks,
                 own,
             )
         };
         let ordinary = (false, false, false);
+        let fixed = [declared, colour];
+        let reloadable = [true, true];
         let mut products = Vec::new();
 
         let (swift, ..) = host(BuildAction::Link, ordinary);
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
         let (.., args) = archive.recipe("out", DEVICE, "rust-native", "session");
-        products.push(("session", swift, named(&args), declared));
+        products.push(("session", swift, flags(&args.join(" ")), fixed));
         for (name, own) in [("core", Own::Core), ("tier 2", Own::Tier2)] {
-            let (swift, _, own) = host(BuildAction::LinkOwn(own), ordinary);
+            let (swift, mut hooks, own) = host(BuildAction::LinkOwn(own), ordinary);
+            hooks.image_companion = true;
+            let (mut header, mut registry) = (String::new(), String::new());
+            hooks.link_images(&own.config, false, false, &mut header, &mut registry).unwrap();
+            for source in [header, registry] {
+                let exported = source.contains("exact_images_snapshot_backdrop_colour");
+                assert_eq!(exported, colour, "{name}: {rows}");
+            }
             let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
-            products.push((name, swift, named(&args), declared));
+            products.push((name, swift, flags(&args.join(" ")), fixed));
         }
         for (name, action) in [
             ("development host", BuildAction::LinkOwn(Own::DynamicCore)),
@@ -220,7 +234,7 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
             let (swift, _, own) = host(action, ordinary);
             let pieces = ("rust-typography", "inputs");
             let args = core_archive::ios_dynamic_recipe("out", DEVICE, pieces, &own);
-            products.push((name, swift, named(&args), true));
+            products.push((name, swift, flags(&args.join(" ")), reloadable));
         }
         for (name, kind) in [
             ("resident", ResidentKind::Core),
@@ -235,11 +249,11 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
             } else {
                 Recipe::new(kind).rust_flags(true, None)
             };
-            products.push((name, swift, rust.contains(CFG), true));
+            products.push((name, swift, flags(&rust), reloadable));
         }
         let (swift, ..) = host(BuildAction::Link, (true, false, false));
         let rust = Configuration::for_host(&plan, canvas).rust_flags(canvas, false);
-        products.push(("canvas", swift, rust.contains(CFG), declared));
+        products.push(("canvas", swift, flags(&rust), fixed));
 
         let (swift, hooks, _) = host(BuildAction::Link, (false, false, true));
         let scene = if declared { "rust-native" } else { "rust" };
@@ -250,12 +264,12 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
             (false, account.archive, &hooks),
         )
         .unwrap();
-        products.push(("collection", swift, named(&args), declared));
+        products.push(("collection", swift, flags(&args.join(" ")), fixed));
         let archive = origin_product::account_archive(scene, account.archive, &account, &hooks);
         let target = catalogue::target(true);
         let (_, args) =
             delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
-        products.push(("account", swift, named(&args), declared));
+        products.push(("account", swift, flags(&args.join(" ")), fixed));
 
         for product in products {
             let (name, swift, rust, expected) = product;
@@ -272,14 +286,19 @@ fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
         };
         assert_eq!(app().emit(&plan).is_err(), declared);
         for (host, holds) in [(app(), false), (app().apple_backdrop(), true)] {
-            let Ok(bindings) = host.emit(&plan) else {
+            if !holds && declared {
                 continue;
-            };
+            }
+            let bindings = host.emit(&plan).unwrap();
             let c = bindings
                 .required_flags
                 .contains(&"-DEXACT_APPLE_BACKDROP".to_owned());
             assert_eq!((c, bindings.required_cfgs.contains(&CFG)), (holds, holds));
             assert_eq!(bindings.swift.contains("func paintDialogBackdrop("), holds);
+            for symbol in ["backdropClasses", "exact_snapshot_backdrop_colour", "followsTint"] {
+                assert_eq!(bindings.swift.contains(symbol), colour, "{symbol}: {rows}");
+            }
+            assert_eq!(bindings.required_cfgs.contains(&COLOUR), colour);
         }
     }
 }
@@ -320,7 +339,7 @@ fn only_box_lists_extend_the_transform_row() {
     let dir = tempfile::tempdir().unwrap();
     let (header, _) = scene_headers(false, false, true, true, false, false);
     std::fs::write(dir.path().join("Scene.h"), header).unwrap();
-    let standalone = |plan: &exact_plan::Plan, lists: bool, transitions: bool| {
+    let standalone = |plan: &exact_plan::Plan, lists: bool, transitions: bool, tilt: bool| {
         use crate::build::swift_link;
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.configure_plan_providers(plan, &serde_json::json!({}), (false, false, false))
@@ -347,6 +366,7 @@ fn only_box_lists_extend_the_transform_row() {
         );
         assert_eq!(bridge.contains("EXACT_BOX_TRANSFORMS"), lists);
         assert_eq!(bridge.contains("EXACT_LIST_TRANSITIONS"), transitions);
+        assert_eq!(sources.iter().any(|p| p.ends_with("BoxTilt.swift")), tilt);
         assert_eq!(
             args.iter().any(|a| a.contains("exact_list_transitions")),
             transitions
@@ -369,7 +389,7 @@ fn only_box_lists_extend_the_transform_row() {
                 .success());
         }
     };
-    standalone(&animated, true, false);
+    standalone(&animated, true, false, false);
     let separate = contract::compile(
         r#"component App:
   view:
@@ -379,13 +399,24 @@ fn only_box_lists_extend_the_transform_row() {
 "#,
     )
     .unwrap();
-    standalone(&separate, true, false);
+    standalone(&separate, true, false, false);
+    let mixed = contract::compile(
+        r#"component App:
+  view:
+    column transform="rotateY(4deg)":
+      box transform="skewX(5deg)" transition="transform 1s"
+"#,
+    )
+    .unwrap();
+    standalone(&mixed, true, true, true);
     let error = host().emit(&animated).err().expect("no embedded player");
     assert!(error.to_string().contains("`transform`"), "{error}");
     for (style, uses) in [
         ("", false),
         ("rotate=\"5deg\"", false),
         ("transform=\"skewX(5deg)\"", true),
+        ("transform=\"rotateX(6deg)\"", true),
+        ("transform=\"rotateY(6deg)\"", true),
         (
             r#"transform="skewX(5deg)" transition="transform 300ms""#,
             true,
@@ -394,8 +425,16 @@ fn only_box_lists_extend_the_transform_row() {
         let plan =
             contract::compile(&format!("component App:\n  view:\n    box {style}\n")).unwrap();
         let transitions = style.contains("transition=");
-        standalone(&plan, uses, transitions);
+        let tilt = style.contains("rotateY") || style.contains("rotateX");
+        standalone(&plan, uses, transitions, tilt);
         let bindings = host().emit(&plan).unwrap();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("BoxTilt.swift")),
+            tilt
+        );
         assert_eq!(
             bindings.required_cfgs.contains(&"exact_list_transitions"),
             transitions

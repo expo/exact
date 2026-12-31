@@ -768,6 +768,11 @@ func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
             @MainActor "macLookPath(_ host: SessionView) -> [ExactSceneTarget]" => ["{ host.hoverPath }"], "[]";
         }
     }
+    if selected.archive_plan.mac_combobox {
+        header.push_str(
+            "const uint8_t *exact_snapshot_combo_reference(const void *, uint32_t, size_t *);\n",
+        );
+    }
     if selected.archive_plan.focus_look {
         header.push_str("uint32_t exact_snapshot_focus_look(const void *, uint32_t, ExactSceneHoverFeedback *);\n");
         swift.push_str(include_str!("../swift/FocusLook.swift"));
@@ -830,6 +835,7 @@ extension SessionView {
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!gestures, "final"))
     ]
         else r#"struct MacPointerTarget {
+  var stopsPan: Bool { false }
   var hits: Bool { false }
   var takesDrag: Bool { false }
 }
@@ -930,6 +936,15 @@ struct MacPointerInput {
 }"#], "false";
         }
     }
+    hooks! { swift, selected.editor_keys && selected.dialogs && selected.archive_plan.mac_combobox;
+        @MainActor "macComboEscape(_ host: SessionView, _ snapshot: Snapshot) -> Bool" => [r#"{
+  guard let id = host.activeFocusedMacNodeId(), snapshot.role(id) == .combobox,
+    let node = snapshot.node(id), node.flags & SceneFlag.fieldKey != 0,
+    let row: ExactSceneAuthored = snapshot.row(id, .authored)
+  else { return false }
+  return row.state & macEditorExpanded != 0
+}"#], "false";
+    }
     hooks! { swift, selected.editor_keys;
         @MainActor "routeAppEditorKey(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool" => [r#"{
   guard event.type == .keyDown, host.editorData.delivered !== event,
@@ -959,7 +974,7 @@ struct MacPointerInput {
     && ((snapshot.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & macEditorExpanded != 0
   if appOpenDialogsCount(host) > 0 {
     guard isInsideOpenAppDialog(host, id, snapshot) else { return false }
-    if !composing && !listKey && event.keyCode == 53 {
+    if !composing && !listKey && event.keyCode == 53 && !macComboEscape(host, snapshot) {
       requestCloseTopmostAppDialog(host)
       return true
     }
@@ -984,6 +999,7 @@ struct MacPointerInput {
         && (selected.host_commands
             || selected.dialogs
             || selected.ordered_keys
+            || !selected.reader_pages.is_empty()
             || selected.archive_plan.toolbar_changes)
     {
         header.push_str("void exact_worker_take_window_updates(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint64_t, uint32_t, uint32_t, uint32_t, const double *));\n");
@@ -999,6 +1015,14 @@ struct MacPointerInput {
             selected.archive_plan.restart_session => [include_str!("../swift/WorkerRestart.swift")];
             !selected.dialogs => ["@inline(__always) func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {}\n"];
             true => ["@MainActor func applyWorkerHostCommand(_ host: SessionView, _ update: AppWindowUpdates.Update, _ reveal: inout MacReveal) {\n"];
+            !selected.reader_pages.is_empty() => [r#"  if update.kind == 0 {
+    let reader = host.views[update.arg] as? ExactWebViewReader
+    let gate = reader?.content?.navigationDelegate as? ReaderPageGate
+    let same = host.snapshot?.node(update.arg)?.generation == update.generation
+    gate?.answer(update.request, same && update.value != 0)
+    return
+  }
+"#];
             selected.archive_plan.toolbar_changes => [r#"  if update.kind == 134 {
     let owner = host.toolbarHostStorage as? MacToolbarHost
     (owner?.savedToolbar as? MacSavedToolbar)?.finishReport(update.request, update.arg != 0)

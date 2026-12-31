@@ -7,7 +7,7 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.uniform;
         "prepareMacUniform()" => "exact_uniform_prepare()";
         @MainActor "applyMacUniform(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
-            "UniformPages.of(host)?.apply(revision, snapshot)";
+            "keepMacPictures(host, snapshot)\n  UniformPages.of(host)?.apply(revision, snapshot)";
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
         @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
             "UniformPages.of(host)?.scrolled(node, view: view)";
@@ -33,7 +33,16 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func mountMacLinks(_ host: SessionView, at point: NSPoint, in window: NSWindow?) -> Bool { false }
 @inline(__always) func mountMacStops(_ host: SessionView) {}
 @inline(__always) func macDrawsBoxAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
+@inline(__always) func macChildViews(_ host: SessionView, _ scene: Snapshot, _ owner: UInt32, in parent: NSView) -> [(UInt32, NSView)]? { nil }
 @inline(__always) func hearMacReader(_ host: SessionView?) {}
+"#,
+        );
+    }
+    if !(selected.uniform && selected.archive_plan.images) {
+        swift.push_str(
+            r#"@inline(__always) func macDrawsImageAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
+@inline(__always) func loadMacPicture(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) {}
+@inline(__always) func keepMacPictures(_ host: SessionView, _ scene: Snapshot) {}
 "#,
         );
     }
@@ -42,8 +51,8 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
             "UniformPages.of(host)?.give(source, image)";
     }
     hooks! { swift, selected.uniform && selected.worker_engine;
-        @MainActor "shareUniform(_ view: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer)" =>
-            "exact_worker_set_ahead(session, exact_uniform_share(view), seesUniform, exact_uniform_release)";
+        @MainActor "shareUniform(_ view: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer, _ snapshot: UnsafeMutableRawPointer)" =>
+            "exact_worker_set_ahead(session, snapshot, exact_uniform_share(view), seesUniform, exact_uniform_release)";
     }
     hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView, _ host: SessionView)" => "(view as? SceneImageView)?.givePicture(to: host)";

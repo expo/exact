@@ -175,7 +175,7 @@ component Screen:
             _ => None,
         })
         .collect();
-    assert_eq!(panels, [true, false, false]);
+    assert_eq!(panels, [true, false]);
 }
 
 #[test]
@@ -211,31 +211,96 @@ component Feed:
 }
 
 #[test]
-fn a_refused_visit_request_keeps_no_partial_inputs() {
+fn route_resource_status_calls_resolve_inside_a_slot_fill() {
     let file = crate::parse(
         r#"routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main:
+      outlet
+
+component Frame:
+  slot
+  view:
+    column:
+      children
+
+component Home:
+  resource r = load() as shape string else empty()
+  view:
+    Frame():
+      if pending(r):
+        text "loading"
+      if failed(r):
+        text "error"
+      text r
+"#,
+    )
+    .unwrap();
+    let (expanded, errors) = super::expand_typed(&file);
+    assert!(errors.is_empty(), "{errors:?}");
+    let lifted = &expanded.root.resources[0].name;
+    let mut calls = Vec::new();
+    for node in crate::Node::walk(&expanded.root.view) {
+        match node {
+            crate::Node::When {
+                cond: Expr::Call(name, args, _),
+                ..
+            } if matches!(name.as_str(), "pending" | "failed") => {
+                assert!(
+                    matches!(&args[..], [Expr::Ident(id, _)] if id == lifted),
+                    "{args:?}"
+                );
+                calls.push(name.as_str());
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(calls, ["pending", "failed"]);
+}
+
+#[test]
+fn a_refused_visit_request_keeps_no_partial_inputs() {
+    for (declarations, reason) in [
+        (
+            r#"state query = ""
+  resource hits = lookup(query, later) as shape string
+  resource later = read() as shape string"#,
+            "earlier resource of this visit",
+        ),
+        (
+            r#"resource item = read() as shape string
+  state query = item
+  resource hits = lookup(query) as shape string"#,
+            "before its input state initializes",
+        ),
+    ] {
+        let file = crate::parse(&format!(
+            r#"routes nav:
   search "/" Search
 component App:
   view:
     main:
       outlet
 component Search:
-  state query = ""
-  resource first = read() as shape string
-  resource hits = lookup(query, first) as shape string
+  {declarations}
   view:
     text hits
 "#,
-    )
-    .unwrap();
-    let (expanded, errors) = super::expand_typed(&file);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].id, "syntax-child-request-state");
-    assert!(
-        expanded.visit_inputs.is_empty(),
-        "{:?}",
-        expanded.visit_inputs
-    );
+        ))
+        .unwrap();
+        let (expanded, errors) = super::expand_typed(&file);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, "syntax-child-request-state");
+        assert!(errors[0].message.contains(reason), "{errors:?}");
+        assert!(
+            expanded.visit_inputs.is_empty(),
+            "{:?}",
+            expanded.visit_inputs
+        );
+    }
 }
 
 /// An `outlet` keys its pages by visit, so the root's key is the compiler's to choose, also when
@@ -315,4 +380,111 @@ fn outlet_rejects_unused_content_at_its_source() {
         assert_eq!((error.span.line, error.span.col), (line, col));
         assert!(error.message.contains(name) && error.message.contains("box around"));
     }
+}
+
+/// The routes of each arm of the `outlet` in an app with these routes.
+fn arms(routes: &str) -> Vec<String> {
+    let source = format!(
+        r#"routes nav
+{routes}
+component App
+  state allowed = true
+  state known = true
+  view
+    main
+      outlet
+
+component Page
+  props
+    slug: string = ""
+  view
+    text slug
+
+component Draft
+  provide
+    draft = "text"
+  view
+    text "Draft"
+
+component Field
+  inject
+    draft: string
+  view
+    text draft
+"#
+    );
+    let file = crate::parse(&source).unwrap();
+    let view = super::routes::expand_outlets(&file, &file.components[0].view).unwrap();
+    crate::Node::walk(&view)
+        .filter_map(|node| match node {
+            crate::Node::When { cond, .. } => super::routes::named_routes(cond),
+            _ => None,
+        })
+        .map(|(names, _)| names.join(" "))
+        .collect()
+}
+
+#[test]
+fn routes_that_open_a_screen_alike_share_its_arm() {
+    let same = r#"  a "/a/:slug" Page
+  other "/other" Draft
+  b "/b/:slug" Page
+  c "/c/:slug" Page
+"#;
+    assert_eq!(arms(same), ["a b c", "other"]);
+    for (first, second, why) in [
+        (r#""/a/:slug" Page"#, r#""/b" Page"#, "arguments"),
+        (
+            r#""/a/:slug" Page"#,
+            r#""/b" ?slug: string = "x" Page"#,
+            "a query",
+        ),
+        (
+            r#""/a/:slug" Page scroll="one""#,
+            r#""/b/:slug" Page scroll="two""#,
+            "scrollers",
+        ),
+        (
+            "\"/a/:slug\" Page\n    when allowed else redirect home",
+            "\"/b/:slug\" Page\n    when known else redirect home",
+            "guards",
+        ),
+        (
+            "\"/a/:slug\" Page\n    when allowed else redirect home",
+            r#""/b/:slug" Page"#,
+            "one guard",
+        ),
+    ] {
+        let routes = format!("  home \"/\" Draft\n  a {first}\n  b {second}\n");
+        assert_eq!(arms(&routes), ["home", "a", "b"], "{why}");
+    }
+    let guarded = r#"  home "/" Draft
+  a "/a/:slug" Page
+    when allowed else redirect home
+  b "/b/:slug" Page
+    when allowed else redirect home
+"#;
+    assert_eq!(arms(guarded), ["home", "a b"]);
+}
+
+/// Each parent presents the next visit in its own arm. The children of one parent share an arm.
+#[test]
+fn a_shared_arm_stays_inside_the_screen_that_provides_for_it() {
+    let nested = r#"  x "/x" Draft
+    a "/x/a" Field
+    b "/x/b" Field
+  y "/y" Draft
+    c "/y/c" Field
+"#;
+    assert_eq!(arms(nested), ["x", "a b", "y", "c"]);
+}
+
+#[test]
+fn an_arm_of_hundreds_of_routes_expands() {
+    let rows: String = (0..600)
+        .map(|i| format!("  r{i} \"/r{i}/:slug\" Page\n"))
+        .collect();
+    let arms = arms(&rows);
+    assert_eq!(arms.len(), 1);
+    assert_eq!(arms[0].split(' ').count(), 600);
 }

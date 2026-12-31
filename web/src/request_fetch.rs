@@ -1,7 +1,7 @@
 //! Single-hop transport and bounded, concurrent reads for a request document.
-use super::{io, Answer, Instant, Read, Reply, Request};
-use exact_core_engine::{CoreEngine, HttpOwner};
-use exact_engine_api::FailureKind;
+use super::{io, public, Answer, CallFailure, Instant, Read, Reply, Request, Resolve};
+use exact_core_engine::{Capability, CoreEngine, HttpOwner};
+use exact_engine_api::{FailureKind, Work};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -31,6 +31,8 @@ pub struct Upstream<R> {
 }
 
 pub(super) struct Budget<'a> {
+    /// How the host answers a public source.
+    pub(super) resolve: Option<&'a Resolve<'a>>,
     limits: Limits,
     bytes: AtomicUsize,
     now: &'a (dyn Fn() -> Instant + Sync),
@@ -45,6 +47,7 @@ impl<'a> Budget<'a> {
     pub(super) fn new(limits: Limits, now: &'a (dyn Fn() -> Instant + Sync)) -> Self {
         let start = now();
         Self {
+            resolve: None,
             limits,
             now,
             bytes: AtomicUsize::new(limits.total_bytes),
@@ -71,71 +74,105 @@ impl<'a> Budget<'a> {
             .limits
             .waves
             .checked_sub(1)
-            .ok_or_else(|| Answer::error(502, "GET wave limit exceeded"))?;
+            .ok_or_else(|| Answer::error(502, "Read wave limit exceeded"))?;
         self.limits.requests = self
             .limits
             .requests
             .checked_sub(work.len())
-            .ok_or_else(|| Answer::error(502, "GET request limit exceeded"))?;
+            .ok_or_else(|| Answer::error(502, "Read request limit exceeded"))?;
         for request in work {
-            validate(engine, request)?;
+            if let Request::Get(get) = request {
+                validate(engine, get)?;
+            }
         }
+        let resolve = self.resolve;
         let start = (self.now)();
         let deadline = self.end.min(
             start
                 .checked_add(self.limits.fetch_timeout)
                 .unwrap_or(self.end),
         );
-        let send = |get: Get<'_>| {
+        let plan = engine.plan();
+        let send = |request: &Request| {
             if (self.now)() >= deadline {
-                return self.expired();
+                return self.expired(request);
             }
-            let reply = match fetch(get) {
-                Ok(response) => self.read(response, deadline)?,
-                Err(error) => failure(error),
+            let reply = match request {
+                Request::Get(work) => match fetch(Get {
+                    url: &work.url,
+                    headers: &work.headers,
+                    resource: &work.target,
+                    deadline,
+                }) {
+                    Ok(response) => self.read(request, response, deadline)?,
+                    Err(error) => failure(error),
+                },
+                Request::Ask(asked) => {
+                    let resolve = resolve.expect("a host that answers public sources");
+                    match asked.answer(plan, resolve, deadline) {
+                        Ok(text) => {
+                            let response = Upstream {
+                                status: 200,
+                                headers: Vec::new(),
+                                body: text.as_bytes(),
+                            };
+                            self.read(request, response, deadline)?
+                        }
+                        // The page can show the message of a failure, and this one can name
+                        // parts of the host.
+                        Err(error) => Reply::Called(Err(CallFailure {
+                            message: String::new(),
+                            ..error
+                        })),
+                    }
+                }
             };
             if (self.now)() >= deadline {
-                return self.expired();
+                return self.expired(request);
             }
             Ok(reply)
         };
-        let requests = work.iter().map(|w| Get {
-            url: &w.url,
-            headers: &w.headers,
-            resource: &w.target,
-            deadline,
-        });
-        if work.len() == 1 {
-            return requests.map(send).collect();
+        if let [request] = work {
+            return Ok(vec![send(request)?]);
         }
         std::thread::scope(|scope| {
-            let jobs = requests
-                .map(|get| {
+            let send = &send;
+            let jobs = work
+                .iter()
+                .map(|request| {
                     std::thread::Builder::new()
-                        .spawn_scoped(scope, move || send(get))
+                        .spawn_scoped(scope, move || send(request))
                         .map_err(|e| Answer::refused(e.to_string()))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             jobs.into_iter()
                 .map(|job| {
                     job.join()
-                        .map_err(|_| Answer::refused("The GET transport stopped"))?
+                        .map_err(|_| Answer::refused("The host stopped while it answered a read"))?
                 })
                 .collect()
         })
     }
 
-    fn expired(&self) -> Result<Reply, Answer> {
+    fn expired(&self, request: &Request) -> Result<Reply, Answer> {
         self.check()?;
-        Ok(failure(io::ErrorKind::TimedOut.into()))
+        Ok(match request {
+            Request::Get(_) => failure(io::ErrorKind::TimedOut.into()),
+            Request::Ask(_) => Reply::Called(Err(public::failure("timeout", String::new()))),
+        })
     }
 
-    fn read(&self, mut response: Upstream<impl Read>, deadline: Instant) -> Result<Reply, Answer> {
+    fn read(
+        &self,
+        request: &Request,
+        mut response: Upstream<impl Read>,
+        deadline: Instant,
+    ) -> Result<Reply, Answer> {
         let mut body = Vec::new();
         let mut buffer = [0; 8192];
         loop {
             if (self.now)() >= deadline {
-                return self.expired();
+                return self.expired(request);
             }
             let left =
                 (self.limits.reply_bytes - body.len()).min(self.bytes.load(Ordering::Relaxed));
@@ -178,7 +215,7 @@ fn failure(error: io::Error) -> Reply {
     }
 }
 
-fn validate(engine: &CoreEngine, request: &Request) -> Result<(), Answer> {
+fn validate(engine: &CoreEngine, request: &Work<Capability>) -> Result<(), Answer> {
     let plan = engine.plan();
     let fetch = match engine.http_owner(&request.capability) {
         Some(HttpOwner::Resource(source)) => plan.fetch_named(source),

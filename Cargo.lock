@@ -1523,6 +1523,7 @@ dependencies = [
  "exact-js-value",
  "exact-layout",
  "exact-library-abi",
+ "exact-library-build",
  "exact-library-session",
  "exact-loader",
  "exact-markdown",
@@ -2254,6 +2255,7 @@ dependencies = [
  "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-observe",
  "exact-schema",
  "exact-session",
  "exact-session-api",
@@ -3200,6 +3202,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-kept"
+version = "0.1.0"
+
+[[package]]
 name = "exact-kernel-style"
 version = "0.1.0"
 dependencies = [
@@ -3444,6 +3450,7 @@ dependencies = [
  "base64",
  "bytemuck",
  "contract",
+ "exact-app",
  "exact-auth-door",
  "exact-auth-oauth",
  "exact-auth-test-idp",
@@ -3567,6 +3574,7 @@ dependencies = [
  "exact-origin-state",
  "exact-plan",
  "exact-plan-analysis",
+ "exact-plan-observe",
  "exact-scene",
  "exact-schema",
  "exact-svg-file",
@@ -4199,6 +4207,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "serde_json",
  "sha2 0.10.9",
 ]
 
@@ -4622,6 +4631,7 @@ dependencies = [
  "cssparser 0.37.0",
  "exact-canvas",
  "exact-color",
+ "exact-core",
  "exact-core-engine",
  "exact-core-eval",
  "exact-core-link",
@@ -4638,6 +4648,7 @@ dependencies = [
  "exact-grants",
  "exact-js-api",
  "exact-js-ts-build",
+ "exact-js-value",
  "exact-kernel-style",
  "exact-library-build",
  "exact-library-session",
@@ -4664,6 +4675,7 @@ dependencies = [
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
+ "memchr",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -5233,11 +5245,13 @@ dependencies = [
  "getrandom 0.4.4",
  "image",
  "png",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "webview2-com",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-future",
  "windows-numerics",
@@ -5258,6 +5272,7 @@ dependencies = [
  "exact-linux-api",
  "exact-motion",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-schema",
  "exact-vector",
  "serde",
@@ -5281,6 +5296,7 @@ dependencies = [
  "exact-linux-api",
  "exact-module-schema",
  "exact-motion",
+ "exact-pkg-clipboard",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-plan-observe",

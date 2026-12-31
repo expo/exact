@@ -142,3 +142,65 @@ lib/armeabi-v7a/libexact_android.so"
         .unwrap()
         .success());
 }
+
+#[cfg(unix)]
+#[test]
+fn play_lists_only_the_apps_with_a_tv_banner() {
+    let package = include_str!("../../package-apk.sh");
+    let (manifest, _) = package.split_once("\ndelivery_manifest").unwrap();
+    let probe = format!(
+        r#"set -eu
+exec 3>/dev/null
+root=$1 stage=$PWD nv_stage=$PWD/modules app_dir=$PWD play_input=play
+pkg=org.exact.probe app_name=Probe drawn= allow_cleartext=0 api_level=29
+has_background_playback=0 vulkan_optional=
+host_tool() {{
+    if [ "$2" = stage-icon ] && [ "$5" = play ] && [ "$tv" = 1 ]; then
+        mkdir -p "$4/drawable-xhdpi"
+    fi
+}}
+ndk=$PWD ndk_host=fixture build_tools=$PWD
+mkdir -p assets lib dex unstripped toolchains/llvm/prebuilt/fixture/bin inherited/drawable-xhdpi
+ln -s /usr/bin/true toolchains/llvm/prebuilt/fixture/bin/llvm-objcopy
+cat > aapt2 <<'SH'
+#!/bin/sh
+set -eu
+test "$1 $2 $4" = "compile --dir -o"
+test -d "$3/drawable-xhdpi"
+touch "$5"
+SH
+chmod +x aapt2
+export EXACT_ANDROID_ICON=$PWD/inherited
+for tv in 0 1; do
+    . "$root/android/hybrid/icons.sh"
+    {manifest}
+    grep -q 'category.LAUNCHER"' AndroidManifest.xml
+    for part in 'android:banner="@drawable/exact_tv_banner"' LEANBACK_LAUNCHER \
+        'android.hardware.touchscreen" android:required="false"' \
+        'android.software.leanback" android:required="false"'; do
+        test "$(grep -Fc "$part" AndroidManifest.xml)" = "$tv"
+    done
+    (play_input=$PWD/export-$tv; . "$root/android/hybrid/play-input.sh")
+done
+test ! -e export-0/banner.zip
+test -f export-1/banner.zip
+mkdir -p "$nv_stage/src"
+touch "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt"
+(play_input=$PWD/combined; . "$root/android/hybrid/play-input.sh")
+test -f combined/resources.zip
+test -f combined/resource-ids.txt
+test ! -e combined/banner.zip"#
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new("sh")
+        .args([
+            "-c",
+            &probe,
+            "sh",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../..")
+        ])
+        .current_dir(tmp.path())
+        .status()
+        .unwrap()
+        .success());
+}

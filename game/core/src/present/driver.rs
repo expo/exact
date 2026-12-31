@@ -104,6 +104,7 @@ pub(crate) fn present(
         proof_breaks,
         turn: 0,
         fixed,
+        global_edits: 0,
         report: PresentReport {
             outside_changed: outside.is_some(),
             #[cfg(debug_assertions)]

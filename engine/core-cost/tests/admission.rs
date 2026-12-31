@@ -89,7 +89,8 @@ fn plain_text_root_matches_block_layout_and_refuses_a_container() {
         layout: Some(exact_core_layout::driver_block_without_inline),
         ..LINKS
     };
-    for text in ["Hello world", "", "a\nb", &"あ β ".repeat(1200)] {
+    // Block layout gives an empty text no line, and an app that is one empty text shows nothing.
+    for text in ["Hello world", "a\nb", &"あ β ".repeat(1200)] {
         let source = format!("component App:\n  view:\n    text {text:?}\n");
         let plan = contract::compile(&source).unwrap();
         assert_eq!(frames(&plan, LINKS), frames(&plan, block));

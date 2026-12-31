@@ -115,6 +115,7 @@ extension SessionView {
     }
     if n.kind != SceneKind.field.rawValue { applyControlHint(view, n, s) }
     presentAccess(view, id, inert: inert)
+    applySidebarSelection(self, view)
     if isSystemPicker(self, view) {
       view.isAccessibilityElement = true
       view.accessibilityTraits.insert(.button)
@@ -159,7 +160,7 @@ extension SessionView {
     case .layer:
       #if APPEARANCE
         if views[id] != nil { removePresentation(id, hold: hold) }
-        let item = layers[id] ?? takePooledLayer() ?? CALayer()
+        let item = layers[id] ?? returningLayer(self, id) ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
       #else
@@ -205,33 +206,36 @@ extension SessionView {
       let view: UIView
       if let held = views[id] {
         view = held
-      } else if let pooled = takePooledView(type) {
-        (view, views[id], pooled.tag) = (pooled, pooled, Int(id))
-        worked("created", id)
-        if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
       } else {
-        view = makeControlView(self, type) ?? type.init()
-        if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
-          (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
-        }
-        installEditor(self, view)
-        #if APPEARANCE
-          (view as? SceneScroll)?.host = self
-          (view as? SceneBox)?.host = self
-          view.isOpaque = false
-          if !(view is UILabel) && !(view is UIImageView) && !(view is SceneBox)
-            && !(view is SceneScroll)
-          {
-            view.contentMode = .redraw
+        let returning = returningView(self, id, type)
+        if returning == nil, let pooled = takePooledView(type) {
+          (view, views[id], pooled.tag) = (pooled, pooled, Int(id))
+          worked("created", id)
+          if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
+        } else {
+          view = returning ?? makeControlView(self, type) ?? type.init()
+          if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
+            (view as? UIControl)?.addTarget(self, action: #selector(press), for: .touchUpInside)
           }
-        #endif
-        #if REPORTS || SNAP
-          if !(view is UITextView) { (view as? UIScrollView)?.delegate = self }
-        #endif
-        if let label = view as? UILabel { (label.numberOfLines, label.textColor) = (0, .label) }
-        worked("created", id)
-        if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
-        (views[id], view.tag) = (view, Int(id))
+          installEditor(self, view)
+          #if APPEARANCE
+            (view as? SceneScroll)?.host = self
+            (view as? SceneBox)?.host = self
+            view.isOpaque = false
+            if !(view is UILabel) && !(view is UIImageView) && !(view is SceneBox)
+              && !(view is SceneScroll)
+            {
+              view.contentMode = .redraw
+            }
+          #endif
+          #if REPORTS || SNAP
+            if !(view is UITextView) { (view as? UIScrollView)?.delegate = self }
+          #endif
+          if let label = view as? UILabel { (label.numberOfLines, label.textColor) = (0, .label) }
+          worked("created", id)
+          if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
+          (views[id], view.tag) = (view, Int(id))
+        }
       }
       registerStatusBarPort(self, view)
       applyBoxEdges(view, boxEdges(snapshot, id))
@@ -330,7 +334,8 @@ extension SessionView {
       }
       at = snapshot.parent(at)
     }
-    let resolved = parent.map { nativeSlot(self, id, $0, &frame) ?? mountTarget($0) } ?? self
+    let resolved = glassUnionMount(
+      self, id, parent.map { nativeSlot(self, id, $0, &frame) ?? mountTarget($0) } ?? self)
     var drawn = snapshot.pixelRect(frame, in: anchor)
     // Keep the paragraph offer intact. Rounding a label's width or height
     // down can wrap a word or hide a line that fit during measurement.
@@ -590,6 +595,7 @@ private func scrollBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func stripBacking(_: some UIView, _ frame: CGRect) -> CGRect { frame }
 private func arrangedParent(_: some UIView, _: UInt32) -> UIView? { nil }
 @inline(__always) private func skipSidebarMount(_: some UIView, _: UInt32) -> Bool { false }
+@inline(__always) private func applySidebarSelection(_: some UIView, _: UIView) {}
 @inline(__always) private func sidebarParent(_: some UIView, _: UInt32) -> UIView? { nil }
 private func applyViewMargins(_: some UIView, _: UIView, _: UInt32) {}
 private func hideWithoutBox(_: some UIView, _: UIView, _: UInt32) {}
@@ -616,8 +622,17 @@ private func zoomChild<T>(_: T, _: UInt32) -> Bool { false }
 private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func nativeSlot<T>(_: T, _: UInt32, _: UIView, _: inout CGRect) -> UIView?
 { nil }
+@inline(__always) private func glassUnionMount<T>(_: T, _: UInt32, _ view: UIView) -> UIView {
+  view
+}
 
 @inline(__always) private func templateScale<T>(_: T, _: UInt32) -> CGFloat? { nil }
 @inline(__always) private func detachTemplate<T>(_: T, _: UInt32) -> Bool { false }
 
 @MainActor private func bindFocusEffect<T>(_: T, _: UIView, _: UInt32) {}
+
+@inline(__always) private func returningView(_: some UIView, _: UInt32, _: UIView.Type) -> UIView? {
+  nil
+}
+
+@inline(__always) private func returningLayer(_: some UIView, _: UInt32) -> CALayer? { nil }

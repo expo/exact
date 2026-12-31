@@ -24,14 +24,31 @@ pub(super) fn provider(
     let api = provider_api(schema);
     let ops = api["ops"].as_object().ok_or("missing operations")?;
     let results: BTreeMap<_, _> = ops.iter().map(|(name, op)| (name, &op[1])).collect();
+    let streams: BTreeMap<_, _> = schema
+        .streams
+        .iter()
+        .map(|stream| {
+            let (capacity, lossless) = stream.contract.limit();
+            let capacity = if lossless { 0 } else { capacity };
+            (
+                &stream.name,
+                serde_json::json!([api["streams"][&stream.name][0], capacity]),
+            )
+        })
+        .collect();
+    let sends = !streams.is_empty();
+    let declared = optional(sends, || {
+        format!("const streams = {};\n", serde_json::json!(streams))
+    });
     let source = format!(
-        "const label = {}, worker = {}, file = {}, integrity = \"sha256-{}\", types = {}, results = {};\n{PROVIDER}",
+        "{declared}const label = {}, worker = {}, file = {}, integrity = \"sha256-{}\", types = {}, results = {};\n{}",
         quote(&schema.package_id),
-        quote(WORKER),
+        quote(&select_template(WORKER, "streams", sends)),
         quote(&file),
         crate::chunk_api::inline_digest(&module),
         api["types"],
         serde_json::json!(results),
+        select_template(PROVIDER, "streams", sends),
     );
     Ok(((file, module), source))
 }

@@ -11,9 +11,15 @@ use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod family;
+mod lists;
 mod menus;
+mod pan;
+mod paste;
 pub(crate) mod protocol;
+#[cfg(feature = "share")]
+mod share;
 mod styles;
+use lists::*;
 use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
@@ -40,7 +46,7 @@ pub enum Runner {
     /// Everything in `Streams`, and the client of WebSocket sources (LLP 1016.000 D14).
     Sockets,
     #[cfg(feature = "video")]
-    /// One bundled MP4, with a Windows frame server (LLP 1042).
+    /// Everything in `Sockets`, and the players of `video` (LLP 1042).
     Video,
 }
 
@@ -101,295 +107,6 @@ impl From<String> for Refusal {
         }
     }
 }
-
-const PROPS: &[PropId] = {
-    use PropId::*;
-    &[
-        Text,
-        Type,
-        Id,
-        TestId,
-        RetainFocus,
-        SemanticTag,
-        Lang,
-        Disabled,
-        Inert,
-        DisabledStyled,
-        FontShorthand,
-        Href,
-        HeadTitle,
-        Value,
-        AccessibilityLabel,
-        AccessibilityRole,
-        AccessibilityHeadingLevel,
-        AccessibilityElementsHidden,
-        AccessibilityOrientation,
-        AccessibilityChecked,
-        Checked,
-        Min,
-        Max,
-        Step,
-        AccessibilitySelected,
-        AccessibilityActions,
-        AccessibilityExpanded,
-        AccessibilityPressed,
-        AccessibilityBusy,
-        AccessibilityControls,
-        AccessibilityDescribedBy,
-        Interestfor,
-        NavigationKey,
-        NavigationBack,
-        NavigationBar,
-        NavigationScroll,
-        NavigationSource,
-        Virtualized,
-        KeepMounted,
-        ListRows,
-        ListItemKey,
-        EstimatedItemHeight,
-        EstimatedItemWidth,
-        ScrollStart,
-        ScrollFollowEnd,
-        ReachMargin,
-        Command,
-        Commandfor,
-        Closedby,
-        // The compiler groups an alert this way. Its boxes are drawn as they are.
-        AlertPart,
-        // A menu can name the box to stand beside.
-        AnchorName,
-        Destructive,
-        TextReservation,
-        // The compiler writes a grouped list's look as styles.
-        ListStyle,
-        GroupedAction,
-        GroupedRowSeparator,
-        // Windows adds none of these items or keys, but an icon's menu reads `status-quit`.
-        MenuRemove,
-        MenuKeys,
-        // These describe a phone's surroundings and have no effect in a window.
-        ViewportFit,
-        KeyboardDismissMode,
-        // The web gives this scroller the page. A window scrolls the box.
-        ScrollDocument,
-    ]
-};
-
-/// What only a text field reads.
-const FIELD: &[PropId] = {
-    use PropId::*;
-    &[
-        Placeholder,
-        InputMode,
-        EnterKeyHint,
-        HidesNavigationBar,
-        Autocapitalize,
-        Autocomplete,
-        Autocorrect,
-        Spellcheck,
-        WritingSuggestions,
-        Editable,
-        Maxlength,
-        Rows,
-        Autofocus,
-        AccessibilityInvalid,
-    ]
-};
-
-const NODES: &[NodeType] = {
-    use NodeType::*;
-    &[
-        View, Text, List, ScrollView, Pressable, Control, TextInput, Head, Image, Svg, WebView,
-    ]
-};
-
-/// What only an image or a drawing reads.
-const IMAGE: &[PropId] = &[PropId::ImageSource, PropId::Loading];
-const VECTOR: &[PropId] = &[PropId::ViewBox, PropId::PreserveAspectRatio];
-
-#[cfg(feature = "video")]
-/// The desktop player has no built-in playback controls.
-const VIDEO: &[PropId] = {
-    use PropId::*;
-    &[
-        Src,
-        Paused,
-        Muted,
-        Volume,
-        PlaybackRate,
-        Playsinline,
-        Poster,
-        VideoStart,
-        Autoplay,
-        Loop,
-        StartTime,
-        EndTime,
-        CurrentTime,
-        Controls,
-    ]
-};
-
-/// What only an `iframe` reads. [`crate::Art`] checks their values.
-const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
-
-/// The control types that the host draws and operates.
-const CONTROLS: &[&str] = &[
-    "button", "submit", "progress", "checkbox", "radio", "switch", "range", "select", "file",
-];
-
-/// The single-line fields. Each edits plain text and differs in its keyboard.
-const FIELDS: &[&str] = &[
-    "text", "search", "email", "tel", "url", "number", "password",
-    // A button over the system's dialog, which the plan counts as a field.
-    "color",
-];
-
-#[cfg(feature = "video")]
-const MEDIA_EVENTS: &[EventKind] = &[
-    EventKind::Play,
-    EventKind::Playing,
-    EventKind::Pause,
-    EventKind::Seeked,
-    EventKind::Ratechange,
-    EventKind::Timeupdate,
-    EventKind::Durationchange,
-    EventKind::Ended,
-];
-#[cfg(feature = "video")]
-const SEEK: (&str, u64) = ("fastSeek", 2);
-
-const EVENTS: &[EventKind] = {
-    use EventKind::*;
-    &[
-        Press,
-        Key,
-        Navigate,
-        Reachstart,
-        Reachend,
-        Hover,
-        Pointerdown,
-        Pointermove,
-        Pointerup,
-        Pointercancel,
-        Input,
-        Compositionstart,
-        Change,
-        Submit,
-        Load,
-        Error,
-        Close,
-        Cancel,
-        Message,
-        Currententrychange,
-        Navigatesuccess,
-        Navigateerror,
-        Truncationchange,
-    ]
-};
-
-const POINTER: &[EventKind] = &[
-    EventKind::Pointerdown,
-    EventKind::Pointermove,
-    EventKind::Pointerup,
-    EventKind::Pointercancel,
-];
-
-/// The `scrollIntoView` that names a row by its key.
-const KEYED: (&str, u64) = ("scrollIntoView", 7);
-
-const COMMANDS: &[(&str, u64)] = &[
-    ("motion", 1),
-    ("focus", 0),
-    ("focus", 1),
-    ("haptic", 1),
-    ("setSelectionRange", 3),
-    ("setSelectionRange", 4),
-    ("format", 2),
-    ("format", 3),
-    ("setRangeText", 2),
-    ("setRangeText", 4),
-    ("setRangeText", 5),
-    ("preventDefault", 0),
-    ("stopPropagation", 0),
-    ("scrollIntoView", 4),
-    KEYED,
-    ("scrollBy", 2),
-    ("scrollBy", 3),
-    ("showModal", 1),
-    ("close", 0),
-    ("close", 1),
-    ("hideWindow", 0),
-    ("requestFullscreen", 0),
-    ("exitFullscreen", 0),
-    ("blur", 0),
-    ("copyText", 1),
-    ("openURL", 1),
-    ("saveFile", 4),
-    ("showFile", 2),
-    ("showPicker", 1),
-    ("setScheme", 1),
-    // The engine runs it, so no host sees the command.
-    ("setMode", 2),
-    ("setLocale", 1),
-    (exact_plan::FORGET, 1),
-    // The third argument says that it goes to an `iframe`.
-    ("postMessage", 3),
-    ("reload", 2),
-    ("navigate", 2),
-    ("traverseHistory", 2),
-    ("stopLoading", 1),
-];
-
-/// The commands that app.json must allow.
-const GRANTS: &[(&str, &str)] = &[
-    ("copyText", "clipboard.write"),
-    ("saveFile", "fs.write doc:/"),
-];
-
-/// Each rule that no list above holds. A program built before the rule then has
-/// another digest.
-const STANDARD: &[&str] = &[
-    "translated",
-    "menu bar",
-    "shortcuts",
-    "overlay",
-    "text-fit",
-    "hints",
-    "textarea",
-    "writeText with the built-in clipboard writer",
-    "shapes that follow state",
-    "pointer targets",
-    "groups and second lines in a select",
-    "key targets",
-    "focus targets",
-    "the focus of a field",
-    "event streams",
-    "packed fonts",
-    "the marks of a slider",
-    "pictures downloaded by TypeScript",
-    "dialog backdrops with blur",
-    "fitted frames",
-    "links to the browser",
-    "search tabs",
-    "a client header to loopback",
-    "a page that asks with POST",
-    "pictures that a source answers",
-    "what a transformed box holds",
-    "inputmode on a surface",
-    "scrollMetrics",
-    "setMode",
-    "hover records",
-    "transitions",
-    "keyframes",
-    "headers on a page GET",
-    "the turn of the display",
-    "a folder in a file input",
-    "menus of buttons in the page",
-    "popover panels and submenus",
-    "appearance none on a radiogroup",
-    "appearance none on a list",
-    "a color input and a select in showPicker, and showPicker from a key",
-];
 
 struct Report<'a> {
     plan: &'a Plan,
@@ -635,6 +352,7 @@ impl Report<'_> {
                 self.refuse(why.into(), Some(site));
             }
         }
+        self.pan(kind, node, site);
         if hears(&[EventKind::Key]) && !self.hears_keys(kind, node) {
             self.refuse(UNFOCUSED.into(), Some(site));
         }
@@ -705,6 +423,9 @@ impl Report<'_> {
                         "Use auto, none, pan-x or pan-y as a literal touch-action on a canvas.";
                     self.refuse(why.into(), Some(site));
                 }
+                continue;
+            }
+            if self.pan_binding(node, &binding, site) {
                 continue;
             }
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
@@ -1039,13 +760,32 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             {
                 continue;
             }
+            let popover = owner.map(|n| NodesId(n as u32)).filter(|&n| {
+                handler.event == EventKind::Toggle
+                    && exact_core_plan::node_bindings(plan, &plan.node(n))
+                        .any(|b| b.is_prop(PropId::Popover))
+            });
+            // `showModal` can open a dialog too, and sends no `toggle`.
+            let modal = |n| literal(plan, &plan.node(n), PropId::SemanticTag) == Some("dialog");
+            if popover.is_some_and(|n| report.menus.holds(n) && !modal(n)) {
+                continue;
+            }
+            if handler.event == EventKind::Paste {
+                let node = owner.map(|n| NodesId(n as u32));
+                if let Some(why) = paste::refusal(plan, node, &handler) {
+                    report.refuse(why.into(), node.map(AdmissionSite::Node));
+                }
+                continue;
+            }
             let swipe = handler.event == EventKind::Toggle
                 && owner.is_some_and(|n| {
                     let node = plan.node(NodesId(n as u32));
                     exact_core_plan::presentation::has_swipe(plan, &node)
                 });
             report.refuse(
-                if swipe {
+                if popover.is_some() {
+                    menus::TOGGLE.into()
+                } else if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only iOS, Android and macOS report it. Use explicit action buttons.".into()
                 } else if handler.event == EventKind::Capture {
                     "On Windows put `capture` on a `canvas` with a Rust `surface` listed in app.json.".into()
@@ -1056,11 +796,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
                     FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
-                    format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
+                    format!("Windows does not deliver the event {:?} yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
-                } else if handler.event == EventKind::Scrollsnapchange {
-                    "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
                 } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
                     format!("Windows does not deliver `{}` yet. Put buttons beside it that run the same action.", handler.event.name())
                 } else {
@@ -1091,6 +829,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let fields = plan.nodes.iter().any(|n| {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });
+    #[cfg(feature = "share")]
+    if share::previews(plan, app.preview_reads().next().is_some()) {
+        report.refuse(share::PREVIEW.into(), None);
+    }
     exact_core_plan::any_command(plan, |name, arity| {
         if name == "format"
             && !plan
@@ -1126,6 +868,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 "hideWindow() requires a primary window with keepRunning or a status item. Set `\"keepRunning\": true` under `host.windows.window` in app.json, or put `-exact-menu=\"status\"` on a button, so that the person can bring the window back.".into(),
                 None,
             );
+        }
+        #[cfg(feature = "share")]
+        if name == "share" {
+            outside = true;
+            return false;
         }
         #[cfg(not(feature = "preview"))]
         if name == "showFile" {
@@ -1181,6 +928,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
+                true if name.ends_with("Popover") => menus::PART_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {
@@ -1193,6 +941,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
         false
     });
+    report.popover_commands();
     if exact_core_plan::uses_show_picker(plan)
         && !exact_core_plan::picker_targets(
             plan,
@@ -1345,7 +1094,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     #[cfg(feature = "picture-cache")]
-    if let Err(message) = app.check_picture_cache(plan, calls, frames || video) {
+    if let Err(message) = app.check_picture_cache(plan) {
         report.refuse(message, None);
     }
     if let Err(message) = app.check_id(plan) {
@@ -1401,14 +1150,20 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
     // An app with the uniform renderer has a program of its own, built as the standard one.
+    #[cfg(feature = "share")]
+    let outside = outside || exact_core_plan::share_results_required(plan);
     let plain = framed && !page && !saved && !outside && !translated;
     let plain = plain && !app.window.keep_running && !app.uniform;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
     const DESKTOP: exact_core_plan::Links = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
-    const NATIVE: exact_core_plan::native_tables::NativeTables =
-        DESKTOP.native.unwrap().with_windows_display(true);
+    const NATIVE: exact_core_plan::native_tables::NativeTables = {
+        let tables = DESKTOP.native.unwrap().with_windows_display(true);
+        #[cfg(feature = "share")]
+        let tables = tables.with_share_panel();
+        tables
+    };
     let native = match app.uniform {
         true => &const { NATIVE.with_uniform_renderer(true) },
         false => &const { NATIVE },

@@ -60,6 +60,34 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
   static func refresh(_: MotionHost, on _: SessionView, animated _: Bool) {}
 }
 "#];
+        hooks.motion && !hooks.exits => [r#"struct ExitLayers {
+  func forget(_: UInt32) {}
+  func clear() {}
+  func restoreOrder() {}
+  func endMount() {}
+  func prune(attachedTo _: CALayer?, paintLayer _: CALayer?) {}
+  func enter(_ specs: [MotionAnimSpec], address _: [UInt8]?, id _: UInt32,
+    session _: SessionView, host _: MotionHost, mounting _: Bool) -> [MotionAnimSpec] { specs }
+}
+extension MotionHost {
+  func captureExit(_: UInt32, on _: SessionView, parent _: Int64, wire _: String, specs _: [MotionAnimSpec]) {}
+}
+"#];
+        hooks.exits => [r#"extension SessionView {
+  func exitPresentation(_ layer: CALayer) -> CALayer? { layer.presentation() }
+  var exitTime: Double { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
+}
+"#];
+        hooks.exits && !hooks.box_transforms => [r#"extension MotionAnimSpec {
+  init(name: String, durationMs: Float, delayMs: Float, iterations: Float, infinite: Bool,
+    paused: Bool, direction: UInt8, fillMode: UInt8, easing: MotionEasingSpec,
+    transforms: [[Float]], transformStops: UInt32, stops: [MotionStopSpec]) {
+    self.init(name: name, durationMs: durationMs, delayMs: delayMs, iterations: iterations,
+      infinite: infinite, paused: paused, direction: direction, fillMode: fillMode,
+      easing: easing, stops: stops)
+  }
+}
+"#];
         hooks.motion && !hooks.animation_start => [r#"struct AnimationClock {
   func attach(_: SessionView) {}
   func detach() {}

@@ -365,7 +365,7 @@ fn corpus_determinism_across_runs_and_directories() {
     assert_eq!(a1.manifest_json.as_bytes(), b1.manifest_json.as_bytes());
 }
 
-fn with_source(dir: &Path, text: &str, run: impl FnOnce(BuildRequest<'_>)) {
+fn with_source<T>(dir: &Path, text: &str, run: impl FnOnce(BuildRequest<'_>) -> T) -> T {
     std::fs::write(dir.join("app.ts"), text).unwrap();
     let (dts, sources) = compile_contract_seam(&corpus_dir("web-fixture").join("app.contract"));
     run(BuildRequest {
@@ -376,7 +376,7 @@ fn with_source(dir: &Path, text: &str, run: impl FnOnce(BuildRequest<'_>)) {
         dep_root: None,
         grants: Default::default(),
         mode: BuildMode::Release,
-    });
+    })
 }
 
 #[test]
@@ -688,7 +688,8 @@ export async function session() {
             assert!(
                 message.contains(&format!(
                     "{who} needs valid `net.fetch` grants for `exact:http`"
-                )),
+                )) && message.contains("`net.fetch https://*.example.test`")
+                    && message.contains("`net.fetch https:` for every public HTTPS server"),
                 "{message}"
             );
         }

@@ -30,6 +30,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let start = core::mem::replace(read, journal.len());
         journal.get(start..).unwrap_or(journal).to_vec()
     }
+    /// A fixed hint size in logical pixels, absent when the editor sets the size.
+    pub fn placeholder_size(&self, node: u32) -> Option<u8> {
+        let properties = self.properties(node)?;
+        let set = properties.carried()?;
+        column_text(set.as_ref(), PropId::Dataset)?
+            .with_str(exact_core_plan::native_tables::placeholder_size)
+    }
+
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self
@@ -401,9 +409,14 @@ fn box_list(p: &exact_core_plan::paint::PaintInputs<'_>) -> Option<(u32, [f32; 6
     if let Some(list) = p.transform_list {
         return Some(match list.matrix {
             BoxMatrix::Affine(m) => (1, m.map(f32::from_bits)),
-            BoxMatrix::Tilt(angle, inverse) => {
-                (2, [angle, inverse, 0, 0, 0, 0].map(f32::from_bits))
-            }
+            BoxMatrix::Tilt {
+                about_x,
+                degrees,
+                inverse,
+            } => (
+                if about_x { 3 } else { 2 },
+                [degrees, inverse, 0, 0, 0, 0].map(f32::from_bits),
+            ),
         });
     }
     p.animations
@@ -1164,6 +1177,31 @@ pub(crate) fn progress_valued_state(
         .unwrap_or(1.);
     let fraction = value.unwrap_or(0.).clamp(0., max) / max;
     Ok(Some((f64::from(fraction * 1e6) + 0.5) as u32))
+}
+
+#[cfg(exact_mac_combobox)]
+pub(super) fn publish_combo_reference(
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    kind: exact_scene::Kind,
+    role: u32,
+    props: &Properties,
+) -> Result<(), exact_core::CoreFault> {
+    use exact_scene::{ComboReference, Kind, Role};
+    let names = if kind == Kind::Field && role == Role::Combobox as u32 {
+        let name = |key| owned_text(props, key).unwrap_or_default();
+        let controls = name(PropId::AccessibilityControls);
+        let active = name(PropId::AccessibilityActiveDescendant);
+        Some(controls + "\0" + &active)
+    } else if role == Role::Listbox as u32 || role == Role::Option as u32 {
+        props.owned(StringProperty::Id)?
+    } else {
+        None
+    };
+    if let Some(names) = names {
+        crate::publication::insert(sides, ComboReference::new(node), names);
+    }
+    Ok(())
 }
 
 /// The text of a meter: the text it already has, else a nonempty `aria-valuetext`.

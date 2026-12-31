@@ -15,42 +15,29 @@ fn appkit_font_leading() {
 #[test]
 fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
     check_line_mutations(
-        "checkEditorLines()",
+        "checkEditorLines()\ncheckEditorMarks()",
         &[
+            ("ceil(ink.maxY) + headroom", "box.above", "editor ink"),
             (
-                "available: growsWithText",
-                "available: growsWithText || minSize.height <= 0",
-                "fixed editor raised at zero",
+                "editorFallback(textLayoutManager, fallback)",
+                "editorFallback(textLayoutManager, fallback && grows)",
+                "fixed editor lost a tall line at zero",
             ),
-            (
-                "resizeLinesToViewport()\n        enclosingScrollView",
-                "enclosingScrollView",
-                "growing mode kept fixed limit",
-            ),
+            ("glyphs.length -= 1", "glyphs.length -= 0", "editor fit"),
             (
                 "fixed == nil && (grows || authored == nil)",
                 "fixed == nil",
                 "fixed editor overrode authored height",
             ),
             (
-                "guard box != own else { continue }",
-                "guard box != own, row.length == text.length else { continue }",
+                "guard box != own else { return }",
+                "guard box != own, row.length == text.length else { return }",
                 "wrapped editor of",
             ),
             (
-                "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
-                "text.length : text.length",
+                "CTTypesetterSuggestLineBreak(typesetter, start, limit)",
+                "text.length - start",
                 "wrapped editor of",
-            ),
-            (
-                "box.above + box.below <= available",
-                "true",
-                "fixed editor raised at zero",
-            ),
-            (
-                " - 2 * textContainerInset.height",
-                "",
-                "fixed editor ignored padding",
             ),
         ],
     );

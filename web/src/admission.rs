@@ -158,6 +158,7 @@ fn check_build(
     };
     let mut census = crate::census::Census::default();
     census.check_only = true;
+    census.dev_previews = true;
     census.jobs = jobs.clone();
     census.app_code = Some(std::mem::take(app_code));
     let prepared = crate::prepare_checked(&options, &mut census, Some(&compiled));
@@ -523,6 +524,15 @@ pub(crate) fn admit(
     turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
+    let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    if !standalone && map.language_documents() {
+        return Err(refusal(
+            STATIC,
+            "`lang=` needs standalone documents without snapshots",
+            "Remove `lang=` or publish without fragments, embeds or web.snapshots",
+        )
+        .into());
+    }
     authored_nodes(plan, manifest, map, app, census);
     crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
@@ -558,7 +568,6 @@ pub(crate) fn admit(
         diagnostic.range = provenance::range(map, site, app).ok();
         census.record_refusal(format!("node:{site}"), diagnostic);
     }
-    let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && crate::commands::selected(plan).locale {
         return Err(refusal(
             STATIC,
@@ -619,8 +628,8 @@ pub(crate) fn admit(
             "a module event",
         ),
         (
-            !plan.faces.is_empty() && (census.fragment.is_some() || census.embed.is_some()),
-            "an external font in an embedded document",
+            !plan.faces.is_empty() && census.fragment.is_some(),
+            "a standalone document or an --embed module for its fonts",
         ),
         (
             !plan.keyframes.is_empty() && census.fragment.is_some(),

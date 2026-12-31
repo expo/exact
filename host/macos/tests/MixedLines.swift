@@ -155,6 +155,24 @@ class MacGrowingBase: NSTextView {
 }
 
 @MainActor func checkEditorLines() {
+  let field = MacGrowingArea(usingTextLayoutManager: true)
+  let prompt = NSTextField(labelWithString: "HH")
+  prompt.wantsLayer = true
+  field.addSubview(prompt)
+  field.placeholderField = prompt
+  for size: CGFloat in [16, 22] {
+    let editor = face(0, size)
+    (field.font, field.authoredStyle) = (editor, (editor, .black))
+    for hint: CGFloat in [12, 28] {
+      prompt.font = face(0, hint)
+      field.applyGrowingEditor(ExactSceneTextStyle(), grows: false, size: hint)
+      let attrs = prompt.attributedStringValue.attributes(at: 0, effectiveRange: nil)
+      let line = attrs[.paragraphStyle] as? NSParagraphStyle
+      precondition((line?.maximumLineHeight ?? 0) == 0, "editor clipped the hint")
+      precondition((line?.minimumLineHeight ?? 0) == 0, "editor lowered the hint")
+      precondition(attrs[.baselineOffset] == nil, "editor shifted the hint")
+    }
+  }
   for size: CGFloat in [28, 32, 64] {
     let font = face(8, size)
     let own = box([font])
@@ -188,7 +206,8 @@ class MacGrowingBase: NSTextView {
           area.minSize.height = 0
           manager.ensureLayout(for: manager.documentRange)
           precondition(
-            manager.usageBoundsForTextContainer.height == 3 * line, "fixed editor raised at zero")
+            manager.usageBoundsForTextContainer.height == 3 * line + extra,
+            "fixed editor lost a tall line at zero")
           area.minSize.height = area.frame.height
         }
       }
@@ -223,30 +242,10 @@ class MacGrowingBase: NSTextView {
         area.textContainerInset.height = 8
         layout.ensureLayout(for: layout.documentRange)
         precondition(
-          layout.usageBoundsForTextContainer.height == 3 * line,
-          "fixed editor ignored padding")
-        let content = layout.textContentManager as! NSTextContentStorage
-        let paragraph = content.delegate?.textContentStorage?(
-          content, textParagraphWith: NSRange(location: 2, length: 4))
-        precondition(paragraph == nil, "fixed editor copied an unchanged paragraph")
-        area.growingHeight = area.frame.height
-        layout.ensureLayout(for: layout.documentRange)
-        precondition(
           layout.usageBoundsForTextContainer.height == 3 * line + extra,
-          "growing mode kept fixed limit")
-        area.growingHeight = nil
-        layout.ensureLayout(for: layout.documentRange)
-        precondition(
-          layout.usageBoundsForTextContainer.height == 3 * line, "fixed mode ignored padding")
+          "fixed editor lost a tall line under padding")
         area.textContainerInset = .zero
-        for height in [line, area.frame.height] {
-          area.minSize.height = height
-          layout.ensureLayout(for: layout.documentRange)
-          let expected = 3 * line + (height == line ? 0 : extra)
-          precondition(
-            layout.usageBoundsForTextContainer.height == expected,
-            "fixed editor of \(size) ignored a resize to \(height)")
-        }
+        area.minSize.height = line
         var style = ExactSceneTextStyle()
         style.line_height_set = 1
         for height in [Float(line), -Float(bitPattern: 4 * 64)] {
@@ -373,6 +372,169 @@ class MacGrowingBase: NSTextView {
           && vertical.baseline == Float(columns.pitch / 2),
         "vertical leading measured \(vertical), drew \(columns.pitch)")
       precondition(fixedLine(Optional(CGFloat(height))) == nil, "leading became a fixed line")
+    }
+  }
+}
+
+@MainActor func checkEditorMarks() {
+  NSApplication.shared.setActivationPolicy(.prohibited)
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  let content = window.contentView!
+  content.wantsLayer = true
+  func pixels(_ draw: (CGContext) -> Void) -> [Int] {
+    let context = CGContext(
+      data: nil, width: 240, height: 160, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    draw(context)
+    let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+    var points = [Int]()
+    for y in 0..<context.height {
+      let row = bytes + y * context.bytesPerRow
+      for x in 0..<context.width where row[x * 4 + 3] >= 128 {
+        points.append(y * context.width + x)
+      }
+    }
+    // Compare every covered pixel independently of the line's position in the view.
+    guard let first = points.first else { return [] }
+    return points.map { $0 - first }
+  }
+  for family: UInt32 in [0, 8] {
+    for size: CGFloat in [11, 12, 16, 40] {
+      let font = face(family, size)
+      func measure(_ text: String) -> ExactSceneMetrics {
+        let bytes = Array((text.hasSuffix("\n") ? text + "\u{200b}" : text).utf8)
+        var record = ExactSceneMeasureRun()
+        (record.style.size, record.style.family) = (Float(size), family)
+        record.text_count = UInt32(bytes.count)
+        var p = ExactSceneMeasureParagraph()
+        (p.strut, p.field, p.whitespace) = (record.style, 2, 2)
+        var result = ExactSceneMetrics()
+        measureStyledTextMac(&record, 1, &p, bytes, bytes.count, 240, &result)
+        return result
+      }
+      func mount(_ text: String, _ rect: NSRect, _ grows: Bool) -> MacGrowingArea {
+        let area = MacGrowingArea(usingTextLayoutManager: true)
+        area.frame = rect
+        area.minSize = rect.size
+        (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
+        (area.isVerticallyResizable, area.drawsBackground) = (false, false)
+        (area.font, area.authoredStyle) = (font, (font, .black))
+        area.alignment = .left
+        area.insertionPointColor = .clear
+        area.string = text
+        content.addSubview(area)
+        if grows { area.growingHeight = rect.height }
+        area.applyGrowingEditor(ExactSceneTextStyle(), grows: grows)
+        return area
+      }
+      for text in ["ปู่ฎุ๋", "بَّْٰٓ", "Tiếng Việt", "🧩"] {
+        let whole = pixels {
+          $0.textPosition = CGPoint(x: 10, y: 70)
+          CTLineDraw(
+            CTLineCreateWithAttributedString(
+              NSAttributedString(string: text, attributes: [.font: font])), $0)
+        }
+        let result = measure(text)
+        for grows in [true, false] {
+          let rect = NSRect(x: 0, y: 20, width: 240, height: grows ? CGFloat(result.height) : 100)
+          let area = mount(text, rect, grows)
+          let manager = area.textLayoutManager!
+          for focused in [false, true] {
+            if focused { precondition(window.makeFirstResponder(area)) }
+            area.selectedRange = NSRange()
+            manager.ensureLayout(for: manager.documentRange)
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            let shown = pixels { content.layer!.render(in: $0) }
+            let name = "\(font.fontName) \(size) \(text) grows \(grows) focused \(focused)"
+            var selection = CGRect.null
+            manager.enumerateTextSegments(in: manager.documentRange, type: .selection, options: [])
+            {
+              _, rect, _, _ in
+              selection = selection.union(rect)
+              return true
+            }
+            let height = CGFloat(result.height)
+            precondition(
+              !whole.isEmpty && shown == whole,
+              "editor ink \(name) \(shown.count) vs \(whole.count)")
+            precondition(area.frame == rect, "editor moved \(name)")
+            for position in [0, text.utf16.count] {
+              let caret = area.firstRect(
+                forCharacterRange: NSRange(location: position, length: 0), actualRange: nil)
+              precondition(caret.height == height, "caret \(caret) \(name)")
+            }
+            precondition(
+              manager.usageBoundsForTextContainer.height == height,
+              "editor height \(name) \(manager.usageBoundsForTextContainer.height) vs \(height)")
+            precondition(
+              selection.minY <= 0 && selection.maxY >= height, "selection \(selection) \(name)")
+          }
+          window.makeFirstResponder(nil)
+          area.removeFromSuperview()
+        }
+
+        let frame = NSRect(x: 0, y: 20, width: 240, height: ceil(CGFloat(result.height) * 0.7) + 5)
+        let scroll = NSScrollView(frame: frame)
+        scroll.drawsBackground = false
+        content.addSubview(scroll)
+        let area = mount(text, scroll.bounds, false)
+        area.isVerticallyResizable = true
+        area.textContainerInset.height = 5
+        scroll.documentView = area
+        precondition(window.makeFirstResponder(area))
+        area.selectedRange = NSRange()
+        let layout = area.textLayoutManager!
+        layout.ensureLayout(for: layout.documentRange)
+        window.layoutIfNeeded()
+        let end = area.frame.height - frame.height
+        let name = "\(font.fontName) \(size) \(text)"
+        precondition(end > 0, "short editor cannot scroll \(name)")
+        var count = 0
+        for y in [CGFloat(0), end] {
+          scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+          window.displayIfNeeded()
+          let caret = area.firstRect(forCharacterRange: area.selectedRange, actualRange: nil)
+          let visible = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
+          precondition(
+            scroll.frame == frame && visible.intersects(caret),
+            "short editor hid caret \(name) \(visible) \(caret)")
+          let shown = pixels { content.layer!.render(in: $0) }
+          count += shown.count
+          let target = y == 0 ? whole.prefix(shown.count) : whole.suffix(shown.count)
+          precondition(
+            !shown.isEmpty && shown == target.map { $0 - target.first! },
+            "short editor cuts \(name) \(y) \(shown.count) of \(whole.count)")
+        }
+        precondition(count >= whole.count, "short editor skipped ink \(name)")
+        window.makeFirstResponder(nil)
+        scroll.removeFromSuperview()
+      }
+      let plain = measure("cafe").height
+      precondition(measure("café").height == plain, "accent resized an ordinary line at \(size)")
+      for value in [
+        "cafe", "H\nH\nH", "gj|\ncafé", "café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree",
+        "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n",
+      ] {
+        let fit = CGFloat(measure(value).height)
+        precondition(fit.isFinite)
+        for grows in [true, false] {
+          let rect = NSRect(x: 0, y: 20, width: 240, height: grows ? fit : 100)
+          let area = mount(value, rect, grows)
+          // Moving the caret to the end can replace the final newline’s style with typing attributes.
+          area.selectedRange = NSRange()
+          let manager = area.textLayoutManager!
+          manager.ensureLayout(for: manager.documentRange)
+          let drawn = manager.usageBoundsForTextContainer.height
+          precondition(
+            fit == drawn,
+            "editor fit \(value.debugDescription) \(size) measured \(fit), drew \(drawn)")
+          area.removeFromSuperview()
+        }
+      }
     }
   }
 }

@@ -23,6 +23,48 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
+fn automatic_document_navigation_requires_an_unconditional_veto() {
+    let source = r#"component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType
+  view
+    iframe "data:text/html,Hello" sandbox="" navigate=went -exact-navigation="all"
+"#;
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for host in ["iOS", "macOS", "Windows", "Linux"] {
+        let check = |s: &str| {
+            let plan = contract::compile(s).unwrap();
+            crate::reader::documents(
+                &plan,
+                app,
+                false,
+                host,
+                &[exact_plan::EventKind::Navigate],
+                None,
+            )
+        };
+        check(source).unwrap();
+        check(&source.replace(r#"sandbox="""#, r#"sandbox="allow-scripts""#)).unwrap();
+        for bad in [
+            source.replace(" navigate=went", ""),
+            source.replace("    preventDefault()\n", ""),
+            source.replace(
+                "preventDefault()",
+                "if e.url == last\n      preventDefault()",
+            ),
+        ] {
+            let error = check(&bad).unwrap_err();
+            assert!(
+                error.contains("-exact-navigation") && error.contains("preventDefault"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn android_frames_require_an_unconditional_veto_in_a_sandbox_or_tab() {
     let source = r#"component App
   state last = ""
@@ -40,13 +82,6 @@ fn android_frames_require_an_unconditional_veto_in_a_sandbox_or_tab() {
     };
     let all = |s: &str| s.replace("navigate=went", r#"navigate=went -exact-navigation="all""#);
     check(&all(&passive)).unwrap();
-    let opted = contract::compile(&all(&passive)).unwrap();
-    for host in ["iOS", "macOS", "Windows", "Linux"] {
-        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let events = &exact_core_plan::FRAME_EVENTS;
-        let error = crate::reader::documents(&opted, app, false, host, events, None).unwrap_err();
-        assert!(error.contains("-exact-navigation"), "{error}");
-    }
     check(&all(&vetoed)).unwrap();
     assert!(check(&all(source))
         .unwrap_err()
@@ -197,6 +232,40 @@ fn android_frames_admit_only_served_pages_and_commands() {
     ] {
         let error = check(&source.replace(from, to)).unwrap_err();
         assert!(error.contains(key) && error.contains("iframe"), "{error}");
+    }
+}
+
+#[test]
+fn a_web_page_lets_the_app_decide_only_before_any_branch() {
+    let source = r#"component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType
+    if e.destination == "https://example.com/end"
+      navigate("tab", e.destination)
+  view
+    iframe id="tab" src="https://example.com/" sandbox="" navigate=went height=200
+"#;
+    let late = source
+        .replace("    preventDefault()\n", "")
+        .replace("      navigate", "      preventDefault()\n      navigate");
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let web = crate::reader::Web {
+        allows: &[],
+        moves: true,
+    };
+    for host in ["Windows", "Linux"] {
+        let read = |source: &str| {
+            let plan = contract::compile(source).unwrap();
+            crate::reader::documents(&plan, app, false, host, &[], Some(web))
+        };
+        assert!(read(source).unwrap().is_empty());
+        let error = read(&late).unwrap_err();
+        assert!(
+            error.contains(host) && error.contains("Move `preventDefault()` before any branch"),
+            "{error}"
+        );
     }
 }
 

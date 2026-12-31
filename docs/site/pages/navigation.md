@@ -613,25 +613,25 @@ component App:
         text (tab.name == "home" ? title : "Other") testId=`title-${tab.name}`
         for visit in tab.stack key=visit.id:
           column navigationKey=`${visit.id}`:
-            Day(tab=tab.name, day=visit.params.n)
+            Day(tab=tab, day=visit.params.n)
 
 component Day:
   props:
-    tab: string
+    tab: Tab
     day: string
   state note = ""
   action edit(value: string):
     note = value
   view:
     column:
-      text `${tab} ${day}`
+      text `${tab.name} ${day}`
       input input=edit value=note aria-label="Note" placeholder="Note"
       scroll height=200:
         for hour in range(24) key=hour:
           text `${hour}:00`
 ```
 
-Pass a screen `tab.name` and not `tab`. A screen that reads `tab.stack` updates each time a screen of that tab opens or closes.
+Here `Day` takes the whole `Tab` but reads only `tab.name`, so opening or closing another day leaves its content alone. A screen that reads `tab.stack.length` updates when the depth changes. If a child needs only the name, you can also pass it `tab.name` as a string.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
@@ -681,6 +681,28 @@ To link to a part of a page, give the part an `id`, as in `h2 "Install" id="inst
 Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it can then go to the part again.
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
+
+Each path argument fills one segment. It cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL. Pass the original text to `path()`. For example, `"%2F"` becomes `%252F` in the address and comes back as the three characters `%2F`.
+
+If the slash separates two names, give each its own parameter. To keep the whole ID, put it in a query and mark it `identity` so changing the ID starts a new visit.
+
+```contract
+routes nav:
+  home "/"
+  repo "/repo/:owner/:name"
+  note "/note" ?id: string identity
+
+component App:
+  view:
+    column:
+      link "Open project" href=path("repo", "team", "notes")
+      link "Open note" href=path("note", id="team/notes")
+      text top(nav).url
+```
+
+The links open `/repo/team/notes` and `/note?id=team%2Fnotes`. On the note page, `searchParam(top(nav), "id")` returns `"team/notes"`.
+
+`exact check` catches an invalid literal. If an ID from a server cannot fill a path segment, a link that uses it in `href` keeps its label and loses its destination until the ID changes. In an action, a refused `path()` rolls back the action.
 
 ### Step from one item to the next
 
@@ -1112,6 +1134,7 @@ component Compose:
 - To keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a local link in this list, the whole address decides.
 - A sheet or a page pushed by the detail leaves the selection and scroll position in place.
 - In this example, choosing a sidebar link calls `follow`. If the top route is `deck` or `cards`, `follow` replaces it with the link’s destination. Choose Trees from `/deck/birds` and the detail changes to `/deck/trees`. The selection moves from Birds to Trees. Without `follow`, Trees opens on top of Birds and Birds stays selected.
+- On iPadOS 26 or later, select Birds and choose **Sidebar and detail** in the VoiceOver rotor. Swipe down from Birds to reach Cards, the first enabled control on the visible detail page. Swipe up from Cards to return to Birds. Select Trees and the same gesture returns to Trees. Start each jump on one of those two controls. The rotor disappears when the sidebar is hidden or overlays the detail, the panes fold together, a sheet or dialog covers either pane, or the detail has no enabled control. On a Mac, the same pair appears as linked elements.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
 - Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.

@@ -67,6 +67,7 @@ struct DevCache {
     assets: std::sync::Arc<crate::assets::Cache>,
     app_bundle: exact_js_ts_build::AppBundleCache,
     app_code: crate::app_data::code::Cache,
+    site: crate::module_edit::Cache,
     surfaces: Option<crate::world::Compile>,
 }
 
@@ -84,15 +85,51 @@ impl DevSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn sites_reused(&self) -> usize {
+        self.cache.site.reused
+    }
+
+    #[cfg(test)]
     pub(crate) fn app_code_builds(&self) -> usize {
         self.cache.app_code.builds()
     }
 
+    /// Publish into a new generation when the watcher reports exactly one changed input.
+    /// The caller supplies the site of the last successful observed build.
+    pub fn publish_translation(
+        &mut self,
+        old: &Path,
+        out: &Path,
+        path: &Path,
+    ) -> Option<(String, Vec<PathBuf>)> {
+        if std::env::var_os("EXACT_EMIT_PLAN").is_some() {
+            return None;
+        }
+        let mut edit = self.cache.site.translation.take()?;
+        let tag = edit.publish(old, out, path, &self.cache.assets)?;
+        let paths = edit.paths.clone();
+        self.cache.site.translation = Some(edit);
+        Some((tag, paths))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publication_work(&self) -> (usize, usize) {
+        (self.cache.site.compilations, self.cache.site.projections)
+    }
+
     /// Report the actual lookups of this generation even when publication fails.
     pub fn build_observed(&mut self, options: &Build) -> (Envelope, Vec<PathBuf>) {
-        self.compiler.observe_source_paths(|session| {
+        self.cache.site.translation = None;
+        let result = self.compiler.observe_source_paths(|session| {
             build_cached(options, session, Measure::RawOnly, Some(&mut self.cache))
-        })
+        });
+        if result.0.exit_code != 0 {
+            self.cache.site.translation = None;
+        }
+        if let Some(edit) = &mut self.cache.site.translation {
+            edit.paths.clone_from(&result.1);
+        }
+        result
     }
 }
 
@@ -148,9 +185,12 @@ fn build_cached_in(
     census: &mut census::Census,
 ) -> Envelope {
     if let Some(cache) = &mut cache {
+        census.dev_previews = true;
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
         census.app_code = Some(std::mem::take(&mut cache.app_code));
+        // Only a development build may keep its documents (LLP 1243.001 D5).
+        census.dev_site = (options.development).then(|| std::mem::take(&mut cache.site));
         census.surfaces = crate::world::Compiler::new(cache.surfaces);
     }
     let start = Instant::now();
@@ -167,6 +207,7 @@ fn build_cached_in(
     let result = publish(options, census, measure, start, prepared);
     if let Some(cache) = cache {
         cache.app_code = census.app_code.take().unwrap_or_default();
+        cache.site = census.dev_site.take().unwrap_or_default();
         if result.exit_code == 0 {
             cache.assets = census.asset_cache.take().unwrap_or_default();
             cache.app_bundle = census.app_bundle.take().unwrap_or_default();
@@ -415,6 +456,10 @@ pub(super) fn compile_publication_warned(
     let development = census.development;
     #[cfg(test)]
     let development = development || census.seed_release_omissions;
+    #[cfg(test)]
+    if let Some(cache) = &mut census.dev_site {
+        cache.compilations += 1;
+    }
     let mut lowered_warnings = Vec::new();
     let source = match session.or(census.compile_session.as_mut()) {
         Some(session) => session.compile_path_mapped_with_omissions_and_warnings(

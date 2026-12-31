@@ -83,6 +83,8 @@ impl Live {
             commands: false,
             #[cfg(feature = "commands")]
             port: None,
+            #[cfg(feature = "app-code")]
+            platform_main: None,
             input: input.clone(),
             events,
             frames: sent,

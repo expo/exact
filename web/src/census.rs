@@ -15,7 +15,8 @@ type ActionSite = (exact_plan::ActionsId, Option<usize>);
 
 #[derive(Default)]
 pub(crate) struct Census {
-    pub(crate) prepare_requests: bool,
+    /// The public sources of the request server to prepare, if any is.
+    pub(crate) prepare_requests: Option<std::collections::BTreeSet<String>>,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) additional_refusals: Vec<exact_diag::Diagnostic>,
@@ -160,6 +161,8 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// `exact dev` serves the preview origin, or a check leaves the need for one to the build.
+    pub dev_previews: bool,
     pub jobs: crate::CheckJobs,
     /// The page around an embedded module owns the fit, also while the excluded arms are checked.
     pub outer_fit: bool,
@@ -171,6 +174,7 @@ pub(crate) struct Census {
     pub asset_cache: Option<std::sync::Arc<crate::assets::Cache>>,
     pub app_bundle: Option<exact_js_ts_build::AppBundleCache>,
     pub app_code: Option<crate::app_data::code::Cache>,
+    pub(crate) dev_site: Option<crate::module_edit::Cache>,
     #[cfg(test)]
     pub asset_work: (usize, usize),
     /// Some documents of this publication are static and others live, so an item may be markup in one and script in another.

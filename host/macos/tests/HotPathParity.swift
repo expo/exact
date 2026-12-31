@@ -62,6 +62,7 @@ struct MacBackground {
 }
 
 struct MacPointerTarget {
+  var stopsPan: Bool { false }
   var takesDrag = false
   var hits = false
 }
@@ -149,9 +150,16 @@ struct MacInlineRuns {
 }
 
 enum MacImageResults {
-  static func reset(_ h: SessionView, id: UInt32) {}
+  static func reset(_ h: SessionView, id: UInt32, stays: Bool) {}
 }
 
+struct MacPaintedSelection {}
+extension SceneTextView {
+  var paintsSelection: Bool { false }
+  func withdrawSelection() {}
+  func takesSelection(_: NSPoint) -> Bool { false }
+  func fillSelection(in _: CGContext) {}
+}
 enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSView? { view.subviews.first }
   static func configure(
@@ -177,7 +185,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   var backgroundTransition = MacBackground()
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
-    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
+    alignment: NSTextAlignment, direction: NSWritingDirection, decoration: UInt32,
+    spacing: Float, lineHeight: CGFloat?,
     clamp: Int, ellipsis: Bool, keepsEnd: Bool, tightening: Bool?, whitespace: UInt32,
     paint: ExactScenePaint?,
     runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing, lineInk: TextLineInk,
@@ -209,6 +218,7 @@ final class SessionView: NSView {
   var snapshot: Snapshot?
   var textMounts = MacTextMounts()
   let accessActions = AccessProjection()
+  let comboboxes = AccessProjection()
   let accessDetails = AccessProjection()
   let spokenText = AccessProjection()
   var views: [UInt32: NSView] = [:]
@@ -245,6 +255,7 @@ final class SessionView: NSView {
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
+  let assistance = MacAssistance()
   var editorIdle = MacEditorIdle()
   var press = MacPress()
   var scrollGeometry = MacScrollGeometry()

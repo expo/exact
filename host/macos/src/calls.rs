@@ -94,6 +94,10 @@ pub(crate) fn compile_mapped(
     widgets: Option<&exact_apple_tool::mac_widgets::MacWidgets>,
 ) -> Result<Provider, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
+    if map.is_some_and(|m| m.preview_launch().is_some()) && !exact_core_plan::has_app_sources(plan)
+    {
+        return Ok(Provider::default());
+    }
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
@@ -257,6 +261,9 @@ pub(crate) fn compile_mapped(
     reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
         "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
     manifest.declare_actor_reads(signatures, &mut types);
+    if let Some(map) = map {
+        map.declare_stream_reads(signatures, &mut types);
+    }
     let actor = manifest.data_actor();
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
     let reserved = calls::Reservations {
@@ -277,7 +284,7 @@ pub(crate) fn compile_mapped(
         &types,
         &sources,
         release,
-        &env,
+        &env.with_system_locale(),
         &actor,
         &reserved,
         direct_surface.as_ref(),

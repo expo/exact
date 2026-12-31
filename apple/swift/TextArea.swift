@@ -211,3 +211,8 @@ func setSceneTraits(_: SessionView, _ view: UIView, _ traits: UIAccessibilityTra
     view.accessibilityTraits = traits
   }
 }
+
+@MainActor func areaHint(_ input: TextInputView) -> (UILabel, UIFont)? {
+  guard let area = input as? SceneTextArea, let font = area.font else { return nil }
+  return (area.placeholderLabel, font)
+}

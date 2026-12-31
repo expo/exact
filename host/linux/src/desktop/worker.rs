@@ -140,6 +140,8 @@ pub(super) struct Control {
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
     pub hidden: bool,
+    /// A button with `aria-actions`.
+    pub acts: bool,
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
@@ -261,6 +263,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, &symbols, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    let zero = if MOTION { motion::zero(origin) } else { 0 };
     let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
@@ -718,10 +721,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
                 let observed = watch.hears(surface.engine);
-                let (has_details, has_actions) = *detailed.get_or_insert_with(|| {
+                let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
                     let plan = surface.engine.plan();
-                    use exact_core_plan::{access_actions, access_details};
-                    (access_details(plan), access_actions(plan))
+                    use exact_core_plan::{access_actions, access_details, active_descendants};
+                    let active = active_descendants(plan);
+                    (access_details(plan), access_actions(plan), active)
                 });
                 let mut fills = Vec::new();
                 let (staged, controls, mut dialog) = project::<MOTION>(
@@ -733,6 +737,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     &parts,
                     Pictures {
                         previous: receipt.revision,
+                        zero,
                         palette,
                         whole,
                         #[cfg(feature = "commands")]
@@ -791,6 +796,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 };
                 let actions = match has_actions {
                     true => actions::read(&surface, &controls, dialog.is_some()),
+                    false => Default::default(),
+                };
+                let deferred = match has_active {
+                    true => active::read(&surface, &controls, dialog.is_some()),
                     false => Default::default(),
                 };
                 #[cfg(feature = "transfers")]
@@ -868,6 +877,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     lost,
                     details,
                     actions,
+                    active: deferred,
                     url: surface.engine.url(),
                     visits: [visits.page, active],
                     title: if read_only {

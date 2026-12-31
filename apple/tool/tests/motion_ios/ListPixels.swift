@@ -62,6 +62,13 @@
     precondition(listHit(card, CGPoint(x: 100, y: 80)) == nil)
     show(-45, 50)
     precondition(listHit(card, CGPoint(x: 60, y: 80)) == nil)
+    row.has_list = 3
+    show(60, 600)
+    let bottom = layer.convert(CGPoint(x: 160, y: 160), to: page.layer)
+    let offset = 40 / (1 - 80 * sin(CGFloat.pi / 3) / 600)
+    precondition(abs(bottom.y - (180 + offset)) < 0.01)
+    let local = listWindowPoint(card, page.convert(bottom, to: nil))!
+    precondition(abs(local.y - 160) < 0.01)
     clearMacList(layer)
     precondition(listHit(card, .zero) == .zero)
   }
@@ -145,6 +152,35 @@
     precondition(hit(CGPoint(x: 20 + shift / 2, y: y)))
     precondition(!hit(CGPoint(x: 220 + shift / 2, y: y)))
   }
+  #if os(iOS)
+    row.has_list = 2
+    row.pivot_x = 50
+    row.pivot_y = 0
+    let pivot = CGPoint(x: 170, y: 60)
+    for (angle, distance, scale) in [(90, 0, 1), (90, 800, 1), (6, 800, 0)] {
+      row.matrix = (Float(angle), distance == 0 ? 0 : 1 / Float(distance), 0, 0, 0, 0)
+      layer.transform = boxListMatrix(
+        row, CATransform3DMakeScale(CGFloat(scale), CGFloat(scale), 1))
+      check(boxPoint(box, pivot, parent) == nil, "collapsed turn \(angle) scale \(scale)")
+    }
+    row.matrix = (89.99, 1 / 800, 0, 0, 0, 0)
+    layer.transform = boxListMatrix(row, CATransform3DIdentity)
+    check(hit(pivot), "a narrow card still takes a press at its pivot")
+    row.has_list = 3
+    row.pivot_x = 0
+    row.pivot_y = -40
+    row.matrix = (90, 1 / 600, 0, 0, 0, 0)
+    layer.transform = boxListMatrix(row, CATransform3DIdentity)
+    check(boxPoint(box, CGPoint(x: 120, y: 20), parent) == nil, "edge-on at the top hinge")
+    row.matrix = (60, 1 / 600, 0, 0, 0, 0)
+    layer.transform = boxListMatrix(row, CATransform3DIdentity)
+    let projected = CGPoint(x: 120, y: 20 + 30 / (1 - 60 * sin(CGFloat.pi / 3) / 600))
+    let local = boxPoint(box, projected, parent)
+    check(abs((local?.y ?? 0) - 60) < 0.01, "press on a tilted box")
+    row.matrix = (60, 1 / 20, 0, 0, 0, 0)
+    layer.transform = boxListMatrix(row, CATransform3DIdentity)
+    check(!hit(CGPoint(x: 120, y: 1)), "press behind the camera")
+  #endif
   CATransaction.commit()
 }
 

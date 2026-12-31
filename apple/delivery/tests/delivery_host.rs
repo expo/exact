@@ -310,6 +310,7 @@ impl MockServer {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
+            let mut published = false;
             while !stop_flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -323,6 +324,12 @@ impl MockServer {
                             .next()
                             .unwrap_or("");
                         let path = first.split_whitespace().nth(1).unwrap_or("/");
+                        let path =
+                            if path == "/live.json" && std::mem::replace(&mut published, true) {
+                                "/metadata.json"
+                            } else {
+                                path
+                            };
                         if let Some((status, body, location)) = routes.get(path) {
                             let loc_hdr = location
                                 .as_ref()
@@ -477,9 +484,8 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
         ));
         assert!(last_error_string(h).contains("null pointer"));
 
-        #[cfg(target_os = "macos")]
         {
-            use exact_apple_delivery::exact_delivery_check_mac_plan;
+            use exact_apple_delivery::exact_delivery_check_plan;
             extern "C" fn accept(_: *const u8, _: usize) -> bool {
                 true
             }
@@ -487,7 +493,7 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
             let reason = last_error_string(failed);
             let digest = [b'0'; 64];
             for handle in [std::ptr::null_mut(), failed] {
-                assert!(!exact_delivery_check_mac_plan(
+                assert!(!exact_delivery_check_plan(
                     handle,
                     1,
                     digest.as_ptr(),
@@ -497,7 +503,7 @@ fn apple_c_abi_handles_null_and_empty_inputs_without_ub() {
             }
             assert_eq!(last_error_string(failed), reason);
             exact_delivery_close(failed);
-            assert!(!exact_delivery_check_mac_plan(
+            assert!(!exact_delivery_check_plan(
                 h,
                 1,
                 digest.as_ptr(),

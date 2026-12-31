@@ -6,18 +6,23 @@ function readerUnavailable(){
   if(!readerWarning)console.warn('Exact could not load live Markdown. Showing literal text.');
   readerWarning=true;
 }
-/*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
-  .then(({instance})=>{
-    if(hidden)return;
-    liveReader=instance.exports;
-    /*editor{*/for(const editor of r.querySelectorAll('[data-exact-editor]'))editor._styled?.refresh();
-    const field=document.activeElement;
-    if(field?.hasAttribute('data-exact-editor')){
-      field.dispatchEvent(new Event('select'));
-      if(field===document.activeElement)field.dispatchEvent(new Event('selectionchange'));
-    }/*}else{*//*}editor*/
-    if(turn(()=>{})!=='Accepted')readerUnavailable();
-  }).catch(readerUnavailable);
+// Undefined until something needs the reader, and null while it loads or after it failed.
+function ensureReader(){
+  if(liveReader!==undefined)return;
+  liveReader=null;
+  /*file{*/fetch('//*path*/',{integrity:'sha256-/*integrity*/'}).then(reply=>reply.arrayBuffer()).then(bytes=>WebAssembly.instantiate(bytes))/*}else{*/Promise.resolve().then(()=>WebAssembly.instantiate(Uint8Array.from(atob('/*reader*/'),c=>c.charCodeAt(0))))/*}file*/
+    .then(({instance})=>{
+      if(hidden)return;
+      liveReader=instance.exports;
+      /*editor{*/for(const editor of r.querySelectorAll('[data-exact-editor]'))editor._styled?.refresh();
+      const field=document.activeElement;
+      if(field?.hasAttribute('data-exact-editor')){
+        field.dispatchEvent(new Event('select'));
+        if(field===document.activeElement)field.dispatchEvent(new Event('selectionchange'));
+      }/*}else{*//*}editor*/
+      if(turn(()=>{})!=='Accepted')readerUnavailable();
+    }).catch(readerUnavailable);
+}
 // The part of a text that the reader takes: all of it, or its whole lines within 64 KiB,
 // without the blank lines at their end. Undefined when only blank lines fit.
 function readerPart(text){
@@ -55,13 +60,14 @@ function patchMarkdown(node,{text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*at
     if(node._atoms?.join()!==atoms.join())node._markdown=null;
     node._atoms=atoms;
   }/*}else{*//*}atoms*/
+  if(text)ensureReader();
   if(liveReader&&node._markdown===text)return;/*preview{*/
   // Markdown delimiters can change without changing any rendered text.
   const preview=node.parentElement,range=preview?._sourceRange;
   if(liveReader&&node._markdown!==undefined&&range)
     queueMicrotask(()=>clearSource(preview,range));/*}else{*//*}preview*/
   const part=liveReader?readerPart(text):undefined;
-  let children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables,false/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
+  let children=part!==undefined&&liveMarkdown(part,key/*mapped{*/,mapped/*icons{*/||!!kinds/*}else{*//*}icons*//*}else{*//*}mapped*//*editor{*/,links,tables,false/*}else{*//*}editor*//*atoms{*/,node._atoms/*}else{*//*}atoms*/);
   node._markdown=liveReader?text:undefined;
   node._text=null;
   if(children&&part.length<text.length/*editor{*/&&links!==1/*}else{*//*}editor*/)pushRest(children,text,part.length,key);
@@ -147,9 +153,11 @@ function tablePieces(text,key,links,parts/*atoms{*/,atoms/*}else{*//*}atoms*/){
 }/*}else{*//*}editor*/
 /*atoms{*/// Only a face whose source is in the text can change the labels.
 function atomTables(text,kinds,faces,press){
-  const rows=(faces??[]).filter(([source])=>text.includes(source));
+  const rows=(faces??[]).filter(([source])=>text.includes(source));/*icons{*/
+  // Keep artwork out of the parser input. An icon-only change still invalidates the row.
+  const icons=rows.map(([source,,icon])=>[source,icon]);/*}else{*//*}icons*/
   return [kinds,JSON.stringify(rows.map(([source,label,,title,color,backgroundColor,direction,ariaLabel])=>
-    ({source,label,title,color:/*theme{*/atomColor(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/atomColor(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press];
+    ({source,label,title,color:/*theme{*/atomColor(color)/*}else{*/color/*}theme*/,backgroundColor:/*theme{*/atomColor(backgroundColor)/*}else{*/backgroundColor/*}theme*/,direction,ariaLabel}))),press/*icons{*/,JSON.stringify(icons),new Map(icons)/*}else{*//*}icons*/];
 }/*}else{*//*}atoms*/function liveMarkdown(text,key/*mapped{*/,mapped/*}else{*//*}mapped*//*editor{*/,links,tables,cell/*}else{*//*}editor*//*atoms{*/,atoms,base=0/*}else{*//*}atoms*/){
   try{
     const bytes=new TextEncoder().encode(text);
@@ -192,8 +200,8 @@ function atomTables(text,kinds,faces,press){
         const weight=view.getUint16(pos+1,true);
         const scale=view.getFloat32(pos+3,true),len=view.getUint32(pos+7,true);
         pos+=11;
-        /*ranges{*//*mapped{*/let range;if(mapped){/*}else{*//*}mapped*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
-        pos+=8;/*mapped{*/range=a<0?[]:[a,b];}/*}else{*//*}mapped*//*}else{*//*}ranges*//*editor{*/
+        /*offsets{*//*mapped{*/let range;if(mapped){/*}else{*//*}mapped*/const a=view.getInt32(pos,true),b=view.getInt32(pos+4,true);
+        pos+=8;/*mapped{*/range=a<0?[]:[a,b];}/*}else{*//*}mapped*//*}else{*//*}offsets*//*editor{*/
         let link;
         if(links>2){
           const size=view.getUint32(pos,true);pos+=4;
@@ -216,8 +224,10 @@ function atomTables(text,kinds,faces,press){
         /*atoms{*/// A patch sets attributes and removes none, so a label with others is another element.
         let shape='';
         if(atom){
-          atom.style=style+atom.style;
-          shape='p'+['role','aria-label','title','dir'].map(name=>+(name in atom)).join('');
+          atom.style=style+atom.style;/*icons{*/
+          const icon=atoms[4].get(text.slice(.../*iconRange{*/range/*}else{*/[a,b]/*}iconRange*/));
+          if(icon)atom['data-exact-icon']=icon;/*}else{*//*}icons*/
+          shape='p'+['role','aria-label','title','dir'/*icons{*/,'data-exact-icon'/*}else{*//*}icons*/].map(name=>+(name in atom)).join('');
         }/*}else{*//*}atoms*/children.push({tag:'span',key:'m'+/*atoms{*/shape+/*}else{*//*}atoms*/children.length+'-'+parent,attrs:{style/*editor{*/,...link/*}else{*//*}editor*//*atoms{*/,...atom/*}else{*//*}atoms*/},
           /*editor{*/range:a<0?[]:[a,b],/*}else{*//*}editor*//*mapped{*/range,/*}else{*//*}mapped*/text:decode.decode(new Uint8Array(view.buffer,start+pos,len))});
         pos+=len;

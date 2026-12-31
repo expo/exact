@@ -146,6 +146,8 @@ impl Product {
     }
 }
 
+const KEPT_REFUSAL: &str = "Name the sources of app.ts that use a secret in `dataActor` in app.json, or use app.ts without secrets in a Linux device collection.";
+
 fn collection(
     map: &contract::SourceMap,
     bytes: Vec<u8>,
@@ -168,6 +170,7 @@ fn collection(
     }
     let root = map.compiled_app_root();
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
+    let actor = actor::sources(root, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
@@ -210,18 +213,34 @@ fn collection(
     }
     if !account {
         if let Some(code) = used_code {
-            if script && !contract::kept_secret_names(root).is_empty() {
-                return Err("Use app.ts without secrets in a Linux device collection.".into());
+            if script && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+                return Err(KEPT_REFUSAL.into());
             }
-            let (meta, module) =
-                app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let module = match (actor.is_empty(), script) {
+                (false, _) => Some(actor::compile(
+                    map,
+                    plan.plan(),
+                    &actor,
+                    Some(code),
+                    release,
+                )?),
+                (true, true) => {
+                    app_code::collection_inputs(root, map, plan.plan(), code, true, release)?.1
+                }
+                (true, false) => None,
+            };
             return api::origin::describe_app_code(root, bytes, dev, meta, module);
         }
         if !script {
             return api::origin::describe(root, bytes, dev);
         }
+        if !actor.is_empty() {
+            let module = actor::compile(map, plan.plan(), &actor, None, release)?;
+            return api::origin::describe_script(root, bytes, dev, module);
+        }
         if !contract::kept_secret_names(root).is_empty() {
-            return Err("Use app.ts without secrets in a Linux device collection.".into());
+            return Err(KEPT_REFUSAL.into());
         }
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
@@ -398,17 +417,6 @@ fn described(
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let actor = actor::sources(root, plan)?;
-    if !actor.is_empty() {
-        if let Some(code) = &app_code {
-            return Err(format!(
-                "Remove dataActor from app.json when using {}.",
-                code.file_name()
-            )
-            .into());
-        }
-        let bytes = actor::compile(map, plan, &actor, release.is_some())?;
-        return Ok((api::script::prepared(root, plan, dev, bytes, None)?, None));
-    }
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
@@ -462,6 +470,17 @@ fn described(
             package.as_deref(),
             used_code,
         )?;
+        return Ok((app, None));
+    }
+    if !actor.is_empty() {
+        let bytes = actor::compile(map, plan, &actor, used_code, release.is_some())?;
+        let app = match used_code {
+            Some(code) => {
+                let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+                api::app_code::describe_script(root, plan, dev, meta, bytes)?
+            }
+            None => api::script::prepared(root, plan, dev, bytes, None)?,
+        };
         return Ok((app, None));
     }
     if let Some(code) = used_code {
@@ -674,6 +693,7 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
             OriginCommands
                 | OriginScript
                 | OriginScriptHttp
+                | OriginScriptActor
                 | MotionWindow(api::MotionWindow::Origin)
         )
         || (provider == Origin && extended_origin)
@@ -725,24 +745,7 @@ fn stamp(
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
     let signed = updates.is_some();
-    let app_code_linked = app.app_code.is_some()
-        && !drawing
-        && provider != api::Provider::Providers
-        && (signed
-            || matches!(
-                provider.base(),
-                api::Provider::Activities
-                    | api::Provider::Documents
-                    | api::Provider::Origin
-                    | api::Provider::Account
-                    | api::Provider::Queries
-                    | api::Provider::TimedQueries
-            )
-            || !parts(app, plan).is_empty()
-            || app
-                .app_code
-                .as_ref()
-                .is_some_and(|code| !code.services.is_empty()));
+    let app_code_linked = app_code::links(app, plan, signed);
     let updated = signed && !drawing && !app_code_linked;
     let (runner, protocol, needs) = presenter(app, plan, updated);
     let own = drawing || provider == api::Provider::Providers || app_code_linked;
@@ -973,6 +976,7 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         origin.starts_with("https://") || origin.starts_with("wss://")
     });
     if app.provider(plan).app_http()
+        || !app.data_actor.is_empty()
         || secure_source
         || app.images.secure()
         || api::videos::remote(plan)
@@ -987,7 +991,7 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
     if api::live::keeps_secrets(app)
-        || app.provider(plan) == api::Provider::ScriptActor
+        || !app.data_actor.is_empty()
         || app
             .app_code
             .as_ref()

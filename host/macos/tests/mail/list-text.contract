@@ -1,0 +1,22 @@
+component App:
+  state words = range(300).map(i => `Row ${i}  with   words that are long enough to wrap onto a second line`)
+  action add:
+    words = words.concat(["A last row"])
+  action change:
+    words = words.map((row, i) => i == 200 ? "Changed" : row)
+  view:
+    column width=360 height=520:
+      row:
+        button "Add" press=add testId="add"
+        button "Change" press=change testId="change"
+      list id="rows" testId="rows" virtualized=true user-select="text" height=300 estimated-item-height=60:
+        for row, i in words key=i:
+          column testId=`row-${i}` padding=6 gap=4:
+            text testId=`words-${i}` white-space="pre-line":
+              text row
+              text " and " font-weight=700
+              text "code" font-family="ui-monospace, monospace" background-color="#dddddd" padding-left=3 padding-right=3
+            if i % 7 == 3:
+              scroll width="100%" overflow-x="auto" overflow-y="hidden":
+                text `let x = ${i}\n    let y = 2` white-space="pre" testId=`code-${i}`
+            text "Fixed" user-select="none"

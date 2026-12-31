@@ -97,7 +97,11 @@ public class MediaPlayer {
     }
     public void start() { calls.add("start"); }
     public void pause() { calls.add("pause"); }
-    public PlaybackParams getPlaybackParams() { return params; }
+    public boolean invalidParams;
+    public PlaybackParams getPlaybackParams() {
+        if (invalidParams) throw new IllegalStateException();
+        return params;
+    }
     public void setPlaybackParams(PlaybackParams p) {
         params = p;
         calls.add("speed " + p.getSpeed());

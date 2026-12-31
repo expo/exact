@@ -1226,7 +1226,10 @@ fn path_choice_in_the_engine() {
             (2., "東京", Some("/blue/%E6%9D%B1%E4%BA%AC")),
             (3., "42", (!guarded).then_some("/gold/42")),
             (1., "", None),
-            (2., "a/b", Some("/blue/a%2Fb")),
+            (2., "a/b", None),
+            (2., "a\\b", None),
+            (2., "a\0b", None),
+            (2., "%2F", Some("/blue/%252F")),
             // Contract repairs the lone UTF-16 unit left by slice.
             (3., "😀", Some("/gold/%EF%BF%BD")),
         ] {
@@ -1253,4 +1256,62 @@ fn path_choice_in_the_engine() {
     assert_eq!(run(SOURCE, false), 1);
     let reserved = SOURCE.replace("    gold ", "    special \"/gold/42\"\n    gold ");
     assert_eq!(run(&reserved, true), 3);
+}
+
+#[test]
+fn refused_href_keeps_the_turn_and_recovers() {
+    use exact_plan::ActionsId;
+    let source = include_str!("../../semantics/corpus/routes/binding-trap.contract");
+    for initial in ["first", "", "a/b", r"a\\b", r"a\u0000b"] {
+        let plan = compile_source(&source.replace("first", initial).replace(
+            r#"id = """#,
+            &format!(
+                r#"id = "{}""#,
+                if initial == "first" { "" } else { initial }
+            ),
+        ));
+        let mut engine = exact_core_link::boot(&plan, 1, Default::default(), Column::Web).unwrap();
+        let check = |engine: &exact_core_plan::Session, count, expected: Option<&str>| {
+            assert_eq!(
+                engine.slot_by_name("count"),
+                Some(&exact_plan::Value::Number(count))
+            );
+            let link = engine.target("chat-link").unwrap();
+            let row = engine.reader().get(link).unwrap();
+            let href = row
+                .properties
+                .owned(exact_core::scene_delta::StringProperty::Href)
+                .unwrap();
+            assert_eq!(href.as_deref(), expected);
+        };
+        check(&engine, 0., (initial == "first").then_some("/chat/first"));
+        for (action, count, expected) in [(0, 1., None), (1, 2., Some("/chat/next")), (0, 3., None)]
+        {
+            engine.action(ActionsId(action), &[]).unwrap();
+            check(&engine, count, expected);
+        }
+    }
+}
+
+#[test]
+fn bounded_numeric_href_needs_no_refusal_handler() {
+    let (_, js) = build_app_js(
+        "numeric",
+        r#"{"app":{"id":"test.numeric","name":"Numeric"}}"#,
+        r#"component App:
+  state id = 1
+  state name = ""
+  action next:
+    id = id + 1
+    name = name + "x"
+  view:
+    column:
+      button "Next" press=next
+      text name
+      link href=`https://example.org/chat/${id}`:
+        text "Chat"
+"#,
+    );
+    assert!(js.contains("example.org/chat/"));
+    assert!(!js.contains("href:null"));
 }
