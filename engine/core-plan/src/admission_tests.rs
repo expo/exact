@@ -364,6 +364,10 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     };
     let bounded = format!("{video} startTime=1 endTime=2 loop=true");
     assert!(admits(parts, &bounded));
+    assert!(!admits(
+        parts,
+        &format!(r#"{video} -exact-video-cuts="1:5,7:10""#)
+    ));
     assert!(!admits(movies, &bounded));
     assert!(!admits(parts, &format!("{audio} startTime=1 endTime=2")));
     assert!(!admits(parts, &format!("{video} controls=true")));

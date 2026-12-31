@@ -322,6 +322,15 @@ fn only_a_poster_links_the_video_image_and_its_overlay() {
             let has = |file: &str| sources.iter().any(|p| p.ends_with(file));
             let cuts = props.contains("-exact-video-cuts");
             assert_eq!(has("VideoCuts.swift"), cuts);
+            assert_eq!(has("VideoReports.swift"), cuts);
+            assert_eq!(has("MacVideoReports.swift"), cuts);
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_audio_reports"),
+                cuts
+            );
             assert_eq!(selected.archive_plan.playback.video_cuts, cuts);
             assert_eq!(has("VideoPoster.swift"), poster);
             assert_eq!(has("VideoPosterControls.swift"), overlay);

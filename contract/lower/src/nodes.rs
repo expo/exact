@@ -469,6 +469,7 @@ impl Lowerer<'_> {
             self.note_transform(&a.value, a.span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
+        self.check_video_cuts(tag, positional, expanded)?;
         let vertical =
             self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.

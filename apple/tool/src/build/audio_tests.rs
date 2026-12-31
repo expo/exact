@@ -573,6 +573,9 @@ fn only_audio_products_link_the_audio_row_and_player() {
         let covered = std::ptr::eq(plan, &poster);
         let start = std::ptr::eq(plan, &best);
         let composed = std::ptr::eq(plan, &cuts);
+        if composed || std::ptr::eq(plan, &video) {
+            assert_eq!(playback.video_reports, composed);
+        }
         assert_eq!(unlinked, sound || drives || cut || covered || start);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("'exact_audio'")), sound);
