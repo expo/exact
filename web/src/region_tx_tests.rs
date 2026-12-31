@@ -1200,7 +1200,12 @@ fn standalone_date_helpers_carry_only_the_names_they_read() {
         };
         let script = std::fs::read_to_string(request.out.join(file)).unwrap();
         assert!(script.contains("function $dateName("));
-        assert!(script.contains("const $names=") && script.contains("Januar"));
-        assert!(!script.contains("Sonntag"));
+        // A page with one language needs no way to another.
+        let names = ["JSON.parse(", "new Proxy("][usize::from(tags.len() > 1)];
+        assert!(script.contains(&format!("const $names={names}")));
+        let february =
+            ["February", "Februar"].map(|name| script.contains(&format!("\\\"{name}\\\"")));
+        assert_eq!(february, [tags[0] == "en", tags[0] == "de"]);
+        assert!(!script.contains("Sonntag") && !script.contains("Sunday"));
     }
 }

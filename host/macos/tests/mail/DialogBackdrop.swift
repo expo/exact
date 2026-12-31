@@ -57,6 +57,39 @@ extension ExactMacAppDelegate {
     check(153)
     precondition(!macViewIsDark(view("editor")!))
     dismiss(scrim)
+    press("board")
+    let board = panel("board-panel")
+    let shade = board.subviews.first!
+    let tint = shade.subviews.last!.layer!
+    func checkAccent() {
+      macViewAppearance(shade).performAsCurrentDrawingAppearance {
+        precondition(tint.backgroundColor == NSColor.controlAccentColor.cgColor)
+      }
+    }
+    checkAccent()
+    press("switch")
+    until("dark board") { macViewIsDark(shade) }
+    checkAccent()
+    // A change of system colours can leave the appearance alone.
+    tint.backgroundColor = nil
+    NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
+    checkAccent()
+    dismiss(board)
+    press("grid")
+    let grid = panel("grid-panel")
+    let veil = grid.subviews.first!
+    func checkTeal() {
+      macViewAppearance(veil).performAsCurrentDrawingAppearance {
+        precondition(veil.subviews.last!.layer!.backgroundColor == NSColor.systemTeal.cgColor)
+      }
+    }
+    checkTeal()
+    press("flip")
+    until("light grid") { !macViewIsDark(veil) }
+    checkTeal()
+    veil.appearance = NSAppearance(named: .accessibilityHighContrastDarkAqua)!
+    checkTeal()
+    dismiss(grid)
     press("blur")
     let preview = panel("preview")
     let material = preview.subviews.first!.subviews.first as! NSVisualEffectView

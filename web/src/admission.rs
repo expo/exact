@@ -158,6 +158,7 @@ fn check_build(
     };
     let mut census = crate::census::Census::default();
     census.check_only = true;
+    census.dev_previews = true;
     census.jobs = jobs.clone();
     census.app_code = Some(std::mem::take(app_code));
     let prepared = crate::prepare_checked(&options, &mut census, Some(&compiled));

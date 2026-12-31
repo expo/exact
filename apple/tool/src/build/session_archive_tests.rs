@@ -40,6 +40,23 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
 }
 
 #[test]
+fn only_an_app_with_a_glass_union_builds_its_reader() {
+    let source = include_str!("../../tests/scene_admission/glass-union.contract");
+    let plain = include_str!("../../tests/scene_admission/glass-pair.contract");
+    for (source, selected) in [(source, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.glass_unions, selected);
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let flags = product.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_glass_unions"), selected);
+    }
+}
+
+#[test]
 fn only_a_list_with_a_rotor_links_the_reader() {
     let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
     let plain = source.replace(
@@ -223,11 +240,17 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
                 .iter()
                 .any(|arg| arg.contains("exact_no_route_results")));
             assert!(args.iter().any(|arg| arg.contains("exact_no_send_keys")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_skipped_lists")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // Pair each of the last two bits with the first 12 to bound the loop.
-    for mask in (1..528384).chain(1_048_576..1_052_672) {
+    // Pair each of the last three bits with the first 12 to bound the loop.
+    for mask in (1..528384)
+        .chain(1_048_576..1_052_672)
+        .chain(2_097_152..2_101_248)
+    {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -240,6 +263,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             route_results: mask & 65536 != 0,
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
+            skipped_lists: mask & 2_097_152 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
             app_services: Default::default(),
@@ -283,6 +307,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             pointer_titles: false,
             access_options: false,
             list_rotors: false,
+            glass_unions: false,
             window_rotors: false,
             route_motion: false,
             accessibility_actions: false,
@@ -293,6 +318,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             pinch: false,
             layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
+            backdrop_colour: false,
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
@@ -368,6 +394,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(
             flags.contains("exact_no_field_defaults"),
             !selected.field_defaults
+        );
+        assert_eq!(
+            flags.contains("exact_no_skipped_lists"),
+            !selected.skipped_lists
         );
         assert_eq!(
             flags.contains("exact_no_system_spacing"),

@@ -5,7 +5,8 @@ use std::{
     fs,
     path::Path,
     process::Command,
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
 };
 
 #[path = "../src/android/model_worker.rs"]
@@ -37,7 +38,7 @@ public class ExactWorldSurface {
             throw new AssertionError("accepted unavailable surface");
         } catch (IllegalStateException expected) {}
     }
-    public static void exercise(long address) {
+    public static void exercise(long address) throws Exception {
         ExactWorldSurface surface = new ExactWorldSurface();
         surface.handle = address;
         try {
@@ -55,6 +56,7 @@ public class ExactWorldSurface {
         } catch (IllegalStateException expected) {
             if (!expected.getMessage().contains("96 MiB")) throw expected;
         }
+        ModelDownloadsTest.exercise(surface);
         byte[] file = {0, -1, 1};
         if (!WorldModels.send(surface, "stage", file)) throw new AssertionError();
         if (WorldModels.send(surface, "stage", null)) throw new AssertionError();
@@ -76,6 +78,8 @@ public class ExactWorldSurface {
         .arg("-d")
         .arg(&classes.0)
         .arg(surface)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jvm/ModelDownloadsTest.java"))
+        .arg(java.with_file_name("ModelDownloads.java"))
         .arg(java)
         .status()
         .unwrap()
@@ -89,12 +93,40 @@ public class ExactWorldSurface {
         models: Default::default(),
     };
     let (tx, rx) = mpsc::channel();
+    let (started, waiting) = mpsc::channel();
+    let waiting = Mutex::new(waiting);
+    let pending = Mutex::new(None);
     activity.models.publish(Arc::new(move |place, bundle| {
         let (answer, reply) = mpsc::channel();
-        if place == "stage" {
-            answer.send(Ok(bundle.is_some())).unwrap();
+        match place {
+            "held" => {
+                *pending.lock().unwrap() = Some(answer);
+                started.send(()).unwrap();
+                return Ok(reply);
+            }
+            "await-load" => waiting
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(|_| "missing load")?,
+            "release-load" => pending
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(Ok(true))
+                .unwrap(),
+            "clear" if pending.lock().unwrap().is_some() => return Err("frame pending".into()),
+            "clear" => (),
+            _ => {
+                if place == "stage" {
+                    answer.send(Ok(bundle.is_some())).unwrap();
+                }
+                tx.send((place.to_owned(), bundle)).unwrap();
+                return Ok(reply);
+            }
         }
-        tx.send((place.to_owned(), bundle)).unwrap();
+        answer.send(Ok(false)).unwrap();
         Ok(reply)
     }));
     vm.attach_current_thread_for_scope(|env| -> jni::errors::Result<()> {
@@ -132,6 +164,9 @@ public class ExactWorldSurface {
     assert_eq!(
         rx.into_iter().collect::<Vec<_>>(),
         [
+            ("stage".into(), file.clone()),
+            ("stage".into(), file.clone()),
+            ("stage".into(), None),
             ("stage".into(), file.clone()),
             ("stage".into(), None),
             ("closed".into(), file)

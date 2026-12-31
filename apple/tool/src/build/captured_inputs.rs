@@ -364,6 +364,15 @@ pub(super) fn add_event_sources(
 }
 
 impl super::swift_hooks::SwiftHooks {
+    pub(super) fn needs_native_input(&self) -> bool {
+        self.reads_input_rows()
+            || self.gesture_commits
+            || self.paste
+            || self.growing_textarea
+            || self.native_views
+            || self.surface_events
+    }
+
     pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
         sources.swift(
             keyboard || self.viewport || self.growing_textarea,
@@ -426,14 +435,14 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(self.field_presses, "fonts/FieldPress");
         sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
-        if self.font_lines {
-            let reader = sources
+        let reader = self.font_lines
+            && sources
                 .iter()
                 .any(|p| p.ends_with("selection/SelectableParagraph.swift"));
-            sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
-            sources.swift(self.growing_textarea, "fonts/EditorLines");
-            sources.swift(reader, "fonts/ReaderLayout");
-        }
+        sources.swift(self.growing_textarea && !self.font_lines, "fonts/NormalBox");
+        sources.swift(self.growing_textarea || reader, "fonts/LayoutLines");
+        sources.swift(self.growing_textarea, "fonts/EditorLines");
+        sources.swift(reader, "fonts/ReaderLayout");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
         sources.swift(self.spaced_fields, "swift/FieldSpacing");

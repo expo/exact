@@ -263,30 +263,44 @@ component Home:
 
 #[test]
 fn a_refused_visit_request_keeps_no_partial_inputs() {
-    let file = crate::parse(
-        r#"routes nav:
+    for (declarations, reason) in [
+        (
+            r#"state query = ""
+  resource hits = lookup(query, later) as shape string
+  resource later = read() as shape string"#,
+            "earlier resource of this visit",
+        ),
+        (
+            r#"resource item = read() as shape string
+  state query = item
+  resource hits = lookup(query) as shape string"#,
+            "before its input state initializes",
+        ),
+    ] {
+        let file = crate::parse(&format!(
+            r#"routes nav:
   search "/" Search
 component App:
   view:
     main:
       outlet
 component Search:
-  state query = ""
-  resource first = read() as shape string
-  resource hits = lookup(query, first) as shape string
+  {declarations}
   view:
     text hits
 "#,
-    )
-    .unwrap();
-    let (expanded, errors) = super::expand_typed(&file);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].id, "syntax-child-request-state");
-    assert!(
-        expanded.visit_inputs.is_empty(),
-        "{:?}",
-        expanded.visit_inputs
-    );
+        ))
+        .unwrap();
+        let (expanded, errors) = super::expand_typed(&file);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, "syntax-child-request-state");
+        assert!(errors[0].message.contains(reason), "{errors:?}");
+        assert!(
+            expanded.visit_inputs.is_empty(),
+            "{:?}",
+            expanded.visit_inputs
+        );
+    }
 }
 
 /// An `outlet` keys its pages by visit, so the root's key is the compiler's to choose, also when

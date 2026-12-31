@@ -84,20 +84,22 @@ fn a_plural_message_that_cannot_work_is_refused_where_it_is_written() {
 }
 
 #[test]
-fn a_key_that_names_an_arm_is_refused() {
-    let dir = app_dir();
-    let table = serde_json::json!({"due": EN, "due\u{1f}one": "x"}).to_string();
-    std::fs::write(dir.join("strings/en.json"), table).unwrap();
-    std::fs::write(
-        dir.join("app.contract"),
-        "component App:\n  view:\n    text t(\"due\", count=1)\n",
-    )
-    .unwrap();
-    let error = contract::compile_path(&dir.join("app.contract")).unwrap_err();
-    assert!(
-        error.to_string().contains("[strings-table] rename"),
-        "{error}"
-    );
+fn a_key_that_names_an_arm_or_the_formats_is_refused() {
+    for key in ["due\u{1f}one", "\u{1f}x"] {
+        let dir = app_dir();
+        let table = serde_json::json!({"due": EN, key: "x"}).to_string();
+        std::fs::write(dir.join("strings/en.json"), table).unwrap();
+        std::fs::write(
+            dir.join("app.contract"),
+            "component App:\n  view:\n    text t(\"due\", count=1)\n",
+        )
+        .unwrap();
+        let error = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+        assert!(
+            error.to_string().contains("[strings-table] rename"),
+            "{key:?}: {error}"
+        );
+    }
 }
 
 #[test]

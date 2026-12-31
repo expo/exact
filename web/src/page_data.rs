@@ -321,6 +321,8 @@ impl Reads {
         page.lives.retain(|row| requested(row.source));
         page.timeouts.retain(|row| requested(row.source));
         page.refusals.retain(|row| requested(row.source));
+        page.skipped_lists
+            .retain(|row| row.source.is_none_or(&requested));
         page
     }
 }
