@@ -31,13 +31,22 @@ final class Observe: XCTestCase {
   }
 
   @MainActor func answer(_ button: String) {
-    app.alerts.buttons[button].tap()
+    let choice = app.alerts.buttons[button]
+    XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    choice.tap()
     XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
+    // UIKit can show a gesture lesson after the first shake on a new device.
+    if app.staticTexts["Double-tap with three fingers."].exists {
+      app.buttons["OK"].tap()
+    } else if app.pageIndicators.firstMatch.exists && app.buttons["Continue"].exists {
+      app.buttons["Continue"].tap()
+    }
   }
 
   @MainActor func testShake() {
     shake(nil)
     for _ in 0..<2 { app.buttons["Grade"].tap() }
+    app.buttons["Toggle"].tap()
     shake("Undo last grade")
     answer("Cancel")
     expect("Score 2")
@@ -48,7 +57,9 @@ final class Observe: XCTestCase {
     answer("Grade again")
     expect("Score 2")
     // The field undoes its own typing.
-    app.textFields["Answer"].tap()
+    let field = app.textFields["Answer"]
+    XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    field.tap()
     app.typeText("ab")
     shake("Undo Typing")
     answer("Undo")
@@ -126,6 +137,7 @@ final class Observe: XCTestCase {
       row.tap()
     }
     for _ in 0..<2 { app.buttons["Grade"].tap() }
+    app.buttons["Toggle"].tap()
     choose("Undo last grade")
     expect("Score 1")
     choose("Grade again")
@@ -135,9 +147,22 @@ final class Observe: XCTestCase {
   @MainActor func testKeys() {
     // XCTest loses the first chord that it sends to an app it launched before.
     app.typeKey("j", modifierFlags: .command)
-    for _ in 0..<2 { app.buttons["Grade"].tap() }
+    app.buttons["Grade"].tap()
+    expect("Score 1")
+    XCTAssertFalse(app.buttons["Undo last grade"].exists)
+    let undo = app.buttons["Undo"]
+    let frame = undo.frame
+    let location = app.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(dx: frame.midX - app.frame.minX, dy: frame.midY - app.frame.minY))
+    app.buttons["Toggle"].tap()
+    XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+    location.tap()
+    app.buttons["Grade"].tap()
+    expect("Score 2")
     app.typeKey("z", modifierFlags: .command)
     expect("Score 1")
+    app.buttons["Toggle"].tap()
+    XCTAssertTrue(undo.waitForExistence(timeout: 5))
     app.typeKey("z", modifierFlags: [.command, .shift])
     expect("Score 2")
     app.textFields["Answer"].tap()

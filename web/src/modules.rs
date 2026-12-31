@@ -76,7 +76,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("webview"),
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Modules {
     browser: bool,
     /// The published script that loads the others.

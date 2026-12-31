@@ -347,9 +347,20 @@ You can omit `macos` if `app.json` lists `host.macos`.
 The second command repeats the check, signs the update, reserves its
 sequence and writes `blobs/<sha256>` before replacing `update.json` in
 `../origin`. Serve that directory at the configured origin. Keep old blobs
-available for downloads in progress. The app checks after its first frame
-and runs the update on the next launch, even offline. The executable and
-any helpers stay in the installed bundle.
+available for downloads in progress.
+
+Ship a new Mac executable once to enable repeated checks. With
+`delivery.json` bundled, the app checks after its first frame, when the
+Mac wakes and about every 15 minutes while open. Each interval varies
+from 13½ to 16½ minutes to spread requests across the origin. Checks
+pause while offline or in Low Power Mode and resume when both conditions
+clear. A local test server at `127.0.0.1` or `::1` also works offline.
+
+For example, leave sequence 1 open and publish sequence 2 with the
+commands above. The next check downloads and verifies sequence 2 while
+sequence 1 keeps running. Once the update is staged, quit and reopen the
+app to run sequence 2, even offline. The executable and any helpers stay
+in the installed bundle.
 
 If the check names a missing feature such as `host.macos.v1.tooltips`,
 remove the change or ship a new executable. A refusal at this step leaves

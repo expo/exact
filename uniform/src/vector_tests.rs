@@ -665,6 +665,10 @@ fn a_colour_with_a_transition_is_on_its_way_until_its_end() {
     assert_eq!(at(1., 0x0000ffff), ([255, 0, 0, 128], true));
     assert_eq!(at(1.25, 0x0000ffff), ([191, 0, 64, 128], true));
     assert_eq!(at(2., 0x0000ffff), ([0, 0, 255, 128], false));
+    // No frame at the deadline on the way back.
+    assert_eq!(at(3., 0xff0000ff), ([0, 0, 255, 128], true));
+    assert_eq!(at(3.992, 0xff0000ff), ([253, 0, 2, 128], true));
+    assert_eq!(at(4.1, 0xff0000ff), ([255, 0, 0, 128], false));
 }
 
 #[test]

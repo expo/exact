@@ -912,7 +912,7 @@ fn every_native_host_presents_authored_snap_stops() {
 }
 
 #[test]
-fn only_uikit_animates_literal_scroll_positions() {
+fn apple_hosts_animate_literal_scroll_positions() {
     use exact_core_plan::AdmissionHost::*;
     for value in ["smooth", "auto"] {
         let source = format!(
@@ -925,7 +925,11 @@ fn only_uikit_animates_literal_scroll_positions() {
         );
         let plan = compile(&source);
         exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-        for host in [AppKit, AndroidCanvas, Gtk, Portable] {
+        let mac = exact_core_link::DYNAMIC
+            .admit_on(AppKit, &plan, |_, _| {})
+            .unwrap();
+        assert!(!mac.missing.contains_key("style.scroll_behavior"));
+        for host in [AndroidCanvas, Gtk, Portable] {
             let report = exact_core_link::DYNAMIC
                 .admit_on(host, &plan, |_, _| {})
                 .unwrap();
