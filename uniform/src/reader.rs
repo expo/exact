@@ -56,6 +56,8 @@ pub struct Known<'a> {
     pub faded: &'a [(u32, f32)],
     /// What states change, in the order of the nodes.
     pub looks: &'a [Look],
+    /// The light and the dark form of a colour of the platform's, by its number in the scene.
+    pub role: &'a dyn Fn(u32) -> Option<[u32; 2]>,
 }
 
 pub struct Reader<P> {
@@ -153,6 +155,7 @@ impl<P> Reader<P> {
             scale,
             by: [0.; 2],
             looks: known.looks,
+            role: known.role,
         };
         let (page, refused) = lower_rest(
             &read.display,

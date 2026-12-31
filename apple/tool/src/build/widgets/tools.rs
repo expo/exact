@@ -49,7 +49,7 @@ pub fn lower(
     if plan.tools.is_empty() || !standalone || manifest.json.pointer("/intents/tools").is_none() {
         return Ok(None);
     }
-    if app_dir.join("delivery.json").is_file() {
+    if contract::delivery_file(app_dir).is_file() {
         return Err((0,"App Intents bind the action and result in the bundled plan. Remove delivery.json or the tool declarations.".into()));
     }
     let descriptors = project_apple_intents(&agent_manifest(plan).map_err(|e| (0, e))?);

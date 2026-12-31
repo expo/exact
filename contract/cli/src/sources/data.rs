@@ -799,6 +799,7 @@ fn imported(
             } else if !spec.starts_with("exact:")
                 && !spec.starts_with("node:")
                 && spec != exact_js_admit::CONVEX
+                && spec != exact_js_admit::CONVEX_STORAGE
             {
                 let key = (dir.to_path_buf(), spec);
                 if bindings.star {

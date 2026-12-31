@@ -12,6 +12,8 @@ pub struct Manner<'a> {
     pub by: [f32; 2],
     /// What states change, in the order of the nodes.
     pub looks: &'a [Look],
+    /// The light and the dark form of a colour of the platform's, by its number in the scene.
+    pub role: &'a dyn Fn(u32) -> Option<[u32; 2]>,
 }
 
 /// Lowers a page as [`crate::lower`] does, without the drawings that it refuses, and gives why it

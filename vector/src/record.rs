@@ -786,7 +786,7 @@ fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<
     let flags = u8r(&mut at)?;
     let align = u8r(&mut at)?;
     let loops = SHAPES && align & 128 != 0;
-    let align = match (if SHAPES { flags & !128 } else { flags }, if loops { align & !128 } else { align }) {
+    let align = match (if SHAPES { flags & !(32 | 128) } else { flags }, if loops { align & !128 } else { align }) {
         (0..=7, 0) => Align::None,
         (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
         _ => return Err("unknown flags or alignment"),
@@ -810,6 +810,7 @@ fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<
         3 => Ok(Paint::Color { light: u32r(at)?, dark: u32r(at)? }),
         4 => u16r(at)
             .and_then(|i| (usize::from(i) < row_count).then_some(Paint::Row(i)).ok_or("paint row index out of range")),
+        5 if flags & 32 != 0 => u8r(at).map(Paint::System),
         _ => Err("unknown paint tag"),
     };
     // Each parent needs only its depth and one high bit to mark a shape.
