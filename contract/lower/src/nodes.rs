@@ -516,7 +516,7 @@ impl Lowerer<'_> {
             self.menu_indicator(
                 a,
                 expanded,
-                native_button,
+                native_button || drawn,
                 face.as_deref().unwrap_or(children),
                 *instance,
             )?

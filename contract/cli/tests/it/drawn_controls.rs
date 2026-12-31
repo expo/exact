@@ -208,3 +208,17 @@ fn a_lists_row_has_the_look_but_for_the_states_of_its_cell() {
     let refused = contract::compile_path(&app.page()).err().unwrap();
     assert!(refused.message.contains("a list's row"), "{refused:?}");
 }
+
+#[test]
+fn a_menus_button_shows_that_it_opens_one() {
+    let menu = r#"
+      button "Sort" popovertarget="ways" -exact-menu-indicator="visible"
+      column id="ways" popover="auto" role="menu":
+        button "By name" popovertarget="ways" popovertargetaction="hide"
+"#;
+    let app = App::new("uniform", menu);
+    let plan = contract::compile_path(&app.page()).unwrap();
+    let mut rows = plan.nodes.iter().flat_map(|node| node.bindings.iter());
+    let arrow = Some("symbol:sf/chevron.down");
+    assert!(rows.any(|id| plan.binding(id).direct_text(&plan) == arrow));
+}
