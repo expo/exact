@@ -1323,7 +1323,7 @@ async fn session(
         }
         #[cfg(feature = "app-code")]
         if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.stream_frame) {
-            schedule_stream_frame(&window, &state.input);
+            worker::schedule_stream_frame(&window, &state.input);
             continue;
         }
         #[cfg(feature = "commands")]

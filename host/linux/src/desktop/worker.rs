@@ -15,6 +15,8 @@ mod project;
 pub(super) mod sizes;
 pub(super) use crate::host::motion_ends::Ended;
 pub(super) use frame::Frame;
+#[cfg(feature = "app-code")]
+pub(super) use frame::schedule_stream_frame;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 use input::{End, Visits};
 #[cfg(test)]
@@ -847,6 +849,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     asked: None,
                     motions: Vec::new(),
                     closes: false,
+                    #[cfg(feature = "app-code")]
+                    stream_frame: false,
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
