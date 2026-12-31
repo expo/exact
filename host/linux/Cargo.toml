@@ -124,6 +124,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
+exact-app = { path = "../../app-library/sdk" }
 exact-canvas = { path = "../../canvas" }
 exact-data-seam = { path = "../../data/seam" }
 exact-js-value = { path = "../../js/value" }
@@ -163,7 +164,7 @@ test-receipts = []
 surface-snapshots = ["app-surfaces","exact-core-engine/desktop-capture"]
 # The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
 # the switches of the scene that it reads.
-uniform = ["desktop", "exact-linux-api/uniform", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
+uniform = ["desktop", "exact-core-engine/uniform", "exact-linux-api/uniform", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
 # A window that paints its controls itself has its page's boxes, texts and pictures drawn elsewhere
 # (LLP 1172.023.007 D19).
 drawn-elsewhere = ["artwork", "drawn-tiles", "pointing", "text-links"]
@@ -186,12 +187,16 @@ smooth-pictures = []
 # Web addresses open in the person's browser, and the app can choose its scheme. A GTK window with
 # `commands` runs `openURL` without an `iframe`.
 web-links = ["exact-core-engine/web-links", "exact-linux-api?/web-links"]
+# Hand each `share` to the embedding, which has the panel. No Linux program links it.
+share = ["web-links", "exact-core-plan/share-panel"]
 # `hideWindow()` and a bare `focus()` for an app that runs on without its window.
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
 full-screen = ["exact-core-engine/full-screen"]
 # `truncationchange` in a window that paints itself.
 text-cuts = ["exact-core-engine/text-cuts"]
+# `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
+scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
 # `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
 windows-cursor = ["pointer-events", "exact-core-engine/windows-cursor"]
 pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
@@ -352,7 +357,7 @@ app-code-direct = ["app-code", "script-worker", "exact-js-ibex/direct", "exact-l
 # Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
 app-http = ["script-worker", "http-tls", "dep:exact-fs", "exact-service-http/reply-files"]
 # Keep one realm of app.ts for each window, with its requests, WebSockets and secrets (LLP 1192 D1).
-data-actor = ["app-http", "socket-streams", "dep:exact-js-api", "dep:exact-secrets", "dep:exact-service-secrets", "exact-service-secrets/leased-backend", "dep:sha2"]
+data-actor = ["app-http", "socket-streams", "dep:exact-js-api", "dep:exact-secrets", "dep:exact-service-secrets", "exact-service-secrets/leased-backend", "exact-engine-origin?/app-modules", "dep:sha2"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
 script-http = ["script", "app-http"]
 # The window of an app with `dataActor`, whose secrets are in the desktop keyring.
@@ -539,6 +544,12 @@ test = false
 name = "exact-linux-origin-script-http"
 path = "src/origin_script_http_main.rs"
 required-features = ["origin", "script-http"]
+test = false
+
+[[bin]]
+name = "exact-linux-origin-script-actor"
+path = "src/origin_script_actor_main.rs"
+required-features = ["origin", "script-actor"]
 test = false
 
 [[bin]]

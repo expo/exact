@@ -82,7 +82,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
-        ("value.style.animation", "Use a named keyframes rule. On Android, remove `visibility` from the stops. On iOS and macOS, animate visibility once from visible to hidden on a page box, as in `fadeAway 600ms both`. Remove other animations, `visibility`, `transition` and any `motion(..., then=...)` wait on that box."),
+        ("value.style.animation", "Use a named keyframes rule. On Android, remove `visibility` from the stops. On iOS and macOS, set visibility at every stop on a page box and use a whole number of plays. Use a keyword easing such as `linear` on the animation and omit easing on the stops. Combine opacity only with a single two-stop fade from visible to hidden, as in `fadeAway 600ms both`. Remove other animations, `transition` and any `motion(..., then=...)` wait on that box."),
         ("value.style.visibility", VISIBILITY_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
@@ -102,7 +102,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
         ("value.style.clip_path", "On iOS, put clip-path on the enclosing text or button. Use a literal rectangular inset() or none. SVG shapes and groups accept a local url(#id)."),
         ("style.clip_path", "Remove `clip-path` on this host. Keep the control visible to preserve its accessible name and action."),
-        ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
+        ("value.style.scroll_behavior", r#"On iOS and macOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
@@ -114,7 +114,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.truncationchange", "Build a standalone UIKit app to hear whether a text is cut, or always offer the full text."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
-        ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
+        ("handlers.toggle-target", "Only the web, macOS and Windows report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
@@ -796,7 +796,7 @@ struct SceneAdmission {
 }
 
 /// What to do about an `iframe` that iOS cannot show.
-const FRAME_HINT: &str = "iOS shows documents of the app. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
+const FRAME_HINT: &str = "For an HTTPS page, set `height`, `sandbox` and `navigate=`. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
 /// A field reports a paste only where the app links its own editor for it.
 fn paste_refusals(

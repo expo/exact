@@ -42,7 +42,12 @@ impl Clicks {
 }
 
 impl Held {
-    /// Four held modifiers and the two lock keys.
+    #[cfg(feature = "pointer-events")]
+    pub(crate) fn pointer_bits(self) -> u8 {
+        self.bits() | (self.locks & exact_core_plan::POINTER_SCROLL_LOCK)
+    }
+
+    /// Four held modifiers and the two lock keys of a press.
     pub(crate) fn bits(self) -> u8 {
         self.shift as u8
             | (self.control as u8) << 1
@@ -160,6 +165,15 @@ impl<
 
     /// A press already checked against the page or the system menu's live rows.
     pub(super) fn press_command(&mut self, node: u32, event: Event) -> Result<(), String> {
+        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        let (presser, serial) = (self.mount(node), self.menus.serial);
+        self.press_target(node, event)?;
+        #[cfg(all(feature = "status-item", feature = "dialogs"))]
+        self.note_presser(presser, serial);
+        Ok(())
+    }
+
+    fn press_target(&mut self, node: u32, event: Event) -> Result<(), String> {
         let meta = self.companion.nodes.get(&node);
         #[cfg(feature = "toggles")]
         if matches!(

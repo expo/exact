@@ -211,13 +211,14 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID.
+  on each ID. There, `keyframes` of one name in two apps, or in two versions of an
+  app, are one animation for both: that of the app that mounted last.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
 The app loads its own files from the folder of `index.js`: the pictures, videos,
-sounds and icons of `assets/`, its app code, and its modules with their
+sounds, icons and fonts of `assets/`, its app code, and its modules with their
 WebAssembly, workers and
 [picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
 another folder than the page's, such as one for each version, or another origin:
@@ -235,13 +236,32 @@ In this example, `image "assets/hero.png"` loads from
 as `https://photos.example/hero.png`, stays as it is, and a path such as
 `/photos/hero.png` starts at the root of the page's origin. Copy the whole output
 folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
-another folder, copy the other files there. The build refuses an app that declares
-fonts of its own. A game in `worlds` loads from the root of the page's origin, or
-from below its [`url_prefix`](AUTHORING.md).
+another folder, copy the other files there. A game in `worlds` loads from the root
+of the page's origin, or from below its [`url_prefix`](AUTHORING.md).
 
 Another origin has to send `Access-Control-Allow-Origin` with these files. A
 module that starts a worker with `new Worker` needs one that the page's own origin
 serves, because browsers refuse a worker script from another origin.
+
+An embedded app declares its [fonts](../docs/site/pages/styles.md#bundled-fonts) as any
+other app does:
+
+```contract
+font "Brand" = "assets/fonts/Brand.ttf"
+
+component App:
+  view:
+    text "Our shop" font-family="Brand, system-ui"
+```
+
+`mount()` puts the `@font-face` rules into the `<head>` of the document that holds
+`host`, because browsers ignore them in a ShadowRoot, and removes them when the last
+mount of that `index.js` there ends. The family's name in the page has a digest of
+the rules and the folder of `index.js` after it, such as
+`Brand f8638cb4 https://cdn.example/shop/v2/`. Two versions of an app thus each draw
+with their own `Brand`, and so does a page that has a font of that name. The page
+itself cannot use the app's font as `Brand`. The name of an installed font, such as
+`Georgia`, stays as it is.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
@@ -307,6 +327,13 @@ after each save. Use it to watch which files a route loads. If a route in
 does not load separately, the browser shows the reason. Tests and `exact open`
 need the ordinary development pages, and offline storage stays off.
 
+### Start the preview again
+
+If nothing changed since the last run, `exact dev` serves the site of that run
+at once and prints `from the last run`. It builds the app behind it and reloads
+the page only if the result differs. After an edit, or with another value for a
+setting in `app.json`, the first page waits for the build.
+
 ### Preview through a reverse proxy
 
 By default, `exact dev web` prints and opens a `http://127.0.0.1:<port>/`
@@ -335,6 +362,19 @@ the same computer and configure it for the server's request checks:
   instead.
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
+
+An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+has a second port, the next free one after `--port`. Forward another public
+origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
+
+```sh
+EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
+EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
+```
+
+Give the two origins the same parent domain, as here. This port also accepts a
+frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
+`cross-site`.
 
 ### Open without a connection
 
@@ -631,13 +671,19 @@ command or a module operation that can need a press, and warns in the
 console. An `async` operation of a `local/*` module needs none.
 
 Direct comparisons such as `if top(nav).name == "item":` let the build
-identify a route's view without rendering it. A derived condition can
-leave that view in the shared script. An app with fewer than eight routes
-splits only if it sends data or a request reads the route. A guard is asked
-before its page's view loads, so the browser requests no view that a guard
-refuses. The file of that view stays public. The first page of a tab loads
-when the tab first shows. A list that shows every tab at once needs all of
-them at the start.
+identify a route's view without rendering it. In a client shell a condition
+can also read the name through a `derive` and combine it with a boolean,
+equality, prefix or suffix test, as in `page == "item" && open`. The build
+can separate the view when the condition fails on every other route,
+whatever the state. An ordered comparison such as `count < 9`, an option
+test or a resource read can keep the view in the shared script.
+With a document per route, a condition that
+also tests the state can leave the view in the shared script. An app with
+fewer than eight routes splits only if it sends data or a request reads the
+route. A guard is asked before its page's view loads, so the browser requests
+no view that a guard refuses. The file of that view stays public. The first
+page of a tab loads when the tab first shows. A list that shows every tab at
+once needs all of them at the start.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The

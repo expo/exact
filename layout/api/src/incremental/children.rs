@@ -641,7 +641,7 @@ const SLOTS: usize = 16;
 
 impl ObservedNode {
     /// Whether the box answered with another layout than the accepted one too.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn several_layouts(&self) -> bool {
         self.layouts().any(|id| Some(id) != self.accepted())
     }
@@ -1192,10 +1192,12 @@ impl LayoutJob {
     }
 
     /// The box to lay out again for a change of `node`: the one that asked it or, since a turn
-    /// that moves boxes may have taken `node` from it, the one that will ask it now.
+    /// that moves boxes may have taken `node` from it, the one that will ask it now. Until a new
+    /// root has records, those of the boxes in it can be from before such a turn.
     pub(super) async fn asker(&self, node: NodeKey, slices: &LayoutCheckpoints) -> Option<NodeKey> {
         let asked_by = (self.state.caches.observation(&node)).and_then(ObservedNode::parent);
-        if asked_by.is_some() && !self.state.txn.moved {
+        let is_known = !self.state.txn.moved && self.state.deferred.roots.is_empty();
+        if asked_by.is_some() && is_known {
             return asked_by;
         }
         let position = self.tree.style(node).position;
@@ -1214,6 +1216,7 @@ impl LayoutJob {
     /// One level of the walk: the box above `node`, its record and whether it gave several
     /// layouts, where `node` last ran when the accepted run of that box asked it. `Err`
     /// is the walk's answer where it ends.
+    #[inline(always)]
     fn asked_above<'a>(
         &'a self,
         (node, obs, several): (NodeKey, &'a ObservedNode, bool),
@@ -1296,9 +1299,9 @@ impl LayoutJob {
         slot.is_some_and(|held| held == layout || live || same_question(held))
     }
 
-    /// Before an edit hides `node` or moves it to another parent: each containing block that
-    /// may have laid out `node`, or a positioned box inside it, can lose that box. A box that
-    /// is still shown needs no mark when its containing block changes: the new one asks it.
+    /// Before an edit hides `node`, moves it to another parent or takes it out: each containing
+    /// block that may have laid out `node`, or a positioned box inside it, can lose that box. A box
+    /// that is still shown needs no mark when its containing block changes: the new one asks it.
     pub(super) fn leaves_containing_blocks(&mut self, node: NodeKey) {
         let mut at = Some(node);
         while let Some(key) = at {

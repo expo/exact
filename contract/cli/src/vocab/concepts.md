@@ -85,7 +85,8 @@ component App
 - `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
   and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
-  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS, Android
+  and Windows.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link
@@ -592,11 +593,10 @@ component App
         text "Set 2,500"
 ```
 
-- A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
-  saved (the log says so). Keep data that must survive in a source
-  (`contract vocab files-and-grants`). Only the root persists. A `reload` keeps
-  it; so does a drive with `--storage s1` (web: `--keep-storage` too).
+- Numbers, strings, bools, records, options and lists. Records read fields by name.
+  New fields use their default, `none` for options or `[]` for lists. Unreadable values
+  use the declared state. JSON over 256 KiB (web: 64 KiB) is not saved; the log says so.
+  A `reload` keeps it, as does a drive with `--storage s1` (web: `--keep-storage` too).
 - `forget units` in an action clears it.
 - `state open = false restore` keeps it with its window or tab; `forget` works there.
 
@@ -891,8 +891,8 @@ component App
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
   `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
   `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
-  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
-  `reason` is `""`.
+  override or clear with `refusal none`. Without a matching string, `reason` is `""`;
+  `code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
@@ -1893,7 +1893,9 @@ content behind the window. Put the material on the box around a text, image, can
 The web and Linux draw a blur that approximates each. A glass button is `buttonStyle="glass"` or
 `"prominent-glass"`, and `glassGroup=<points>` on a box merges the glass inside it as
 `GlassEffectContainer` does. On iOS a glass a tap adds to a group grows out of the
-nearest glass within that spacing, and one it removes is drawn back into it.
+nearest glass within that spacing, and one it removes is drawn back into it. To keep chosen
+buttons on one shape, give siblings with `buttonStyle="glass"` the same
+`-exact-glass-union="pages"` on iOS and macOS.
 
 ```contract
 component App

@@ -242,6 +242,36 @@ With `popover="auto"`, Escape or a press outside the panel closes it. With `popo
 
 With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
+**Open a panel from an action.** Call `showPopover` with the ID of the panel. `source` is the ID of the element to open it beside, which can be a button, a text or a box. On iOS, that `id` must be constant and outside any `for` or `if`. Here **Details** opens one panel beside either file.
+
+```contract
+component App:
+  state file = ""
+  state open = false
+  action inspect(name: string):
+    file = name
+    showPopover("info", source=name)
+  action done:
+    hidePopover("info")
+  action changed(e: ToggleEvent):
+    open = e.newState == "open"
+  view:
+    column gap=12:
+      row gap=12:
+        for name in ["report", "budget"] key=name:
+          column id=name gap=8:
+            text name
+            button "Details" press=inspect(name) testId=`details-${name}`
+      column id="info" popover="auto" toggle=changed width="15rem" gap=8 padding=12:
+        text `About ${file}` testId="about"
+        button "Done" press=done testId="done"
+      text (open ? "Details are open" : "Details are closed") testId="state"
+```
+
+A second call with another `source` moves the open panel there. Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
+
+`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS, Android and Linux refuse `toggle` on a popover, and Windows refuses it on a `dialog`. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+
 ## Add a menu bar
 
 Write `-exact-menu` on a button to repeat it in the window's menu bar:
@@ -330,8 +360,7 @@ before moving the executable. Windows can also block a registered app in
 {
   "app": { "id": "com.example.notes", "name": "Notes" },
   "packages": ["@exact/notifications"],
-  "grants": ["notifications.deliver"],
-  "host": { "windows": { "window": { "keepRunning": true } } }
+  "grants": ["notifications.deliver"]
 }
 ```
 
@@ -366,7 +395,7 @@ The toast appears when the call runs. A second call with the same `id` replaces 
 
 **Ask for edits** posts a toast with a text field. Type `Shorten the title` and press **Send** to see `note-42 edit Shorten the title` in the app. Clicking the toast body leaves `e.action` and `e.reply` empty. For a button without a field, set both `placeholder` and `textInputButtonTitle` to `none`. Write up to four buttons in Contract and omit `tapUrl` when using them.
 
-Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`.
+To try a click after exit, run `exact build windows` and open the built `Notes.exe`. Press **Ask for edits**, close the app, then press **Win+N** and send the reply from Notification Center. Windows starts Notes and the first frame shows the reply. Try **Remind me** the same way to open Note 42. Replacing or cancelling a reminder retires the old click.
 
 ### Remind at a set time
 
@@ -390,7 +419,7 @@ component App:
 ```
 
 - While the app runs, it shows the toast itself, and a click works as above.
-- After the app has closed, [Windows shows the toast](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled) five seconds after its time. A click on it does nothing, so say in the title what to do.
+- After the app has closed, [Windows shows the toast](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/app-notifications-scheduled) five seconds after its time. A click starts the built app. It opens the page in `tapUrl` or runs the root’s `notificationclick` handler, just like an immediate reminder.
 - Windows drops a toast if the computer was off for more than five minutes after its time. The app shows it at its next start, one with `daily` once.
 - If the computer slept through the time while the app was closed, the app cannot tell whether Windows showed the toast. It does not show it again unless the person has signed in since.
 - `daily` follows the clock of the computer through daylight saving time and a new time zone. While the app is closed, Windows keeps the instants it was given, so a new time zone counts from the next start.
@@ -401,7 +430,13 @@ component App:
 
 ### Registration and permission
 
-The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
+**Portable apps.** The first post registers the sender's name, icon and click handler under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`. Windows finds the program through the corresponding `CLSID` key. If you move the folder or single executable, post again from the new location.
+
+Before deleting this example, cancel any scheduled reminders, close the app and run `Start-Process .\Notes.exe -ArgumentList '--unregister-toasts' -Wait` in PowerShell to remove both registrations, the saved clicks and the toast icon. If the command names another copy that you already deleted, post a reminder from the remaining copy, close it and run the command again.
+
+Development uses `<app.id>-dev` and hears clicks only while the app runs.
+
+**MSIX packages.** If you package the build yourself, put the executable at the package root. Run `.\Notes.exe --toast-manifest | Out-String` in PowerShell and add the resulting `Extensions` element to the app's `Application` in `AppxManifest.xml`. If it already has an `Extensions` element, merge the two children and their namespace declarations. Windows registers the [toast activator and COM server](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/migrate-to-windows-app-sdk/guides/toast-notifications) on install and removes them on uninstall.
 
 Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears. To tell them, read the choice and read it again when they come back to the window:
 
@@ -431,6 +466,37 @@ You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `c
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
 
 For a count of unread notes, import `setAppBadge` and `clearAppBadge` from the same package in Contract. Call `setAppBadge(count=12)` to [show the number on the taskbar button](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). A count of zero or `clearAppBadge()` removes it. These calls use the same grant and need no toast or sender registration.
+
+## Share text, a link or a file
+
+`share` opens the share panel of Windows over the app's window, so a person can send a page to a nearby computer, a mail program or another app. `send outcome = share(…)` tells the page how it ended:
+
+```contract
+component App:
+  mutation outcome as shape string
+  action send:
+    send outcome = share(title="Trip plan", text="Two days on foot", url="https://example.com/trip")
+  view:
+    column gap=8 padding=16:
+      button "Share" press=send disabled=pending(outcome)
+      if failed(outcome):
+        text "The plan was not shared. Try again."
+      elif outcome == some("completed"):
+        text "Shared."
+      elif outcome == some("handoff"):
+        text "Passed to the other app."
+```
+
+- `"completed"`: the other app says that it has finished.
+- `"cancelled"`: the person closed the panel.
+- `"handoff"`: the person chose an app, came back to the window, and Windows did not say how it ended.
+- `failed(outcome)`: nothing was shared. The panel is already open, the window is behind another one, a file is missing, or this Windows has no panel. The app's log says which.
+
+Windows shows a title above what you share. Without `title=` it is the title of the window. An address that is no web page, such as `mailto:`, reaches the other app as text.
+
+To share a file, save it under `app:/data/`, set an `app.id` and add `"grants": ["fs.read app:/data"]` to `app.json`. Then pass its path, as in `share(files=["app:/data/trip.csv"])`. [Open a link and share](../../../@main/modules/BUILTINS.md#open-a-link-and-share) has the limits and the `canShareFiles` field. Windows shares no picture of an element (`files=["#card"]`) and takes no `preview=`.
+
+An app that calls `share` gets a program of its own, so the build needs the tools that [an app's own module](#call-win32) needs. `exact test --target windows` opens no panel.
 
 ## Hear a shortcut in any program
 
@@ -649,8 +715,8 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
-| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page) | A scrolling `overflow` that changes with state |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines) | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
+| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling) and [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) | A scrolling `overflow` that changes with state |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select` | `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
@@ -658,7 +724,7 @@ $to.Dispose(); $copy.Dispose()
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button), and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, pictures and links inside a system menu |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `sourceRect`, `selectionStart` and `selectionEnd` in `showPopover` |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
@@ -769,7 +835,7 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Play part of a video
 
-You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `pictureCache` cannot play one.
+You can bundle MP4 files in `assets/`, together at most 64 MiB. Windows needs a decoder for them. For example, use H.264. Write the path on the `video`. Give it a width and height. The app can also show an `image` or an `svg`, and copy and paste pictures with [`writeImage` and `readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture). A box with a transform cannot hold the video, and an app with `pictureCache` cannot play one.
 
 ```contract
 component App:
@@ -813,7 +879,27 @@ component App:
 
 If the videos come from another server, put a grant such as `"net.fetch https://cdn.example.com"` in the `grants` array in `app.json`. The check applies to the address you give the player. Windows follows redirects and resolves the entries in a playlist. A video address from data that lacks permission sends `error`, as does a movie the player cannot open.
 
-Up to four visible videos have players at once. The others show their `poster` until a player is available. If the page has several videos, one that scrolls out of view or becomes fully transparent stops, and it starts from the beginning when it returns. A video that is alone on the page plays on out of view. Changing `src` cancels the old load. While `src` is empty, nothing plays and no `error` runs. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
+A `video` can stand in an `if`, a `for`, a route or a component. This page shows a preview only after a press:
+
+```contract
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button (open ? "Close preview" : "Open preview") press=toggle
+      if open:
+        Preview(name="assets/preview.mp4")
+
+component Preview(name: string):
+  view:
+    video name autoplay=true muted=true loop=true width=320 height=180
+```
+
+When a video leaves the page, its player and its last picture go with it. When it comes back, it starts from the beginning.
+
+Up to four visible videos have players at once, the first four on the page. The others show their `poster` until a player is available. If the page has several videos, one that scrolls out of view or becomes fully transparent stops, and it starts from the beginning when it returns. A video that is alone on the page plays on out of view. Changing `src` cancels the old load. While `src` is empty, nothing plays and no `error` runs. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
 
 On an unmetered connection, `-exact-video-start="best"` asks Windows to start with the largest HLS rendition that fits the box in screen pixels. With `object-fit="cover"`, one dimension can extend beyond the box. If none fits, the player starts with the smallest. Give each rendition a `RESOLUTION` and `BANDWIDTH`. For a master larger than 128 KiB or a metered connection, Windows chooses the start. It can change quality during playback.
 
@@ -973,7 +1059,7 @@ component App:
 - The address starts with `https://`. The app names it, or each one that it can choose from. An address that the app gets from elsewhere, such as from a server, shows as unavailable.
 - `sandbox="allow-scripts"` runs the scripts of the page and `sandbox=""` keeps them off. A web page exchanges no messages with the app.
 - Give the `iframe` a `width` and a `height`. The page scrolls inside it.
-- A person can follow links to other pages in the same place. `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
+- A person can follow links to other pages in the same place, unless [the app decides](../contract-grammar.md#decide-where-a-web-page-goes). `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
 - If a page fails, the browser's own error page says why and `load` does not run. `reload(id)` loads the page again that is there now. With `ignoreCache=true` it also asks the server again for what the browser has kept.
 - `navigate("status", address)` goes to any `http://` or `https://` address, such as one that the person typed, or to `about:blank`. The page stays as it is when the address is of another kind. `traverseHistory("status", -1)` goes back a page and `1` goes forward, if there is one. `stopLoading("status")` stops a page that is on its way. A new `src` starts with an empty history.
 - `currententrychange`, `navigatesuccess`, `navigateerror` and `navigate` tell the app where the page is, its title, whether it can go back or forward, why it failed and which link the person follows. [Frames and canvases](../contract-grammar.md#frames-and-canvases) shows the page of a browser tab with them. The page cannot tell that the app listens. The app gets each address whole, with what its query carries.

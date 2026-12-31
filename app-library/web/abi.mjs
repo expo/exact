@@ -176,6 +176,7 @@ export const NET_ERR_CANCELLED = 6;
 export const NET_ERR_HTTP_STATUS = 7;
 export const NET_ERR_INVALID_INPUT = 8;
 export const NET_ERR_PROTOCOL = 9;
+export const NET_ERR_UNSENT = 10;
 
 export const TRANSFER_EVENT_PROGRESS = 1;
 export const TRANSFER_EVENT_COMPLETED = 2;

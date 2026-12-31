@@ -3,6 +3,7 @@ package exact.android
 import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
+import exact.android.ExactVideoHost.PreparedPlaybackPlan
 import exact.android.ExactVideoHost.VideoSpec
 
 internal enum class PlaybackOverride(val paused: Boolean) {
@@ -92,6 +93,13 @@ internal class SavedPlaybackPosition(
     /** The app moved the video while it had no player. The next one makes the move. */
     var moved = false
 
+    fun preparePreview(end: Int, paused: Boolean) {
+        val replay = completed && !ended && !paused
+        positionMs = positionMs.coerceAtMost(end)
+        if (replay && positionMs == end) positionMs = 0
+        completed = atEnd(positionMs, end)
+    }
+
     fun move(ms: Int) {
         moved = true
         positionMs = ms
@@ -160,8 +168,11 @@ internal class VideoPositionStore {
         if (saved.authoredPosition != spec.position) spec.positionMs?.let(saved::move)
         // Play starts over only if the seek left the playhead at the end.
         if (saved.authoredPaused && !spec.paused) {
-            if (saved.completed) saved.positionMs = 0
-            saved.completed = false
+            // A simultaneous edit may extend a preview. Only the new player knows its end.
+            if (!VIDEO_CUTS || spec.flags and ExactVideoHost.FLAG_CUTS == 0) {
+                if (saved.completed) saved.positionMs = 0
+                saved.completed = false
+            }
             saved.ended = false
         }
         saved.authoredPaused = spec.paused
@@ -194,4 +205,32 @@ internal class VideoPositionStore {
     }
 
     fun size(): Int = positions.size
+}
+
+internal fun preparedPosition(
+    paused: Boolean, loop: Boolean, savedPositionMs: Int?, savedCompleted: Boolean, durationMs: Int,
+): PreparedPlaybackPlan {
+    val clampedSaved = savedPositionMs?.let { raw ->
+        val nonNeg = raw.coerceAtLeast(0)
+        if (durationMs > 0) nonNeg.coerceAtMost(durationMs) else nonNeg
+    }
+    if (paused) {
+        return PreparedPlaybackPlan(
+            seekToMs = clampedSaved ?: 0,
+            shouldStart = false,
+            completed = savedCompleted && !loop,
+        )
+    }
+    if (savedCompleted && !loop) {
+        return PreparedPlaybackPlan(
+            seekToMs = clampedSaved,
+            shouldStart = false,
+            completed = true,
+        )
+    }
+    return PreparedPlaybackPlan(
+        seekToMs = clampedSaved?.takeIf { it > 0 },
+        shouldStart = true,
+        completed = false,
+    )
 }

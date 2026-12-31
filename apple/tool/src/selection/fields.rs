@@ -178,6 +178,16 @@ pub fn growing_textarea(plan: &Plan) -> bool {
         .any(|node| exact_core_link::plan_uses_custom_fonts(plan) || letter_spacing(plan, &node))
 }
 
+/// A plain text area can acquire taller marks as the user types, even in the system font.
+pub fn editor_lines(plan: &Plan) -> bool {
+    growing_textarea(plan)
+        || textareas(plan).any(|node| {
+            !exact_core_plan::vertical_input(plan, &node)
+                && crate::admit::last_prop(plan, &node, PropId::Markup)
+                    .is_none_or(|b| literal_string(plan, b.expr) != Some("markdown"))
+        })
+}
+
 /// A one-line field with letter spacing of its own.
 pub fn spaced_field(plan: &Plan) -> bool {
     line_fields(plan).any(|node| letter_spacing(plan, &node))

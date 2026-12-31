@@ -551,6 +551,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "message" => Handler("message"),
         "contextmenu" => Handler("contextmenu"),
         "dblclick" => Handler("dblclick"),
+        "pointerdowncapture" => Handler("pointerdowncapture"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
         "pointercancel" => Handler("pointercancel"),
@@ -718,6 +719,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "progressiveBlurRadius" => Prop(ProgressiveBlurRadius),
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
+        "-exact-glass-union" => Prop(GlassUnion),
         "buttonStyle" => Prop(ButtonStyle),
         "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),

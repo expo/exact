@@ -211,6 +211,7 @@ fn material(plan: Option<&Plan>, name: Option<&str>, tag: &str) -> Result<bool, 
                 | "svg"
                 | "audio"
                 | "video"
+                | crate::projection::nodes::CUTS
                 | "iframe"
                 | "canvas"
                 | "scroll"

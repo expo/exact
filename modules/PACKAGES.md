@@ -1731,8 +1731,10 @@ by asking to read it. In a test, answer it with
   `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
-- On Linux, omit network requests and remote images beside `app.ts` or a
-  device-local collection. An app with an
+- On Linux, omit remote images beside `app.ts` or a device-local collection,
+  and network requests other than those that the `app.ts` of an app with
+  [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux)
+  sends. An app with an
   [account collection](../docs/site/pages/sign-in.md) sends only the requests
   of its sign-in and its profile, and cannot use `readImage`. With either
   collection, use a press to read the clipboard or call `copyText` or
@@ -3473,16 +3475,19 @@ collections and an optional `app.ts` worker. A Linux app without either can use
 [live Rust queries](../docs/site/pages/rust-data.md#live-queries) through
 `rust.module.package`, and its data crate can
 [keep a secret](../docs/site/pages/rust-data.md#keep-a-secret). Other Linux apps
-with reminders omit `rust.module.package` and kept secrets.
+with reminders omit `rust.module.package`, and keep secrets only in the
+`app.ts` of an app with
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux).
 
-Every Linux app with reminders omits `app.ibc`, `dataActor`,
-`host.linux.updates`, `host.linux.drawing` and live activity calls such as
-`startActivity`. Linux reminder windows also exclude `openWindow`, network
-requests, remote images, native views and, with a collection, `exactPage`. The
+Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
+`host.linux.drawing` and live activity calls such as `startActivity`.
+Linux reminder windows also exclude `openWindow`, remote images, native views,
+network requests other than those from an `app.ts` with `dataActor` and, with a
+collection, `exactPage`. The
 only other native modules they can use are the [clipboard](#exactclipboard)
-and, without a collection, [`@exact/login-item`](#exactlogin-item). They can
-also use [`decorations`](../docs/site/pages/contract-grammar.md#decorations),
-pointer events and controls such as `select` and checkboxes.
+and [`@exact/login-item`](#exactlogin-item). They can also use
+[`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
+events and controls such as `select` and checkboxes.
 
 Standalone iOS apps without collections or Canvas drawers in `data/` support
 `scheduleLocal`, `cancelLocal`, `notificationSettings` and registration with
@@ -3872,8 +3877,9 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. Windows delivers clicks on the last 128 toasts while the app
-runs, even when its window is hidden.
+the action. A built Windows app hears clicks on its last 128 toasts.
+A click brings a hidden window forward or starts the app after exit.
+Development builds need the app to be running.
 
 On Android a reminder with a handler stays available after the activity
 finishes. A tap starts the app if needed and runs the action once the root

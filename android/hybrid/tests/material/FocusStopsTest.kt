@@ -615,7 +615,7 @@ abstract class FocusStopCases {
             update()
         }
         hide(3)
-        assertEquals(null, canvas.buttons!!.faceFor(scene.nodes.getValue(3)))
+        assertEquals(null, canvas.buttons?.faceFor(scene.nodes.getValue(3)))
         assertEquals(4, focused())
         hide(11)
         assertEquals(null, focused())

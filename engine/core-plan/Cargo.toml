@@ -13,6 +13,8 @@ text-export = []
 range-text = []
 scroll-spacing = []
 web-links = []
+# The share panel of Windows.
+share-panel = []
 kept-window = []
 full-screen = []
 pointer-events = []

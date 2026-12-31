@@ -12,7 +12,7 @@ fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> Strin
         format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}{fields}");
     #[cfg(feature = "video")]
     let lists = if _runner == Runner::Video {
-        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
+        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}movie files by path")
     } else {
         lists
     };
@@ -29,6 +29,8 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
         "hover records",
         "popover panels and submenus",
         "a color input and a select in showPicker, and showPicker from a key",
+        "toggle on a popover",
+        "web pages that ask the app before each step",
     ] {
         let mut earlier = STANDARD.to_vec();
         earlier.retain(|&entry| entry != rule);

@@ -263,6 +263,7 @@ pub(super) enum DeliveryHooks {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
+    disabled_boundary: bool,
     selection: bool,
 }
 
@@ -377,7 +378,7 @@ pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
-    use exact_core_plan::presentation::{hears_pan, resolve};
+    use exact_core_plan::presentation::{hears_pan, resolve, PAN_STOP};
     use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
     // A region, component or slot can add children beyond the static node tree.
     let mut candidates = mount_parents(plan).chain(plan.nodes.iter().filter_map(|n| {
@@ -388,9 +389,21 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
         std::iter::successors(Some(id), |&i| plan.node(i).parent)
             .any(|i| handles(plan, &plan.node(i), exact_plan::EventKind::Pan))
     };
-    hears_pan(plan).then(|| LayoutPan {
+    if !hears_pan(plan) {
+        return None;
+    }
+    let policies = resolve(plan);
+    Some(LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
-        axis: resolve(plan).iter().any(|(_, row)| row.touch & 0x306 == 6),
+        axis: policies.iter().any(|(_, row)| row.touch & 0x306 == 6),
+        disabled_boundary: policies.iter().any(|&(site, ref row)| {
+            row.touch & PAN_STOP != 0
+                && selection::has_prop(
+                    plan,
+                    &plan.node(exact_plan::NodesId(site)),
+                    PropId::Disabled,
+                )
+        }),
         selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
@@ -473,6 +486,7 @@ pub(super) struct SwiftHooks {
     pub key_caps: bool,
     pub press_caps: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
@@ -483,6 +497,7 @@ pub(super) struct SwiftHooks {
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
+    pub shortcut_only: bool,
     /// The page lists rows in the menu of the app's icon.
     pub icon_rows: bool,
     /// `host.ios.infoPlist` gives that menu items of its own.
@@ -492,6 +507,7 @@ pub(super) struct SwiftHooks {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub glass_unions: bool,
     pub window_rotors: bool,
     pub accessibility_actions: bool,
     pub page_turn: bool,

@@ -1668,6 +1668,22 @@ unknown field `…` on `redirect`
 a computed `…` in a call's style is a number; write a percentage or a keyword as a literal, or choose between literals: `cond ? "100%" : "50%"`
 ```
 
+### `syntax-skip-invalid`
+
+```contract
+type Post = { id: string skip invalid }
+source posts() -> Post[]:
+  url "https://a.test/posts"
+component App:
+  resource posts = posts() as shape Post[]
+  view:
+    text posts.length.toString()
+```
+
+```text
+1:26 [syntax-skip-invalid] `skip invalid` leaves items out of a list. Write it after a list type, as in `Post[] skip invalid`
+```
+
 ### `syntax-slashdash-placement`
 
 ```contract
@@ -6938,6 +6954,12 @@ the rows of `…` come from `…`; write to an origin collection
 field `…` of shape `…` is `…`, which served collection `…` (at …) cannot hold: a served row holds a string, number or bool, or an option of one, in each field; an enum, an id, a nested record or a list is later work
 ```
 
+### `lower-collection-skip-invalid`
+
+```text
+remove `skip invalid` from `source …()`: a collection deletes the stored rows that its reply leaves out
+```
+
 ### `lower-collection-source`
 
 ```text
@@ -7623,6 +7645,18 @@ component App:
 
 ```text
 4:11 [lower-glass-group] Move `glassGroup` from `image` to an enclosing `box`, `row` or `column`.
+```
+
+### `lower-glass-union`
+
+```contract
+component App:
+  view:
+    row -exact-glass-union="pages"
+```
+
+```text
+3:9 [lower-glass-union] `-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle="glass"` or `"clear-glass"`
 ```
 
 ### `lower-grid-columns`
@@ -8321,7 +8355,8 @@ A command with `alternate` replaces the button directly before it while Option i
 An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor.
 `-exact-menu="selection"` on a reader requires iOS or macOS. Put a button with press and aria-controls naming the preceding iframe with sandbox="" directly after it. Remove shortcuts and other placements or omit the button.
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`-exact-menu="shortcut only"` …
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. On iOS use `shortcut only` for a page shortcut. A link takes only `icon`
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
 `status` already takes the button out of the window. Use `status` alone and remove `only`
@@ -11142,9 +11177,9 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
-/dataActor: Only an iOS or macOS app whose collection belongs to an account can use dataActor beside a collection. Remove dataActor or the collection.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
+/dataActor: This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
@@ -11404,7 +11439,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `strings-table`
 
 ```text
-rename …: it cannot begin with a message that has arms, and then U+001F
+rename …: it cannot begin with U+001F, or with a message that has arms and then U+001F
 ```
 
 ### `strings-unknown-key`
@@ -11532,14 +11567,15 @@ For `requestPermission("accelerometer", …)`, declare the canvas name under `wo
 ### `share-file-target`
 
 ```text
+`windows` cannot share a picture of an element yet. Share it only where the `canSharePictures` field of `exactPage()` is true, or share an app file or text.
 `…` cannot share files yet in an app with a collection. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
-`…` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
+`…` needs an app file under … with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
 ```
 
 ### `share-outcome-target`
 
 ```text
-`…` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. ….
+`…` cannot answer `send … = share(…)` yet. iOS, macOS, Windows and the web report the outcome. ….
 ```
 
 ### `share-preview-target`

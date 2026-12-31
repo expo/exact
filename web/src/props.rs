@@ -1,4 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
+use super::nodes;
 pub(crate) use super::nodes::Target;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
@@ -52,7 +53,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
     let named = |name, tags| Attribute(name, Printer::String, Target::Svg(tags));
     let svg = |tags| named(id.name(), tags);
     let cell = Target::Html(&["th", "td"]);
-    let media = Target::Html(&["video", "audio"]);
+    let media = Target::Html(&["video", "audio", nodes::CUTS]);
+    let video = Target::Html(&["video", nodes::CUTS]);
     match id {
         P::Id => Attribute("id", Printer::String, Target::Any),
         P::TestId => Attribute("data-testid", Printer::String, Target::Any),
@@ -147,9 +149,9 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::ConfirmLeave => NotYet("Replace `-exact-confirm-leave` with a pending move in root state and apply it on Discard."),
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
+        P::GlassUnion => NotYet("Remove `-exact-glass-union` outside iOS and macOS, and give the row around the buttons the background."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
-        P::VideoCuts => NotYet("Remove `-exact-video-cuts` or build a standalone iOS or macOS app."),
         P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
         P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
@@ -259,19 +261,19 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::TimeFormat => Attribute("data-exact-time", Printer::String, Target::Html(&["time"])),
         P::Dataset => Elsewhere("declared data words project to individual HTML attributes"),
         P::NativeId | P::Sandbox => NotYet("this element or compound value needs its browser cases"),
-        P::Src => Attribute("src", Printer::Media, Target::Html(&["video", "audio", "source"])),
-        P::Poster => Attribute("poster", Printer::Image, Target::Html(&["video"])),
+        P::Src => Attribute("src", Printer::Media, Target::Html(&["video", "audio", "source", nodes::CUTS])),
+        P::Poster => Attribute("poster", Printer::Image, video),
         P::Autoplay => Attribute("autoplay", Printer::Presence, media),
         P::Controls => Attribute("controls", Printer::Presence, media),
         P::Loop => Attribute("loop", Printer::Presence, media),
         P::Muted => Attribute("muted", Printer::Presence, media),
-        P::Playsinline => Attribute("playsinline", Printer::Presence, Target::Html(&["video"])),
+        P::Playsinline => Attribute("playsinline", Printer::Presence, video),
         P::Disablepictureinpicture => Attribute("disablepictureinpicture", Printer::Presence, media),
         P::Disableremoteplayback => Attribute("disableremoteplayback", Printer::Presence, media),
         P::Preload => Attribute("preload", Printer::String, media),
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
-        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::Paused | P::PreservesPitch
+        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::VideoCuts | P::Paused | P::PreservesPitch
         | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
             Elsewhere("the media controller synchronizes live playback properties")
         }

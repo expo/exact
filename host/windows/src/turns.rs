@@ -482,8 +482,16 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     // An action can cut the text that reports to it and show it again without end. The window
     // still has to hear its next input.
     let mut reports = 0..8;
+    // An action can also reopen a panel without end while its source is out of view.
+    #[cfg(feature = "tray")]
+    let mut closings = 0..8;
     loop {
         host.leave_closed();
+        // An action of the last frame can open a menu beside a box that nobody presses.
+        #[cfg(all(feature = "semantics", feature = "tray"))]
+        if let Some(v) = &view {
+            v.follow_readers(host);
+        }
         #[cfg(feature = "forms")]
         if C::FORMS {
             if let Some(v) = view.as_deref_mut() {
@@ -514,6 +522,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 let uniform = labels.uniform.as_ref();
                 due = uniform.is_some_and(|uniform| uniform.turns(host));
             }
+            continue;
+        }
+        #[cfg(feature = "shell")]
+        if !host.stale() && !due && reports.next().is_some() && host.report_rests()? {
             continue;
         }
         if !host.stale() && !due && reports.next().is_some() && host.report_cuts()? {
@@ -836,7 +848,10 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             pixels.unwrap_or_default()
         };
         #[cfg(feature = "tray")]
-        host.settle_panel();
+        if !closings.is_empty() && host.settle_panel() {
+            closings.next();
+            host.settle()?;
+        }
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
             labels.ground.presented();
@@ -907,9 +922,11 @@ fn bitmap_blur_uses_the_grid_of_the_frame() {
 }
 
 #[cfg(any(windows, test))]
-pub(super) fn with_locks(held: Held, caps: u8, num: u8) -> Held {
+pub(super) fn with_locks(held: Held, caps: u8, num: u8, scroll: u8) -> Held {
     let toggle = |state: u8, flag| if state & 1 != 0 { flag } else { 0 };
-    let locks = toggle(caps, exact_core_plan::CAPS_LOCK) | toggle(num, exact_core_plan::NUM_LOCK);
+    let locks = toggle(caps, exact_core_plan::CAPS_LOCK)
+        | toggle(num, exact_core_plan::NUM_LOCK)
+        | toggle(scroll, exact_core_plan::POINTER_SCROLL_LOCK);
     Held { locks, ..held }
 }
 
@@ -920,8 +937,11 @@ fn a_lock_uses_the_toggle_bit_even_while_the_key_is_down() {
         ..Held::NONE
     };
     let down = 0x80;
-    let locks = with_locks(shift, down | 1, down);
+    let locks = with_locks(shift, down | 1, down, down);
     assert!(locks.shift);
     assert_eq!(locks.locks, exact_core_plan::CAPS_LOCK);
-    assert_eq!(with_locks(shift, 0, 1).locks, exact_core_plan::NUM_LOCK);
+    assert_eq!(
+        with_locks(shift, 0, 1, down | 1).locks,
+        exact_core_plan::NUM_LOCK | exact_core_plan::POINTER_SCROLL_LOCK
+    );
 }

@@ -1375,3 +1375,26 @@ fn authored_drag_reads_the_live_offer_without_lifting_the_link() {
         bad.findings
     );
 }
+
+#[test]
+fn unsent_and_lost_writes_have_distinct_codes_in_exact_test() {
+    let app = include_str!("../../engine/core-engine/tests/timeouts/write-failures.contract")
+        .replace("`${f.code}|${f.reason}|${f.message}`", "f.code");
+    let outcome = run_fixture(
+        &app,
+        r#"test "a lost write and an unsent write":
+  before data
+  fail fetch "https://fixture.example/read" as unsent times 1
+  clock data
+  expect text "read" == "offline"
+  fail fetch "https://fixture.example/save" times 1
+  tap "save"
+  expect text "write" == "unknown"
+  fail fetch "https://fixture.example/save" as unsent times 1
+  tap "save"
+  expect text "write" == "offline"
+"#,
+    );
+    assert!(outcome.findings.is_empty(), "{:?}", outcome.findings);
+    assert_eq!(outcome.text, "1 tests, 0 failed");
+}

@@ -110,12 +110,15 @@ impl ConstrainedBlock {
         let specified = !style.size[1].is_auto();
         let size = if specified {
             style.size[1]
-        } else if style.min_size[1].is_auto() {
-            LengthValue::Px(0.)
         } else {
             style.min_size[1]
         };
-        let Some(length) = resolve_length(size, None, ctx.tree.calc_table())? else {
+        let length = if size.is_auto() {
+            Some(Z)
+        } else {
+            resolve_length(size, None, ctx.tree.calc_table())?
+        };
+        let Some(length) = length else {
             return Ok(None);
         };
         let bound = if specified {

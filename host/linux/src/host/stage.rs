@@ -19,6 +19,9 @@ pub(super) enum Aim {
     /// The same once its field has the focus, by node and generation.
     #[cfg(feature = "native-fields")]
     Focused(u32, u32, EditorCommand),
+    /// Take the focus from this element, if it is there once the commands before now have run.
+    #[cfg(feature = "native-fields")]
+    Blur(String),
     #[cfg(feature = "range-text")]
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
@@ -26,6 +29,9 @@ pub(super) enum Aim {
     /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
+    /// `showPopover`, `hidePopover` or `togglePopover`, with its arguments.
+    #[cfg(all(feature = "status-item", feature = "dialogs"))]
+    Popover(String, Vec<Value>),
 }
 
 #[cfg(feature = "list-seek")]
@@ -522,6 +528,11 @@ impl<
             }
             #[cfg(feature = "dialogs")]
             ("showModal", Some(dialog)) => self.note_opened(dialog),
+            #[cfg(all(feature = "status-item", feature = "dialogs"))]
+            ("showPopover" | "hidePopover" | "togglePopover", Some(_)) => {
+                self.aimed
+                    .push(Aim::Popover(name.into(), arguments.to_vec()));
+            }
             #[cfg(feature = "kept-window")]
             ("hideWindow", _) => self.asked_window = Some(false),
             #[cfg(feature = "kept-window")]
@@ -571,6 +582,10 @@ impl<
             }
             #[cfg(any(feature = "pages", feature = "reader"))]
             ("stopLoading", Some(id)) => self.asks.push((id.into(), asks::Ask::Stop)),
+            #[cfg(feature = "native-fields")]
+            ("blur", Some(id)) if self.native_aim.is_none() => {
+                self.aimed.push(Aim::Blur(id.to_owned()));
+            }
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();
@@ -705,6 +720,14 @@ impl<
                     self.aimed.push(aim);
                     continue;
                 }
+                #[cfg(feature = "native-fields")]
+                Aim::Blur(id) => {
+                    let meta = self.focus.and_then(|node| self.companion.node(node));
+                    if meta.is_some_and(|m| m.id.as_deref() == Some(&*id)) {
+                        self.set_focus(None);
+                    }
+                    continue;
+                }
                 #[cfg(feature = "range-text")]
                 Aim::Replace(id, edit) => {
                     self.replacement = editor_node(&self.companion, &id)
@@ -717,6 +740,11 @@ impl<
                 #[cfg(feature = "list-seek")]
                 Aim::Row(args, measured) => {
                     self.seek_row(args, measured);
+                    continue;
+                }
+                #[cfg(all(feature = "status-item", feature = "dialogs"))]
+                Aim::Popover(name, args) => {
+                    self.run_popover_command(&name, &args);
                     continue;
                 }
                 #[cfg(feature = "list-seek")]
@@ -970,6 +998,12 @@ impl<
         engine.attach_app(app.clone(), id == 1, wake);
         let mut host = Self::opened(engine, url, backends, size)?;
         host.windowed = true;
+        #[cfg(feature = "reminder-clicks")]
+        let clicks = host
+            .calls
+            .connect_reminders(crate::providers::Opener::to(&host.mailbox));
+        #[cfg(not(feature = "reminder-clicks"))]
+        let clicks = 0;
         #[cfg(feature = "event-streams")]
         if let Some(declared) = host.calls.event_streams() {
             host.read_streams(declared);
@@ -978,7 +1012,7 @@ impl<
         {
             host.place = place;
         }
-        host.settle()?;
+        host.settle_with(false, true, clicks)?;
         Ok(host)
     }
 

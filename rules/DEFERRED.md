@@ -291,9 +291,10 @@ than the beta still needs that reason answered.
   The same waiver opens the actor to the web, in development and release
   builds, with the same limits. The owner waiver of 2026-12-23 releases it on
   Linux too, in development and release builds, with secrets in the desktop
-  keyring. The owner also released computed package
-  keys in confined actors on iOS, macOS and Linux and in `exact test` under the
-  waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
+  keyring. The owner also released computed keys in app and package code
+  and deferred browser reads in confined native builds under the waiver
+  of 2026-12-23 (LLP 1192 D3). This includes confined actors on iOS, macOS and Linux and in `exact test` (LLP 1192.001 D2).
+  Android actors remain closed.
   Under that waiver the owner also released streaming source results.
   Actor resources can return async iterators on the web, on Linux, in standalone iOS
   development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
@@ -412,7 +413,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The owner also released `pointerdowncapture` on the web.
+  The same waiver covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch
@@ -420,7 +422,8 @@ than the beta still needs that reason answered.
   On Android the owner released the pointer record for mouse and pen crossings,
   the four touch handlers and context menus, including the target, contact
   size, movement and lock keys. This includes Scroll Lock on a pointer on
-  Android and the web.
+  Android, Windows and the web. The owner also released `MouseEvent.isTrusted`
+  on Windows and the web under the same waiver.
   On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`,
   and the target, contact size, movement and lock keys of a `PointerEvent`.
 
@@ -739,7 +742,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android, on Linux and on Windows.
   In Linux and Windows apps it also covers a start by recent throughput and the limit of the rendition to the box.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
-  The owner released `-exact-video-cuts` for local video in standalone iOS and macOS apps under the same waiver.
+  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android and Linux apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
   The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**

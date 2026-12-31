@@ -545,6 +545,83 @@ component App:
 }
 
 #[test]
+fn windows_shares_saved_files_and_no_picture_of_an_element() {
+    let dir = Folder::new();
+    let entry = dir.join("app.contract");
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.words","name":"Words"},"grants":["fs.read app:/"]}"#,
+    )
+    .unwrap();
+    let source = r##"type Page = { canShareFiles: bool, canSharePictures: bool }
+component App:
+  resource page = exactPage() as shape Page
+  state path = "app:/data/words.csv"
+  action send:
+    share(files=["app:/data/words.csv", path])
+    if page.canSharePictures:
+      share(files=["#card"])
+  view:
+    button "Share" id="card" press=send
+"##;
+    let check = |source: &str| {
+        let (plan, map) = contract::compile_path_source_mapped(&entry, source).unwrap();
+        contract::check_plan_target(&plan, "windows", Some(&map), &entry)
+    };
+    check(source).unwrap();
+    for (from, to, line, word) in [
+        (
+            "words.csv\", path",
+            "words.csv\", \"#card\"",
+            6,
+            "canSharePictures",
+        ),
+        ("[\"app:/data", "[\"app:/cache", 6, "`app:/data`"),
+        (
+            "page.canSharePictures",
+            "!page.canSharePictures",
+            8,
+            "canSharePictures",
+        ),
+    ] {
+        let errors = check(&source.replace(from, to)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, "share-file-target");
+        assert_eq!(errors[0].span.line, line);
+        assert!(errors[0].message.contains(word), "{}", errors[0]);
+    }
+}
+
+#[test]
+fn a_grant_that_windows_cannot_share_leaves_can_share_files_false() {
+    let dir = Folder::new();
+    let entry = dir.join("app.contract");
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.words","name":"Words"},"grants":["fs.read app:/cache"]}"#,
+    )
+    .unwrap();
+    let source = r#"type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.canShareFiles:
+      share(files=["app:/cache/words.csv"])
+  view:
+    button "Share" press=send
+"#;
+    let check = |source: &str, host: &str| {
+        let (plan, map) = contract::compile_path_source_mapped(&entry, source).unwrap();
+        contract::check_plan_target(&plan, host, Some(&map), &entry)
+    };
+    for host in ["ios", "windows"] {
+        check(source, host).unwrap();
+    }
+    let errors = check(&source.replace("if page", "if !page"), "windows").unwrap_err();
+    assert_eq!(errors[0].id, "share-file-target");
+}
+
+#[test]
 fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     let path = std::path::Path::new("app.contract");
     let source = r##"component App:
@@ -712,6 +789,41 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
             assert_eq!(errors[0].span.line, 8, "{errors:?}");
             let named = format!("`{host}` cannot read `{color}`");
             assert!(errors[0].message.contains(&named), "{errors:?}");
+        }
+    }
+}
+
+#[test]
+fn platform_backdrops_keep_their_fallback_on_every_native_host() {
+    let path = std::path::Path::new("app.contract");
+    let platform = "-exact-platform-color(ios systemTealColor, macos controlAccentColor, web rgb(1, 2, 3), light-dark(#123456, #abcdef80))";
+    for color in [platform, "veil"] {
+        let source = format!(
+            r#"theme:
+  veil="{platform}"
+component App:
+  view:
+    dialog aria-label="Editor" background-color="white":
+      ::backdrop:
+        background-color="{color}"
+      text "Draft"
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        for target in ["ios", "macos", "android", "linux", "windows", "web"] {
+            for sites in [Some(&map), None] {
+                contract::check_plan_target(&saved, target, sites, path).unwrap();
+            }
+        }
+        let data = format!(r#"{{"exact-backdrop-color":"{color}"}}"#);
+        let backdrop = exact_core_plan::backdrops::backdrop(&saved, &data).unwrap();
+        assert_eq!(backdrop.color, Some([0x123456ff, 0xabcdef80]));
+        for (host, expected) in [("ios", "systemTealColor"), ("macos", "controlAccentColor")] {
+            let (paint, name) =
+                exact_core_plan::backdrops::named_backdrop(&saved, &data, host).unwrap();
+            assert_eq!(paint, backdrop);
+            assert_eq!(name.as_deref(), Some(expected));
         }
     }
 }

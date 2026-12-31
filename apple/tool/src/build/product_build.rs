@@ -440,20 +440,15 @@ pub(super) fn link(
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            hooks.reads_input_rows()
+            hooks.needs_native_input()
                 || own.config.uikit.title_editor
                 || own.config.list_selection
                 || keys
-                || hooks.gesture_commits
                 || search
                 || own.config.uikit.inline_cancel
                 || own.config.composition
-                || hooks.paste
                 || own.config.selection_events
-                || hooks.growing_textarea
                 || canvas_field_events
-                || hooks.native_views
-                || hooks.surface_events
                 || image_events.any()
                 || own.config.playback.reports()
                 || own.config.reader
@@ -510,8 +505,8 @@ pub(super) fn link(
         sources.swift(hooks.alerts, "swift/AlertUpdate");
         hooks.dialog_access_fixture =
             hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
-        let paragraphs = enabled(selection::inline_paragraphs);
-        typography |= paragraphs
+        typography |= hooks.growing_textarea
+            || enabled(selection::inline_paragraphs)
             || selection::typography(&plan)
             || native_hints
             || (own.is_core() && images)
@@ -571,6 +566,9 @@ pub(super) fn link(
         let appearance = hooks.select_appearance(
             &plan,
             canvas
+                || own.config.uniform
+                // A UI test asks a scroller of the appearance's file for its list.
+                || (hooks.test_identifiers && scroll)
                 || own.config.uikit.hatches
                 || own.config.box_edges
                 || dynamic_core
@@ -1171,6 +1169,7 @@ pub(super) fn link(
             &plan,
             app_bytecode.as_deref(),
             own.packages.launches(),
+            own.config.uikit.widget_values.then_some(&mut registry),
             &mut header,
             &mut sources,
         )?;
@@ -1226,8 +1225,7 @@ pub(super) fn link(
         hooks.emit(&mut registry);
         if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
             header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
-            registry
-                .push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
+            registry += "let exact_session_widget_values = exact_origin_view_widget_values\n";
         }
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

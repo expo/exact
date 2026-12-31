@@ -63,6 +63,10 @@ mod sliders {
 mod keyboard_context {
     include!(concat!(env!("OUT_DIR"), "/keyboard_context.rs"));
 }
+#[cfg(all(exact_native, exact_glass_unions))]
+mod glass_unions {
+    include!(concat!(env!("OUT_DIR"), "/glass_unions.rs"));
+}
 #[cfg(all(exact_native, exact_list_rotors))]
 mod list_rotors {
     include!(concat!(env!("OUT_DIR"), "/list_rotors.rs"));

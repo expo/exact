@@ -310,6 +310,7 @@ impl MockServer {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let handle = thread::spawn(move || {
+            let mut published = false;
             while !stop_flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -323,6 +324,12 @@ impl MockServer {
                             .next()
                             .unwrap_or("");
                         let path = first.split_whitespace().nth(1).unwrap_or("/");
+                        let path =
+                            if path == "/live.json" && std::mem::replace(&mut published, true) {
+                                "/metadata.json"
+                            } else {
+                                path
+                            };
                         if let Some((status, body, location)) = routes.get(path) {
                             let loc_hdr = location
                                 .as_ref()

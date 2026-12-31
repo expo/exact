@@ -16,6 +16,10 @@ mod dashes;
 #[path = "links/loops.rs"]
 mod loops;
 
+#[cfg(target_os = "macos")]
+#[path = "links/redirects.rs"]
+mod redirects;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -82,13 +86,19 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         assert!(links.contains("revision.scroll_positions"));
         assert!(links.contains("NSMapTable<SceneScrollView, Write>"));
     }
+    let smooth = contract::compile(include_str!("mail/smooth.contract")).unwrap();
+    let selected = select_for_plan(&smooth, &MacosAppConfig::defaults_for("smooth"), true);
+    assert!(selected.worker_engine);
+    assert!(emit_links(&selected).1.contains("extension MacLineWheel"));
     for axis in ["scrollLeft", "scrollTop"] {
         let plan = contract::compile(&format!(
             "component App\n  view\n    scroll height=120 {axis}=0\n      text \"Row\"\n"
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("zero"), true);
-        assert!(!emit_links(&selected).1.contains("scroll.flashScrollers()"));
+        let (_, links) = emit_links(&selected);
+        assert!(!links.contains("scroll.flashScrollers()"));
+        assert!(!links.contains("extension MacLineWheel"));
         assert!(selected.native_hints && selected.scroll_positions, "{axis}");
     }
     let chart = r#"component App
@@ -189,6 +199,8 @@ fn macos_links_reader_lines_only_with_a_custom_font_and_selection() {
     let both = format!("column:\n      {area}\n      {reader}");
     for (view, editor, selection) in [
         (area, true, false),
+        (r#"textarea aria-label="Note""#, true, false),
+        (r#"input aria-label="Name""#, false, false),
         (reader, false, true),
         (both.as_str(), true, true),
         (r#"text "Title" user-select="text""#, false, false),
@@ -834,7 +846,7 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         + include_str!("../../../apple/image-pipeline/SymbolModes.swift")
         + include_str!("../../../apple/image-pipeline/SymbolValue.swift")
         + include_str!("../../../apple/image-pipeline/SymbolScale.swift")
-        + "final class SessionView: NSView {}\n"
+        + "final class SessionView: NSView { var views: [UInt32: NSView] = [:] }\n"
         + include_str!("../../../apple/image-pipeline/ImageArrival.swift")
         + &alert[alert.find("private func macAlertSymbol(").unwrap()..]
         + &reports[reports.find("func macImageTint(").unwrap()..]
@@ -880,6 +892,7 @@ fn root_order_stops_at_mounted_views() {
         "import AppKit\nfinal class SessionView: NSView {\n  var views: [UInt32: NSView] = [:]",
         &placement[start..end],
         "}",
+        "func macChildViews(_: SessionView, _: Snapshot, _: UInt32, in _: NSView) -> [(UInt32, NSView)]? { nil }",
         include_str!("RootOrder.swift"),
     ]);
 }
