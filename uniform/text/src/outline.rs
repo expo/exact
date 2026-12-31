@@ -401,10 +401,9 @@ impl Row {
                     *slot += height * (x as f64 + 1. - near).clamp(0., 1.);
                 }
             } else {
-                let width_x = far - near;
                 for (x, slot) in slots {
                     let e = x as f64 + 1.;
-                    *slot += height * ((held(e - near) - held(e - far)) / width_x);
+                    *slot += height * ((held(e - near) - held(e - far)) / (far - near));
                 }
             }
         }
@@ -416,8 +415,7 @@ impl Row {
     /// the band at each crossing would take every line again, and folds have thousands.
     fn cross_apart(&mut self, parts: &[Line], to: f64) {
         // A part begins where the last one of its edge ends, or with the band.
-        let starts = parts.iter().map(|part| part.from[1]);
-        let mut cuts: Vec<f64> = starts.chain([to]).collect();
+        let mut cuts: Vec<f64> = parts.iter().map(|part| part.from[1]).chain([to]).collect();
         cuts.sort_unstable_by(f64::total_cmp);
         cuts.dedup();
         let near = |line: &Line| line.from[0].min(line.to[0]);
@@ -433,16 +431,19 @@ impl Row {
             across.clear();
             across.extend(parts.iter().filter(through).map(straight));
             across.sort_unstable_by(|a, b| near(a).total_cmp(&near(b)));
+            // Lines in one order from top to bottom do not cross, however far they reach over one another.
+            let apart = across.is_sorted_by(|a, b| a.from[0] <= b.from[0] && a.to[0] <= b.to[0]);
+            let end = if apart { 0 } else { across.len() };
             // The first line that is not wholly left of this one, and the winding of those before it.
             let (mut first, mut passed) = (0, 0);
             for (i, line) in across.iter().enumerate() {
-                while first < i && far(&across[first]) <= near(line) {
+                while first < i && (apart || far(&across[first]) <= near(line)) {
                     passed += across[first].winding;
                     first += 1;
                 }
                 // The winding just left of its top. It turns wherever another line comes across.
                 let mut left = passed;
-                let after = (i + 1..across.len()).take_while(|j| near(&across[*j]) < far(line));
+                let after = (i + 1..end).take_while(|j| near(&across[*j]) < far(line));
                 for j in (first..i).chain(after) {
                     #[cfg(test)]
                     tests::STEPS.set(tests::STEPS.get() + 1);
@@ -461,7 +462,7 @@ impl Row {
                 for (part, turn) in turns.drain(..).chain([(1., 0)]) {
                     let to = [0, 1].map(|i| line.from[i] + (line.to[i] - line.from[i]) * part);
                     let piece = Line { from, to, ..*line };
-                    self.cross(&mut left.clone(), line.winding, &[piece]);
+                    self.cross(&mut { left }, line.winding, &[piece]);
                     (from, left) = (to, left + turn);
                 }
             }

@@ -5108,6 +5108,7 @@ dependencies = [
  "exact-core-layout",
  "exact-core-link",
  "exact-core-plan",
+ "exact-engine-api",
  "exact-fs",
  "exact-gpu-surface",
  "exact-grants",

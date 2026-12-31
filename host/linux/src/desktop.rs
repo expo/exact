@@ -13,6 +13,7 @@ mod script;
 pub use documents::run as run_documents;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
+mod actions;
 #[cfg(feature = "activities")]
 pub mod activity;
 mod announce;
@@ -189,6 +190,7 @@ struct WindowState {
     /// The editors in closed disclosures, with their selection and undo.
     parked: Widgets,
     details: details::Details,
+    actions: actions::Offered,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -629,6 +631,7 @@ impl WindowState {
             self.stages.present(frame.sheets, widget, around, ports);
         }
         details::relate(&mut self.details, frame.details, &self.widgets);
+        self.actions.show(frame.actions, &self.widgets);
         let folded = frame.folded;
         // The focus in content that closes goes to the button that opens it again.
         let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)
@@ -1176,6 +1179,7 @@ async fn session(
         spare: None,
         parked: Widgets::new(),
         details: Default::default(),
+        actions: Default::default(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,

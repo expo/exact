@@ -185,7 +185,16 @@ fn a_stroke_that_folds_is_filled_in_few_steps() {
         })
         .collect();
     let chart = steps(&stroked([0., 100.], &curves, 30, 3.));
+    // Thin bars that lean over one another in every row and do not cross.
+    let bars: Vec<_> = (0..200)
+        .map(|i| [0., 0.2, 10.2, 10.].map(|x| x + f64::from(i) / 2.))
+        .map(|[a, b, c, d]| [[a, 0.], [b, 0.], [c, 1.], [d, 1.]])
+        .collect();
+    let bars = steps(&outline(
+        &bars.iter().map(|bar| &bar[..]).collect::<Vec<_>>(),
+    ));
     assert!(bend < 200_000 && chart < 200_000, "{bend} and {chart}");
+    assert_eq!(bars, 0);
 }
 
 #[test]

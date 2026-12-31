@@ -476,7 +476,7 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     let veto = frame_veto(plan, node).ok_or_else(|| {
         refuse("must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it")
     })?;
-    if veto && (page.sandbox != Some("") || partition.is_some() || origins.is_some()) {
+    if veto && (page.sandbox.is_none() || partition.is_some() || origins.is_some()) {
         return Err(refuse(VETO));
     }
     let names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
@@ -562,7 +562,7 @@ const FETCH: &str =
 
 const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 
-const VETO: &str = r#"takes `preventDefault()` only on a data:text/html page with sandbox="". Use that source and sandbox or remove `preventDefault()`"#;
+const VETO: &str = r#"takes `preventDefault()` only on a data:text/html page with sandbox="" or sandbox="allow-scripts". Use an inline document or remove `preventDefault()`"#;
 
 const FOLLOWS: &str =
     "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";

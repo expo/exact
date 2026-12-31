@@ -1,8 +1,9 @@
 //! A mouse over a window: scroll bars, hover, the cursor and sideways travel (LLP 1271.005).
 use super::*;
 use crate::bars::{bars, Axis};
-use crate::paint::Target;
+use crate::paint::{Corner, Target};
 use crate::snap::{stops, Stops};
+use exact_engine_api::Crossing;
 
 /// One notch of a wheel, which a snapping scroller takes as one step.
 const NOTCH: f32 = 48.;
@@ -13,9 +14,29 @@ pub(super) struct Pointing {
     /// The bar held, and where in its thumb.
     grip: Option<(u32, Axis, f32)>,
     /// Hovered nodes, outermost first.
-    over: Vec<u32>,
+    over: Vec<Hover>,
     /// Travel that has not yet reached a notch, for a snapping scroller.
     turned: Option<(u32, Axis, f32)>,
+}
+
+struct Hover {
+    node: u32,
+    generation: u32,
+    bounds: [f32; 4],
+    corner: Corner,
+    mouse: Crossing,
+}
+
+impl Hover {
+    fn crossing(&self, mut mouse: Crossing) -> Crossing {
+        let [x, y] = mouse.at.client;
+        mouse.at.border = Some(self.corner.offset(x, y));
+        mouse
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.node == other.node && self.generation == other.generation
+    }
 }
 
 /// What the pointer shows over the presented frame.
@@ -44,6 +65,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 {
     /// The pointer moved, with or without a button held.
     pub fn pointer_move(&mut self, x: f32, y: f32) -> Result<(), String> {
+        self.move_over(
+            (x, y),
+            Crossing {
+                at: crate::Held::default().release([x, y], None, 1),
+                buttons: 0,
+            },
+        )
+    }
+
+    pub(super) fn move_over(&mut self, (x, y): (f32, f32), mouse: Crossing) -> Result<(), String> {
         self.pointing.at = Some((x, y));
         #[cfg(feature = "slider")]
         if self.slider_position().is_some() {
@@ -54,7 +85,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             self.drag_bar(node, axis, (x, y), grip);
             return self.settle();
         }
-        self.settle_hover()
+        self.crossings(Some(mouse))
     }
 
     /// The pointer left the window.
@@ -63,49 +94,83 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.settle_hover()
     }
 
-    /// Report the nodes that the pointer entered and left. Call this after a new
-    /// frame too, because content can move under a still pointer.
+    /// A repaint can end a hover. Entry waits for the next mouse event.
     pub fn settle_hover(&mut self) -> Result<(), String> {
-        let over = match (self.pointing.at, self.presented()) {
-            (Some((x, y)), Some(frame)) => {
-                let (x, y) = (x.floor() as i32, y.floor() as i32);
-                let hits = frame
-                    .hovers
-                    .iter()
-                    .enumerate()
-                    .filter(|(at, c)| c.covers(x, y) && frame.shows(Target::Hover(*at), x, y));
-                let mut over: Vec<u32> = hits.map(|(_, c)| c.node).collect();
-                // Only the topmost of the nodes and its ancestors are hovered.
-                if let Some(&top) = over.last() {
-                    over.retain(|&n| n == top || self.inside(top, n));
-                }
-                over
-            }
-            _ => Vec::new(),
-        };
-        if over == self.pointing.over {
+        self.crossings(None)
+    }
+
+    fn crossings(&mut self, mouse: Option<Crossing>) -> Result<(), String> {
+        let before = &self.pointing.over;
+        if mouse.is_none() && before.is_empty() {
             return Ok(());
         }
-        let before = std::mem::replace(&mut self.pointing.over, over.clone());
-        for &node in before.iter().rev().filter(|n| !over.contains(n)) {
-            self.hover(node, None, None)?;
+        let mut over = Vec::new();
+        if let (Some((x, y)), Some(frame)) = (self.pointing.at, self.presented()) {
+            let (x, y) = (x.floor() as i32, y.floor() as i32);
+            // Walk from the front so a covering sibling hides the nodes below it.
+            let mut top = None;
+            for (index, c) in frame.hovers.iter().enumerate().rev() {
+                let target = Target::Hover(index);
+                if !c.covers(x, y) || !frame.shows(target, x, y) {
+                    continue;
+                }
+                let front = *top.get_or_insert(c.node);
+                if front != c.node && !self.inside(front, c.node) || !self.enabled(c.node) {
+                    continue;
+                }
+                if c.cover_only {
+                    continue;
+                }
+                let generation = self.snapshot.item(c.node).unwrap().node.generation;
+                let old = before
+                    .iter()
+                    .find(|h| h.node == c.node && h.generation == generation);
+                let Some(mouse) = mouse.or_else(|| old.map(|h| h.mouse)) else {
+                    continue;
+                };
+                let r = c.rect;
+                over.push(Hover {
+                    node: c.node,
+                    generation,
+                    bounds: [r.x, r.y, r.w, r.h].map(|v| v as f32),
+                    corner: frame.corner(target, r),
+                    mouse,
+                });
+            }
+            over.reverse();
         }
-        for &node in over.iter().filter(|n| !before.contains(n)) {
-            if let Some(control) = self
-                .presented()
-                .and_then(|f| f.hovers.iter().find(|c| c.node == node))
+        let before = std::mem::take(&mut self.pointing.over);
+        for old in before
+            .iter()
+            .rev()
+            .filter(|h| !over.iter().any(|n| n.same(h)))
+        {
+            if self
+                .snapshot
+                .item(old.node)
+                .is_some_and(|n| n.node.generation == old.generation)
             {
-                let r = control.rect;
-                self.hover(node, Some([r.x, r.y, r.w, r.h].map(|n| n as f32)), None)?;
+                let at = old.crossing(mouse.unwrap_or(old.mouse));
+                self.hover(old.node, None, Some(&at))?;
             }
         }
+        for new in over.iter().filter(|h| !before.iter().any(|n| n.same(h))) {
+            if self
+                .snapshot
+                .item(new.node)
+                .is_some_and(|n| n.node.generation == new.generation)
+            {
+                self.hover(new.node, Some(new.bounds), Some(&new.crossing(new.mouse)))?;
+            }
+        }
+        self.pointing.over = over;
         Ok(())
     }
 
     /// The nodes under the pointer that the app or the painter asks about.
     #[cfg(feature = "drawn-elsewhere")]
-    pub fn hovered(&self) -> &[u32] {
-        &self.pointing.over
+    pub fn hovered(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pointing.over.iter().map(|h| h.node)
     }
 
     /// The control that is pressed and the nodes around it, as CSS's `:active` has them.
