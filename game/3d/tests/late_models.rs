@@ -11,7 +11,7 @@ use exact_game_asset::{Catalogue, Entry, Kind, Model, Refused, Shelf};
 use exact_game_clips::{Clip, ClipId, FrameClips, Library, Mode, Playback, Playing, ONE};
 use exact_game_core::math::{Pose, Quat, Vec3};
 use exact_game_core::*;
-use exact_game_glb::{catalogue, convert, Budget, Converted};
+use exact_game_glb::{catalogue, convert, digest, Budget, Converted};
 use exact_game_post::{Grade, Post, ViewPost};
 use exact_game_render_core::Renderer;
 use exact_gpu_device::{Capabilities, Command, Frame};
@@ -583,7 +583,7 @@ fn a_load_that_does_not_fit_leaves_the_old_model() {
         // Eight nodes and two joints, in a producer with eight rows.
         (same, true, converted(LEFT, &chain(5)), short(rows, 10, 8)),
         // A producer without animations has no reader for one.
-        (same, false, arm(LEFT), Refused::Version.into()),
+        (same, false, arm(LEFT), LoadRefused::Moving),
     ];
     for (take, moving, model, why) in cases {
         let plan = Plan {
@@ -672,12 +672,40 @@ fn a_damaged_upload_is_refused_by_name() {
         assert_eq!(why, Some(Refused::Place.into()));
         // A model record with a byte changed anywhere.
         let listed = listing(&sent, |_| {});
-        for at in [0, 5, 8, 40, 60] {
+        // Byte 5 says whether the model moves, and 1 ^ 3 says that it does.
+        for (at, change) in [
+            (0, 0x7f),
+            (5, 0x7f),
+            (5, 3),
+            (8, 0x7f),
+            (40, 0x7f),
+            (60, 0x7f),
+        ] {
             let mut records = sent.clone().records();
-            records[0].1[at] ^= 0x7f;
+            records[0].1[at] ^= change;
             let why = run.give(LEFT, &listed, records).err();
             assert_eq!(why, Some(Refused::Digest.into()), "byte {at}");
         }
+        // A picture of a version that no reader has. Only a model can move.
+        let mut records = sent.clone().records();
+        let named = listing(&sent, |_| {});
+        let named = Catalogue::read(&named).unwrap();
+        let picture = |digest| {
+            let mut entries = (0..named.len()).filter_map(|i| named.entry(i));
+            entries.any(|e| e.kind == Kind::ModelPicture && e.digest == digest)
+        };
+        let (name, bytes) = records.iter_mut().find(|r| picture(r.0)).unwrap();
+        let was = *name;
+        bytes[5] = 3;
+        *name = digest(bytes);
+        let now = *name;
+        let listed = listing(&sent, |e| {
+            if e.digest == was {
+                e.digest = now;
+            }
+        });
+        let why = run.give(LEFT, &listed, records).err();
+        assert_eq!(why, Some(Refused::Version.into()));
         run.shoot();
         assert!(run.frames.last() == Some(&before));
     }

@@ -353,20 +353,22 @@ fn a_sticky_box_that_scrolls_away_is_named_on_each_host() {
     assert_eq!(warned(&cell("position=\"sticky\" top=12")), native);
     let chosen = cell("position=(on ? \"sticky\" : \"static\") left=0");
     assert_eq!(warned(&chosen), native);
-    assert_eq!(warned(&cell("position=\"sticky\" top=0")), native[..3]);
-    assert_eq!(warned(&header("position=\"sticky\" top=0")), ["android"]);
-    assert_eq!(
-        warned(&header("position=\"sticky\" top=(on ? 0 : 12)")),
-        ["android"]
-    );
+    assert_eq!(warned(&cell(r#"position="sticky" top=0"#)), native[..2]);
+    assert_eq!(warned(&cell(r#"position="sticky" top=0 bottom=0"#)), native);
+    assert_eq!(warned(&cell(r#"position="sticky" bottom=0"#)), native);
+    assert!(warned(&header(r#"position="sticky" top=0"#)).is_empty());
+    assert!(warned(&header(r#"position="sticky" top=(on ? 0 : 12)"#)).is_empty());
     assert_eq!(warned(&header("position=\"sticky\" top=0 left=0")), native);
     assert!(warned(&cell("position=\"relative\" left=0")).is_empty());
     let nested = |name: &str| {
         format!("      scroll height=300 overflow-x=\"scroll\":\n        list height=300 width=900:\n          text \"A\" position=\"sticky\" {name}\n")
     };
     assert_eq!(warned(&nested("left=0")), hosts);
-    assert_eq!(warned(&nested("top=0")), native[..3]);
+    assert_eq!(warned(&nested("top=0")), native[..2]);
+    let own = "      scroll height=300:\n        column position=\"sticky\" top=0 height=80 overflow-y=\"scroll\":\n          view height=400\n";
+    assert_eq!(warned(own), native[..2]);
+    assert_eq!(warned(&own.replace("column", "scroll")), native[..3]);
     // UIKit and AppKit put a search field in the bar.
     let field = "      input type=\"search\" aria-label=\"Find\" position=\"sticky\" top=0\n";
-    assert_eq!(warned(field), ["android"]);
+    assert!(warned(field).is_empty());
 }

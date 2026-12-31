@@ -1,12 +1,13 @@
 //! The shadow of a text, and that of all that a box shows (LLP 1172.023.007 D14): what they cover
 //! together, moved, blurred and in one colour.
 use crate::{
-    BorderPart, Image, Item, Manner, Outline, Page, Shape,
+    BorderPart, Image, Item, Manner, Outline, Page, Shape, Use,
     atlas::MaskKey,
     blur::{blur, reach},
     lower::{Fade, Group},
     render::cuts,
 };
+use exact_painted::Faded;
 use exact_uniform_text::Mask;
 use std::{ops::Range, sync::Arc};
 
@@ -328,18 +329,23 @@ pub(crate) fn cast_text(
     page.put(at, shade);
 }
 
-/// The same for a box's `casts`, whose items are from `at` on, and all that is after them.
+/// The same for the shadows of all that a box shows, whose items are from `at` on, and all that is after them.
 pub(crate) fn cast_content(
     page: &mut Page,
     at: usize,
-    casts: &[exact_painted::Cast],
+    Faded { node, casts, .. }: &Faded,
     (groups, fades, group): (&[Group], &[Fade], usize),
     manner: Manner,
 ) {
     let end = page.items.len();
     // The last one is under the others.
     for (nth, shadow) in casts.iter().rev().enumerate() {
-        let Some(cast) = Cast::new(shadow, manner) else {
+        let own = manner.colours.pair(*node, Use::Own, 0, shadow.colours);
+        let shadow = exact_painted::Cast {
+            colours: own.unwrap_or(shadow.colours),
+            ..*shadow
+        };
+        let Some(cast) = Cast::new(&shadow, manner) else {
             continue;
         };
         let casting = Casting {

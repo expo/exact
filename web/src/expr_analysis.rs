@@ -180,6 +180,7 @@ pub(super) fn reused(ops: &[exact_plan::bytecode::Instruction], id: usize) -> bo
 pub(super) enum ProofKind {
     Constant,
     IdText,
+    Gate,
 }
 
 // Each derive and each list has a lexical owner. Share only the answers
@@ -282,6 +283,14 @@ pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
 }
 
 impl Scope {
+    // Geometry admission needs the refusals of a gate, never its expanded script.
+    pub(crate) fn gate_check() -> Self {
+        Self {
+            proof_kind: Some(ProofKind::Gate),
+            ..Self::proof_scan()
+        }
+    }
+
     pub(crate) fn proof_scan() -> Self {
         Self {
             // The proof discards the script. Naming rows locally avoids

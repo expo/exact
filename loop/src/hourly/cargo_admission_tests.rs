@@ -413,6 +413,21 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             125,
         ),
         (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/cargo",
+            0,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/cargo",
+            125,
+        ),
+        (
+            &["session-verify-ignored"],
+            "cargo build --help --target-dir target/app-code-check/caltrain/other",
+            125,
+        ),
+        (
             &["copied/contract.toml#copy[9]"],
             "cargo test --help --locked --config profile.dev.package.exact-forma.opt-level=3",
             0,

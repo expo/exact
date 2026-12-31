@@ -662,7 +662,9 @@ fn version_inputs(
                 }
                 let row = &plan.derives[id as usize];
                 let effects = crate::derive::effects(plan, row.body);
-                let input = if !crate::derive::validates(plan, id) {
+                let input = if !crate::derive::validates(plan, id)
+                    && !crate::derive::pending_group(plan, id)
+                {
                     if let Some((test, selection, rest)) = row_choice(plan, scope, row, kind) {
                         choices.push((test, selection));
                         pending.push((rest, row.owner));
@@ -1044,9 +1046,7 @@ impl Reads<'_> {
         use exact_kernel_style::PropId;
         let view = matches!(self, Self::View(_));
         // A cold document has no slots for arguments used only on another route.
-        if !crate::regions::included(plan, parent, arm)
-            || !view && arm.is_some_and(|id| dead_length_arms(plan).contains(&id))
-        {
+        if !crate::regions::included(plan, parent, arm) {
             return;
         }
         for (id, node) in plan.nodes_at(parent, arm) {

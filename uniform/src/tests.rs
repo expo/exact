@@ -47,6 +47,8 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         font: None,
         heading: None,
         colour: None,
+        roles: Default::default(),
+        inks: vec![],
         figure: None,
         drawn_by_role: None,
         unread: None,
@@ -1132,7 +1134,7 @@ fn what_is_refused_leaves_nothing_of_it_in_the_page() {
             scale: 1.,
             by: [0.; 2],
             looks: &[],
-            role: &|_| None,
+            colours: Colours::default(),
         },
     );
     assert_eq!((page.items.len(), page.fades.len()), (1, 0));

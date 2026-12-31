@@ -25,7 +25,6 @@ extension Snapshot {
     node.flags & ~(SceneFlag.layoutRtl | SceneFlag.authoredInert) == 0,
     hasGlyphLinesRow(scene, id), scene.firstChild(id) == nil,
     exact_snapshot_node_table_mask(scene.raw, id, ~plainTables) == 0,
-    scene.row(id, .paragraphlinks) as ExactSceneParagraphLinks? == nil,
     !host.textMounts.nodes.contains(id)
   else { return false }
   // AppKit asks the window of a dialog or a sheet for its elements without asking the app's window.

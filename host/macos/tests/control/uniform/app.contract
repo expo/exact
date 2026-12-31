@@ -22,6 +22,11 @@ component Drawn:
       text "█" position="absolute" top=120 left=240 font-size=40 line-height=1 font-family="monospace" color="#ff0000"
       text "🟩" position="absolute" top=170 left=240 font-size=40 line-height=1
       box position="absolute" top=140 left=140 width=20 height=20 background-color="#0000ff" transform="translateY(50px)"
+      column position="absolute" top=10 left=110 width=40 height=140 color-scheme="dark" background-color="light-dark(#ff0000, #00ff00)":
+        text "█" font-size=30 line-height=1 font-family="monospace" color="-exact-label"
+        box height=24 border="8px solid" border-color="-exact-system-yellow"
+        box height=40 color-scheme="light" background-color="-exact-label"
+        box height=20 background-color="-exact-background"
       button testId="open" command="show-modal" commandfor="more":
         text "Open"
       dialog id="more" aria-label="More" testId="more" width=200 height=100:

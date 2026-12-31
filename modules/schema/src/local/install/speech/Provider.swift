@@ -10,7 +10,29 @@ final class SpeechModule: ExactModule {
   private var input: AudioInput?
   private var stops: [CheckedContinuation<String, Error>] = []
   private var starting = false
-  private var transcript = ""
+  private var transcript = "" {
+    didSet {
+      #if os(macOS)
+        for observer in observers.values {
+          observer.yield(MicrophoneTranscript(source: "microphone", text: transcript))
+        }
+      #endif
+    }
+  }
+  #if os(macOS)
+    private var observers = [UUID: AsyncStream<MicrophoneTranscript>.Continuation]()
+
+    func microphoneTranscript(context: CallContext) -> AsyncStream<MicrophoneTranscript> {
+      let key = UUID()
+      return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { observer in
+        observers[key] = observer
+        observer.yield(MicrophoneTranscript(source: "microphone", text: transcript))
+        observer.onTermination = { [weak self] _ in
+          Task { @MainActor in self?.observers[key] = nil }
+        }
+      }
+    }
+  #endif
   private var failure: Error?
   private var generation = 0
   #if os(iOS)
@@ -164,6 +186,10 @@ final class SpeechModule: ExactModule {
 
   override func destroy() {
     discard()
+    #if os(macOS)
+      for observer in observers.values { observer.finish() }
+      observers.removeAll()
+    #endif
   }
 }
 

@@ -1145,9 +1145,7 @@ pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, boo
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
         let id = NodesId(site as u32);
         let node = plan.node(id);
-        if !crate::regions::included(plan, node.parent, node.arm)
-            || crate::bindings::dead_length_site(plan, &node)
-        {
+        if !crate::regions::included(plan, node.parent, node.arm) {
             continue;
         }
         // A short enclosing key disables height reuse for the whole document.
@@ -1321,7 +1319,6 @@ impl Selection {
             let node = session.node(id);
             if crate::regions::included(opening, node.parent, node.arm)
                 || !crate::regions::included(session, node.parent, node.arm)
-                || crate::bindings::dead_length_site(session, &node)
             {
                 continue;
             }

@@ -580,11 +580,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         node: u32,
         motion: ScrollMotion,
+        command: bool,
         writes: &mut Vec<Write>,
     ) -> Result<Option<ScrollPosition>, Verdict> {
         #[cfg(any(not(exact_native), not(exact_core_product)))]
         let writes_before = writes.len();
-        let Some(outcome) = self.scroll(node, motion, None, writes)? else {
+        let Some(outcome) = self.scroll(node, motion, None, command, writes)? else {
             return Ok(None);
         };
         #[cfg(any(not(exact_native), not(exact_core_product)))]
@@ -639,6 +640,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         motion: ScrollMotion,
         native_range: Option<(f64, bool)>,
+        command: bool,
         writes: &mut Vec<Write>,
     ) -> Result<Option<ScrollOutcome>, Verdict> {
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
@@ -766,11 +768,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let places = false;
                 // An absolute command has no host range. Preserve its full
                 // request in case measuring the destination grows the list.
+                // A host without a range that reports its own scrolling keeps
+                // the row under the reader instead.
                 let clip = at.clamp(0., native_maximum.unwrap_or(f64::MAX));
                 let jump = || match native_range {
                     Some(_) => places && native.is_none(),
                     None => {
-                        matches!(motion, ScrollMotion::Offset(_))
+                        command
+                            && matches!(motion, ScrollMotion::Offset(_))
                             && !self.reads_offsets()
                             && session.handler(id, Scroll).is_none()
                             && session.handler(id, Scrollend).is_none()
@@ -1177,7 +1182,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let completed = record.phase == exact_scene::Phase::Completed as u32;
         let range = maximum.map(|limit| (limit, completed));
-        match self.scroll(record.node, ScrollMotion::Offset(offset), range, writes) {
+        let motion = ScrollMotion::Offset(offset);
+        match self.scroll(record.node, motion, range, false, writes) {
             Ok(Some(_)) => {}
             Ok(None) => return Verdict::Accepted,
             Err(Verdict::CommitRefused) => return Verdict::CommitRefused,

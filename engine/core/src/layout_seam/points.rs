@@ -245,7 +245,7 @@ impl PlatformText {
             heap.extend(runs.iter().enumerate().map(|(i, r)| span(r, &displayed, i)));
             &heap
         };
-        let p = (self.0)(&TextRequest {
+        let mut p = (self.0)(&TextRequest {
             text,
             runs: run_spans,
             size: size.points(),
@@ -269,6 +269,11 @@ impl PlatformText {
             #[cfg(exact_host_appkit)]
             control: None,
         });
+        // A negative letter spacing can be larger than the letters it follows. NaN and the
+        // infinities stay refused.
+        if (f32::MIN..0.).contains(&p[0]) {
+            p[0] = 0.;
+        }
         if p[2] > p[1] {
             return Err(CoreFault::OutOfBounds);
         }

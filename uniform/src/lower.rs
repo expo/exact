@@ -1,6 +1,6 @@
 use crate::{
-    Border, Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shade,
-    Shadow, To, Vectors,
+    Border, Change, Colours, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap,
+    Shade, Shadow, To, Vectors,
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
 };
@@ -19,15 +19,8 @@ pub enum Scheme {
     Dark,
 }
 
-impl Scheme {
-    /// The colour of what has none of its own.
-    pub(crate) fn ink(self) -> u32 {
-        match self {
-            Self::Light => 0x000000ff,
-            Self::Dark => 0xffffffff,
-        }
-    }
-}
+/// The colour of a text that has none of its own, in the scene's light and dark column.
+pub(crate) const INK: [u32; 2] = [0x000000ff, 0xffffffff];
 
 /// The horizontal and vertical radii of a box's corners, each in the order top-left,
 /// top-right, bottom-right, bottom-left.
@@ -586,8 +579,8 @@ fn floor(at: f32) -> i32 {
 
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
-/// keep their spacing and share a sharp baseline. `inks` gets the items that have `colour`, as their
-/// run has none.
+/// keep their spacing and share a sharp baseline. `inks` gets the items whose run has no colour of its
+/// own.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one fact of the text or of the page"
@@ -597,7 +590,7 @@ fn glyphs(
     corner: [f32; 2],
     scale: f32,
     group: u32,
-    colour: [u8; 4],
+    colour: impl Fn(&ExglRun) -> u32,
     pictures: &Pictures,
     out: &mut Page,
     mut inks: impl FnMut(Range<usize>),
@@ -611,10 +604,7 @@ fn glyphs(
             return Err("text with a line of another kind".into());
         }
         let is_large = f32::from_bits(run.size_bits) * scale > TALLEST;
-        let colour = match run.color_rgba {
-            0 => colour,
-            own => own.to_be_bytes(),
-        };
+        let colour = colour(run).to_be_bytes();
         let letters = out.items.len();
         for glyph in &run.glyphs {
             if glyph.gid == 0 && face.platform().is_none() {
@@ -698,7 +688,7 @@ pub fn lower(
         scale,
         by: [0.; 2],
         looks: &[],
-        role: &|_| None,
+        colours: Colours::default(),
     };
     let (page, refused) = lower_some(list, clippers, pictures, vectors, manner, false);
     refused.into_iter().next().map_or(Ok(page), Err)
@@ -781,7 +771,7 @@ pub(crate) fn lower_some(
         let of = ended.of;
         let group = of.within.map_or(0, |node| indices[&node]);
         let around = (&groups[..], &*fades, group);
-        crate::shade::cast_content(out, ended.casts, &of.casts, around, manner);
+        crate::shade::cast_content(out, ended.casts, of, around, manner);
     };
     // The outermost first.
     let mut open: Vec<Open> = vec![];
@@ -852,7 +842,12 @@ pub(crate) fn lower_some(
         let before = (out.lengths(), lacks.len(), changes.len(), fades.len());
         let look = (pictures, vectors, manner);
         let to = (&mut out, &mut lacks, &mut changes, &mut fades);
-        if let Err(what) = draw(drawing, look, group as u32, to) {
+        let drawn = match manner.colours.shown(drawing) {
+            Ok(None) => draw(drawing, look, group as u32, to),
+            Ok(Some(drawing)) => draw(&drawing, look, group as u32, to),
+            Err(what) => Err(what.into()),
+        };
+        if let Err(what) = drawn {
             out.shorten(before.0);
             lacks.truncate(before.1);
             changes.truncate(before.2);
@@ -924,7 +919,7 @@ fn draw(
     let looks = || looks_of(manner.looks, drawing.node);
     // Every field is named, so a new fact in the list fails to compile here.
     let Drawing {
-        node: _,
+        node,
         rectangle,
         paint,
         patterns,
@@ -934,6 +929,8 @@ fn draw(
         font: _,
         heading: _,
         colour,
+        roles: _,
+        inks: own,
         figure,
         drawn_by_role,
         unread,
@@ -981,6 +978,7 @@ fn draw(
                 }
             }
             Figure::Vector(vector) => {
+                let vector = (*node, vector);
                 crate::vector::vector(vector, shape, vectors, manner, group, (out, fades))?;
             }
         }
@@ -992,11 +990,7 @@ fn draw(
             false => Ok(()),
         };
     };
-    let colour = match (colour, scheme) {
-        (Some(colour), Scheme::Light) => colour.light,
-        (Some(colour), Scheme::Dark) => colour.dark,
-        (None, scheme) => scheme.ink(),
-    };
+    let colour = colour.map_or(INK, |colour| [colour.light, colour.dark]);
     let corner = [rectangle.0, rectangle.1];
     let inks = |letters: Range<usize>| {
         for look in looks() {
@@ -1006,7 +1000,17 @@ fn draw(
             }
         }
     };
-    let colour = colour.to_be_bytes();
+    // A link has a number that the scene does not.
+    let own = |run: &ExglRun| {
+        let at = run.glyphs.first().map_or(0, |glyph| glyph.source_start);
+        let mut own = own.iter();
+        let own = own.find(|ink| at < ink.end && ink.number == run.color_rgba);
+        own.map_or(run.color_rgba, |ink| ink.colour[scheme as usize])
+    };
+    let colour = |run: &ExglRun| match run.color_rgba {
+        0 => colour[scheme as usize],
+        _ => own(run),
+    };
     let shadow = decor.as_deref().and_then(|decor| decor.text);
     let first = out.items.len();
     if shadow.is_some() {

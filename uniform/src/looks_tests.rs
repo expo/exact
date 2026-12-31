@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Manner, Pictures, Scheme, Vectors, lower_rest,
+    Colours, Manner, Pictures, Scheme, Vectors, lower_rest,
     tests::{boxed, faded, pictures, run, written},
 };
 use exact_layout::FontStyle;
@@ -24,7 +24,7 @@ fn page(list: &[Drawing], looks: &[Look]) -> Page {
         scale: 1.,
         by: [0.; 2],
         looks,
-        role: &|_| None,
+        colours: Colours::default(),
     };
     let (pictures, vectors) = (Pictures::default(), Vectors::default());
     let (page, refused) = lower_rest(list, &[], &pictures, &vectors, manner);
@@ -74,7 +74,7 @@ fn a_state_gives_a_picture_another_tint_and_no_other_colour() {
         scale: 1.,
         by: [0.; 2],
         looks: &looks,
-        role: &|_| None,
+        colours: Colours::default(),
     };
     let (page, _) = lower_rest(&[drawing], &[], &known, &Vectors::default(), manner);
     let tint = |state| {
