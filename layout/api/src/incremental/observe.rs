@@ -697,6 +697,22 @@ impl ObservedNode {
     pub(crate) fn layouts(&self) -> impl Iterator<Item = FragmentId> + '_ {
         self.questions.iter().filter_map(ObservedEntry::layout)
     }
+    /// Lets go of the layouts, where a newer record waits. The widths can still answer. A layout of
+    /// the parent that is still cached can come back: its run then has no record here.
+    pub(super) fn release_layouts(&mut self, arena: &FragmentArena) {
+        self.standing = 0;
+        self.parent_run = 0;
+        for entry in core::mem::take(&mut self.questions).iter() {
+            match entry {
+                ObservedEntry::Box(..) => entry.release(arena),
+                widths => self.questions.push(widths.clone()),
+            }
+        }
+        if let Some(id) = self.replace_accepted(None) {
+            arena.release(id);
+        }
+    }
+
     pub(crate) fn release_all(&mut self, arena: &FragmentArena) {
         self.clear_questions(arena);
         if let Some(id) = self.replace_accepted(None) {

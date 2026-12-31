@@ -1214,6 +1214,15 @@ pub fn symbol_value(plan: &Plan) -> bool {
         .any(|b| b.is_style(StyleId::SymbolValue))
 }
 
+pub fn symbol_modes(plan: &Plan) -> bool {
+    selects_style(plan, |style| {
+        matches!(
+            style,
+            StyleId::SymbolVariableValueMode | StyleId::SymbolColorRenderingMode
+        )
+    })
+}
+
 pub fn symbol_scale(plan: &Plan) -> bool {
     selects_style(plan, |style| style == StyleId::SymbolScale)
 }

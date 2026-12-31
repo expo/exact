@@ -30,6 +30,11 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
     }
 }
 
+/// Whether a `:hover:` or `:focus-visible:` block takes the row. A host admits those blocks apart.
+pub fn in_state_block(name: &str) -> bool {
+    crate::states::HOST_ROWS.contains(&name)
+}
+
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
@@ -261,7 +266,7 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::row_look::ROW_LOOK,
-        accepts: "`-exact-row-look=\"platform\"`, or `\"count\"` on the `text` that `Count` of `exact:content` draws",
+        accepts: "`-exact-row-look=\"platform\"`, or `\"standard\"`, `\"increased\"` or `\"decreased\"` on the text drawn by `Count`",
         only: "an element; takes effect when it is a grouped list's row",
         note: "Yields background, border, padding and box-shadow rows to the grouped list's platform row. Elsewhere the element keeps its own look.",
     },
@@ -431,8 +436,9 @@ pub fn tag_note(name: &str) -> Option<&'static str> {
 }
 
 /// A link offer binds these public field names to private kernel columns.
-pub const TRANSFER_FIELDS: [(&str, PropId); 8] = [
+pub const TRANSFER_FIELDS: [(&str, PropId); 9] = [
     ("text", PropId::TransferText),
+    ("url", PropId::TransferText),
     ("html", PropId::TransferHtml),
     ("type", PropId::TransferType),
     ("data", PropId::TransferData),

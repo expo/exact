@@ -451,6 +451,105 @@ component App:
 
 On iOS and macOS, the client times its retries with the `clock` grant and draws its session ID with `crypto.random`. A function that `dataActor` does not name cannot call the client.
 
+#### Let Exact write the shapes
+
+You can leave out the declaration of `Connection` above. Keep its name in `as shape` and run these commands in the app folder. The check reports the missing declaration and `exact fix` writes it from the types that `app.ts` uses.
+
+```sh
+exact check web --json > check.json
+exact fix check.json
+```
+
+Here is a backend that keeps tasks.
+
+```ts convex/schema.ts
+import { defineSchema, defineTable } from "convex/server"
+import { v } from "convex/values"
+
+export default defineSchema({
+  tasks: defineTable({
+    text: v.string(),
+    kind: v.union(v.literal("home"), v.literal("work")),
+    done: v.boolean(),
+    due: v.optional(v.number()),
+  }),
+})
+```
+
+```ts convex/tasks.ts
+import { v } from "convex/values"
+import { mutation, query } from "./_generated/server"
+
+export const list = query({
+  args: {},
+  handler: (ctx) => ctx.db.query("tasks").take(50),
+})
+
+export const add = mutation({
+  args: { task: v.object({ text: v.string(), kind: v.union(v.literal("home"), v.literal("work")) }) },
+  handler: async (ctx, { task }) => { await ctx.db.insert("tasks", { ...task, done: false }) },
+})
+```
+
+In `dataActor.sources`, list `"tasks"` and `"add"`.
+
+```ts app.ts
+import { convex } from "@exact/convex"
+import type { FunctionArgs } from "convex/server"
+import { api } from "./convex/_generated/api"
+
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = convex(import.meta.env.CONVEX_URL)
+
+export const tasks = () => client.live(api.tasks.list, {})
+
+export async function add(task: FunctionArgs<typeof api.tasks.add>["task"]) {
+  await client.mutation(api.tasks.add, { task })
+  return "ok"
+}
+```
+
+You write the component. `exact fix` adds the two types above it.
+
+```contract app.contract
+type Task = {
+  _creationTime: number,
+  _id: string,
+  done: bool,
+  due: number? = none,
+  kind: enum<"home", "work">,
+  text: string,
+}
+
+type NewTask = { kind: enum<"home", "work">, text: string }
+
+component App:
+  resource list = tasks() as shape Task[] else empty()
+  mutation added as shape string
+  action water:
+    send added = add(NewTask(text="Water the plants", kind="home"))
+  view:
+    scroll width="100%" height="100%":
+      column:
+        for task in list key=task._id:
+          text task.text
+        button "Add" press=water
+```
+
+**When a result no longer fits its shape, `exact check` names the field.** Suppose the table's `text` becomes `title`. The check then fails with `` `Task` is old. In what `tasks` answers, `text` is now `title: string`. `` Run the two commands again, then change the places that read `task.text`. Compatible changes need no edit. For example, `due: number? = none` still works if the backend starts returning a number for every task.
+
+The check reads your local `convex` folder and does not contact the deployment. Run `npx convex dev` after changing the backend to keep `convex/_generated` up to date.
+
+- A document ID becomes a `string`, and a union of literals an `enum<…>`.
+- A field with `v.optional` gets the default `none`, because Convex leaves it out of the answer. A shape for an argument omits the field.
+- An object inside a record gets its own type, named after both, such as `TaskOwner` for the field `owner` of `Task`.
+- A result of type `[string, string]` fits `string[]`. An argument that requires exactly two strings needs a conversion in `app.ts`. For a read-only array in a result, return a mutable copy with `[...items]`.
+- Contract has no type for a `v.record`, `v.bytes`, `v.int64` or a union of objects. The check names such a field, as in `tasks.scores`. Convert it with a function as the third argument of `client.live`.
+- `exact fix` keeps a declaration that has a comment as it is. Change the fields that the check names yourself.
+
 #### Follow a list in each screen
 
 A chat screen can declare its own list. The subscription starts when the screen opens and ends when it leaves the navigation stack. Two open chats have a subscription each, and a chat below another one stays up to date. This `app.contract` uses the `app.ts` above.

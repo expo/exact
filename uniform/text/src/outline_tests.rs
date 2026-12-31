@@ -55,6 +55,16 @@ fn lines_that_cross_inside_a_pixel_cover_both_triangles() {
     assert_eq!(covered(&[&bow]), [128]);
 }
 
+/// A tenth of a pixel is 25.5 steps. The sums give a little less for the first bar and more for the second.
+#[test]
+fn half_a_step_goes_up_however_its_sum_was_rounded() {
+    for left in [0., 0.2] {
+        let right = left + 0.1;
+        let bar = [[left, 0.], [right, 0.], [right, 1.], [left, 1.]];
+        assert_eq!(covered(&[&bar]), [26], "at {left}");
+    }
+}
+
 #[test]
 fn an_outline_wound_twice_is_empty_by_the_even_odd_rule_alone() {
     let (outer, inner) = (
