@@ -130,21 +130,80 @@ fn two_videos_share_an_address_but_keep_their_frames_and_events() {
 
 #[test]
 fn only_four_visible_rows_get_players() {
-    let plan = contract::compile(
-        r#"component App:
+    let plan = |height: usize| {
+        contract::compile(&format!(
+            r#"component App:
   view:
-    column align-items="start":
-      for id in ["a", "b", "c", "d", "e"] key=id:
-        video "https://example.com/film.mp4" autoplay=true muted=true width=80 height=40
-"#,
-    )
-    .unwrap();
+    scroll height={height} width=100:
+      column align-items="start":
+        for id in ["a", "b", "c", "d", "e"] key=id:
+          video "https://example.com/film.mp4" autoplay=true muted=true width=80 height=40
+"#
+        ))
+        .unwrap()
+    };
     let app = exact_windows_api::App {
         grants: vec!["net.fetch https://example.com".into()],
         ..Default::default()
     };
     let root = tempfile::tempdir().unwrap();
-    let display = launch(root.path(), app, plan, None, || {});
-    assert_eq!(display.host.companion().audio.len(), 5);
-    assert_eq!(display.active_videos().len(), 4);
+    for (height, active) in [(200, 4), (80, 2)] {
+        let display = launch(root.path(), app.clone(), plan(height), None, || {});
+        assert_eq!(display.host.companion().audio.len(), 5);
+        assert_eq!(display.active_videos().len(), active);
+    }
+}
+
+#[test]
+fn the_feed_supplies_the_address_and_poster_of_a_visible_row() {
+    use std::time::{Duration, Instant};
+    let (reply, receive) = std::sync::mpsc::channel();
+    let server = serve_each(move |turn| match turn {
+        0 => receive.recv().unwrap(),
+        _ => include_bytes!("../../../../apps/apple-images/assets/sample.png").to_vec(),
+    });
+    let playlist = format!("{server}/master.m3u8");
+    reply
+        .send(
+            format!(r#"[{{"id":"first","url":"{playlist}","cover":"{server}/cover.png"}}]"#)
+                .into_bytes(),
+        )
+        .unwrap();
+    let source = r#"type Clip = { id: string, url: string, cover: string }
+
+source feed() -> Clip[]:
+  url "FEED"
+
+component App:
+  resource clips = feed()
+  view:
+    list virtualized=true height=200 estimated-item-height=100:
+      for clip in clips key=clip.id:
+        video clip.url poster=clip.cover -exact-video-start="best" autoplay=true muted=true playsinline=true width=200 height=100 object-fit="cover"
+"#.replace("FEED", &server);
+    let root = tempfile::tempdir().unwrap();
+    let mut page = Page::open(|wake| {
+        launch(
+            root.path(),
+            Default::default(),
+            contract::compile(&source).unwrap(),
+            None,
+            wake,
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while pixel(&page.display, 100, 50) != 0xff0000 {
+        page.woken
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("the network poster");
+        send(&mut page.display, Input::Tick);
+        show(&mut page.display);
+    }
+    let active = page.display.active_videos();
+    assert_eq!(active.len(), 1);
+    let node = active[0];
+    let rows = page.display.host.companion();
+    assert_eq!(rows.audio[&node].source, playlist);
+    assert!(rows.videos[&node].best);
+    assert_eq!(page.display.box_size(node), (200, 100));
 }

@@ -57,3 +57,45 @@ pub(crate) fn video_keys(companion: &super::TerminalCompanion) -> Vec<String> {
         .map(video_key)
         .collect()
 }
+
+#[cfg(feature = "video-feed")]
+impl super::Painted {
+    const PLAYERS: usize = 4;
+
+    /// A scroller can hide a row whose layout box still lies inside the window.
+    /// Use the painter's clip and keep only the anchors that can have a decoder.
+    pub(super) fn anchor_video(
+        &mut self,
+        page: &super::TerminalCompanion,
+        node: u32,
+        rect: Rect,
+        shown: Rect,
+    ) {
+        if !shown.is_empty()
+            && !self.anchors.iter().any(|a| a.0 == node)
+            && self.video_anchors(page).count() < Self::PLAYERS
+        {
+            self.anchors.push((node, rect, shown));
+        }
+    }
+
+    fn video_anchors<'a>(
+        &'a self,
+        page: &'a super::TerminalCompanion,
+    ) -> impl Iterator<Item = u32> + 'a {
+        self.anchors.iter().filter_map(|&(id, _, shown)| {
+            (!shown.is_empty() && page.audio.contains_key(&id)).then_some(id)
+        })
+    }
+
+    pub fn visible_videos(&self, page: &super::TerminalCompanion) -> Vec<u32> {
+        if page.audio.len() > 1 {
+            return self.video_anchors(page).take(Self::PLAYERS).collect();
+        }
+        self.video
+            .filter(|area| !area.clip.rect.is_empty() && page.audio.contains_key(&area.node))
+            .map(|area| area.node)
+            .into_iter()
+            .collect()
+    }
+}

@@ -248,7 +248,7 @@ pub struct Painted {
     /// Each element painted, when the view asks for them.
     #[cfg(feature = "places")]
     pub places: Vec<Control>,
-    /// The boxes that the open menus name, with the part of each that shows.
+    /// The boxes that anchor open menus and players, with the part of each that shows.
     anchors: Vec<(u32, Rect, Rect)>,
     /// What the frame draws over the focused field.
     #[cfg(feature = "native-fields")]
@@ -947,6 +947,10 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "desktop-video")]
     if kind == Kind::Video && source.is_some() && alpha != 0 {
         let (rect, radii) = inner(rect, radii, widths);
+        #[cfg(feature = "video-feed")]
+        if view.companion.audio.len() > 1 {
+            out.anchor_video(view.companion, id, rect, rect.intersect(from.clip.rect));
+        }
         out.video = Some(VideoBox {
             node: id,
             rect,

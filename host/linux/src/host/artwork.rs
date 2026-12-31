@@ -253,11 +253,6 @@ impl<
         self.artwork = Some(artwork);
     }
 
-    #[cfg(feature = "video-feed")]
-    pub fn visible_video(&self, node: u32) -> bool {
-        matches!(self.near(node, (1., 1.)), Some(Near::Now(_)))
-    }
-
     fn near(&self, node: u32, scale: (f32, f32)) -> Option<Near> {
         let item = self.snapshot.item(node)?.node;
         let (mut x, mut y) = (0., 0.);

@@ -1085,14 +1085,9 @@ impl<C: Sources> Display<C> {
     /// Each of the first four visible videos gets its own decoder.
     #[cfg(feature = "video-feed")]
     pub fn active_videos(&self) -> Vec<u32> {
-        self.host
-            .companion()
-            .audio
-            .keys()
-            .copied()
-            .filter(|&node| self.host.visible_video(node))
-            .take(4)
-            .collect()
+        self.host.presented().map_or_else(Vec::new, |frame| {
+            frame.visible_videos(self.host.companion())
+        })
     }
 
     /// How many pixels of the last frame the box of `node` covers.
