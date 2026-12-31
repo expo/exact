@@ -73,16 +73,19 @@ impl super::Forest {
         let mut seen = exact_plan::code_pool::CodeInterner::new(p);
         let lower = self.bodies.borrow().lower;
         let mut shapes = Vec::new();
+        let mut parts = p.shares_code_shapes();
         self.check_group(p, group, 0, None, &mut |code, _| {
             // A body that repeats a valid one is checked by the instructions it changes. If one
-            // is refused, read the whole body for the first refusal.
-            if let Some((shape, changed)) = p.code_changes(code) {
+            // is refused, read the whole body for the first refusal. A fixed product knows only
+            // whole bodies and refuses every part, so the first refusal ends this.
+            if let Some((shape, changed)) = parts.then(|| p.code_changes(code)).flatten() {
                 if !shapes.contains(&shape.offset) && lower(&p.code_at(shape)).is_ok() {
                     shapes.push(shape.offset);
                 }
                 if shapes.contains(&shape.offset) && lower(&changed).is_ok() {
                     return Ok(());
                 }
+                parts = false;
             }
             seen.get_or_try_insert(code, |bytes| {
                 let steps = lower(bytes)?;

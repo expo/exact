@@ -20,6 +20,7 @@ impl OriginArchive {
         self.code.paged |= updates;
         self.code.rereads |= updates;
         self.code.shared_answers |= updates;
+        self.code.code_shapes |= updates;
         self.bundle_version |= updates;
         self
     }
