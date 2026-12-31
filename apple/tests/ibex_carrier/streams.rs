@@ -4,7 +4,7 @@ use super::{
     worker_session,
 };
 use exact_apple_session::{
-    app_modules::{exact_app_modules_publish, exact_app_modules_reply},
+    app_modules::{exact_app_modules_live, exact_app_modules_publish, exact_app_modules_reply},
     mac_calls::{
         exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump, exact_mac_calls_start,
     },
@@ -147,7 +147,12 @@ component App:
             "no second value before the next pull"
         );
         if early && n == 3 {
-            unsafe { exact_app_modules_reply(raw(&mut session), id, success, null_mut(), 0) };
+            unsafe {
+                exact_app_modules_reply(raw(&mut session), id, success, null_mut(), 0);
+                assert!(!exact_app_modules_live(raw(&mut session), id));
+                // A late reply cannot replace the result waiting for the next pull.
+                exact_app_modules_reply(raw(&mut session), id, !success, null_mut(), 0);
+            }
         }
         assert!(pump(&mut session).is_empty());
         show(&mut session, &format!("Read {}", 2 * n));

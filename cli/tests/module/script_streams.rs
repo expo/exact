@@ -11,6 +11,11 @@ fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
         return None;
     }
     let tests = out.result["tests"].as_array().unwrap();
+    assert!(
+        tests.iter().all(|test| test["unknown"].is_null()),
+        "{:?}",
+        out.findings
+    );
     let words = |test: &serde_json::Value| serde_json::from_value(test["failures"].clone());
     let failed: Vec<_> = tests.iter().map(|test| words(test).unwrap()).collect();
     assert_eq!(
@@ -28,7 +33,9 @@ fn passes(app: &Path, suite: &str) {
     }
 }
 
-const PAGE: &str = r#"type Total = { bytes: number, last: string }
+const PAGE: &str = r#"routes nav:
+  home "/"
+type Total = { bytes: number, last: string }
 component App:
   state room = "birds"
   state shown = true
@@ -39,6 +46,8 @@ component App:
     room = "trees"
   action hide:
     shown = false
+  action signOut:
+    nav = reset(nav, path("home"))
   action retry:
     refresh size
   action count:
@@ -52,6 +61,7 @@ component App:
       button "Trees" press=move testId="move"
       button "Hide" press=hide testId="hide"
       button "Retry" press=retry testId="retry"
+      button "Sign out" press=signOut testId="reset"
       button "Count" press=count testId="count"
 "#;
 
@@ -164,7 +174,18 @@ test "A function that answers once":
             "dataActor":{"scope":"session-reset","sources":["received","whole"]}}"#,
     )
     .unwrap();
-    passes(dir.path(), suite);
+    let reset = r#"test "A reset discards the old subscription":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}] close at 11
+  clock +5
+  tap "reset"
+  expect sent packets times == 2
+  clock +5
+  expect text "size" == "1 birds 0"
+  clock +5
+  expect text "size" == "2 birds 1"
+  expect no failures
+"#;
+    passes(dir.path(), &format!("{suite}{reset}"));
 }
 
 #[test]
@@ -176,16 +197,14 @@ fn the_guides_example_shows_three_packets() {
         rest.split_once("```").unwrap().0.to_owned()
     };
     let example = section("Show each value while the loop runs");
-    let dir = app(
-        &block(example, "contract"),
-        &block(example, "ts"),
-        &block(section("Read a stream in `app.ts`"), "text"),
-    );
+    let page = block(example, "contract");
+    let script = block(example, "ts");
+    let module = block(section("Read a stream in `app.ts`"), "text");
+    let dir = app(&page, &script, &module);
     let suite = block(example, "contract-test");
     passes(dir.path(), &suite);
     fs::write(dir.path().join("app.json"), block(example, "json")).unwrap();
     passes(dir.path(), &suite);
-    let page = block(example, "contract");
     let collection = format!(
         r#"type Note = {{ id: string, title: string }}
 collection notes: Note key id origin:
@@ -196,8 +215,8 @@ collection notes: Note key id origin:
             text n.title
 "#
     );
-    fs::write(dir.path().join("app.contract"), collection).unwrap();
-    passes(dir.path(), &suite);
+    let collected = app(&collection, &script, &module);
+    passes(collected.path(), &suite);
 }
 
 #[test]
