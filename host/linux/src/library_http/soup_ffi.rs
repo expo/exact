@@ -128,7 +128,7 @@ unsafe extern "C" {
 }
 
 macro_rules! define_soup_api {
-    ($( $(#[$meta:meta])* $lib:ident : $name:ident : $ty:ty ),* $(,)?) => {
+    ($glib:ident, $gobj:ident, $gio:ident, $soup:ident; $( $(#[$meta:meta])* $lib:ident : $name:ident : $ty:ty ),* $(,)?) => {
         /// Dynamic function table resolved from GLib, GObject, GIO, and libsoup 3.
         #[derive(Clone, Copy)]
         pub(super) struct SoupApi {
@@ -141,10 +141,10 @@ macro_rules! define_soup_api {
             }
 
             fn load_uncached() -> Result<Self, String> {
-                let glib = open_so(c"libglib-2.0.so.0")?;
-                let gobj = open_so(c"libgobject-2.0.so.0")?;
-                let gio = open_so(c"libgio-2.0.so.0")?;
-                let soup = open_so(c"libsoup-3.0.so.0")?;
+                let $glib = open_so(c"libglib-2.0.so.0")?;
+                let $gobj = open_so(c"libgobject-2.0.so.0")?;
+                let $gio = open_so(c"libgio-2.0.so.0")?;
+                let $soup = open_so(c"libsoup-3.0.so.0")?;
                 unsafe {
                     Ok(Self {
                         $(
@@ -159,6 +159,7 @@ macro_rules! define_soup_api {
 }
 
 define_soup_api! {
+    glib, gobj, gio, soup;
     glib: g_main_context_new: unsafe extern "C" fn() -> *mut c_void,
     glib: g_main_context_unref: unsafe extern "C" fn(*mut c_void),
     glib: g_main_context_push_thread_default: unsafe extern "C" fn(*mut c_void),

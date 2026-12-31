@@ -157,13 +157,12 @@ unsafe extern "C" fn on_pollable_readable(_: *mut c_void, user_data: *mut c_void
         return 0;
     };
     drive_pollable_read(&shared, cb.id, cb.gen);
-    c_int::from(
-        worker_cell(&shared)
-            .borrow()
-            .inflight
-            .get(&cb.id)
-            .is_some_and(|e| e.gen == cb.gen && !e.read_src.is_null()),
-    )
+    let keep = worker_cell(&shared)
+        .borrow()
+        .inflight
+        .get(&cb.id)
+        .is_some_and(|e| e.gen == cb.gen && !e.read_src.is_null());
+    c_int::from(keep)
 }
 
 enum DataStep {

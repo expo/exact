@@ -804,7 +804,7 @@ mod bg_worker {
 #[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
 pub use bg_worker::DesktopBgBackend;
 #[cfg(all(any(target_os = "linux", windows), feature = "app-code-background"))]
-pub(super) use bg_worker::{check_no_control_chars, BgTaskSpec, DesktopBgOps};
+use bg_worker::{check_no_control_chars, BgTaskSpec, DesktopBgOps};
 
 #[cfg(test)]
 mod desktop_service_tests {

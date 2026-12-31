@@ -236,7 +236,12 @@ unsafe fn run_life_wait_loop(
         };
         wait_calls += 1;
         let handles = low_mem.filter(|_| wait_low).map(|h| [h]);
-        let wait = MsgWaitForMultipleObjects(handles.as_deref(), false, timeout_ms, QS_ALLINPUT);
+        let wait = MsgWaitForMultipleObjects(
+            handles.as_ref().map(|a| a.as_slice()),
+            false,
+            timeout_ms,
+            QS_ALLINPUT,
+        );
         if wait_low && wait == WAIT_OBJECT_0 {
             resume_at = Some(Instant::now() + cooldown);
             on_low_mem();
