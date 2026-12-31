@@ -816,6 +816,30 @@ impl crate::job::JobState {
                 .any(|e| e.layout().is_some()))
         .then_some(obs.run_serial)
     }
+
+    /// The serial that a new run of `node` shares with the one whose layouts a measure of the box
+    /// around it still holds. A fast run around `node` names its layout by that serial, so what
+    /// `node` asks its children has to as well.
+    pub(crate) fn joins_standing(&self, tree: &dyn LayoutTree, node: NodeKey) -> Option<u64> {
+        if !self.any_standing {
+            return None;
+        }
+        let obs = self.caches.observation(&node).filter(|o| o.standing != 0)?;
+        let parent = obs.parent()?;
+        self.joins(
+            node,
+            &Caller {
+                node: parent,
+                solver: tree.style(parent).display.child_solver(),
+                epoch: tree.epoch(parent),
+                // No run has it: the question comes from a new one.
+                run: u64::MAX,
+                joined: false,
+                earlier: false,
+                measuring: false,
+            },
+        )
+    }
 }
 
 impl crate::job::JobState {

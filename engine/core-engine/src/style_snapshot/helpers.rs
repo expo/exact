@@ -64,7 +64,7 @@ pub(super) fn viewport_record(
     viewport: Viewport,
 ) -> Option<Value> {
     let row = plan.type_(ty);
-    if plan.str(row.name) == Plan::SPLIT_READ {
+    if plan.is_split_viewport(ty) {
         use exact_core_plan::viewport_data::{project_splits, Sample};
         let sample = Sample::from_points([viewport.width as f32, viewport.height as f32]);
         return project_splits(plan, ty, &sample);

@@ -183,7 +183,7 @@ pub(super) fn print_protocol(provider: api::Provider) {
 }
 
 /// The protocol of `provider`, with the optional parts that this build links.
-fn protocol(provider: api::Provider) -> String {
+pub(super) fn protocol(provider: api::Provider) -> String {
     let tray = cfg!(feature = "tray").then_some(api::TRAY);
     let reader = cfg!(feature = "reader").then_some(api::READER);
     let links = cfg!(feature = "web-links").then_some(api::LINKS);
@@ -214,8 +214,25 @@ fn protocol(provider: api::Provider) -> String {
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(beside_queries(provider))
         .collect();
     format!("{}{linked}", provider.protocol())
+}
+
+/// The parts of the window with commands of an app with live queries.
+fn beside_queries(provider: api::Provider) -> impl Iterator<Item = &'static str> {
+    #[cfg(feature = "query-clock")]
+    let parts = [
+        cfg!(feature = "reads").then_some(api::live::READS),
+        cfg!(feature = "sends").then_some(api::live::SENDS),
+        cfg!(feature = "query-motion").then_some(api::live::MOTION),
+    ];
+    #[cfg(not(feature = "query-clock"))]
+    let parts = [None; 3];
+    parts
+        .into_iter()
+        .flatten()
+        .filter(move |_| provider.query_window())
 }
 
 /// Checks the library beside the program for `--verify`.
@@ -225,6 +242,18 @@ pub(super) fn check_surfaces(app: &api::App) -> Result<(), String> {
     };
     let app = std::env::current_exe().map_err(|e| e.to_string())?;
     surfaces.check(&app.with_file_name(api::surfaces::FILE))
+}
+
+#[cfg(feature = "queries")]
+fn verify_queries(
+    bytes: &[u8],
+    worker: &std::path::Path,
+    provider: api::Provider,
+) -> Result<(), String> {
+    let (app, _plan) = api::live::decode(bytes, worker, provider)?;
+    #[cfg(all(feature = "query-clock", feature = "commands"))]
+    super::start::linked_transport(&app, &_plan)?;
+    check_surfaces(&app)
 }
 
 pub(super) fn package_for<const MOTION: bool>(
@@ -243,10 +272,7 @@ pub(super) fn package_for<const MOTION: bool>(
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if args.len() == 1 && args[0] == "--verify" {
         #[cfg(feature = "queries")]
-        let queries = || {
-            let file = path.with_file_name(api::live::FILE);
-            check_surfaces(&api::live::decode(&bytes, &file, provider)?.0)
-        };
+        let queries = || verify_queries(&bytes, &path.with_file_name(api::live::FILE), provider);
         match provider {
             #[cfg(feature = "desktop-app-code")]
             api::Provider::AppCode | api::Provider::AppCodeHttp => {

@@ -995,6 +995,29 @@ macos: 1 tests, 0 failed
 
 Without `--target`, a step such as `answer call "openBrowser"` is refused if the app makes that call on other platforms only. The refusal names those platforms and the option to add.
 
+To share a test between platforms, indent the steps that only some of them need under `on`. Here the Mac app saves through a package and the web app edits its own rows:
+
+```contract-test
+test "Edit a word":
+  on macos
+    answer call "saveWord" with {"ok":true}
+  tap "edit"
+  type "word" "Tokyo"
+  tap "save"
+  expect text "title" == "Tokyo"
+```
+
+```sh
+exact test --target macos --target web
+```
+
+```text
+macos: 1 tests, 0 failed
+web: 1 tests, 0 failed
+```
+
+The web run skips the answer. With `--json`, its `skipped` list gives the line of each skipped step. The Mac run still refuses a misspelled call. Without `--target`, the steps for `web` run. Put the block above the first test to share its launch lines among all tests. A list such as `on macos, ios` names several platforms. See [the rules for these blocks](../../@main/contract/reference/docs/contract-grammar.md#steps-for-some-platforms).
+
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
 
 The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.

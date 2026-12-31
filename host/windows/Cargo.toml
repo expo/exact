@@ -74,7 +74,7 @@ app-code-http = ["app-code", "display/app-code-http"]
 app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
 app-code-direct-http = ["app-code-direct", "app-code-http"]
 authored-tests = ["semantics", "display/surface-rest", "dep:serde_json"]
-surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
+surfaces = ["windows-sys/Win32_UI_Input_Ime", "pointers", "display/app-surfaces", "exact-core-link/desktop"]
 canvas-capture = ["surfaces", "display/surface-snapshots", "dep:exact-grants", "dep:exact-fs", "dep:png"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 custom-sidebar = ["appearance", "shell", "display/custom-sidebar"]
@@ -434,7 +434,7 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 exact-gpu-surface = { path = "../../gpu/surface", features = ["test-files"] }
-windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Power", "Win32_System_SystemServices", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse"] }
 display = { package = "exact-linux", path = "../linux", features = ["bitmap-wrap"] }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-library-build = { path = "../../app-library/build" }

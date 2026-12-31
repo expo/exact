@@ -357,23 +357,6 @@ pub fn links(plan: &Plan) -> exact_core_plan::Links {
     .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
 }
 
-#[derive(Clone, Copy)]
-pub enum Transport {
-    Offline,
-    Reads,
-    Sends,
-}
-
-pub fn transport(app: &App, plan: &Plan) -> Transport {
-    if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
-        Transport::Sends
-    } else if app.images.remote() || !plan.fetches.is_empty() {
-        Transport::Reads
-    } else {
-        Transport::Offline
-    }
-}
-
 pub fn check_identity(bytes: &[u8], expected: [u8; 32]) -> Result<(), String> {
     if Sha256::digest(bytes)[..] != expected {
         return Err("Linux executable and application come from different builds".into());

@@ -196,6 +196,35 @@ fn a_windows_display_moves_and_reads_a_scroller() {
 }
 
 #[test]
+fn only_a_windows_display_with_forms_opens_a_picker() {
+    use native_tables::NativeTables;
+    let plan = contract::compile(
+        "component App:\n  action go:\n    showPicker(\"docs\")\n  view:\n    column:\n      button \"Go\" press=go\n      input id=\"docs\" type=\"file\" aria-label=\"Documents\"\n",
+    )
+    .unwrap();
+    for (native, opens) in [
+        (
+            &const { NativeTables::DYNAMIC.with_windows_display(false) },
+            false,
+        ),
+        (
+            &const { NativeTables::DYNAMIC.with_windows_display(true) },
+            true,
+        ),
+    ] {
+        let mut links = Links {
+            native: Some(native),
+            ..DYNAMIC
+        };
+        links.property_mask |= HOST_COMMANDS;
+        let admission = links
+            .admit_on(AdmissionHost::Portable, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(!admission.missing.contains_key("command.showPicker"), opens);
+    }
+}
+
+#[test]
 fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
     let plan = contract::compile(
         "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",
