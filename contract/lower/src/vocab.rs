@@ -137,6 +137,9 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
         "-exact-fallback-title" => Some(
             r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,
         ),
+        "-exact-prevents-app-termination" => Some(
+            r#"On a macOS `dialog role="alertdialog"`, true blocks Quit until the alert closes. False lets Quit proceed through the usual checks for unsaved changes. Omit it to let AppKit decide."#,
+        ),
         "-exact-severity" => Some(
             r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,
         ),

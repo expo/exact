@@ -579,6 +579,7 @@ final class MacDialogHost {
       presentation.suppression.mount(alert, dialogId, snapshot)
       presentation.icon.sync(alert, dialogId, snapshot, host)
       mountPrompt(alert, opening, host)
+      applyAlertQuitPolicy(alert, snapshot, dialogId)
       presentation.alert = alert
       _ = MacPresentedKeys(host, alert.window)
       transitions.enqueue(on: window) { [weak self, weak window] done in

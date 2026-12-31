@@ -436,3 +436,93 @@ component App:
     assert_eq!(elided(true), [false; 3]);
     assert_eq!(elided(false), [true, false, false]);
 }
+
+#[test]
+fn a_nested_label_can_keep_its_item_when_its_parent_changes() {
+    let compiled = contract::compile(
+        r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    column:
+      for group in ["red", "blue"] key=group:
+        let title = group
+        for item, i in ["a", "b"] key=item:
+          let name = item
+          text name width=screen.width
+          text `#${i}`
+          text title
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.release_single_session = true;
+    plan.facts.binding_graph.set(true);
+    plan.facts.flat_view.set(true);
+    let arm = plan.derives.last().unwrap().owner;
+    let mut scope = Scope::at_arm(&plan, arm);
+    scope.flat = true;
+    let mut census = crate::census::Census::default();
+    let mut rows = Vec::new();
+    for (id, _) in plan.nodes_at(None, arm) {
+        let (row, _) = enter_row(&plan, id, false, &scope, false).unwrap();
+        let body = format!("({{text:items[{}]}})", rows.len());
+        rows.push(row_with(&plan, id, &scope, row.unwrap(), body, &mut census).unwrap());
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}{}
+const resources=[{{value:[700]}}];
+const draw=(items,k='row')=>[{}];
+const [name,index,title]=draw(['a',0,'red',0]);
+const [same,position,next]=draw(['a',1,'blue',0]);
+if(same!==name||next===title||next.text!=='blue')throw Error('parent change');
+if(position===index||position.text!==1)throw Error('index change');
+if(draw(['a',0,'red',0],'other')[0]===name||draw(['b',1,'blue',0])[0].text!=='b')throw Error('item change');
+const old=draw(['a',0,'red',0])[0];
+resources[0].value=[300];
+if(draw(['a',0,'red',0])[0]===old)throw Error('viewport change');
+"#,
+        crate::bindings::EQUALITY,
+        crate::bindings::cache_runtime(&plan, false, false, false, false),
+        census.view_functions.take(),
+        rows.join(",")
+    ));
+}
+
+#[test]
+fn a_label_in_a_single_loop_compares_its_row() {
+    let compiled = contract::compile(
+        r#"component App:
+  state show = true
+  view:
+    column:
+      for group in ["red", "blue"] key=group:
+        let title = group
+        if show:
+          text title
+        for item in ["a", "b"] key=item:
+          let name = item
+          text name
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.release_single_session = true;
+    plan.facts.binding_graph.set(true);
+    plan.facts.flat_view.set(true);
+    let labels: Vec<_> = (0..plan.nodes.len())
+        .filter(|&id| {
+            plan.node(exact_plan::NodesId(id as u32)).node_type
+                == exact_kernel_style::NodeType::Text as u8
+        })
+        .map(|id| {
+            let mut scope = Scope::at_arm(&plan, plan.node(exact_plan::NodesId(id as u32)).arm);
+            scope.flat = true;
+            let (row, _) = enter_row(&plan, id, false, &scope, false).unwrap();
+            matches!(row, Some(RowPlan::Label(_)))
+        })
+        .collect();
+    assert_eq!(labels, [false, true]);
+}

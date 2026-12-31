@@ -476,6 +476,13 @@ private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
   }
 }
 "#),
+        r#"func applyAlertQuitPolicy(_ alert: NSAlert, _ snapshot: Snapshot, _ id: UInt32) {
+"#,
+        optional(selected.archive_plan.mac_alert_quit, r#"  guard let hints: ExactSceneKeyboardHints = snapshot.row(id, .keyboardhints) else { return }
+  let policy = (hints.flags >> 7) & 3
+  if policy != 0 { alert.window.preventsApplicationTerminationWhenModal = policy == 2 }
+"#),
+        "}\n",
         r#"func applyAppDialogCommands(_ host: SessionView, _ commands: [MacDialogCommand]) {
   (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)
 }

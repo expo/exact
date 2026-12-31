@@ -51,6 +51,7 @@ fn delivery_records_the_host_features_a_plan_selects() {
     // Menu titles and window appearance belong to the installed bundle.
     config.lang = "ja".to_owned();
     config.window.hidden_title = true;
+    config.window.auto_hide_toolbar = true;
     config.window.ideal_width = Some(900.);
     config.window.ideal_height = Some(700.);
     config.window.background = Some([0xf8fafc, 0x0f172a]);
@@ -70,6 +71,7 @@ fn delivery_records_the_host_features_a_plan_selects() {
         "hidden_title",
         "window_background",
         "ideal_window_size",
+        "auto_hide_toolbar",
     ] {
         assert!(!has(&text, setting), "{setting}");
     }

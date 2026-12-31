@@ -1,5 +1,6 @@
 use super::{Plan, Scope, Version};
 use exact_plan::{ArmsId, Code, Opcode};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(PartialEq)]
 pub(super) enum ModeTest {
@@ -149,4 +150,47 @@ pub(super) fn row_choices(
         offset: body.offset + n,
         len: body.len - n,
     })
+}
+
+pub(super) fn derived_label<'a>(
+    plan: &'a Plan,
+    id: u32,
+    kind: Version,
+    ops: &mut std::iter::Peekable<impl Iterator<Item = exact_plan::bytecode::Instruction>>,
+) -> Option<&'a str> {
+    let derive = &plan.derives[id as usize];
+    // A visit guard recognizes only the whole value of a resource's derive.
+    if kind == Version::Resource
+        || matches!(kind, Version::Visit { .. })
+            && crate::derive::effects(plan, derive.body).resource
+    {
+        return None;
+    }
+    let text = ops.next_if(|i| i.op == Opcode::Str)?;
+    let label = plan.str(exact_plan::StrId(text.args[0] as u32));
+    (!label.is_empty()
+        && matches!(ops.peek()?.op, Opcode::Eq | Opcode::Ne)
+        && plan.type_(derive.ty).kind == exact_plan::TypeKind::String
+        && crate::derive::validates(plan, id))
+    .then_some(label)
+}
+
+pub(super) fn project_labels(
+    plan: &Plan,
+    scope: &Scope,
+    kind: Version,
+    labels: BTreeMap<u32, &str>,
+    values: &mut BTreeSet<String>,
+    choices: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    for (id, label) in labels {
+        let value = crate::derive::call(plan, id, scope)?;
+        if matches!(kind, Version::Membership(view) if view.contains(&value)) {
+            values.insert(value);
+        } else {
+            let test = format!("{}==={value}", crate::resource::quote(label));
+            choices.push((test, value));
+        }
+    }
+    Ok(())
 }
