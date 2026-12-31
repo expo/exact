@@ -68,7 +68,7 @@ class MacGrowingArea: MacGrowingBase {
   }
 
   // Layout owns the frame. TextKit owns the document and scrolls inside the frame.
-  func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true) {
+  func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true, size: CGFloat = 0) {
     guard !hasMarkedText() else { return }
     defer { selectionWatch.refresh() }
     let authored = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
@@ -129,7 +129,16 @@ class MacGrowingArea: MacGrowingBase {
     }
     if let prompt = placeholderField, prompt.superview != nil, prompt.layer?.opacity == 1 {
       let label = NSMutableAttributedString(attributedString: prompt.attributedStringValue)
-      for (key, value) in attributes { apply(key, value, to: label) }
+      if size > 0 && size != authoredStyle?.font.pointSize {
+        // A fixed editor line can clip a larger hint or lower a smaller one.
+        let hint = NSMutableParagraphStyle()
+        hint.alignment = alignment
+        apply(.paragraphStyle, hint, to: label)
+        apply(.baselineOffset, nil, to: label)
+        apply(.kern, kern, to: label)
+      } else {
+        for (key, value) in attributes { apply(key, value, to: label) }
+      }
       if prompt.attributedStringValue != label { prompt.attributedStringValue = label }
     }
   }

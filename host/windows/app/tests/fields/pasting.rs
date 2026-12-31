@@ -5,7 +5,11 @@ use exact_windows_editor::Edit;
 
 impl Window {
     /// Paste over a range of the text, as the editor does. The message is sent later.
-    fn paste_at(&mut self, at: std::ops::Range<usize>, text: &str) -> exact_windows::Message {
+    pub(super) fn paste_at(
+        &mut self,
+        at: std::ops::Range<usize>,
+        text: &str,
+    ) -> exact_windows::Message {
         let copied = Copied {
             text: text.into(),
             html: Some(format!("<b>{text}</b>")),

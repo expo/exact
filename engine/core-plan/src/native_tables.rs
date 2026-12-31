@@ -486,7 +486,7 @@ pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        let field = mask & FIELD != 0 || editor_find(plan);
+        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan);
         mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]
