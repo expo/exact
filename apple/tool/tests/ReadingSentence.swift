@@ -143,23 +143,27 @@ import ExactAppModules
         NSAttributedString.Key(kCTRubyAnnotationAttributeName as String),
         at: 4, effectiveRange: &range) as! CTRubyAnnotation
     precondition(range == tokyo && CTRubyAnnotationGetSizeFactor(ruby) == 0.45)
-    let a = manager.location(manager.documentRange.location, offsetBy: 4)!
-    let b = manager.location(a, offsetBy: 1)!
-    var capital = CGRect.zero
-    manager.enumerateTextSegments(
-      in: NSTextRange(location: a, end: b)!, type: .standard, options: []
-    ) { _, box, _, _ in
-      capital = box.offsetBy(dx: 0, dy: page.origin.y)
-      return false
+    func box(at offset: Int) -> CGRect {
+      let a = manager.location(manager.documentRange.location, offsetBy: offset)!
+      let b = manager.location(a, offsetBy: 1)!
+      var rect = CGRect.zero
+      manager.enumerateTextSegments(
+        in: NSTextRange(location: a, end: b)!, type: .standard, options: []
+      ) { _, box, _, _ in
+        rect = box.offsetBy(dx: page.origin.x, dy: page.origin.y)
+        return false
+      }
+      return rect
     }
+    let capital = box(at: 4)
     // Paint just the background so the selection cannot cover a missing highlight.
-    let bitmap = CGContext(
-      data: nil, width: Int(page.bounds.width), height: Int(page.bounds.height),
-      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    bitmap.translateBy(x: 0, y: page.bounds.height)
-    bitmap.scaleBy(x: 1, y: -1)
     func paint(_ appearance: NSAppearance.Name) -> NSBitmapImageRep {
+      let bitmap = CGContext(
+        data: nil, width: Int(page.bounds.width), height: Int(page.bounds.height),
+        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      bitmap.translateBy(x: 0, y: page.bounds.height)
+      bitmap.scaleBy(x: 1, y: -1)
       page.appearance = NSAppearance(named: appearance)
       page.effectiveAppearance.performAsCurrentDrawingAppearance {
         (instance as! Sentence).draw(bitmap, accent: .clear)
@@ -176,7 +180,7 @@ import ExactAppModules
     precondition(pixels.colorAt(x: Int(capital.minX) - 2, y: y)!.alphaComponent == 0)
     precondition(pixels.colorAt(x: x, y: Int(capital.minY) - 1)!.alphaComponent == 0)
 
-    let point = text.convert(CGPoint(x: capital.midX, y: capital.midY), to: nil)
+    var point = text.convert(CGPoint(x: capital.midX, y: capital.midY), to: nil)
     let number = window.windowNumber
     func event(_ type: NSEvent.EventType, clicks: Int = 1, dx: CGFloat = 0) -> NSEvent {
       NSEvent.mouseEvent(
@@ -202,10 +206,13 @@ import ExactAppModules
     precondition(messages.isEmpty)
     click()
     precondition(messages.isEmpty)
-    let deadline = Date().addingTimeInterval(NSEvent.doubleClickInterval + 1)
-    while messages.isEmpty && Date() < deadline {
-      RunLoop.main.run(mode: .default, before: deadline)
+    func awaitClick() {
+      let deadline = Date().addingTimeInterval(NSEvent.doubleClickInterval + 1)
+      while messages.isEmpty && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
     }
+    awaitClick()
     precondition(messages.count == 1 && messages[0].contains("capital"))
     let sentence = "明日は東京に行きます。"
     precondition(text.accessibilityValue() == sentence)
@@ -315,6 +322,53 @@ import ExactAppModules
       text.accessibilityCustomActions()?.isEmpty != false && !text.isAccessibilityElement())
     precondition(actions[3].handler?() == false && messages.count == 1)
     props["singleLine"] = "false"
+    let first = "\u{304C}"
+    let second = "\u{304B}\u{3099}"
+    func eastRun(_ run: String, _ span: String) -> ReadingRun {
+      ReadingRun(
+        id: run, base: "東", reading: "とう",
+        spans: [ReadingSpan(id: span, start: 0, end: 1)])
+    }
+    try replace([
+      eastRun(first, "part"),
+      ReadingRun(id: second, base: "京", reading: "きょう", spans: []),
+    ])
+    for (offset, id, help) in [(0, first, "東 とう"), (1, second, "京 きょう")] {
+      props["revealed"] = "[\"\(id)\"]"
+      props["highlighted"] = props["revealed"]
+      try instance.setProps(props)
+      page.layoutSubtreeIfNeeded()
+      precondition(
+        text.accessibilityHelp() == help, "\(String(describing: text.accessibilityHelp()))")
+      let image = paint(.aqua)
+      for i in 0...1 {
+        let rect = box(at: i)
+        let alpha = image.colorAt(x: Int(rect.midX), y: Int(rect.midY))!.alphaComponent
+        precondition(alpha == (i == offset ? 1 : 0))
+      }
+    }
+    try replace([eastRun(second, "part")])
+    props["revealed"] = "[\"\(first)\"]"
+    try instance.setProps(props)
+    precondition(text.accessibilityHelp() == nil)
+    func updateEast(_ run: String, _ span: String) throws {
+      props["runs"] = String(
+        decoding: try JSONEncoder().encode([eastRun(run, span)]), as: UTF8.self)
+      try instance.setProps(props)
+      page.layoutSubtreeIfNeeded()
+    }
+    try updateEast(first, "part")
+    precondition(text.accessibilityHelp() == "東 とう")
+    try updateEast("east", first)
+    try updateEast("east", second)
+    let east = box(at: 0)
+    point = text.convert(CGPoint(x: east.midX, y: east.midY), to: nil)
+    messages.removeAll()
+    click()
+    awaitClick()
+    precondition(messages.count == 1)
+    let tap = try JSONSerialization.jsonObject(with: Data(messages[0].utf8)) as! [String: Any]
+    precondition((tap["args"] as! [String])[0].utf8.elementsEqual(second.utf8))
     try replace([kana("a", "が")])
     text.selectAll(nil)
     func refusal(_ runs: [ReadingRun]) throws -> String {

@@ -43,7 +43,7 @@ What is known of the causes:
   begins only at a character with exactly one cures it.
 - **8.** One unbreakable piece lies over more than two lines, and the window begins after its start.
 
-The branch `neon/opus-core-brackets` cures 3, with a test, and none of the others. It adds 13 lines to `text`.
+A change that has not landed cures 3, with a test, and none of the others. It adds 13 lines to `text`.
 An edit inside a pair around a line feed, or after a bracket that is never closed, then lays out every line
 from before that bracket on.
 
