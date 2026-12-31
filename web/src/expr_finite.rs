@@ -763,6 +763,9 @@ pub(crate) fn finite_lower(
             *cx.traps = true;
             numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
         } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            if items.len() == 1 && !*cx.traps {
+                return map(&items[0]);
+            }
             // The item is one of the list's, so its CSS is one of theirs.
             let mut arms = String::new();
             for item in items.iter() {

@@ -339,8 +339,8 @@ component ActionButton(tone: {ty}, press: action(), id: string = ""):
 }
 
 #[test]
-fn a_slot_inside_a_web_drawing_needs_the_call() {
-    let source = r#"component App:
+fn slots_and_named_shapes_inside_a_web_drawing_need_the_call() {
+    let slot = r#"component App:
   view:
     column:
       Drawing():
@@ -355,15 +355,37 @@ component Drawing():
         g:
           children
 "#;
-    let options = crate::LowerOptions {
-        web_target: true,
-        capture_framing_census: true,
-        ..Default::default()
-    };
-    let (_, census) = lower_with_options(source, None, crate::ComponentTier::Frames, options);
-    let drawing = &census.unwrap().components[0];
-    assert_eq!(drawing.rejection_reason.as_deref(), Some("svg-children"));
-    assert_eq!(drawing.remaining_inline_uses, 2);
+    let named = r#"component App:
+  view:
+    column:
+      Drawing(size=4)
+      Drawing(size=8)
+component Drawing(size: number):
+  view:
+    row:
+      svg width=20 height=20:
+        circle r=size
+        Dot()
+component Dot():
+  view:
+    circle id="dot" r=2
+"#;
+    for (source, reason) in [(slot, "svg-children"), (named, "computed-svg")] {
+        let options = crate::LowerOptions {
+            web_target: true,
+            capture_framing_census: true,
+            ..Default::default()
+        };
+        let (_, census) = lower_with_options(source, None, crate::ComponentTier::Frames, options);
+        let census = census.unwrap();
+        let drawing = census
+            .components
+            .iter()
+            .find(|c| c.name == "Drawing")
+            .unwrap();
+        assert_eq!(drawing.rejection_reason.as_deref(), Some(reason));
+        assert_eq!(drawing.remaining_inline_uses, 2);
+    }
 }
 
 #[test]
