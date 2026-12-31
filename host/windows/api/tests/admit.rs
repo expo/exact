@@ -906,6 +906,9 @@ fn show_picker_opens_a_file_input_a_shown_colour_or_a_shown_select() {
             assert!(message.contains("`display=\"none\"`"), "{message}");
         }
     }
+    // A computed id needs a control on the page that opens.
+    let hidden = plan("component App:\n  state more = false\n  action choose:\n    showPicker(more ? \"a\" : \"b\")\n  view:\n    column:\n      button \"Choose\" press=choose\n      input id=\"a\" type=\"color\" value=\"#123456\" display=\"none\" aria-label=\"A\"\n      input id=\"b\" type=\"color\" value=\"#123456\" display=\"none\" aria-label=\"B\"\n");
+    assert!(refused(&hidden).contains("`display=\"none\"`"));
 }
 
 /// The plain program names few of the characters that a person types.

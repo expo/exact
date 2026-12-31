@@ -280,3 +280,62 @@ fn a_choice_opens_a_list_that_it_mounts_in_a_minimized_window() {
     assert!(!place.rect.intersect(place.clip).is_empty());
     assert_eq!(display.host.take_opened(), Some(kind));
 }
+
+/// The window comes back for a picker that opens, and for no other.
+#[test]
+fn a_choice_raises_the_window_exactly_for_a_picker_that_opens() {
+    const OPTION: &str = ":\n          option \"A\" value=\"a\"";
+    let cases = [
+        ("", "", true),
+        ("", "disabled=true", false),
+        ("inert=true", "", false),
+        ("visibility=\"hidden\"", "", false),
+    ];
+    for (field, option) in [
+        (r##"input type="file""##, ""),
+        (r##"input type="color" value="#336699""##, ""),
+        (r##"select value="a""##, OPTION),
+    ] {
+        for (around, own, opens) in cases {
+            for asks in [false, true] {
+                let source = format!(
+                    r#"component App:
+  action choose:
+    showPicker("it")
+  action ask:
+    showModal("ask")
+  view:
+    column:
+      button "Ask" press=ask testId="ask"
+      button -exact-menu="status" popovertarget="tools" aria-label="Tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button "Choose" press=choose popovertarget="tools" popovertargetaction="hide"
+      dialog id="ask" aria-label="Ask":
+        text "Sure?"
+      column {around}:
+        {field} id="it" aria-label="It" {own}{option}
+"#
+                );
+                let mut display = open(&source);
+                show(&mut display);
+                if asks {
+                    let ask = display.host.find("ask").unwrap();
+                    display.host.press(ask).unwrap();
+                    show(&mut display);
+                }
+                display.host.take_window();
+                pick(&mut display, 0, Some(0));
+                // A list behind a dialog has no place in the window.
+                let opens = opens && !(asks && !option.is_empty());
+                let case = format!("{field} {around} {own}, behind a dialog: {asks}");
+                let raised = display.host.take_window();
+                assert_eq!(raised, opens.then_some(true), "{case}");
+                let file = display.host.take_file().is_some();
+                let colour = display.host.take_colour().is_some();
+                let list = display.host.take_opened().is_some();
+                assert_eq!(file || colour || list, opens, "{case}");
+            }
+        }
+    }
+}

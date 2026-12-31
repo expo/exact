@@ -728,7 +728,7 @@ impl Display {
             #[cfg(feature = "commands")]
             {
                 let commands = engine.take_host_commands(Some(shown));
-                self.obey(commands);
+                self.obey(engine.engine(), commands);
             }
         }
     }
@@ -755,7 +755,11 @@ impl Display {
         self.placed = Some(placed);
     }
 
-    fn obey(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
+    fn obey(
+        &mut self,
+        _engine: &exact_core_engine::CoreEngine,
+        commands: Vec<exact_core_engine::HostCommand>,
+    ) {
         for command in commands {
             use exact_core_engine::HostCommand::*;
             match command {
@@ -779,6 +783,14 @@ impl Display {
                     }
                     #[cfg(feature = "tray")]
                     if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
+                        let (scene, companion) = (&self.scene, &self.companion);
+                        if self.nav.covered(scene, id)
+                            || self.nav.inert(scene, companion, id)
+                            || self.menus.hidden(scene, companion, id)
+                            || !crate::host::opens_picker(scene, companion, _engine, id, true)
+                        {
+                            continue;
+                        }
                         self.asks.push_back(tray::Ask::Show);
                     }
                     self.aim.push((id, Aimed::Picker));
@@ -821,7 +833,7 @@ impl Display {
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
         let commands = engine.take_host_commands(None);
-        self.obey(commands);
+        self.obey(engine.engine(), commands);
         self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
@@ -918,7 +930,7 @@ impl Display {
                 #[cfg(feature = "commands")]
                 {
                     let commands = engine.take_host_commands(None);
-                    self.obey(commands);
+                    self.obey(engine.engine(), commands);
                 }
             }
             self.scroll(engine.engine(), scrolls);

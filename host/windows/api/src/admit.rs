@@ -387,6 +387,7 @@ const STANDARD: &[&str] = &[
     "popover panels and submenus",
     "appearance none on a radiogroup",
     "appearance none on a list",
+    "a color input and a select in showPicker, and showPicker from a key",
 ];
 
 struct Report<'a> {

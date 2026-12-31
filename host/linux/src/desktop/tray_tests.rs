@@ -228,8 +228,10 @@ impl Panel {
 fn on_gtk<T: Send + 'static>(run: impl Fn(&Window) -> T + Send + 'static) -> T {
     let (tx, rx) = mpsc::channel();
     glib::MainContext::default().invoke(move || {
-        let window = Window::list_toplevels().into_iter().next();
-        if let Some(window) = window.and_downcast::<Window>() {
+        // A dialog that has closed can still be in the list.
+        let all = Window::list_toplevels().into_iter();
+        let mut all = all.filter_map(|w| w.downcast::<Window>().ok());
+        if let Some(window) = all.find(|w| !w.is_modal()) {
             let _ = tx.send(run(&window));
         }
     });
@@ -451,6 +453,148 @@ fn attach(panel: &Panel) {
 fn minimized(window: &Window) -> bool {
     let surface = window.surface().and_downcast::<gdk::Toplevel>();
     surface.is_some_and(|s| s.state().contains(gdk::ToplevelState::MINIMIZED))
+}
+
+/// The choices of this menu for a control that can open, with the title of its dialog, and for others.
+const PICKERS: &str = r##"component App:
+  action pick(id: string):
+    showPicker(id)
+  action ask:
+    showModal("ask")
+  action over:
+    close("ask")
+  action inside:
+    showModal("ask")
+    showPicker("within")
+  action after:
+    close("ask")
+    showPicker("day")
+  action away:
+    hideWindow()
+  action leave:
+    close()
+  view:
+    column:
+      button -exact-menu="status" aria-label="Pickers" popovertarget="tools":
+        image "symbol:star-fill" width=16 height=16
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "day" press=pick("day") popovertarget="tools" popovertargetaction="hide"
+        button "tint" press=pick("tint") popovertarget="tools" popovertargetaction="hide"
+        button "fixed" press=pick("fixed") popovertarget="tools" popovertargetaction="hide"
+        button "unseen" press=pick("unseen") popovertarget="tools" popovertargetaction="hide"
+        button "file" press=pick("file") popovertarget="tools" popovertargetaction="hide"
+        button "ask" press=ask popovertarget="tools" popovertargetaction="hide"
+        button "inside" press=inside popovertarget="tools" popovertargetaction="hide"
+        button "after" press=after popovertarget="tools" popovertargetaction="hide"
+        button "over" press=over popovertarget="tools" popovertargetaction="hide"
+        button "Leave" press=leave popovertarget="tools" popovertargetaction="hide"
+      button "Hide" press=away
+      input id="day" type="date" aria-label="Day"
+      input id="tint" type="color" value="#336699" aria-label="Tint"
+      input id="fixed" type="date" readonly=true aria-label="Fixed"
+      column visibility="hidden":
+        input id="unseen" type="color" value="#336699" aria-label="Unseen"
+        input id="file" type="file" aria-label="File"
+      dialog id="ask" aria-label="Ask":
+        input id="within" type="date" aria-label="Within"
+"##;
+
+/// The rows that open a dialog, and its title. `inside` leaves a page dialog open for `after`.
+const CHOICES: [(&str, &str); 5] = [
+    ("day", "Choose date"),
+    ("tint", "Pick a Color"),
+    ("file", "File"),
+    ("inside", "Choose date"),
+    ("after", "Choose date"),
+];
+
+fn choose(context: &glib::MainContext) {
+    let mut panel = Panel::new(context);
+    panel.open();
+    // A transient window that is ready to close.
+    let dialog = |close: bool| {
+        on_gtk(move |_| {
+            let all = Window::list_toplevels().into_iter();
+            let mut all = all.filter_map(|w| w.downcast::<Window>().ok());
+            let open = |w: &Window| w.is_visible() && w.transient_for().is_some();
+            let dialog = all.find(|w| open(w) && w.cursor().is_none())?;
+            if close {
+                dialog.close();
+            }
+            dialog.title().map(String::from)
+        })
+    };
+    let shown = || {
+        on_gtk(|_| {
+            let all = Window::list_toplevels().into_iter();
+            all.filter(|w| w.is_visible()).count()
+        })
+    };
+    for (row, title) in [
+        ("day", "Choose date"),
+        ("tint", "Pick a Color"),
+        ("file", "File"),
+    ] {
+        for minimizes in [false, true] {
+            if minimizes {
+                minimize(&panel);
+            } else {
+                panel.until("hidden window", |_| !hide());
+                panel.until("no window", |_| shown() == 0);
+            }
+            panel.click(row);
+            panel.until(row, |_| dialog(false).as_deref() == Some(title));
+            dialog(true);
+            panel.until("the end of the dialog", |_| shown() == 1);
+            panel.rest();
+        }
+    }
+    panel.until("hidden window", |_| !hide());
+    panel.until("no window", |_| shown() == 0);
+    let mut raised = vec![];
+    // The last one is behind a dialog.
+    for row in ["fixed", "unseen", "day"] {
+        if row == "day" {
+            panel.click("ask");
+        }
+        panel.click(row);
+        panel.rest();
+        if shown() > 0 {
+            raised.push(row);
+            panel.click("over");
+            panel.rest();
+            panel.until("hidden window", |_| !hide());
+            panel.until("no window", |_| shown() == 0);
+        }
+    }
+    panel.click("Leave");
+    assert!(raised.is_empty(), "raised for {raised:?}");
+}
+
+#[test]
+#[ignore = "requires an X11 display with xdotool and a session bus"]
+fn a_choice_raises_the_window_exactly_for_a_picker_that_opens() {
+    let plan = contract::compile(PICKERS).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    with_panel(choose, || {
+        windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
+    });
+}
+
+#[cfg(feature = "origin")]
+#[test]
+#[ignore = "requires an X11 display with xdotool and a session bus"]
+fn a_choice_raises_a_collection_exactly_for_a_picker_that_opens() {
+    let notes =
+        "type Note = {\n  id: string,\n}\ncollection notes: Note key id origin:\n  order (id)\n";
+    let list = "      list virtualized=true height=96 estimated-item-height=48:\n        for note in notes:\n          text note.id height=48\n";
+    let source = format!("{notes}{PICKERS}{list}");
+    let root = tempfile::tempdir().unwrap();
+    let (app, envelope) = origin::tests::compiled(root.path(), &source);
+    with_panel(choose, || {
+        show_collection(root.path(), app, envelope, LaunchUrl::default(), |_| ()).unwrap();
+    });
 }
 
 /// Unmap the window as a window manager does, which these displays lack.
