@@ -4,15 +4,14 @@
 //! LLP 1197.001) on a monitor thread for WTS session lock/unlock, suspend/resume, and
 //! cooldown-throttled low-memory notifications, plus `PowerCreateRequest` background guards.
 
-use super::DesktopLifePusher;
+use super::{DesktopLifePusher, DesktopLifeTasks};
 use exact_library_session::{
     abi, services::LifeBackend, LifeEvent, LifeTaskReply, Replies, ServiceReply, Token,
 };
 use std::{
-    collections::BTreeMap,
     ffi::c_void,
     ptr,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, OnceLock},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -112,38 +111,7 @@ impl Drop for PowerRequestGuard {
     }
 }
 
-struct ActiveTask {
-    opening: u64,
-    _power: Option<PowerRequestGuard>,
-}
-
-struct SharedWinLife {
-    tasks: Mutex<BTreeMap<u64, ActiveTask>>,
-    replies: Replies,
-    life_pusher: DesktopLifePusher,
-}
-
-impl SharedWinLife {
-    fn emit_suspend(&self) {
-        let expiring: Vec<_> = self
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .map(|(&id, t)| (t.opening, id))
-            .collect();
-        for (opening, task_id) in expiring {
-            self.replies.push_life(
-                Some(opening),
-                LifeEvent {
-                    kind: abi::life_kind::TASK_EXPIRING,
-                    task_id,
-                },
-            );
-        }
-        self.life_pusher.set_system_awake(false);
-    }
-}
+type SharedWinLife = DesktopLifeTasks<PowerRequestGuard>;
 
 unsafe extern "system" fn life_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let raw = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -332,11 +300,7 @@ pub struct WindowsLifeBackend {
 
 impl WindowsLifeBackend {
     pub fn new(app_id: String, replies: Replies, life_pusher: DesktopLifePusher) -> Self {
-        let shared = Arc::new(SharedWinLife {
-            tasks: Mutex::default(),
-            replies,
-            life_pusher,
-        });
+        let shared = DesktopLifeTasks::new(replies, life_pusher);
         let monitor = start_windows_life_monitor(shared.clone());
         Self {
             app_id,
@@ -360,18 +324,11 @@ impl LifeBackend for WindowsLifeBackend {
         } else {
             format!("{}: {name}", self.app_id)
         };
-        let power = PowerRequestGuard::acquire(&reason);
-        self.shared
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                task_id,
-                ActiveTask {
-                    opening: token.opening(),
-                    _power: power,
-                },
-            );
+        self.shared.insert(
+            task_id,
+            token.opening(),
+            PowerRequestGuard::acquire(&reason),
+        );
         replies.give_service(
             token,
             ServiceReply::LifeTask(Ok(LifeTaskReply {
@@ -382,18 +339,11 @@ impl LifeBackend for WindowsLifeBackend {
     }
 
     fn end_task(&mut self, opening: u64, task_id: u64) {
-        let mut tasks = self.shared.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        if tasks.get(&task_id).is_some_and(|t| t.opening == opening) {
-            tasks.remove(&task_id);
-        }
+        self.shared.end_task(opening, task_id);
     }
 
     fn close_opening(&mut self, opening: u64) {
-        self.shared
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, t| t.opening != opening);
+        self.shared.close_opening(opening);
     }
 }
 

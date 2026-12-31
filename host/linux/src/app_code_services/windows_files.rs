@@ -1,9 +1,8 @@
 //! Windows Known Folders, COM `IFileOpenDialog` pickers with parent `HWND`, cancellation,
 //! lossless UTF-16 bookmarks, and `ReadDirectoryChangesW` watching (LLP 1279 step 5d, P12).
 
-use super::pick_state::PickBookkeeping;
+use super::pick_state::{decode_bookmark, encode_bookmark, make_picked_item, PickBookkeeping};
 use crate::app_code::{query_platform_main, DesktopPlatformMainSlot};
-use base64::Engine;
 use exact_service_files::{AppFolders, FileError, PickRequest, PickedBackend, PickedItem};
 use serde_json::{json, Value as JsonValue};
 use std::{
@@ -99,6 +98,10 @@ struct WinBookmark {
     is_dir: bool,
 }
 
+fn ferr(code: &'static str, msg: impl Into<String>) -> FileError {
+    FileError::new(code, msg)
+}
+
 impl WinBookmark {
     fn from_path(path: &Path, writable: bool, is_dir: bool) -> Self {
         Self {
@@ -113,24 +116,23 @@ impl WinBookmark {
     }
 
     fn encode(&self) -> Result<String, FileError> {
-        let json = serde_json::to_vec(&json!({ "v": 2, "path_utf16": self.path_utf16, "writable": self.writable, "is_dir": self.is_dir }))
-            .map_err(|e| FileError::new("E_IO", format!("encode bookmark: {e}")))?;
-        Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json))
+        encode_bookmark(&json!({
+            "v": 2,
+            "path_utf16": self.path_utf16,
+            "writable": self.writable,
+            "is_dir": self.is_dir,
+        }))
     }
 
     fn decode(raw: &str) -> Result<Self, FileError> {
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(raw)
-            .map_err(|_| FileError::new("E_INVALID", "invalid Windows picked bookmark"))?;
-        let v: JsonValue = serde_json::from_slice(&bytes)
-            .map_err(|_| FileError::new("E_INVALID", "malformed Windows picked bookmark"))?;
+        let v = decode_bookmark(raw, "Windows picked")?;
         let ver = v.get("v").and_then(JsonValue::as_u64).unwrap_or(0);
         let path_utf16 = if let Some(arr) = v.get("path_utf16").and_then(JsonValue::as_array) {
             arr.iter()
                 .map(|i| {
                     i.as_u64()
                         .and_then(|u| u16::try_from(u).ok())
-                        .ok_or_else(|| FileError::new("E_INVALID", "invalid UTF-16 code unit"))
+                        .ok_or_else(|| ferr("E_INVALID", "invalid UTF-16 code unit"))
                 })
                 .collect::<Result<Vec<_>, _>>()?
         } else if ver == 1 {
@@ -143,7 +145,7 @@ impl WinBookmark {
             Vec::new()
         };
         if (ver != 1 && ver != 2) || path_utf16.is_empty() {
-            return Err(FileError::new("E_INVALID", "unsupported bookmark version"));
+            return Err(ferr("E_INVALID", "unsupported bookmark version"));
         }
         Ok(Self {
             path_utf16,
@@ -356,37 +358,28 @@ impl PickedBackend for WindowsFilePicker {
         )?;
         let res =
             unsafe { show_file_open_dialog(request, self.parent_hwnd(), &cancel, &dialog_tid) };
-        self.book.finish(opening, request_id);
+        self.book.cancels.finish(opening, request_id);
         let paths = res?;
         if paths.is_empty() {
-            return Err(FileError::new("E_CANCELLED", "user cancelled file picker"));
+            return Err(ferr("E_CANCELLED", "user cancelled file picker"));
         }
         paths
             .into_iter()
             .map(|path| {
-                let is_dir = path.is_dir();
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let bookmark = WinBookmark::from_path(&path, request.writable, is_dir).encode()?;
-                Ok(PickedItem {
-                    lease_id: 0,
-                    bookmark,
-                    name,
-                    is_dir,
-                    path: Some(path),
-                    fd: None,
-                })
+                let bookmark =
+                    WinBookmark::from_path(&path, request.writable, path.is_dir()).encode()?;
+                Ok(make_picked_item(path, bookmark, 0))
             })
             .collect()
     }
 
     fn cancel_pick(&self, opening: u64, request_id: u64) {
-        self.book.cancel(opening, request_id, |a| a.cancel());
+        self.book
+            .cancels
+            .cancel(opening, request_id, |a| a.cancel());
     }
     fn cancel_opening(&self, opening: u64) {
-        self.book.cancel_opening(opening, |a| a.cancel());
+        self.book.cancels.cancel_opening(opening, |a| a.cancel());
     }
 
     fn open_picked(&self, bookmark: &str, writable: bool) -> Result<PickedItem, FileError> {

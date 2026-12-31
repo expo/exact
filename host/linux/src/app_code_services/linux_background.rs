@@ -203,6 +203,14 @@ pub struct LinuxBgOps {
     exe_path: Option<PathBuf>,
 }
 
+fn berr(code: &'static str, msg: impl Into<String>) -> ServiceError {
+    ServiceError::new(code, msg)
+}
+
+fn schedule_err(e: impl Into<String>) -> ServiceError {
+    berr("E_UNAVAILABLE", e)
+}
+
 impl DesktopBgOps for LinuxBgOps {
     fn thread_name(&self) -> &'static str {
         "exact-linux-bg"
@@ -223,23 +231,19 @@ impl DesktopBgOps for LinuxBgOps {
     }
 
     fn schedule(&self, spec: &BgTaskSpec<'_>) -> Result<(), ServiceError> {
-        let (dir, test_override) =
-            systemd_user_dir().map_err(|w| ServiceError::new("E_UNAVAILABLE", w))?;
+        let (dir, test_override) = systemd_user_dir().map_err(schedule_err)?;
         if !test_override && !systemctl_user_running() {
-            return Err(ServiceError::new(
-                "E_UNAVAILABLE",
+            return Err(schedule_err(
                 "systemd --user is not running; background timers require a systemd user session",
             ));
         }
         fs::create_dir_all(&dir)
-            .map_err(|e| ServiceError::new("E_IO", format!("mkdir {}: {e}", dir.display())))?;
+            .map_err(|e| berr("E_IO", format!("mkdir {}: {e}", dir.display())))?;
         let exe = self
             .exe_path
             .clone()
             .or_else(|| std::env::current_exe().ok())
-            .ok_or_else(|| {
-                ServiceError::new("E_UNAVAILABLE", "cannot determine app executable path")
-            })?;
+            .ok_or_else(|| schedule_err("cannot determine app executable path"))?;
         let base = systemd_unit_base(&self.app_id, self.dev, spec.task_id, spec.one_shot);
         let (svc, tmr) = render_systemd_units(
             &self.app_id,
@@ -251,10 +255,10 @@ impl DesktopBgOps for LinuxBgOps {
             spec.req_net,
             spec.req_power,
         )?;
-        fs::write(dir.join(format!("{base}.service")), svc)
-            .map_err(|e| ServiceError::new("E_IO", format!("write {base}.service: {e}")))?;
-        fs::write(dir.join(format!("{base}.timer")), tmr)
-            .map_err(|e| ServiceError::new("E_IO", format!("write {base}.timer: {e}")))?;
+        for (ext, text) in [("service", svc), ("timer", tmr)] {
+            fs::write(dir.join(format!("{base}.{ext}")), text)
+                .map_err(|e| berr("E_IO", format!("write {base}.{ext}: {e}")))?;
+        }
         if !test_override {
             let timer_name = format!("{base}.timer");
             let action: &[&str] = if spec.one_shot {
@@ -264,13 +268,13 @@ impl DesktopBgOps for LinuxBgOps {
             };
             run_systemctl(&["daemon-reload"])
                 .and_then(|()| run_systemctl(action))
-                .map_err(|e| ServiceError::new("E_UNAVAILABLE", e))?;
+                .map_err(schedule_err)?;
         }
         Ok(())
     }
 
     fn remove(&self, task_id: &str) -> Result<(), ServiceError> {
-        let (dir, test_override) = systemd_user_dir().map_err(|w| ServiceError::new("E_IO", w))?;
+        let (dir, test_override) = systemd_user_dir().map_err(|w| berr("E_IO", w))?;
         let live = !test_override && systemctl_user_running();
         let mut removed = false;
         for one_shot in [false, true] {

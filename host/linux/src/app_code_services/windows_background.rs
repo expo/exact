@@ -79,7 +79,7 @@ fn format_utc_start_boundary(delay_secs: u64) -> String {
         .unwrap_or_default()
         .as_secs();
     let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
-    // Civil date from Unix days (Howard Hinnant algorithm).
+    // Civil date from Unix days.
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;

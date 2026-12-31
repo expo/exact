@@ -6,32 +6,18 @@
 
 use super::{
     linux_dbus::{close_if_private, connect_bus},
-    DesktopLifePusher,
+    lock, DesktopLifePusher, DesktopLifeTasks,
 };
-use exact_library_session::{
-    abi, services::LifeBackend, LifeEvent, LifeTaskReply, Replies, ServiceReply, Token,
-};
+use exact_library_session::{services::LifeBackend, LifeTaskReply, Replies, ServiceReply, Token};
 use gio::{
     glib::{self, prelude::*, variant::Handle},
     prelude::*,
 };
 use std::{
-    collections::BTreeMap,
     os::fd::OwnedFd,
     sync::{mpsc, Arc, Mutex},
     thread::{self, JoinHandle},
 };
-
-struct ActiveTask {
-    opening: u64,
-    inhibit_fd: Option<OwnedFd>,
-}
-
-struct SharedLifeState {
-    tasks: Mutex<BTreeMap<u64, ActiveTask>>,
-    replies: Replies,
-    life_pusher: DesktopLifePusher,
-}
 
 struct MonitorControl {
     quit_requested: bool,
@@ -47,7 +33,7 @@ struct LoopHandle {
 impl Drop for LoopHandle {
     fn drop(&mut self) {
         let (cancellable, ctx_loop) = {
-            let mut st = self.control.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock(&self.control);
             st.quit_requested = true;
             (st.cancellable.clone(), st.ctx_loop.clone())
         };
@@ -106,7 +92,7 @@ fn take_sleep_inhibit_fd(
 pub struct LinuxLifeBackend {
     app_id: String,
     bus_override: Option<String>,
-    shared: Arc<SharedLifeState>,
+    shared: Arc<DesktopLifeTasks<OwnedFd>>,
     next_id: u64,
     task_tx: Option<mpsc::Sender<BeginTaskJob>>,
     _monitor: Option<LoopHandle>,
@@ -114,10 +100,10 @@ pub struct LinuxLifeBackend {
 
 impl LinuxLifeBackend {
     pub fn new(app_id: String, replies: Replies, life_pusher: DesktopLifePusher) -> Self {
-        let bus_override = std::env::var("EXACT_LINUX_LOGIND_BUS")
+        let bus = std::env::var("EXACT_LINUX_LOGIND_BUS")
             .ok()
             .filter(|s| !s.is_empty());
-        Self::new_with_bus(app_id, replies, life_pusher, bus_override)
+        Self::new_with_bus(app_id, replies, life_pusher, bus)
     }
 
     pub fn new_with_bus(
@@ -126,11 +112,7 @@ impl LinuxLifeBackend {
         life_pusher: DesktopLifePusher,
         bus_override: Option<String>,
     ) -> Self {
-        let shared = Arc::new(SharedLifeState {
-            tasks: Mutex::new(BTreeMap::new()),
-            replies,
-            life_pusher,
-        });
+        let shared = DesktopLifeTasks::new(replies, life_pusher);
         let monitor = start_logind_monitor(shared.clone(), bus_override.clone());
         Self {
             app_id,
@@ -145,25 +127,26 @@ impl LinuxLifeBackend {
     fn task_sender(&mut self) -> Option<&mpsc::Sender<BeginTaskJob>> {
         if self.task_tx.is_none() {
             let (tx, rx) = mpsc::channel::<BeginTaskJob>();
-            let app_id = self.app_id.clone();
-            let bus_override = self.bus_override.clone();
-            let shared = self.shared.clone();
+            let (app_id, bus_override, shared) = (
+                self.app_id.clone(),
+                self.bus_override.clone(),
+                self.shared.clone(),
+            );
             if thread::Builder::new()
                 .name("exact-linux-life-task".into())
                 .spawn(move || {
                     while let Ok(job) = rx.recv() {
-                        let inhibit_fd =
-                            take_sleep_inhibit_fd(&app_id, bus_override.as_deref(), &job.name);
+                        let fd = take_sleep_inhibit_fd(&app_id, bus_override.as_deref(), &job.name);
                         let still_live = {
-                            let mut tasks = shared.tasks.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut tasks = lock(&shared.tasks);
                             if let Some(slot) = tasks
                                 .get_mut(&job.task_id)
-                                .filter(|t| t.opening == job.token.opening())
+                                .filter(|(o, _)| *o == job.token.opening())
                             {
-                                slot.inhibit_fd = inhibit_fd;
+                                slot.1 = fd;
                                 true
                             } else {
-                                drop(inhibit_fd);
+                                drop(fd);
                                 false
                             }
                         };
@@ -191,17 +174,7 @@ impl LifeBackend for LinuxLifeBackend {
     fn begin_task(&mut self, token: Token, name: String, replies: &Replies) {
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let task_id = self.next_id;
-        self.shared
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                task_id,
-                ActiveTask {
-                    opening: token.opening(),
-                    inhibit_fd: None,
-                },
-            );
+        self.shared.insert(task_id, token.opening(), None);
         let job = BeginTaskJob {
             token,
             task_id,
@@ -224,23 +197,16 @@ impl LifeBackend for LinuxLifeBackend {
     }
 
     fn end_task(&mut self, opening: u64, task_id: u64) {
-        let mut tasks = self.shared.tasks.lock().unwrap_or_else(|e| e.into_inner());
-        if tasks.get(&task_id).is_some_and(|t| t.opening == opening) {
-            tasks.remove(&task_id);
-        }
+        self.shared.end_task(opening, task_id);
     }
 
     fn close_opening(&mut self, opening: u64) {
-        self.shared
-            .tasks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, t| t.opening != opening);
+        self.shared.close_opening(opening);
     }
 }
 
 fn start_logind_monitor(
-    shared: Arc<SharedLifeState>,
+    shared: Arc<DesktopLifeTasks<OwnedFd>>,
     bus_override: Option<String>,
 ) -> Option<LoopHandle> {
     let cancellable = gio::Cancellable::new();
@@ -276,44 +242,22 @@ fn start_logind_monitor(
                             return;
                         };
                         if starting {
-                            let expiring: Vec<(u64, u64)> = state
-                                .tasks
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .iter()
-                                .map(|(&id, t)| (t.opening, id))
-                                .collect();
-                            for (opening, task_id) in expiring {
-                                state.replies.push_life(
-                                    Some(opening),
-                                    LifeEvent {
-                                        kind: abi::life_kind::TASK_EXPIRING,
-                                        task_id,
-                                    },
-                                );
-                            }
-                            state.life_pusher.set_system_awake(false);
+                            state.emit_suspend();
                         } else {
                             state.life_pusher.set_system_awake(true);
                         }
                     },
                 );
                 let should_run = {
-                    let mut st = worker_ctrl.lock().unwrap_or_else(|e| e.into_inner());
-                    if st.quit_requested {
-                        false
-                    } else {
-                        st.ctx_loop = Some((ctx.clone(), main_loop.clone()));
-                        true
-                    }
+                    let mut st = lock(&worker_ctrl);
+                    (!st.quit_requested)
+                        .then(|| st.ctx_loop = Some((ctx.clone(), main_loop.clone())))
+                        .is_some()
                 };
                 if should_run {
                     main_loop.run();
                 }
-                worker_ctrl
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .ctx_loop = None;
+                lock(&worker_ctrl).ctx_loop = None;
                 drop(_sub);
                 close_if_private(&conn, is_private);
             });

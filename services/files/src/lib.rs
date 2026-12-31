@@ -5,7 +5,21 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[cfg(feature = "watch")]
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(not(feature = "watch"))]
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn ferr(code: &'static str, msg: impl Into<String>) -> FileError {
+    FileError::new(code, msg)
+}
 
 #[cfg(all(
     feature = "watch",
@@ -420,7 +434,7 @@ impl HostFileService {
     }
 
     fn alloc_watch_id(&self) -> u64 {
-        let mut next = self.next_watch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = lock(&self.next_watch);
         *next += 1;
         *next
     }
@@ -429,10 +443,7 @@ impl HostFileService {
         #[cfg(all(feature = "watch", target_os = "watchos"))]
         {
             let id = self.alloc_watch_id();
-            self.watches
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .watch(id, path, recursive)?;
+            lock(&self.watches).watch(id, path, recursive)?;
             Ok(id)
         }
         #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
@@ -441,32 +452,33 @@ impl HostFileService {
             let watch_id = self.alloc_watch_id();
             let raw_path = path.to_path_buf();
             let canonical = fs::canonicalize(path).unwrap_or_else(|_| raw_path.clone());
-            let mut hub_guard = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut hub_guard = lock(&self.watches);
             let hub = &mut *hub_guard;
             if hub.watcher.is_none() {
                 let (sink, entries_ref) = (self.on_change.clone(), hub.entries.clone());
                 hub.watcher = Some(
                     RecommendedWatcher::new(
                         move |res: notify::Result<notify::Event>| {
-                            let snap: Vec<_> = entries_ref
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
+                            let snap: Vec<_> = lock(&entries_ref)
                                 .iter()
                                 .map(|(&id, e)| (id, e.clone()))
                                 .collect();
+                            let emit_all = |kind| {
+                                for (id, e) in &snap {
+                                    sink(FileChange {
+                                        watch_id: *id,
+                                        kind,
+                                        path: e.path.clone(),
+                                    });
+                                }
+                            };
                             match res {
                                 Ok(ev) => {
                                     let Some(kind) = map_notify_kind(ev.kind) else {
                                         return;
                                     };
                                     if ev.paths.is_empty() {
-                                        for (id, e) in &snap {
-                                            sink(FileChange {
-                                                watch_id: *id,
-                                                kind,
-                                                path: e.path.clone(),
-                                            });
-                                        }
+                                        emit_all(kind);
                                     } else {
                                         for p in ev.paths {
                                             for (id, e) in &snap {
@@ -481,33 +493,22 @@ impl HostFileService {
                                         }
                                     }
                                 }
-                                Err(_) => {
-                                    for (id, e) in &snap {
-                                        sink(FileChange {
-                                            watch_id: *id,
-                                            kind: FileChangeKind::Rescan,
-                                            path: e.path.clone(),
-                                        });
-                                    }
-                                }
+                                Err(_) => emit_all(FileChangeKind::Rescan),
                             }
                         },
                         Config::default(),
                     )
-                    .map_err(|e| FileError::new("E_IO", format!("start watcher: {e}")))?,
+                    .map_err(|e| ferr("E_IO", format!("start watcher: {e}")))?,
                 );
             }
-            hub.entries
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(
-                    watch_id,
-                    WatchEntry {
-                        path: raw_path.clone(),
-                        canonical: canonical.clone(),
-                        recursive,
-                    },
-                );
+            lock(&hub.entries).insert(
+                watch_id,
+                WatchEntry {
+                    path: raw_path.clone(),
+                    canonical: canonical.clone(),
+                    recursive,
+                },
+            );
             if let Some((wp, rec)) = hub.planner.plan_add(canonical.clone(), raw_path, recursive) {
                 if let Err(e) = hub
                     .watcher
@@ -515,13 +516,10 @@ impl HostFileService {
                     .unwrap()
                     .watch(&wp, recursive_mode(rec))
                 {
-                    let mut entries = hub.entries.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut entries = lock(&hub.entries);
                     entries.remove(&watch_id);
                     hub.planner.rollback_add(&canonical, &entries);
-                    return Err(FileError::new(
-                        "E_IO",
-                        format!("watch {}: {e}", path.display()),
-                    ));
+                    return Err(ferr("E_IO", format!("watch {}: {e}", path.display())));
                 }
             }
             Ok(watch_id)
@@ -550,11 +548,11 @@ impl HostFileService {
                                 path: fallback.clone(),
                             });
                         } else {
-                            for p in ev.paths {
+                            for path in ev.paths {
                                 sink(FileChange {
                                     watch_id,
                                     kind,
-                                    path: p,
+                                    path,
                                 });
                             }
                         }
@@ -567,20 +565,17 @@ impl HostFileService {
                 },
                 Config::default(),
             )
-            .map_err(|e| FileError::new("E_IO", format!("start watcher: {e}")))?;
+            .map_err(|e| ferr("E_IO", format!("start watcher: {e}")))?;
             watcher
                 .watch(path, recursive_mode(recursive))
-                .map_err(|e| FileError::new("E_IO", format!("watch {}: {e}", path.display())))?;
-            self.watches
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(watch_id, watcher);
+                .map_err(|e| ferr("E_IO", format!("watch {}: {e}", path.display())))?;
+            lock(&self.watches).insert(watch_id, watcher);
             Ok(watch_id)
         }
         #[cfg(not(feature = "watch"))]
         {
             let _ = (path, recursive);
-            Err(FileError::new(
+            Err(ferr(
                 "E_UNSUPPORTED",
                 "file watching is not linked in this build",
             ))
@@ -589,17 +584,14 @@ impl HostFileService {
 
     pub fn unwatch(&self, watch_id: u64) {
         #[cfg(all(feature = "watch", target_os = "watchos"))]
-        self.watches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .unwatch(watch_id);
+        lock(&self.watches).unwatch(watch_id);
         #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
         {
             use notify::Watcher;
-            let mut hub_guard = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut hub_guard = lock(&self.watches);
             let hub = &mut *hub_guard;
             let (is_empty, unwatch_path, rewatch) = {
-                let mut entries = hub.entries.lock().unwrap_or_else(|e| e.into_inner());
+                let mut entries = lock(&hub.entries);
                 let removed = entries.remove(&watch_id);
                 let empty = entries.is_empty();
                 let (up, rw) = match removed {
@@ -628,26 +620,17 @@ impl HostFileService {
             any(target_os = "watchos", target_os = "linux", target_os = "android")
         )))]
         {
-            self.watches
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&watch_id);
+            lock(&self.watches).remove(&watch_id);
         }
     }
 
     pub fn unwatch_all(&self) {
         #[cfg(all(feature = "watch", target_os = "watchos"))]
-        self.watches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .unwatch_all();
+        lock(&self.watches).unwatch_all();
         #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
         {
-            let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
-            hub.entries
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clear();
+            let mut hub = lock(&self.watches);
+            lock(&hub.entries).clear();
             hub.planner.applied.clear();
             hub.watcher = None;
         }
@@ -655,10 +638,7 @@ impl HostFileService {
             feature = "watch",
             any(target_os = "watchos", target_os = "linux", target_os = "android")
         )))]
-        self.watches
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        lock(&self.watches).clear();
     }
 
     fn private_root(&self) -> Result<PathBuf, FileError> {

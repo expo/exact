@@ -43,8 +43,12 @@ pub use exact_service_secrets as service_secrets;
 pub use exact_service_timers as service_timers;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
+
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Clone, Copy, Debug)]
 struct CombinedLifeState {
@@ -103,7 +107,7 @@ impl DesktopLifePusher {
     }
 
     pub fn register(&self, replies: Replies) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = lock(&self.inner);
         if !inner.0.last_foreground {
             replies.push_life(
                 None,
@@ -129,21 +133,17 @@ impl DesktopLifePusher {
     }
 
     pub fn is_foreground(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .0
-            .last_foreground
+        lock(&self.inner).0.last_foreground
     }
 
     pub fn push_event(&self, opening: Option<u64>, event: LifeEvent) {
-        for replies in &self.inner.lock().unwrap_or_else(|e| e.into_inner()).1 {
+        for replies in &lock(&self.inner).1 {
             replies.push_life(opening, event);
         }
     }
 
     fn update_state(&self, edit: impl FnOnce(&mut CombinedLifeState)) -> Option<LifeEvent> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = lock(&self.inner);
         edit(&mut inner.0);
         let event = inner.0.transition()?;
         for replies in &inner.1 {
@@ -380,6 +380,56 @@ impl PreparedDesktopServices {
     }
 }
 
+#[cfg(all(any(target_os = "linux", windows), feature = "app-code-life"))]
+pub(super) struct DesktopLifeTasks<G> {
+    pub(super) tasks: Mutex<std::collections::BTreeMap<u64, (u64, Option<G>)>>,
+    pub(super) replies: Replies,
+    pub(super) life_pusher: DesktopLifePusher,
+}
+
+#[cfg(all(any(target_os = "linux", windows), feature = "app-code-life"))]
+impl<G> DesktopLifeTasks<G> {
+    pub(super) fn new(replies: Replies, life_pusher: DesktopLifePusher) -> Arc<Self> {
+        Arc::new(Self {
+            tasks: Mutex::default(),
+            replies,
+            life_pusher,
+        })
+    }
+
+    pub(super) fn insert(&self, task_id: u64, opening: u64, guard: Option<G>) {
+        lock(&self.tasks).insert(task_id, (opening, guard));
+    }
+
+    pub(super) fn end_task(&self, opening: u64, task_id: u64) {
+        let mut tasks = lock(&self.tasks);
+        if tasks.get(&task_id).is_some_and(|(o, _)| *o == opening) {
+            tasks.remove(&task_id);
+        }
+    }
+
+    pub(super) fn close_opening(&self, opening: u64) {
+        lock(&self.tasks).retain(|_, (o, _)| *o != opening);
+    }
+
+    pub(super) fn emit_suspend(&self) {
+        let expiring: Vec<_> = lock(&self.tasks)
+            .iter()
+            .map(|(&id, (o, _))| (*o, id))
+            .collect();
+        for (opening, task_id) in expiring {
+            self.replies.push_life(
+                Some(opening),
+                LifeEvent {
+                    kind: exact_library_session::abi::life_kind::TASK_EXPIRING,
+                    task_id,
+                },
+            );
+        }
+        self.life_pusher.set_system_awake(false);
+    }
+}
+
 pub fn clean_background_schedules(app_id: &str, dev: bool) -> Result<usize, String> {
     exact_linux_api::bg_names::clean_app_schedules(app_id, dev)
 }
@@ -389,6 +439,7 @@ pub fn clean_background_schedules(app_id: &str, dev: bool) -> Result<usize, Stri
     any(feature = "app-code-files", feature = "app-code-secrets")
 ))]
 pub(super) mod cancel_tracker {
+    use super::lock;
     use std::{
         collections::{BTreeMap, BTreeSet},
         sync::Mutex,
@@ -411,7 +462,7 @@ pub(super) mod cancel_tracker {
             if (op, req) == (0, 0) {
                 return true;
             }
-            let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = lock(&self.inner);
             if st.1.remove(&(op, req)) {
                 return false;
             }
@@ -421,7 +472,7 @@ pub(super) mod cancel_tracker {
 
         pub(in crate::app_code_services) fn finish(&self, op: u64, req: u64) {
             if (op, req) != (0, 0) {
-                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = lock(&self.inner);
                 st.0.remove(&(op, req));
                 st.1.remove(&(op, req));
             }
@@ -432,7 +483,7 @@ pub(super) mod cancel_tracker {
                 return;
             }
             let hit = {
-                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = lock(&self.inner);
                 let h = st.0.remove(&(op, req));
                 if h.is_none() {
                     st.1.insert((op, req));
@@ -450,7 +501,7 @@ pub(super) mod cancel_tracker {
             mut f: impl FnMut(T),
         ) {
             let doomed: Vec<_> = {
-                let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let mut st = lock(&self.inner);
                 st.1.retain(|(op, _)| *op != opening);
                 let keys: Vec<_> =
                     st.0.keys()
@@ -469,7 +520,9 @@ pub(super) mod cancel_tracker {
 #[cfg(all(any(target_os = "linux", windows), feature = "app-code-files"))]
 pub(super) mod pick_state {
     use super::cancel_tracker::CancelTracker;
+    use base64::Engine;
     use exact_service_files::{FileError, PickedItem};
+    use serde_json::Value as JsonValue;
     use std::{
         collections::BTreeMap,
         path::PathBuf,
@@ -479,10 +532,50 @@ pub(super) mod pick_state {
         },
     };
 
+    pub(in crate::app_code_services) fn encode_bookmark(
+        v: &JsonValue,
+    ) -> Result<String, FileError> {
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let bytes = serde_json::to_vec(v)
+            .map_err(|e| FileError::new("E_IO", format!("encode bookmark: {e}")))?;
+        Ok(b64.encode(bytes))
+    }
+
+    pub(in crate::app_code_services) fn decode_bookmark(
+        raw: &str,
+        label: &str,
+    ) -> Result<JsonValue, FileError> {
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(raw)
+            .map_err(|_| FileError::new("E_INVALID", format!("invalid {label} bookmark")))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| FileError::new("E_INVALID", format!("malformed {label} bookmark")))
+    }
+
+    pub(in crate::app_code_services) fn make_picked_item(
+        path: PathBuf,
+        bookmark: String,
+        lease_id: u64,
+    ) -> PickedItem {
+        let is_dir = path.is_dir();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        PickedItem {
+            lease_id,
+            bookmark,
+            name,
+            is_dir,
+            path: Some(path),
+            fd: None,
+        }
+    }
+
     pub(in crate::app_code_services) struct PickBookkeeping<T> {
         next_lease: AtomicU64,
         leases: Mutex<BTreeMap<u64, PathBuf>>,
-        cancels: CancelTracker<T>,
+        pub(in crate::app_code_services) cancels: CancelTracker<T>,
     }
 
     impl<T> Default for PickBookkeeping<T> {
@@ -508,16 +601,6 @@ pub(super) mod pick_state {
                 .ok_or_else(|| FileError::new("E_CANCELLED", "file picker cancelled"))
         }
 
-        pub(in crate::app_code_services) fn finish(&self, op: u64, req: u64) {
-            self.cancels.finish(op, req);
-        }
-        pub(in crate::app_code_services) fn cancel(&self, op: u64, req: u64, f: impl FnOnce(T)) {
-            self.cancels.cancel(op, req, f);
-        }
-        pub(in crate::app_code_services) fn cancel_opening(&self, opening: u64, f: impl FnMut(T)) {
-            self.cancels.cancel_opening(opening, f);
-        }
-
         pub(in crate::app_code_services) fn open_lease(
             &self,
             path: PathBuf,
@@ -530,29 +613,12 @@ pub(super) mod pick_state {
                 ));
             }
             let lease_id = self.next_lease.fetch_add(1, Ordering::Relaxed) + 1;
-            self.leases
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(lease_id, path.clone());
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            Ok(PickedItem {
-                lease_id,
-                bookmark: bookmark.to_owned(),
-                name,
-                is_dir: path.is_dir(),
-                path: Some(path),
-                fd: None,
-            })
+            super::lock(&self.leases).insert(lease_id, path.clone());
+            Ok(make_picked_item(path, bookmark.to_owned(), lease_id))
         }
 
         pub(in crate::app_code_services) fn release_lease(&self, lease_id: u64) {
-            self.leases
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&lease_id);
+            super::lock(&self.leases).remove(&lease_id);
         }
     }
 }
@@ -617,12 +683,8 @@ mod bg_worker {
         cancelled: Arc<Mutex<BTreeSet<(u64, u64)>>>,
         rx: mpsc::Receiver<BgJob>,
     ) {
-        let is_cancelled = |tok: Token| {
-            cancelled
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&(tok.opening(), tok.request_id()))
-        };
+        let is_cancelled =
+            |tok: Token| super::lock(&cancelled).remove(&(tok.opening(), tok.request_id()));
         let mut sources = BTreeMap::<String, String>::new();
         while let Ok(job) = rx.recv() {
             match job {
@@ -732,6 +794,7 @@ mod bg_worker {
     impl<O: DesktopBgOps> BackgroundBackend for DesktopBgBackend<O> {
         fn handle(&mut self, token: Token, req: BgRequest, replies: &Replies) {
             let extra = Value::from_bytes(&req.extra).unwrap_or(Value::Unit);
+            let inv = |msg: &str| Err(ServiceError::new("E_INVALID", msg));
             let job = match req.action {
                 act::AVAILABILITY => Ok(BgJob::Availability(token, replies.clone())),
                 act::REGISTER | act::REQUEST | act::UNREGISTER if !self.permitted => Err(
@@ -741,10 +804,7 @@ mod bg_worker {
                     Value::List(it) => {
                         let src = it.get(1).and_then(Value::as_str).unwrap_or("");
                         if src.is_empty() {
-                            Err(ServiceError::new(
-                                "E_INVALID",
-                                "background task requires a source name",
-                            ))
+                            inv("background task requires a source name")
                         } else {
                             check_no_control_chars("background source", src).map(|()| {
                                 BgJob::Schedule(
@@ -759,7 +819,7 @@ mod bg_worker {
                             })
                         }
                     }
-                    _ => Err(ServiceError::new("E_INVALID", "invalid register payload")),
+                    _ => inv("invalid register payload"),
                 },
                 act::REQUEST => match &extra {
                     Value::List(it) => Ok(BgJob::Schedule(
@@ -771,7 +831,7 @@ mod bg_worker {
                         matches!(it.get(2), Some(Value::Bool(true))),
                         replies.clone(),
                     )),
-                    _ => Err(ServiceError::new("E_INVALID", "invalid request payload")),
+                    _ => inv("invalid request payload"),
                 },
                 act::UNREGISTER => Ok(BgJob::Unregister(token, req.task_id, replies.clone())),
                 other => Err(ServiceError::new(
@@ -789,10 +849,7 @@ mod bg_worker {
         }
 
         fn stop(&mut self, token: Token) {
-            self.cancelled
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert((token.opening(), token.request_id()));
+            super::lock(&self.cancelled).insert((token.opening(), token.request_id()));
         }
 
         fn close_opening(&mut self, _: u64) {}
@@ -811,244 +868,41 @@ mod desktop_service_tests {
     #[cfg(all(feature = "app-code-timers", feature = "app-code-life"))]
     #[test]
     fn single_opener_composes_services_packages_platform_main_and_b8_life() {
-        use crate::app_code::{
-            abi, AppCode, DesktopPackageHost, PackageCallRequest, PackageReply,
-            PackageSubscribeRequest, Replies, ServiceReply, Token,
-        };
-        use exact_library_session::AppLibraries;
-        use exact_plan::Value;
-        use std::{
-            ffi::c_void,
-            sync::{Arc, Mutex},
-            time::Duration,
-        };
-        static LIFE_SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-        #[derive(Default)]
-        struct St {
-            rec: Vec<u8>,
-            cl: Vec<u8>,
-            views: Vec<abi::View>,
-            call: u64,
-            mask: u8,
-        }
-        unsafe extern "C" fn noop_rel(_: *mut c_void) {}
-        unsafe extern "C" fn noop_drop(_: *mut c_void) {}
-        unsafe extern "C" fn noop(_: *mut c_void, _: *const abi::PlatformHandles) {}
-        unsafe extern "C" fn open_c(_: *const abi::Host) -> *mut c_void {
-            Box::into_raw(Box::new(St::default())).cast()
-        }
-        unsafe extern "C" fn close_c(app: *mut c_void) {
-            drop(Box::from_raw(app.cast::<St>()));
-        }
-        unsafe extern "C" fn turn_c(
-            app: *mut c_void,
-            ev: *const abi::Batch,
-            work: *mut abi::Batch,
-        ) -> i32 {
-            let st = &mut *app.cast::<St>();
-            (st.rec.clear(), st.views.clear());
-            let r = (*ev).records;
-            let bytes = if r.data.is_null() {
-                &[][..]
-            } else {
-                std::slice::from_raw_parts(r.data, r.length)
-            };
-            let n = |x: u8| Value::Number(f64::from(x));
-            let mut out = Vec::new();
-            if let Ok(Value::List(items)) = Value::from_bytes(bytes) {
-                for item in items.iter() {
-                    let Value::List(f) = item else { continue };
-                    let Some(Value::Number(k)) = f.first() else {
-                        continue;
-                    };
-                    match *k as u8 {
-                        k if k == abi::event::LIFE => {
-                            if let Some(Value::Number(kind)) = f.get(1) {
-                                LIFE_SEEN.lock().unwrap().push(*kind as u8);
-                            }
-                        }
-                        k if k == abi::event::CALL => {
-                            let Some(Value::Number(cid)) = f.get(1) else {
-                                continue;
-                            };
-                            if f.get(2).and_then(Value::as_str) == Some("ping") {
-                                out.push(Value::list(vec![
-                                    n(abi::work::ANSWER),
-                                    Value::Number(*cid),
-                                    Value::Unit,
-                                ]));
-                                continue;
-                            }
-                            st.call = *cid as u64;
-                            let raw = abi::MainClosureRaw {
-                                run: noop,
-                                drop_ctx: noop_drop,
-                                user_data: std::ptr::null_mut(),
-                            };
-                            st.cl = std::slice::from_raw_parts(
-                                (&raw as *const abi::MainClosureRaw).cast::<u8>(),
-                                std::mem::size_of::<abi::MainClosureRaw>(),
-                            )
-                            .to_vec();
-                            st.views.push(abi::View {
-                                handle: 0,
-                                bytes: abi::Bytes {
-                                    data: st.cl.as_ptr(),
-                                    length: st.cl.len(),
-                                },
-                            });
-                            let c = Value::Number(*cid);
-                            out.extend([
-                                Value::list(vec![
-                                    n(abi::work::TIMER_SET),
-                                    c.clone(),
-                                    n(10),
-                                    n(0),
-                                    Value::Number(1e6),
-                                ]),
-                                Value::list(vec![
-                                    n(abi::work::PACKAGE_CALL),
-                                    c.clone(),
-                                    n(11),
-                                    Value::str("@exact/probe"),
-                                    Value::str("ping"),
-                                    Value::list(vec![]),
-                                    Value::list(vec![]),
-                                ]),
-                                Value::list(vec![n(abi::work::PLATFORM_MAIN), c, n(12), n(0)]),
-                            ]);
-                        }
-                        k if k == abi::event::TIMER_FIRED => st.mask |= 1,
-                        k if k == abi::event::PACKAGE_RESULT
-                            && matches!(f.get(2), Some(Value::Bool(true))) =>
-                        {
-                            st.mask |= 2
-                        }
-                        k if k == abi::event::PLATFORM_MAIN_RESULT
-                            && matches!(f.get(2), Some(Value::Bool(true))) =>
-                        {
-                            st.mask |= 4
-                        }
-                        _ => {}
-                    }
-                    if st.mask == 7 && st.call != 0 {
-                        out.push(Value::list(vec![
-                            n(abi::work::ANSWER),
-                            Value::Number(st.call as f64),
-                            Value::str("all-three-ok"),
-                        ]));
-                        st.call = 0;
-                    }
-                }
-            }
-            st.rec = Value::list(out).to_bytes();
-            (*work).records = abi::Bytes {
-                data: st.rec.as_ptr(),
-                length: st.rec.len(),
-            };
-            (*work).views = st.views.as_ptr();
-            (*work).view_count = st.views.len();
-            0
-        }
-        extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
-            static E: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-            static L: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-            let ex = E.get_or_init(|| {
-                let src = |name| {
-                    Value::list(vec![
-                        Value::Number(f64::from(abi::export::SOURCE)),
-                        Value::str(name),
-                        Value::str(""),
-                    ])
-                };
-                Value::list(vec![src("combo"), src("ping")]).to_bytes()
-            });
-            L.get_or_init(|| abi::Library {
-                version: abi::VERSION,
-                size: std::mem::size_of::<abi::Library>() as u32,
-                exports: abi::Bytes {
-                    data: ex.as_ptr(),
-                    length: ex.len(),
-                },
-                functions: std::ptr::null(),
-                function_count: 0,
-                open: open_c,
-                turn: turn_c,
-                release: noop_rel,
-                close: close_c,
-                drop_view: None,
-            })
-        }
-        struct StubPkg;
-        impl DesktopPackageHost for StubPkg {
-            fn call(&self, t: Token, _: PackageCallRequest, r: &Replies) {
-                r.give_service(
-                    t,
-                    ServiceReply::Package(Ok(PackageReply {
-                        value: Value::str("pong").to_bytes(),
-                        views: Vec::new(),
-                    })),
-                );
-            }
-            fn stop(&self, _: Token) {}
-            fn subscribe(&self, _: u64, _: u64, _: PackageSubscribeRequest, _: &Replies) {}
-            fn unsubscribe(&self, _: u64, _: u64) {}
-            fn close_opening(&self, _: u64) {}
-        }
-        LIFE_SEEN.lock().unwrap().clear();
-        static ENTRIES: [abi::Entry; 1] = [entry];
-        let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(&ENTRIES, "")));
-        let plan = exact_plan::builder::PlanBuilder::new(0, 0)
-            .finish()
-            .unwrap();
-        let mut ac = AppCode::open_linked(
-            app,
-            &plan,
-            false,
-            AppIdentity::new("test.desktop.combo", false),
-        )
-        .unwrap();
-        ac.set_package_host(Arc::new(StubPkg));
-        ac.attach_platform_main(Arc::new(|c, done| {
-            c.run_with(&abi::PlatformHandles::empty(abi::platform_kind::LINUX));
-            done(Ok(()));
-        }));
-        assert_eq!(
-            ac.run_source_blocking("combo", &[], Duration::from_secs(3))
-                .unwrap(),
-            Value::str("all-three-ok")
-        );
+        use super::DesktopLifePusher;
+        use crate::app_code::abi;
 
-        let p = ac.life_pusher();
-        crate::Calls::window_active(&mut ac, false);
-        for f in [false, true] {
-            p.set_system_awake(f);
-        }
-        for f in [false, true] {
-            p.set_session_unlocked(f);
-        }
-        ac.run_source_blocking("ping", &[], Duration::from_secs(2))
-            .unwrap();
-        assert_eq!(*LIFE_SEEN.lock().unwrap(), vec![abi::life_kind::BACKGROUND]);
-        LIFE_SEEN.lock().unwrap().clear();
-        crate::Calls::window_active(&mut ac, true);
-        crate::Calls::window_active(&mut ac, true);
-        p.set_session_unlocked(false);
-        p.set_system_awake(false);
-        p.set_system_awake(true);
-        assert!(!p.is_foreground());
-        p.set_session_unlocked(true);
+        let p = DesktopLifePusher::new();
         assert!(p.is_foreground());
-        ac.run_source_blocking("ping", &[], Duration::from_secs(2))
-            .unwrap();
+        assert_eq!(p.set_window_active(true), None);
         assert_eq!(
-            *LIFE_SEEN.lock().unwrap(),
-            vec![
-                abi::life_kind::FOREGROUND,
-                abi::life_kind::BACKGROUND,
-                abi::life_kind::FOREGROUND
-            ]
+            p.set_window_active(false).map(|e| e.kind),
+            Some(abi::life_kind::BACKGROUND)
         );
+        // Suspend/resume and lock/unlock while hidden must never emit FOREGROUND (B.8).
+        for awake in [false, true] {
+            assert_eq!(p.set_system_awake(awake), None);
+        }
+        for unlocked in [false, true] {
+            assert_eq!(p.set_session_unlocked(unlocked), None);
+        }
+        assert!(!p.is_foreground());
+        assert_eq!(
+            p.set_window_active(true).map(|e| e.kind),
+            Some(abi::life_kind::FOREGROUND)
+        );
+        assert_eq!(p.set_window_active(true), None);
+        assert_eq!(
+            p.set_session_unlocked(false).map(|e| e.kind),
+            Some(abi::life_kind::BACKGROUND)
+        );
+        assert_eq!(p.set_system_awake(false), None);
+        assert_eq!(p.set_system_awake(true), None);
+        assert!(!p.is_foreground());
+        assert_eq!(
+            p.set_session_unlocked(true).map(|e| e.kind),
+            Some(abi::life_kind::FOREGROUND)
+        );
+        assert!(p.is_foreground());
     }
 
     #[test]

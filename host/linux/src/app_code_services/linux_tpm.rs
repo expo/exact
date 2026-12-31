@@ -1,25 +1,19 @@
 //! Linux TPM 2.0 hardware-key backend via `tss2` (`libtss2-tctildr.so.0`) (LLP 1279 step 5d).
 
-use super::crypto_util::{
-    decode_tpm_key_file, ecies_decrypt_with_ecdh, encode_tpm_key_file, hashed_file_path,
-    parse_uncompressed_p256, remove_file_if_exists, write_file_atomic,
-};
+use super::crypto_util::hashed_file_path;
 use super::linux_dbus::{load_sym, open_so};
 use super::tpm2_wire::{
-    check_tpm2_response, create_child_p256, create_primary, ecdh_zgen,
-    extract_p256_public_from_tpm2b, flush_context, load_child, sign_sha256, Tpm2Transport,
+    check_tpm2_response, create_child_p256, create_primary, flush_context, load_child, Tpm2Host,
+    Tpm2KeyStore, Tpm2Transport,
 };
-use exact_service_secrets::native::{
-    HardwareKeyStore, KeyInfo, KeyOptions, SecretError, UnlockPolicy,
-};
-use sha2::{Digest, Sha256};
+use exact_service_secrets::native::{KeyOptions, SecretError, UnlockPolicy};
 use std::{
     ffi::{c_char, c_void, CString},
-    fs::{self, OpenOptions},
+    fs::OpenOptions,
     io::ErrorKind,
     path::{Path, PathBuf},
     ptr,
-    sync::{Mutex, OnceLock},
+    sync::OnceLock,
 };
 
 #[repr(C)]
@@ -154,20 +148,16 @@ impl Drop for TctiConn {
     }
 }
 
-/// Per-session Linux TPM 2.0 hardware-key store (P12).
-pub struct LinuxTpmKeyStore {
+pub struct LinuxTpmHost {
     app_id: String,
     key_dir: PathBuf,
-    lock: Mutex<()>,
 }
 
-impl LinuxTpmKeyStore {
-    pub fn new(app_id: String, key_dir: PathBuf) -> Self {
-        Self {
-            app_id,
-            key_dir,
-            lock: Mutex::new(()),
-        }
+impl Tpm2Host for LinuxTpmHost {
+    fn probe(&self) -> Result<(), SecretError> {
+        probe_tpm()
+            .map(|_| ())
+            .map_err(|w| SecretError::new("E_UNSUPPORTED", w))
     }
 
     fn key_path(&self, name: &str) -> PathBuf {
@@ -178,18 +168,7 @@ impl LinuxTpmKeyStore {
         )
     }
 
-    fn read_key_pair(&self, name: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, SecretError> {
-        match fs::read(self.key_path(name)) {
-            Ok(bytes) => decode_tpm_key_file(&bytes).map(|(_, pr, pu)| Some((pr, pu))),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(SecretError::new(
-                "E_IO",
-                format!("read TPM key `{name}`: {e}"),
-            )),
-        }
-    }
-
-    fn check_unlock(&self, o: &KeyOptions) -> Result<(), SecretError> {
+    fn check_policy(&self, _: UnlockPolicy, o: &KeyOptions) -> Result<(), SecretError> {
         if o.unlock != UnlockPolicy::None {
             return Err(SecretError::new(
                 "E_UNSUPPORTED",
@@ -199,18 +178,23 @@ impl LinuxTpmKeyStore {
         Ok(())
     }
 
-    fn with_loaded_key<T>(
-        &self,
-        name: &str,
-        f: impl FnOnce(&TctiConn, u32) -> Result<T, SecretError>,
-    ) -> Result<T, SecretError> {
-        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+    fn create_child(&self) -> Result<(Vec<u8>, Vec<u8>), SecretError> {
         let conn = TctiConn::open()?;
-        let (priv_b, pub_b) = self
-            .read_key_pair(name)?
-            .ok_or_else(|| SecretError::new("E_NOT_FOUND", format!("key `{name}` not found")))?;
         let primary = create_primary(&conn)?;
-        let res = load_child(&conn, primary, &priv_b, &pub_b).and_then(|kh| {
+        let res = create_child_p256(&conn, primary);
+        flush_context(&conn, primary);
+        res
+    }
+
+    fn with_loaded<T>(
+        &self,
+        priv_b: &[u8],
+        pub_b: &[u8],
+        f: impl FnOnce(&dyn Tpm2Transport, u32) -> Result<T, SecretError>,
+    ) -> Result<T, SecretError> {
+        let conn = TctiConn::open()?;
+        let primary = create_primary(&conn)?;
+        let res = load_child(&conn, primary, priv_b, pub_b).and_then(|kh| {
             let r = f(&conn, kh);
             flush_context(&conn, kh);
             r
@@ -220,61 +204,11 @@ impl LinuxTpmKeyStore {
     }
 }
 
-impl HardwareKeyStore for LinuxTpmKeyStore {
-    fn make(&self, name: &str, o: &KeyOptions) -> Result<KeyInfo, SecretError> {
-        self.check_unlock(o)?;
-        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = TctiConn::open()?;
-        let primary = create_primary(&conn)?;
-        let created = create_child_p256(&conn, primary);
-        flush_context(&conn, primary);
-        let (priv_b, pub_b) = created?;
-        let public_key = extract_p256_public_from_tpm2b(&pub_b)?;
-        write_file_atomic(
-            &self.key_path(name),
-            &encode_tpm_key_file(UnlockPolicy::None, &priv_b, &pub_b),
-        )
-        .map_err(|e| SecretError::new("E_IO", format!("cannot save TPM wrapped key: {e}")))?;
-        Ok(KeyInfo {
-            public_key,
-            hardware_backed: true,
-            strong_box: true,
-        })
-    }
+/// Per-session Linux TPM 2.0 hardware-key store (P12).
+pub type LinuxTpmKeyStore = Tpm2KeyStore<LinuxTpmHost>;
 
-    fn public_key(&self, name: &str, _: &KeyOptions) -> Result<Option<KeyInfo>, SecretError> {
-        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        probe_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
-        let Some((_, pub_b)) = self.read_key_pair(name)? else {
-            return Ok(None);
-        };
-        Ok(Some(KeyInfo {
-            public_key: extract_p256_public_from_tpm2b(&pub_b)?,
-            hardware_backed: true,
-            strong_box: true,
-        }))
-    }
-
-    fn sign(&self, name: &str, data: &[u8], o: &KeyOptions) -> Result<Vec<u8>, SecretError> {
-        self.check_unlock(o)?;
-        let digest: [u8; 32] = Sha256::digest(data).into();
-        self.with_loaded_key(name, |conn, key| sign_sha256(conn, key, &digest))
-    }
-
-    fn decrypt(&self, name: &str, ct: &[u8], o: &KeyOptions) -> Result<Vec<u8>, SecretError> {
-        self.check_unlock(o)?;
-        ecies_decrypt_with_ecdh(ct, |eph_pub| self.agree(name, eph_pub, o))
-    }
-
-    fn agree(&self, name: &str, peer: &[u8], o: &KeyOptions) -> Result<Vec<u8>, SecretError> {
-        self.check_unlock(o)?;
-        let (x, y) = parse_uncompressed_p256(peer)?;
-        self.with_loaded_key(name, |conn, key| ecdh_zgen(conn, key, x, y))
-    }
-
-    fn delete(&self, name: &str, _: &KeyOptions) -> Result<(), SecretError> {
-        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        probe_tpm().map_err(|w| SecretError::new("E_UNSUPPORTED", w))?;
-        remove_file_if_exists(&self.key_path(name), &format!("delete TPM key `{name}`"))
+impl LinuxTpmKeyStore {
+    pub fn new(app_id: String, key_dir: PathBuf) -> Self {
+        Self::from_host(LinuxTpmHost { app_id, key_dir })
     }
 }

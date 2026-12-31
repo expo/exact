@@ -123,23 +123,27 @@ pub fn encode_tpm_key_file(unlock: UnlockPolicy, priv_blob: &[u8], pub_blob: &[u
 }
 
 pub fn decode_tpm_key_file(bytes: &[u8]) -> Result<(UnlockPolicy, Vec<u8>, Vec<u8>), SecretError> {
+    fn serr(code: &'static str, msg: impl Into<String>) -> SecretError {
+        SecretError::new(code, msg)
+    }
+
     let rest = bytes
         .strip_prefix(TPM_KEY_FILE_MAGIC)
-        .ok_or_else(|| SecretError::new("E_IO", "invalid TPM key file magic"))?;
+        .ok_or_else(|| serr("E_IO", "invalid TPM key file magic"))?;
     if rest.len() < 5 {
-        return Err(SecretError::new("E_IO", "truncated TPM key file"));
+        return Err(serr("E_IO", "truncated TPM key file"));
     }
     let policy = UnlockPolicy::from_code(rest[0])
-        .ok_or_else(|| SecretError::new("E_IO", format!("unknown TPM key policy {}", rest[0])))?;
+        .ok_or_else(|| serr("E_IO", format!("unknown TPM key policy {}", rest[0])))?;
     let priv_len = u32::from_le_bytes(rest[1..5].try_into().unwrap()) as usize;
     let after = &rest[5..];
     if after.len() < priv_len + 4 {
-        return Err(SecretError::new("E_IO", "truncated TPM private key blob"));
+        return Err(serr("E_IO", "truncated TPM private key blob"));
     }
     let (priv_blob, pub_hdr) = after.split_at(priv_len);
     let pub_len = u32::from_le_bytes(pub_hdr[..4].try_into().unwrap()) as usize;
     if pub_hdr.len() - 4 != pub_len {
-        return Err(SecretError::new("E_IO", "truncated TPM public key blob"));
+        return Err(serr("E_IO", "truncated TPM public key blob"));
     }
     Ok((policy, priv_blob.to_vec(), pub_hdr[4..].to_vec()))
 }
@@ -251,17 +255,24 @@ mod tests {
                 .unwrap(),
             (UnlockPolicy::UserPresence, raw.to_vec())
         );
-        assert_eq!(
-            stricter_unlock_policy(UnlockPolicy::UserPresence, UnlockPolicy::None),
-            UnlockPolicy::UserPresence
-        );
-        assert_eq!(
-            stricter_unlock_policy(UnlockPolicy::None, UnlockPolicy::BiometryAny),
-            UnlockPolicy::BiometryAny
-        );
-        assert_eq!(
-            stricter_unlock_policy(UnlockPolicy::UserPresence, UnlockPolicy::BiometryCurrentSet),
-            UnlockPolicy::BiometryCurrentSet
-        );
+        for (a, b, want) in [
+            (
+                UnlockPolicy::UserPresence,
+                UnlockPolicy::None,
+                UnlockPolicy::UserPresence,
+            ),
+            (
+                UnlockPolicy::None,
+                UnlockPolicy::BiometryAny,
+                UnlockPolicy::BiometryAny,
+            ),
+            (
+                UnlockPolicy::UserPresence,
+                UnlockPolicy::BiometryCurrentSet,
+                UnlockPolicy::BiometryCurrentSet,
+            ),
+        ] {
+            assert_eq!(stricter_unlock_policy(a, b), want);
+        }
     }
 }

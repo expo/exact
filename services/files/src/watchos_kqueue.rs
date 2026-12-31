@@ -1,6 +1,6 @@
 //! Native Darwin `kqueue` (`EVFILT_VNODE`) file watcher for watchOS (LLP 1279 step 5d, P12).
 
-use crate::{FileChange, FileChangeKind, FileError};
+use crate::{lock, FileChange, FileChangeKind, FileError};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::CString,
@@ -47,12 +47,16 @@ fn kevent_one(kq: RawFd, ident: usize, filter: i16, flags: u16, fflags: u32) {
     unsafe { libc::kevent(kq, &ev, 1, ptr::null_mut(), 0, ptr::null()) };
 }
 
+fn kerr(code: &'static str, msg: impl Into<String>) -> FileError {
+    FileError::new(code, msg)
+}
+
 fn open_evtonly(path: &Path) -> Result<RawFd, FileError> {
     let cpath = CString::new(path.as_os_str().as_bytes())
-        .map_err(|_| FileError::new("E_INVALID", "watch path contains NUL"))?;
+        .map_err(|_| kerr("E_INVALID", "watch path contains NUL"))?;
     let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_EVTONLY | libc::O_CLOEXEC) };
     if fd < 0 {
-        return Err(FileError::new(
+        return Err(kerr(
             "E_IO",
             format!(
                 "watch {}: {}",
@@ -108,7 +112,7 @@ impl WatchosKqueueHub {
         }
         let kq = unsafe { libc::kqueue() };
         if kq < 0 {
-            return Err(FileError::new(
+            return Err(kerr(
                 "E_IO",
                 format!("kqueue failed: {}", std::io::Error::last_os_error()),
             ));
@@ -124,7 +128,7 @@ impl WatchosKqueueHub {
             libc::EV_ADD | libc::EV_CLEAR,
             0,
         );
-        self.shared.lock().unwrap_or_else(|e| e.into_inner()).closed = false;
+        lock(&self.shared).closed = false;
         let (shared, sink) = (self.shared.clone(), self.sink.clone());
         match spawn(Box::new(move || run_loop(kq, shared, sink))) {
             Ok(handle) => {
@@ -134,10 +138,7 @@ impl WatchosKqueueHub {
             }
             Err(e) => {
                 unsafe { libc::close(kq) };
-                Err(FileError::new(
-                    "E_IO",
-                    format!("spawn watchos file watcher: {e}"),
-                ))
+                Err(kerr("E_IO", format!("spawn watchos file watcher: {e}")))
             }
         }
     }
@@ -166,7 +167,7 @@ impl WatchosKqueueHub {
             }
         }
         {
-            let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = lock(&self.shared);
             let (mut id_fds, mut id_paths) = (Vec::with_capacity(fds.len()), BTreeSet::new());
             for (fd, p, is_root) in &fds {
                 g.by_fd.insert(
@@ -193,7 +194,7 @@ impl WatchosKqueueHub {
     #[cfg_attr(not(target_os = "watchos"), allow(dead_code))]
     pub(crate) fn unwatch(&mut self, watch_id: u64) {
         let (fds, empty) = {
-            let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = lock(&self.shared);
             g.paths_by_watch.remove(&watch_id);
             let fds = g.by_watch.remove(&watch_id).unwrap_or_default();
             for fd in &fds {
@@ -211,7 +212,7 @@ impl WatchosKqueueHub {
 
     pub(crate) fn unwatch_all(&mut self) {
         let fds: Vec<RawFd> = {
-            let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = lock(&self.shared);
             g.by_watch.clear();
             g.paths_by_watch.clear();
             std::mem::take(&mut g.by_fd).into_keys().collect()
@@ -226,7 +227,7 @@ impl WatchosKqueueHub {
         if self.kq < 0 {
             return;
         }
-        self.shared.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        lock(&self.shared).closed = true;
         kevent_one(
             self.kq,
             WAKE_IDENT,
@@ -268,7 +269,7 @@ fn watch_new_subdirs(
     let mut found = Vec::new();
     collect_subdirs(dir, &mut found);
     let missing: Vec<PathBuf> = {
-        let g = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let g = lock(shared);
         let Some(known) = (!g.closed)
             .then(|| g.paths_by_watch.get(&watch_id))
             .flatten()
@@ -280,7 +281,7 @@ fn watch_new_subdirs(
     for sub in missing {
         let Ok(fd) = open_evtonly(&sub) else { continue };
         let inserted = {
-            let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = lock(shared);
             !g.closed
                 && g.by_watch.contains_key(&watch_id)
                 && g.paths_by_watch
@@ -323,7 +324,7 @@ fn run_loop(kq: RawFd, shared: Arc<Mutex<Shared>>, sink: Arc<dyn Fn(FileChange) 
         data: 0,
         udata: ptr::null_mut(),
     }; 16];
-    while !shared.lock().unwrap_or_else(|e| e.into_inner()).closed {
+    while !lock(&shared).closed {
         let n = unsafe {
             libc::kevent(
                 kq,
@@ -340,12 +341,12 @@ fn run_loop(kq: RawFd, shared: Arc<Mutex<Shared>>, sink: Arc<dyn Fn(FileChange) 
             }
             break;
         }
-        if shared.lock().unwrap_or_else(|e| e.into_inner()).closed {
+        if lock(&shared).closed {
             break;
         }
         let (mut batch, mut rescans, mut closed_fds) = (Vec::new(), Vec::new(), Vec::new());
         {
-            let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let mut g = lock(&shared);
             for ev in &events[..n as usize] {
                 if ev.filter != libc::EVFILT_VNODE {
                     continue;
