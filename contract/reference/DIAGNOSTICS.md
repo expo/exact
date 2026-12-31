@@ -1186,6 +1186,24 @@ component Bad:
 6:3 [syntax-no-two-way-binding] `in-out` two-way bindings violate single-owner state: declare `in` prop plus an `event` callback instead
 ```
 
+### `syntax-outlet-content`
+
+```contract
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet padding=20
+component Home:
+  view:
+    text "Home"
+```
+
+```text
+6:14 [syntax-outlet-content] Move `padding` to the box around `outlet`.
+```
+
 ### `syntax-outlet-key`
 
 ```contract
@@ -6647,7 +6665,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     scroll-edge = primary
@@ -6683,7 +6701,7 @@ component App:
   state shown = true
   view:
     column:
-      outlet(nav)
+      outlet
       row(role="tablist", display=(shown ? "flex" : "none")):
         text("Tabs")
 component P:
@@ -6704,7 +6722,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   state hide = false
   chrome:
@@ -6725,7 +6743,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     tab-bar = false
@@ -13063,7 +13081,7 @@ failed to set deterministic preview clock: …
 Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
 Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
-preview option `now` must be a finite epoch millisecond number
+preview option `now` must be Unix milliseconds in years 1 through 9999
 preview option `reduced-motion` must be a boolean (`true` or `false`)
 preview option `scheme` must be `"light"` or `"dark"`
 preview option `text-scale` must be a finite positive number

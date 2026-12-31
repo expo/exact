@@ -691,7 +691,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
                     crate::native::Navigation::extract(node, row, site, &sites.plan).ok()?;
                 let held = nav.nodes.get(&node)?;
                 update.props.keep_disabled(held);
-                if update.route.is_some() || update.props != *held {
+                if update.route.is_some() || update.props != **held {
                     return None;
                 }
             }

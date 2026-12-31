@@ -252,16 +252,11 @@ impl Motion {
         let mut effects = HashMap::with_capacity(self.effects.len());
         let mut nodes = HashMap::with_capacity(self.nodes.len());
         let mut rest = host.snapshot.roots().to_vec();
-        let closed = |id| {
-            let meta = host.companion.node(id);
-            let dialog = meta.filter(|m| m.semantic_tag.as_deref() == Some("dialog"));
-            dialog.is_some_and(|m| {
-                (m.id.as_ref()).is_none_or(|id| !host.companion.open_modals.contains(id))
-            })
-        };
         while let Some(item) = rest.pop().and_then(|id| host.snapshot.item(id)) {
             // As in CSS, motion starts afresh when a hidden box or a closed dialog is shown.
-            if host.snapshot.display_none(item.node.node) || closed(item.node.node) {
+            if host.snapshot.display_none(item.node.node)
+                || host.companion.closed_dialog(item.node.node)
+            {
                 continue;
             }
             rest.extend(&item.children);

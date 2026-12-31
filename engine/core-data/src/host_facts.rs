@@ -214,6 +214,8 @@ pub struct HostFacts {
     /// The virtual MIDI ports of an authored test whose app declares the device.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     pub midi: Option<Box<MidiPorts>>,
+    #[cfg(exact_preview_clock)]
+    pub preview_now: Option<f64>,
     pub epoch_at_zero: f64,
     pub utc_offset: f64,
     pub locale: String,
@@ -259,6 +261,8 @@ impl Default for HostFacts {
             transport: None,
             #[cfg(not(any(exact_core_product, exact_core_no_std)))]
             midi: None,
+            #[cfg(exact_preview_clock)]
+            preview_now: None,
             epoch_at_zero: 0.0,
             utc_offset: 0.0,
             locale: "en-US".into(),
