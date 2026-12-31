@@ -264,7 +264,11 @@ fn app_code_alone_uses_queries_worker_without_javascript_and_mixed_uses_ibex_car
     assert!(sources.iter().any(|p| p.ends_with("AppWorker.swift")));
     assert!(sources.iter().any(|p| p.ends_with("Queries.swift")));
     assert!(!sources.iter().any(|p| p.ends_with("IbexCarrier.swift")));
-    assert!(swift.contains("exact_app_libraries_install(worker, exact_app_libraries())"));
+    assert!(swift
+        .contains("func loadAppCodeLibraries() -> UnsafeRawPointer? { exact_app_libraries() }"));
+    assert!(swift.contains("exact_app_libraries_install(worker, loadAppCodeLibraries())"));
+    assert!(!sources.iter().any(|p| p.ends_with("LibraryServices.swift")));
+    assert!(!swift.contains("ExactLibraryServicesHost"));
     assert!(swift.contains("{ pumpQueries(view) }"));
     assert!(!swift.contains("IbexCarrierHost"));
     assert!(!swift.contains("dlopen("));

@@ -265,8 +265,11 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
     name = (names.at(0) ?? (name + "!")).trim()
   action pick:
     name = first ? name + "!" : (name + "?").trim()
+  action repeat:
+    name = first ? (name + name) + "!" : (name + name) + "?"
   view:
     column:
+      button "Repeat" press=repeat
       button "Choose" press=choose
       button press=pick:
         text name
@@ -276,15 +279,17 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
     let plan = Plan::new(&compiled);
     let mut scope = Scope::default();
     scope.turns = true;
-    let [tag, choose, pick] =
-        [0, 1, 2].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
+    let [tag, choose, pick, repeat] =
+        [0, 1, 2, 3].map(|i| crate::expr::lower(&plan, plan.actions[i].body, &scope).unwrap());
     assert!(tag.contains("?s2.map("), "{tag}");
     assert!(choose.contains("??$concat("), "{choose}");
     assert_eq!(pick.matches("var ").count(), 1, "{pick}");
+    assert_eq!(repeat.matches("$concat(").count(), 3, "{repeat}");
     crate::tests::run_js(&format!(
-        r#"for (const s1 of [true, false]) {{
+        r#"for (const first of [true, false]) {{
+    let s1 = first;
     const s0 = " item", trace = [];
-    const $concat = (a,b) => {{ trace.push(b); return a+b; }};
+    let $concat = (a,b) => {{ trace.push(b); return a+b; }};
     const write = (id, value) => trace.push(value);
     let s2 = s1 ? [""] : [];
     {choose}
@@ -296,6 +301,10 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
     s2 = ["a", "b"];
     {tag}
     if (trace.join() !== (s1 ? "!,!,a!,b!" : "?,?,a?,b?")) throw Error(trace);
+    trace.length = 0;
+    $concat = (a,b) => {{ s1 = !s1; trace.push(b); return a+b; }};
+    {{ {repeat} }}
+    if (trace.join() !== (first ? " item,!, item item!" : " item,?, item item?")) throw Error(trace);
 }}"#
     ));
 }
@@ -311,7 +320,7 @@ fn nested_choices_keep_their_results_until_the_writes_run() {
   state label = ""
   action adjust:
     let old = price
-    price = first ? (second ? old / 3 : old / 6) : old / 2
+    price = first ? (second ? old / 3 + 1 : old / 6 + 1) : old / 2
     total = second ? old / 4 : (first ? old / 3 : old / 6)
     label = label + "!"
   view:
@@ -325,10 +334,11 @@ fn nested_choices_keep_their_results_until_the_writes_run() {
     scope.turns = true;
     let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
     assert!(!body.contains("$stores"), "{body}");
-    // Each choice declares its result in both arms. The label takes one more name.
-    assert_eq!(body.matches("var ").count(), 5, "{body}");
+    // One declaration per outer choice, plus one for the label.
+    assert_eq!(body.matches("var ").count(), 3, "{body}");
     crate::tests::run_js(&format!(
-        r#"const s0 = 12, s4 = "", finite = x => x;
+        r#""use strict";
+const s0 = 12, s4 = "", finite = x => x;
 for (const s2 of [true, false]) for (const s3 of [true, false]) {{
     const writes = [], write = (slot, value) => writes.push([slot, value]);
     const run = $concat => {{ {body} }};
@@ -339,7 +349,7 @@ for (const s2 of [true, false]) for (const s3 of [true, false]) {{
         if (e.message !== "stop" || writes.length) throw e;
     }}
     run((a,b) => a+b);
-    const expected = [[0, s2 ? (s3 ? 4 : 2) : 6], [1, s3 ? 3 : (s2 ? 4 : 2)], [4, "!"]];
+    const expected = [[0, s2 ? (s3 ? 5 : 3) : 6], [1, s3 ? 3 : (s2 ? 4 : 2)], [4, "!"]];
     if (JSON.stringify(writes) !== JSON.stringify(expected)) throw Error(writes);
 }}"#
     ));

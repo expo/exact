@@ -8,7 +8,9 @@
 mod outline;
 mod shaper;
 
-pub use outline::{ANYWHERE, GlyphKey, Line, Mask, Point, Rule, crossing, fill, rasterize};
+pub use outline::{
+    ANYWHERE, GlyphKey, Line, Mask, Point, Rule, bounds, crossing, fill, lines, rasterize,
+};
 pub use shaper::BundledShaper;
 
 use exact_layout::FontId;

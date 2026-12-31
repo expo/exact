@@ -311,6 +311,46 @@ component App:
 }
 
 #[test]
+fn web_input_supplies_automatic_affinity_only_to_readers() {
+    use crate::events::{admit, parameters};
+    let source = r#"component App:
+  state last = ""
+  action moved(e: InputEvent):
+    last = e.selectionAffinity
+  action edit(value: string, e: InputEvent):
+    last = e.selectionAffinity
+  view:
+    column:
+      textarea aria-label="Direct" selectionchange=moved input=edit
+      Editor(label="Child", onSelect=moved, onEdit=edit)
+      Editor(label="Other", onSelect=moved, onEdit=edit)
+      text last
+component Editor(label: string, onSelect: action(InputEvent), onEdit: action(string, InputEvent)):
+  view:
+    column:
+      input aria-label=label selectionchange=onSelect input=onEdit
+"#;
+    for field in ["selectionDirection", "selectionAffinity"] {
+        let plan = contract::compile_at_tier(
+            &source.replace("selectionAffinity", field),
+            contract::ComponentTier::Frames,
+        )
+        .unwrap();
+        assert_eq!(plan.component_use_frames.len(), 2);
+        assert_eq!(plan.handlers.len(), 4);
+        for handler in plan.handlers.iter() {
+            let row = admit(handler.event).unwrap();
+            let (args, _) = parameters(&plan, &handler, row, false, None).unwrap();
+            assert_eq!(
+                args.contains(",'automatic']"),
+                field == "selectionAffinity",
+                "{handler:?} {args}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_managed_input_adopts_the_rendered_record_field() {
     let html = build(
         r#"type Ticket = { title: string }

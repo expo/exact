@@ -1,13 +1,14 @@
 use crate::{
-    batch::{self, Events, Work},
     Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
     Token, Waker,
+    batch::{self, Events, Work},
+    service_ops::{ServiceError, ServiceOp, ServiceReply, ServiceWork},
 };
 use exact_library_abi::{Batch, Bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
-    sync::{mpsc::Receiver, Arc},
+    sync::{Arc, mpsc::Receiver},
 };
 
 struct Call {
@@ -22,6 +23,8 @@ struct Opening {
     calls: BTreeMap<u64, Call>,
     /// The call of each request whose reply has not come.
     requests: BTreeMap<u64, u64>,
+    /// The call (or `SESSION`) that owns each active timer id.
+    timers: BTreeMap<u64, u64>,
     last_request: u64,
     last_handle: u64,
     kept: BTreeMap<u64, Table>,
@@ -112,6 +115,40 @@ impl<S: Services> Worker<S> {
                 }
             }
             Message::Reply(token, reply) => self.reply(token, reply),
+            Message::TimerFired(opening_num, timer_id) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == opening_num && opening.timers.remove(&timer_id).is_some() {
+                        opening.events.timer_fired(timer_id);
+                    }
+                }
+            }
+            Message::Life(opening_opt, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening_opt.is_none_or(|n| n == opening.number) {
+                        opening.events.life(event);
+                    }
+                }
+            }
+            Message::FileChanged(opening_num, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == opening_num {
+                        opening.events.file_changed(event);
+                    }
+                }
+            }
+            Message::ServiceReply(token, reply) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == token.opening
+                        && opening.requests.remove(&token.request).is_some()
+                    {
+                        opening.events.service_reply(
+                            token.request,
+                            reply,
+                            &mut opening.last_handle,
+                        );
+                    }
+                }
+            }
             Message::Wake(number) => {
                 self.waker.heard();
                 if let Some(opening) = &mut self.opening {
@@ -174,6 +211,7 @@ impl<S: Services> Worker<S> {
             number: self.openings,
             calls: BTreeMap::new(),
             requests: BTreeMap::new(),
+            timers: BTreeMap::new(),
             last_request: 0,
             last_handle: 0,
             kept: BTreeMap::new(),
@@ -200,7 +238,10 @@ impl<S: Services> Worker<S> {
     fn turn(&mut self) {
         let opening = self.opening.as_mut().expect("an open library");
         opening.again = false;
-        let events = std::mem::take(&mut opening.events);
+        let mut events = std::mem::take(&mut opening.events);
+        if let Some(sample) = self.services.clock() {
+            events.prepend_clock(sample);
+        }
         let dropped = std::mem::take(&mut opening.dropped);
         match opening.run(&self.library, &events) {
             Ok(work) => {
@@ -228,6 +269,13 @@ impl<S: Services> Worker<S> {
                             opening,
                             request,
                             call,
+                        });
+                    }
+                    let stopped_timers = |_: &u64, call: &mut u64| dropped.contains(call);
+                    for (timer_id, _) in opening.timers.extract_if(.., stopped_timers) {
+                        self.services.service(ServiceOp::TimerClear {
+                            opening: opening.number,
+                            timer_id,
                         });
                     }
                 }
@@ -307,6 +355,7 @@ impl Opening {
     fn check(&self, work: &[Work], events: &Events) -> Result<(), &'static str> {
         let mut answered = BTreeSet::new();
         let mut kept: BTreeSet<_> = self.kept.keys().copied().collect();
+        let mut timers: BTreeSet<_> = self.timers.keys().copied().collect();
         let mut last_request = self.last_request;
         for work in work {
             let waits = |id: &u64, answered: &BTreeSet<u64>| {
@@ -349,6 +398,32 @@ impl Opening {
                     }
                 }
                 Work::Again | Work::Reopen => {}
+                Work::Service(op) => match op {
+                    ServiceWork::TimerSet { call, timer_id, .. } => {
+                        if *call != exact_library_abi::SESSION && !waits(call, &answered) {
+                            return Err("a timer for a call that does not wait");
+                        }
+                        if !timers.insert(*timer_id) {
+                            return Err("the number of a timer is already active");
+                        }
+                    }
+                    ServiceWork::TimerClear { timer_id } => {
+                        timers.remove(timer_id);
+                    }
+                    ServiceWork::LifeBeginTask { call, request, .. }
+                    | ServiceWork::Secret { call, request, .. }
+                    | ServiceWork::File { call, request, .. }
+                    | ServiceWork::Bg { call, request, .. } => {
+                        if *call != exact_library_abi::SESSION && !waits(call, &answered) {
+                            return Err("a request for a call that does not wait");
+                        }
+                        if *request <= last_request {
+                            return Err("the number of a request is used twice");
+                        }
+                        last_request = *request;
+                    }
+                    ServiceWork::LifeEndTask { .. } => {}
+                },
             }
         }
         Ok(())
@@ -382,7 +457,99 @@ impl Opening {
             }
             Work::Again => self.again = true,
             Work::Reopen => {}
+            Work::Service(op) => self.start_service(op, services),
         }
+    }
+
+    fn start_service(&mut self, op: ServiceWork, services: &mut impl Services) {
+        let opening = self.number;
+        match op {
+            ServiceWork::TimerSet {
+                call,
+                timer_id,
+                delay,
+            } => {
+                if call != exact_library_abi::SESSION
+                    && self
+                        .calls
+                        .get(&call)
+                        .is_none_or(|entry| entry.answer.is_none())
+                {
+                    return;
+                }
+                self.timers.insert(timer_id, call);
+                services.service(ServiceOp::TimerSet {
+                    opening,
+                    call,
+                    timer_id,
+                    delay,
+                });
+            }
+            ServiceWork::TimerClear { timer_id } => {
+                if self.timers.remove(&timer_id).is_some() {
+                    services.service(ServiceOp::TimerClear { opening, timer_id });
+                }
+            }
+            ServiceWork::LifeEndTask { task_id } => {
+                services.service(ServiceOp::LifeEndTask { opening, task_id });
+            }
+            ServiceWork::LifeBeginTask {
+                call,
+                request,
+                name,
+            } => {
+                if let Some(token) = self
+                    .admit_service_request(call, request, |err| ServiceReply::LifeTask(Err(err)))
+                {
+                    services.service(ServiceOp::LifeBeginTask { token, name });
+                }
+            }
+            ServiceWork::Secret { call, request, req } => {
+                if let Some(token) =
+                    self.admit_service_request(call, request, |err| ServiceReply::Secret(Err(err)))
+                {
+                    services.service(ServiceOp::Secret { token, req });
+                }
+            }
+            ServiceWork::File { call, request, req } => {
+                if let Some(token) =
+                    self.admit_service_request(call, request, |err| ServiceReply::File(Err(err)))
+                {
+                    services.service(ServiceOp::File { token, req });
+                }
+            }
+            ServiceWork::Bg { call, request, req } => {
+                if let Some(token) =
+                    self.admit_service_request(call, request, |err| ServiceReply::Bg(Err(err)))
+                {
+                    services.service(ServiceOp::Bg { token, req });
+                }
+            }
+        }
+    }
+
+    fn admit_service_request(
+        &mut self,
+        call: u64,
+        request: u64,
+        dropped_reply: impl FnOnce(ServiceError) -> ServiceReply,
+    ) -> Option<Token> {
+        self.last_request = request;
+        if call != exact_library_abi::SESSION {
+            let entry = self.calls.get(&call).expect("a checked call");
+            if entry.answer.is_none() {
+                let err = ServiceError::new("E_CANCELLED", "nobody waits for this call any more");
+                self.events
+                    .service_reply(request, dropped_reply(err), &mut self.last_handle);
+                return None;
+            }
+        }
+        self.requests.insert(request, call);
+        Some(Token {
+            opening: self.number,
+            request,
+            call,
+        })
     }
 
     fn answer(&mut self, id: u64, value: crate::Answer) {
@@ -429,6 +596,10 @@ mod tests {
         fn send(&mut self, _: Token, _: Request) {}
         fn stop(&mut self, _: Token) {}
         fn close_opening(&mut self, _: u64) {}
+        fn clock(&mut self) -> Option<crate::ClockSample> {
+            None
+        }
+        fn service(&mut self, _: ServiceOp) {}
     }
 
     #[test]

@@ -444,6 +444,9 @@ pub(super) struct TurnLog {
     /// The lines of `next_limit` that a device host has logged.
     #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
     pub(super) limits: alloc::collections::BTreeSet<String>,
+    /// The answers that `keep` could not store, one line for each source and header.
+    #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+    pub(super) unkept: alloc::collections::BTreeSet<String>,
     /// Whether a `scrollBy(x, y)` that `next_limit` has not reported found no scroller.
     #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
     pub(super) no_page: bool,

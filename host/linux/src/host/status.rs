@@ -144,7 +144,7 @@ impl Page<'_> {
 
     pub(super) fn rows(&self, node: u32, into: &mut Vec<Option<Row>>) {
         for &child in self.snapshot.item(node).map_or(&[][..], |i| &i.children) {
-            if self.hides(child) {
+            if self.hides(child) || self.companion.menu_root(child) {
                 continue;
             }
             let kind = self

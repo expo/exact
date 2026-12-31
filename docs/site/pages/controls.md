@@ -373,6 +373,18 @@ A border needs a style. As in CSS, `border-width=1 border-color="-exact-separato
 
 On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
 
+On iOS and macOS an `input` without a `height` keeps the line of its own font whatever it holds, as in a browser, so the page does not move while a person types. Thai vowel and tone marks, stacked Tibetan letters and Arabic with vowel marks can be taller than that line. The field shows them past its line, in the text and in the placeholder. Give it a `padding` to keep them inside its border:
+
+```contract
+component App:
+  state name = ""
+  action typeName(v: string):
+    name = v
+  view:
+    column padding=16:
+      input value=name input=typeName placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
+```
+
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
 On iOS, give each editing role a stable name so UIKit can remember the keyboard the user chose. For example, use `input -exact-keyboard-context="word"` and `textarea -exact-keyboard-context="definition"` on every card. Use a nonempty string literal. Keep card text out of the name. Omit the attribute to use the system default. Only text editors on the page can supply a role. Leave it off controls such as date pickers, alert prompts and search fields in system bars.
@@ -457,7 +469,7 @@ Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧
 
 `-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
-With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. On iOS and macOS, a plain text area in a custom font with a line gap keeps the font’s line height throughout a paragraph that wraps. A paragraph that fits on one line can grow. Set `line-height` to reserve the same height for every line.
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. On iOS and macOS this applies to a plain text area in a custom font with a line gap, and only the line that holds the taller letter grows. Set `line-height` to reserve the same height for every line.
 
 On Android, iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
 

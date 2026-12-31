@@ -108,21 +108,28 @@ pub(super) fn checked_arm(
     }
     let start = check.start - prefix;
     let declaration = &statements[start..];
-    let Some((name, value)) = declaration
+    let Some((bindings, value)) = declaration
         .strip_prefix("var ")
         .and_then(|s| s.strip_suffix(';'))
         .and_then(|s| s.split_once('='))
     else {
         return;
     };
-    if name == result {
+    // A nested choice declares its checks before the result. Both arms
+    // can use the same names because only the selected initializer runs.
+    let (checks, name) = bindings.rsplit_once(',').unwrap_or(("", bindings));
+    let keep = if name == result {
         *result = value.to_owned();
+        checks
     } else if start == 0 {
-        names.push_str(name);
-        names.push(',');
         *result = format!("({name}={value},{result})");
+        bindings
     } else {
         return;
+    };
+    if !keep.is_empty() && names.strip_suffix(',') != Some(keep) {
+        names.push_str(keep);
+        names.push(',');
     }
     statements.truncate(start);
 }

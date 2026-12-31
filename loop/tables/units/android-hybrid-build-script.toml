@@ -11,6 +11,7 @@ paths = [
     "android/hybrid/compile/compile-only.txt",
     "android/hybrid/build.sh",
     "android/hybrid/abis.sh",
+    "android/hybrid/bake-world.sh",
     "android/hybrid/host-sources.sh",
     "android/hybrid/kotlin.sh",
     "android/hybrid/host-products.sh",

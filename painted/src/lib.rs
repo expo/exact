@@ -66,6 +66,9 @@ pub struct Vector {
 /// a platform colour (2), then its light and dark forms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VectorPart {
+    pub node: u32,
+    pub parent: Option<u32>,
+    /// The element's place in the app, which every item of a loop shares.
     pub site: u32,
     /// The value of `currentColor`.
     pub current: [u32; 3],
@@ -130,6 +133,8 @@ pub struct Drawing {
     pub node: u32,
     pub rectangle: Frame,
     pub paint: Option<Paint>,
+    /// The `KernelBorderStyle` of each dashed or dotted side: a byte each, the top one in the lowest, then
+    /// clockwise.
     pub patterns: u32,
     pub decor: Option<Box<Decor>>,
     pub text: Option<String>,
@@ -193,6 +198,9 @@ pub struct Part<'a> {
     /// The tops of other parts, which this one leaves out with what is in them. The list has
     /// [`APART`] in the place of each.
     pub apart: &'a [u32],
+    /// The tops, in order, of other parts that this one shows in their places itself, turned, scaled or
+    /// moved. The list has [`POSED`] in the place of each, with its own opacity.
+    pub posed: &'a [u32],
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
     /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
@@ -308,7 +316,14 @@ impl Accum<'_> {
             let around = self.part.around(s, node).next();
             let faded = around.and_then(|around| self.faded(s, around));
             let within = clipper(s, self.part, node);
-            self.display.push(Drawing::apart(node, within, faded));
+            self.display
+                .push(Drawing::apart(node, within, faded, APART));
+            return true;
+        }
+        if self.part.top != Some(node) && self.part.posed.binary_search(&node).is_ok() {
+            let (within, faded) = (clipper(s, self.part, node), self.faded(s, node));
+            self.display
+                .push(Drawing::apart(node, within, faded, POSED));
             return true;
         }
         let list = if layer(s, node) && self.part.top != Some(node) {
@@ -387,7 +402,10 @@ impl Accum<'_> {
             node,
             rectangle,
             paint: s.row::<Paint>(node).map(|(r, _)| *r),
-            patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| r.styles),
+            patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| {
+                // The bits above the four sides mark the accent colour.
+                r.styles & ((1 << BorderPattern::ACCENT_SHIFT) - 1)
+            }),
             decor: decor(s, node).map(Box::new),
             text,
             glyphs,
@@ -413,7 +431,12 @@ impl Accum<'_> {
 impl Drawing {
     /// Stands in the list where the view of another part is, over what is before it and under what
     /// is after it.
-    fn apart(node: u32, within: Option<u32>, faded: Option<Arc<Faded>>) -> Self {
+    fn apart(
+        node: u32,
+        within: Option<u32>,
+        faded: Option<Arc<Faded>>,
+        what: &'static str,
+    ) -> Self {
         Self {
             node,
             rectangle: (0., 0., 0., 0.),
@@ -427,7 +450,7 @@ impl Drawing {
             colour: None,
             figure: None,
             drawn_by_role: None,
-            unread: Some(APART),
+            unread: Some(what),
             clip: Clip::Unclipped,
             within,
             faded,
@@ -437,6 +460,8 @@ impl Drawing {
 
 /// [`Drawing::unread`] of the top of another part.
 pub const APART: &str = "a part of the page in a view of its own";
+/// [`Drawing::unread`] of the top of another part that this one shows itself.
+pub const POSED: &str = "a box that a transform moves";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
 /// [`Drawing::unread`] of a box with a shadow that [`Shadow`] does not hold: that of its text or its
@@ -632,6 +657,8 @@ fn vector(s: &Snapshot, node: u32, kind: Kind) -> Option<Vector> {
     while let Some(node) = left.pop() {
         let rows = s.row::<exact_scene::VectorPaint>(node);
         parts.extend(rows.map(|(row, shape)| VectorPart {
+            node,
+            parent: s.parent(node),
             site: row.site,
             current: [row.current, row.light, row.dark],
             fill: [row.fill, row.fill_light, row.fill_dark],

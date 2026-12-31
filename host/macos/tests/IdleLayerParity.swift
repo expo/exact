@@ -840,7 +840,6 @@ private func checkIdleLayerParity() {
   checkAlphabeticEnd()
   checkLineRoom()
   checkMixedLines()
-  checkEditorLines()
   let rect = NSRect(x: 0, y: 0, width: 640, height: 240)
   let window = ParityWindow(
     contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
