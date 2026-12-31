@@ -233,3 +233,20 @@ fn list_and_tree_keys_are_supplied_only_on_the_web() {
         }
     }
 }
+
+#[test]
+fn only_a_virtualized_tree_lacks_keys_on_the_web() {
+    for virtualized in [true, false] {
+        let src = source(&format!(
+            "list virtualized={virtualized} role=\"tree\" height=96\n  for i in range(200) key=i\n    text i.toString() role=\"treeitem\""
+        ));
+        let report = contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            &src,
+            Some("web"),
+        );
+        assert!(report.ok, "{:?}", report.diagnostics);
+        let warned = (report.diagnostics.iter()).any(|d| d.error.id == "lower-role-keys");
+        assert_eq!(warned, virtualized);
+    }
+}

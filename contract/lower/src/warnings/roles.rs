@@ -181,9 +181,11 @@ pub(super) fn keys(
             .any(|row| row.role == role)
     };
     let choice = matches!(written, "listbox" | "tree");
+    let virtualized =
+        (attrs.iter()).any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
     if choice
         && host == Some("web")
-        && (written == "listbox" || !has(attrs, "virtualized"))
+        && (written == "listbox" || !virtualized)
         && !has(attrs, "aria-activedescendant")
     {
         return None;

@@ -175,7 +175,6 @@ pub(crate) fn runtime(
             ("indexed", selection.indexed),
             ("lazy-scopes", selection.lazy && scoped),
             ("lazy", selection.lazy),
-            ("options", selection.options),
             ("fresh", kept && selection.measured_reach),
             (
                 "either-items",
@@ -249,6 +248,7 @@ pub(crate) fn runtime(
             ("scroll", selection.scroll),
             ("holds-end", selection.holds_end),
             ("measured", selection.estimated),
+            ("options", selection.options),
             // Until the reader moves or edits the list, measurements respect a pixel-only restore.
             ("recorded", record_scroll),
             ("window-kept", kept),

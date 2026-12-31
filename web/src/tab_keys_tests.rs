@@ -183,6 +183,12 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         (r#"input aria-label="Type" aria-controls="popup"
       column role="listbox" id="popup":
         text "Bold" role="option""#.into(), false, false),
+        (r#"list virtualized=true role="tree" height=96 estimated-item-height=24:
+        for i in range(200) key=i:
+          text `${i}` role="treeitem""#.into(), false, false),
+        (r#"list virtualized=false role="tree":
+        for i in range(200) key=i:
+          text `${i}` role="treeitem""#.into(), true, false),
         (toolbar(two), true, false),
         (toolbar("button \"One\"\n        text \"Two\" role=\"button\" press=hear(\"press\")"), true, false),
         (toolbar("for n in [1, 2] key=n:\n          button `${n}`"), true, false),
@@ -216,6 +222,40 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         assert_eq!(page.contains("typedOn"), script.listbox || script.tree, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
+    }
+}
+
+#[test]
+fn a_page_looks_for_the_field_of_a_popup_only_where_the_names_are_computed() {
+    for (id, controls, looks) in [
+        ("", "aria-controls=`options-${count}`", false),
+        ("id=\"popup\"", "", false),
+        ("id=\"popup\"", "aria-controls=\"other\"", false),
+        ("id=\"popup\"", "aria-controls=`options-${count}`", true),
+        (
+            "id=`options-${count}`",
+            "aria-controls=`options-${count}`",
+            true,
+        ),
+        ("id=`options-${count}`", "", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      input aria-label="Type" {controls}
+      column role="listbox" {id}:
+        text "Bold" role="option"
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        let page = install(script, false);
+        assert_eq!(page.contains("[aria-controls~="), looks, "{id} {controls}");
     }
 }
 
@@ -689,6 +729,7 @@ component Item:
         widgets: false,
         tree: false,
         listbox: false,
+        popups: false,
         grid: false,
         own_grid: false,
         own_groups: false,

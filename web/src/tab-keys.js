@@ -8,7 +8,7 @@
 /*fragment{*/const document=r.getRootNode();/*}else{*//*}fragment*/
 let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"/*ends{*/,"Home","End"/*pages{*/,"PageUp","PageDown"/*}else{*//*}pages*//*}else{*//*}ends*/].indexOf(e.key);
 /*choices{*/const owner=group(e.target);
-if(choice(owner)){
+if(choice(owner)&&supplied(owner)&&e.target.matches(rules[owner.role].selector)){
     /*fragment{*/if(!r.contains(owner)||(e.target.closest('[data-exact-tabs]')??r.host)!==h)return;/*}else{*//*}fragment*/
     return navigate(e,owner,e.target,i);
 }/*}else{*//*}choices*/

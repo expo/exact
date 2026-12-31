@@ -46,12 +46,26 @@ function windowRows(node,row){
       item(i,prefix){
         let row=state.next[i];
         /*list.preview*/
-        if(row.attrs?.role!=='option'||String(row.attrs['aria-disabled'])==='true')return;
+        if(row.attrs?.role!=='option'||String(row.attrs['aria-disabled'])==='true'||
+          ['disabled','hidden','inert'].some(name=>row.attrs[name]!=null))return;
         if(prefix){
-          const label=r=>r.attrs?.['aria-label']??r.text??r.children?.map(label).join(' ')??'';
-          if(!String(label(row)).trim().toLocaleLowerCase().startsWith(prefix))return;
+          const text=r=>r.text??r.children?.map(text).join('')??'';
+          if(!String(row.attrs['aria-label']||text(row)).trim().toLocaleLowerCase().startsWith(prefix))return;
         }
-        if(!state.slots.has(i))windowBand(node,state,i);
+        if(!state.slots.has(i)){
+          // Heights that arrive after the focus would move the option out of view, so measure the
+          // rows around it until its position holds.
+          /*measured{*/let from,turns=5;
+          do{
+            from=state.offsetAt(i);/*}else{*//*}measured*/
+            windowBand(node,state,i);
+            const offset=state.offsetAt(i);
+            /*list.scroll-to*/
+            /*measured{*/windowBand(node,state);
+            const heights=[...state.slots.values()].map(target=>({target,contentRect:target.getBoundingClientRect()}));
+            if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(heights))windowBand(node,state,undefined,true);
+          }while(state.offsetAt(i)!==from&&--turns);/*}else{*//*}measured*/
+        }
         return state.slots.get(i)?.firstElementChild;
       }
     };/*}else{*//*}options*/

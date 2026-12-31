@@ -25,6 +25,7 @@ pub(crate) enum Widget {
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
     pub widget: Option<Widget>,
+    /// The keys of a listbox reach options outside the window.
     options: bool,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
@@ -142,7 +143,10 @@ impl Window {
         if self.hold != 0 {
             fields.push_str(&format!(",windowHold:{}", self.hold));
         }
-        let mixed = |fact: fn(&Window) -> bool| windows(plan).values().any(|w| !fact(w));
+        let mixed = |fact: fn(&Window) -> bool| {
+            let mut lists = windows(plan).keys();
+            lists.any(|&id| pitch(plan, NodesId(id as u32)).is_some_and(|w| !fact(&w)))
+        };
         for (selected, property) in [
             (self.padded, ",windowPadded:true"),
             (self.across, ",windowAcross:true"),
@@ -598,7 +602,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         padded,
         keep,
         estimate,
-        pins: pins || options,
+        pins,
         start,
         scroll,
         hold,
@@ -1008,7 +1012,11 @@ pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
 }
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
-    windows(plan).get(&(id.0 as usize)).copied()
+    let mut window = *windows(plan).get(&(id.0 as usize))?;
+    // `windows` can be read before the groups with supplied keys are known.
+    window.options &= plan.facts.tab_keys.supplies(id.0);
+    window.pins |= window.options;
+    Some(window)
 }
 
 /// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
@@ -1338,8 +1346,11 @@ window_flags! {
 impl Selection {
     // A split template paints with the opening document's patcher on every route.
     pub(crate) fn include_siblings(&mut self, opening: &Plan, session: &Plan) {
-        for (&site, &window) in windows(session) {
+        for &site in windows(session).keys() {
             let id = NodesId(site as u32);
+            let Some(window) = pitch(session, id) else {
+                continue;
+            };
             let node = session.node(id);
             if crate::regions::included(opening, node.parent, node.arm)
                 || !crate::regions::included(session, node.parent, node.arm)

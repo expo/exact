@@ -48,6 +48,8 @@ pub(crate) struct Script {
     pub(crate) grid: bool,
     pub(crate) listbox: bool,
     pub(crate) tree: bool,
+    /// Only the page can tell whether a field controls a listbox or a tree.
+    pub(crate) popups: bool,
     /// A grid with authored keys separates its controls from toolbar and menu keys.
     pub(crate) own_grid: bool,
     /// A group or menu button hears arrows before an enclosing action can stop them.
@@ -78,6 +80,10 @@ impl Selection {
         crate::control_emission::pick(self.menus(), "if(e._exactArrow)e._exactArrow();else ")
     }
 
+    pub(crate) fn supplies(&self, site: u32) -> bool {
+        self.supplied.contains(&site)
+    }
+
     pub(crate) fn marker(&self, site: u32) -> Option<&'static str> {
         if self.authored.contains(&site) {
             Some("data-exact-key")
@@ -85,7 +91,7 @@ impl Selection {
             Some("data-exact-keyup")
         } else if self.group_keys.contains(&site) {
             Some("data-exact-group-keys")
-        } else if self.supplied.contains(&site) {
+        } else if self.supplies(site) {
             Some("data-exact-arrows")
         } else {
             None
@@ -322,21 +328,39 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     // A field keeps focus while it drives its popup. A virtual tree can omit ancestors.
+    let mut popups = false;
     if lists.values().any(choices) {
         let mut controlled = BTreeSet::new();
+        let mut computed = false;
         for (site, _) in plan.view_nodes() {
-            for names in values(&guarded, site, PropId::AccessibilityControls) {
-                controlled.extend(names.split_ascii_whitespace().map(str::to_owned));
+            let (names, known) = possible(&guarded, site, PropId::AccessibilityControls);
+            computed |= !known;
+            for list in names {
+                controlled.extend(list.split_ascii_whitespace().map(str::to_owned));
             }
         }
+        let virtualized = |site| {
+            props::binding(plan, site, PropId::Virtualized)
+                .and_then(|b| expr::constant(plan, b.expr, &expr::Scope::default()))
+                .is_some_and(|value| value.as_bool() == Some(true))
+        };
         for (&id, roles) in &lists {
+            if !choices(roles) {
+                continue;
+            }
             let site = id as usize;
-            if choices(roles)
-                && (roles.contains("tree") && props::has_prop(plan, site, PropId::Virtualized)
-                    || props::has_prop(plan, site, PropId::AccessibilityActiveDescendant)
-                    || !controlled.is_disjoint(&values(&guarded, site, PropId::Id)))
+            let (ids, known) = possible(&guarded, site, PropId::Id);
+            if roles.contains("tree") && virtualized(site)
+                || props::has_prop(plan, site, PropId::AccessibilityActiveDescendant)
+                || !controlled.is_disjoint(&ids)
             {
                 keyed.insert(id);
+            } else {
+                popups |= if known {
+                    computed && !ids.is_empty()
+                } else {
+                    computed || !controlled.is_empty()
+                };
             }
         }
     }
@@ -638,6 +662,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         grid,
         listbox,
         tree,
+        popups: popups && (listbox || tree),
         own_grid: keyed_grid
             && (widgets || !group_keys.is_empty() || own_groups && keys == Some(Keys::Menus)),
         own_groups,
@@ -812,12 +837,15 @@ fn install(script: Script, fragment: bool) -> String {
         // menu before its own focusin, and a window can return focus to the same button.
         // Reset the arrow at beforetoggle because a close and reopen can share one toggle event.
         // An opening that the app cancels puts back what it replaced.
+        // Firefox leaves a focused option that is partly in view where it is, so `navigate` also
+        // scrolls to it.
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
             ("local", script.own_groups),
             ("tree", script.tree),
             ("choices", script.tree || script.listbox),
+            ("popups", script.popups),
             ("widgets", script.widgets),
             ("toolbar", toolbar),
             ("grid", script.grid),
