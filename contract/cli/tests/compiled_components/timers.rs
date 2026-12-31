@@ -806,3 +806,66 @@ fn identical_timer_gates_already_share_one_body() {
         .iter()
         .any(|d| plan.str(d.name).starts_with("@gate:")));
 }
+
+#[test]
+fn framed_task_infers_and_delivers_action_prop_captures() {
+    let keyed = r#"component App:
+  state k = "first"
+  view:
+    Child(label=k)
+
+component Child(label: string):
+  state seen = ""
+  action act:
+    seen = label
+  view:
+    column:
+      TimerArm(on=true, ms=50, fire=act) key=0
+      text seen testId="out"
+
+component TimerArm(on: bool, ms: number, fire: action):
+  state frame = 0
+  task arm when on:
+    after(ms, go)
+  action go:
+    fire()
+  view:
+    view display="none"
+"#;
+    let mut r = boot(contract::compile(keyed).unwrap()).unwrap();
+    assert_eq!(texts(&r, ["out"]), [Some("".into())]);
+    r.advance(50.).unwrap();
+    assert_eq!(texts(&r, ["out"]), [Some("first".into())]);
+
+    let for_row = r#"component App:
+  state names = ["a", "b"]
+  state log = ""
+  action record(item: string):
+    log = log + item
+  view:
+    column:
+      text log testId="log"
+      for name in names key=name:
+        Row(onDone=record(name))
+
+component Row(onDone: action):
+  state done = false
+  task arm mount:
+    after(50, go)
+  action go:
+    done = true
+    onDone()
+  view:
+    text (done ? "ok" : "-")
+"#;
+    let mut r = boot(contract::compile(for_row).unwrap()).unwrap();
+    assert_eq!(texts(&r, ["log"]), [Some("".into())]);
+    r.advance(50.).unwrap();
+    assert_eq!(texts(&r, ["log"]), [Some("ab".into())]);
+
+    let incompatible = for_row.replace("record(name)", "record(1)");
+    assert_eq!(
+        contract::compile(&incompatible).unwrap_err().id,
+        "type-argument"
+    );
+}

@@ -426,6 +426,28 @@ pub(crate) fn check_component_expanded(
                 handlers.refine_siblings(ai, &c.actions[ai].body, &scope, shapes, &mut ct);
             }
         }
+        if let Some(calls) = expansion
+            .expanded
+            .map(|e| &e.framed_task_calls)
+            .filter(|calls| !calls.is_empty())
+        {
+            let task_owners: Vec<_> = calls.iter().map(|(_, _, owner)| *owner).collect();
+            let task_arms = checks::owned_scopes(c, &ct, types, &task_owners);
+            for (action, args, owner) in calls {
+                let Some(&ai) = handlers.actions.get(action.as_str()) else {
+                    continue;
+                };
+                let Some(call_scope) = (match *owner {
+                    Owner::Root | Owner::Instance => Some(&scope),
+                    Owner::Arm { tag, arm } => task_arms.get(&(tag, arm)),
+                }) else {
+                    continue;
+                };
+                sink.keep_unit(refine_call_args(
+                    action, ai, args, call_scope, c, &handlers, &mut ct, shapes,
+                ));
+            }
+        }
         // Then the calls in action bodies (LLP 1089 D8), before any body is checked.
         crate::calls::refine(c, &mut ct, types, &handlers);
         share_captures(c, &mut ct);
@@ -909,6 +931,47 @@ fn refine_params_from_view(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn refine_call_args(
+    name: &str,
+    ai: usize,
+    args: &[Expr],
+    scope: &Scope,
+    c: &Component,
+    names: &Handlers<'_>,
+    ct: &mut ComponentTypes,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    names.refine_siblings(ai, &c.actions[ai].body, scope, shapes, ct);
+    for (i, arg) in args.iter().enumerate() {
+        if i < ct.actions[ai].len() {
+            let t = infer(arg, scope, shapes)?;
+            let constrained = ct.actions[ai][i].contains_enum()
+                || (c.actions[ai].params[i].ty.is_some()
+                    && ct.actions[ai][i].contains_list_maximum());
+            if constrained && !checks::accepts_expr(&ct.actions[ai][i], arg, &t, scope, shapes) {
+                return err(
+                    "type-argument",
+                    format!(
+                        "`{}` expects `{}`, given `{t}`{}",
+                        shown(name),
+                        ct.actions[ai][i],
+                        super::enums::rejection(&ct.actions[ai][i], arg)
+                    ),
+                    arg.span(),
+                );
+            }
+            if constrained {
+                continue;
+            }
+            if let Some(u) = ct.actions[ai][i].unify(&t) {
+                ct.actions[ai][i] = u;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn refine_element_handlers(
@@ -965,35 +1028,7 @@ fn refine_element_handlers(
                 _ => continue,
             };
             if let Some(ai) = names.actions.get(name).copied() {
-                names.refine_siblings(ai, &c.actions[ai].body, scope, shapes, ct);
-                for (i, arg) in args.iter().enumerate() {
-                    if i < ct.actions[ai].len() {
-                        let t = infer(arg, scope, shapes)?;
-                        let constrained = ct.actions[ai][i].contains_enum()
-                            || (c.actions[ai].params[i].ty.is_some()
-                                && ct.actions[ai][i].contains_list_maximum());
-                        if constrained
-                            && !checks::accepts_expr(&ct.actions[ai][i], arg, &t, scope, shapes)
-                        {
-                            return err(
-                                "type-argument",
-                                format!(
-                                    "`{}` expects `{}`, given `{t}`{}",
-                                    shown(name),
-                                    ct.actions[ai][i],
-                                    super::enums::rejection(&ct.actions[ai][i], arg)
-                                ),
-                                arg.span(),
-                            );
-                        }
-                        if constrained {
-                            continue;
-                        }
-                        if let Some(u) = ct.actions[ai][i].unify(&t) {
-                            ct.actions[ai][i] = u;
-                        }
-                    }
-                }
+                refine_call_args(name, ai, args, scope, c, names, ct, shapes)?;
                 if bound_type
                     && matches!(a.name.as_str(), "change" | "input")
                     && args.len() < ct.actions[ai].len()
